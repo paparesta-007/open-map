@@ -7,19 +7,28 @@ import {
 } from '../utils/interpolation';
 
 describe('interpolation & Dead Reckoning math', () => {
-  it('returns identical position when stationary or dt <= 0', () => {
+  it('returns identical position when stationary, crawling (<= 0.4 m/s), or dt <= 0', () => {
     expect(extrapolatePosition(45.07, 7.68, 0, 90, 5)).toEqual({ lat: 45.07, lon: 7.68 });
+    expect(extrapolatePosition(45.07, 7.68, 0.3, 90, 5)).toEqual({ lat: 45.07, lon: 7.68 });
     expect(extrapolatePosition(45.07, 7.68, 100, 90, 0)).toEqual({ lat: 45.07, lon: 7.68 });
   });
 
-  it('extrapolates Northbound movement accurately (~1 km at 100 m/s over 10s)', () => {
-    const next = extrapolatePosition(45.0, 7.0, 100, 0, 10);
+  it('extrapolates Northbound movement linearly within 4s (~400 m at 100 m/s)', () => {
+    const next = extrapolatePosition(45.0, 7.0, 100, 0, 4);
     expect(next.lon).toBeCloseTo(7.0, 5);
-    expect(next.lat).toBeGreaterThan(45.0085);
-    expect(next.lat).toBeLessThan(45.0095);
+    expect(next.lat).toBeGreaterThan(45.0033);
+    expect(next.lat).toBeLessThan(45.0039);
   });
 
-  it('caps maximum Dead Reckoning horizon so stale vehicles do not fly off indefinitely', () => {
+  it('applies soft ease-out damping past 4s and respects maxDtSec cap', () => {
+    const at4s = extrapolatePosition(45.0, 7.0, 100, 0, 4);
+    const at10s = extrapolatePosition(45.0, 7.0, 100, 0, 10);
+    expect(at10s.lat - 45.0).toBeLessThan((at4s.lat - 45.0) * 2.5);
+
+    const at6_5s = extrapolatePosition(45.0, 7.0, 20, 0, 6.5, 6.5);
+    const at30sCapped = extrapolatePosition(45.0, 7.0, 20, 0, 30, 6.5);
+    expect(at30sCapped.lat).toBeCloseTo(at6_5s.lat, 6);
+
     const at18s = extrapolatePosition(45.0, 7.0, 200, 0, 18);
     const at600s = extrapolatePosition(45.0, 7.0, 200, 0, 600);
     expect(at600s.lat).toBeCloseTo(at18s.lat, 6);

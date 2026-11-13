@@ -11,6 +11,7 @@ import {
   CESIUM_STROKE_COLORS,
   CESIUM_VEHICLE_COLORS,
   extractVehicleBadgeLabel,
+  getHeadingConeUrl,
   getNumberedCircleBadgeUrl,
   getVehicleIconMap,
   resolveIconVariant,
@@ -52,6 +53,7 @@ interface TrackedVehicle {
   cachedTerrainLat: number | null;
   cachedTerrainLon: number | null;
   point: Cesium.PointPrimitive;
+  cone: Cesium.Billboard | null;
   billboard: Cesium.Billboard;
   label: Cesium.Label;
   model: Cesium.Model | null;
@@ -114,6 +116,7 @@ interface VehicleLayerProps {
   selectedId: string | null;
   hoveredId: string | null;
   followSelected: boolean;
+  whitelistVehicleIds?: Set<string> | null;
   onLiveTelemetry?: (vehicle: VehicleRecord | null) => void;
 }
 
@@ -188,9 +191,11 @@ export function VehicleLayer({
   selectedId,
   hoveredId,
   followSelected,
+  whitelistVehicleIds,
   onLiveTelemetry,
 }: VehicleLayerProps) {
   const pointsRef = useRef<Cesium.PointPrimitiveCollection | null>(null);
+  const conesRef = useRef<Cesium.BillboardCollection | null>(null);
   const billboardsRef = useRef<Cesium.BillboardCollection | null>(null);
   const labelsRef = useRef<Cesium.LabelCollection | null>(null);
   const trackedRef = useRef<Map<string, TrackedVehicle>>(new Map());
@@ -199,26 +204,31 @@ export function VehicleLayer({
   const selectedIdRef = useRef(selectedId);
   const hoveredIdRef = useRef(hoveredId);
   const followSelectedRef = useRef(followSelected);
+  const whitelistRef = useRef(whitelistVehicleIds ?? null);
   const onLiveTelemetryRef = useRef(onLiveTelemetry);
 
   mapStyleRef.current = mapStyle;
   selectedIdRef.current = selectedId;
   hoveredIdRef.current = hoveredId;
   followSelectedRef.current = followSelected;
+  whitelistRef.current = whitelistVehicleIds ?? null;
   onLiveTelemetryRef.current = onLiveTelemetry;
 
   useEffect(() => {
     if (viewer.isDestroyed()) return;
 
     const points = new Cesium.PointPrimitiveCollection();
+    const cones = new Cesium.BillboardCollection({ scene: viewer.scene });
     const billboards = new Cesium.BillboardCollection({ scene: viewer.scene });
     const labels = new Cesium.LabelCollection({ scene: viewer.scene });
 
     viewer.scene.primitives.add(points);
+    viewer.scene.primitives.add(cones);
     viewer.scene.primitives.add(billboards);
     viewer.scene.primitives.add(labels);
 
     pointsRef.current = points;
+    conesRef.current = cones;
     billboardsRef.current = billboards;
     labelsRef.current = labels;
 
@@ -255,16 +265,23 @@ export function VehicleLayer({
       let activeAircraft3D = 0;
       let activeGround3D = 0;
 
+      const activeWhitelist = whitelistRef.current;
+
       for (const item of tracked.values()) {
         const isSelected = item.record.id === activeSelectedId;
         const isHovered = item.record.id === activeHoveredId;
+        const allowedByStationFilter =
+          !activeWhitelist || isSelected || activeWhitelist.has(item.record.id);
         const visibleByZoom =
-          isSelected ||
-          isHovered ||
-          shouldKeepAtAltitude(item.hash, item.record.type, camAlt);
+          allowedByStationFilter &&
+          (Boolean(activeWhitelist) ||
+            isSelected ||
+            isHovered ||
+            shouldKeepAtAltitude(item.hash, item.record.type, camAlt));
 
         if (!visibleByZoom) {
           if (item.model) item.model.show = false;
+          if (item.cone?.show) item.cone.show = false;
           if (item.billboard.show) item.billboard.show = false;
           if (item.point.show) item.point.show = false;
           if (item.label.show) item.label.show = false;
@@ -273,6 +290,8 @@ export function VehicleLayer({
 
         const elapsedMs = Math.max(0, nowMs - item.anchorTimeMs);
         const dtSec = elapsedMs / 1000;
+        const maxExtrapSec =
+          item.record.type === 'aircraft' ? 14 : item.record.type === 'ship' ? 12 : 6.5;
 
         const extrapolated = extrapolatePosition(
           item.anchorLat,
@@ -280,6 +299,7 @@ export function VehicleLayer({
           item.record.speed,
           item.record.heading,
           dtSec,
+          maxExtrapSec,
         );
 
         const decay = computeSmoothDecay(elapsedMs, SYNC_BLEND_MS);
@@ -391,6 +411,7 @@ export function VehicleLayer({
           item.model.show = true;
 
           item.billboard.show = false;
+          if (item.cone) item.cone.show = false;
           item.point.show = false;
         } else {
           if (item.model) {
@@ -403,17 +424,25 @@ export function VehicleLayer({
             item.point.show = false;
             item.billboard.show = true;
             item.billboard.position = scratchCartesian;
-            // Bus/tram/metro numbered circle badges stay upright for clean map legibility
-            item.billboard.rotation = isUprightCircleType(item.record.type)
-              ? 0
-              : camHeading - Cesium.Math.toRadians(heading);
+            const rotRad = camHeading - Cesium.Math.toRadians(heading);
+            // Bus/tram/metro numbered circle badges stay upright; directional viewing cone rotates around them
+            item.billboard.rotation = isUprightCircleType(item.record.type) ? 0 : rotRad;
             const iconMult = getVariant2DScaleMultiplier(item.variant);
-            item.billboard.scale = isSelected
+            const finalScale = isSelected
               ? baseScale * iconMult * 1.35
               : isHovered
                 ? baseScale * iconMult * 1.18
                 : baseScale * iconMult;
+            item.billboard.scale = finalScale;
+
+            if (item.cone) {
+              item.cone.show = true;
+              item.cone.position = scratchCartesian;
+              item.cone.rotation = rotRad;
+              item.cone.scale = finalScale * 1.24;
+            }
           } else {
+            if (item.cone) item.cone.show = false;
             item.billboard.show = false;
             item.point.show = true;
             item.point.position = scratchCartesian;
@@ -489,10 +518,12 @@ export function VehicleLayer({
       tracked.clear();
       if (!viewer.isDestroyed()) {
         viewer.scene.primitives.remove(points);
+        viewer.scene.primitives.remove(cones);
         viewer.scene.primitives.remove(billboards);
         viewer.scene.primitives.remove(labels);
       }
       pointsRef.current = null;
+      conesRef.current = null;
       billboardsRef.current = null;
       labelsRef.current = null;
     };
@@ -500,9 +531,10 @@ export function VehicleLayer({
 
   useEffect(() => {
     const points = pointsRef.current;
+    const cones = conesRef.current;
     const billboards = billboardsRef.current;
     const labels = labelsRef.current;
-    if (!points || !billboards || !labels) return;
+    if (!points || !cones || !billboards || !labels) return;
 
     const icons = getVehicleIconMap();
     const tracked = trackedRef.current;
@@ -516,28 +548,6 @@ export function VehicleLayer({
       const nextBadgeLabel = extractVehicleBadgeLabel(v);
 
       if (existing) {
-        const elapsedMs = Math.max(0, nowMs - existing.anchorTimeMs);
-        const dtSec = elapsedMs / 1000;
-        const currentPos = extrapolatePosition(
-          existing.anchorLat,
-          existing.anchorLon,
-          existing.record.speed,
-          existing.record.heading,
-          dtSec,
-        );
-        const prevDecay = computeSmoothDecay(elapsedMs, SYNC_BLEND_MS);
-        const renderedLat = currentPos.lat + existing.offsetLat * prevDecay;
-        const renderedLon = currentPos.lon + existing.offsetLon * prevDecay;
-        const renderedHeading = lerpHeadingDegrees(
-          existing.prevHeading,
-          existing.record.heading,
-          1 - prevDecay,
-        );
-
-        const dLat = renderedLat - v.lat;
-        const dLon = renderedLon - v.lon;
-        const isSmoothable = Math.abs(dLat) < 0.35 && Math.abs(dLon) < 0.35;
-
         if (existing.variant !== nextVariant || (isUprightCircleType(v.type) && existing.badgeLabel !== nextBadgeLabel)) {
           existing.variant = nextVariant;
           existing.billboard.image = resolveVehicleBillboardImage(v, nextVariant, nextBadgeLabel, icons);
@@ -547,13 +557,46 @@ export function VehicleLayer({
           existing.label.text = nextBadgeLabel;
         }
 
-        existing.record = v;
-        existing.anchorLat = v.lat;
-        existing.anchorLon = v.lon;
-        existing.anchorTimeMs = nowMs;
-        existing.offsetLat = isSmoothable ? dLat : 0;
-        existing.offsetLon = isSmoothable ? dLon : 0;
-        existing.prevHeading = renderedHeading;
+        const positionUnchanged =
+          Math.abs(v.lat - existing.record.lat) < 1e-6 &&
+          Math.abs(v.lon - existing.record.lon) < 1e-6;
+
+        if (positionUnchanged) {
+          // Do not reset anchorTimeMs when server sends unchanged GPS coordinates (stops forward-backward oscillation)
+          existing.record = v;
+        } else {
+          const elapsedMs = Math.max(0, nowMs - existing.anchorTimeMs);
+          const dtSec = elapsedMs / 1000;
+          const maxExtrapSec = v.type === 'aircraft' ? 14 : v.type === 'ship' ? 12 : 6.5;
+          const currentPos = extrapolatePosition(
+            existing.anchorLat,
+            existing.anchorLon,
+            existing.record.speed,
+            existing.record.heading,
+            dtSec,
+            maxExtrapSec,
+          );
+          const prevDecay = computeSmoothDecay(elapsedMs, SYNC_BLEND_MS);
+          const renderedLat = currentPos.lat + existing.offsetLat * prevDecay;
+          const renderedLon = currentPos.lon + existing.offsetLon * prevDecay;
+          const renderedHeading = lerpHeadingDegrees(
+            existing.prevHeading,
+            existing.record.heading,
+            1 - prevDecay,
+          );
+
+          const dLat = renderedLat - v.lat;
+          const dLon = renderedLon - v.lon;
+          const isSmoothable = Math.abs(dLat) < 0.35 && Math.abs(dLon) < 0.35;
+
+          existing.record = v;
+          existing.anchorLat = v.lat;
+          existing.anchorLon = v.lon;
+          existing.anchorTimeMs = nowMs;
+          existing.offsetLat = isSmoothable ? dLat : 0;
+          existing.offsetLon = isSmoothable ? dLon : 0;
+          existing.prevHeading = renderedHeading;
+        }
       } else {
         const visualAlt = v.type === 'aircraft' ? Math.max(35, v.altitude) : 14;
         const position = Cesium.Cartesian3.fromDegrees(v.lon, v.lat, visualAlt);
@@ -568,6 +611,21 @@ export function VehicleLayer({
           disableDepthTestDistance: DEPTH_TEST_BYPASS_DISTANCE_M,
           show: false,
         });
+
+        const cone =
+          v.type === 'bus' || v.type === 'tram' || v.type === 'metro'
+            ? cones.add({
+                id: v.id,
+                position,
+                image: getHeadingConeUrl(v.type),
+                scale: 0.56,
+                rotation: viewer.camera.heading - Cesium.Math.toRadians(v.heading),
+                verticalOrigin: Cesium.VerticalOrigin.CENTER,
+                horizontalOrigin: Cesium.HorizontalOrigin.CENTER,
+                disableDepthTestDistance: DEPTH_TEST_BYPASS_DISTANCE_M,
+                show: true,
+              })
+            : null;
 
         const billboard = billboards.add({
           id: v.id,
@@ -615,6 +673,7 @@ export function VehicleLayer({
           cachedTerrainLat: null,
           cachedTerrainLon: null,
           point,
+          cone,
           billboard,
           label,
           model: null,
@@ -632,6 +691,7 @@ export function VehicleLayer({
           viewer.scene.primitives.remove(item.model);
         }
         points.remove(item.point);
+        if (item.cone) cones.remove(item.cone);
         billboards.remove(item.billboard);
         labels.remove(item.label);
         tracked.delete(id);

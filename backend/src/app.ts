@@ -65,7 +65,13 @@ export async function createServerApp(options?: {
   });
 
   fastify.get<{
-    Querystring: { minLat?: string; maxLat?: string; minLon?: string; maxLon?: string };
+    Querystring: {
+      minLat?: string;
+      maxLat?: string;
+      minLon?: string;
+      maxLon?: string;
+      onlyTrainStations?: string;
+    };
   }>('/api/stops/bbox', async (req) => {
     const minLat = Number(req.query.minLat);
     const maxLat = Number(req.query.maxLat);
@@ -79,9 +85,12 @@ export async function createServerApp(options?: {
     ) {
       return { stops: [] };
     }
+    const onlyTrainStations =
+      req.query.onlyTrainStations === 'true' || req.query.onlyTrainStations === '1';
     const stops = await routeService.getStopsInBounds(
       { minLat, maxLat, minLon, maxLon },
       220,
+      { onlyTrainStations },
     );
     return { stops };
   });

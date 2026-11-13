@@ -12,13 +12,16 @@ export function extrapolatePosition(
   speedMs: number,
   headingDeg: number,
   dtSec: number,
+  maxDtSec = 18,
 ): { lat: number; lon: number } {
-  if (speedMs <= 0.15 || dtSec <= 0) {
+  if (speedMs <= 0.4 || dtSec <= 0) {
     return { lat: latDeg, lon: lonDeg };
   }
 
-  const clampedDt = Math.min(dtSec, 18);
-  const angularDistance = (speedMs * clampedDt) / EARTH_RADIUS_M;
+  // Soft ease-out damping past 4s so stale GPS snapshots never overshoot stops and jump back
+  const rawDt = Math.min(dtSec, maxDtSec);
+  const dampedDt = rawDt <= 4 ? rawDt : 4 + (rawDt - 4) * 0.42;
+  const angularDistance = (speedMs * dampedDt) / EARTH_RADIUS_M;
 
   const lat1 = latDeg * DEG_TO_RAD;
   const lon1 = lonDeg * DEG_TO_RAD;

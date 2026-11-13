@@ -345,6 +345,41 @@ export default function App() {
     return { kind: 'vehicle', vehicle: found, x: hoverPick.x, y: hoverPick.y };
   }, [hoverPick, selectedId, vehicleMap]);
 
+  // When a railway station or bus/tram stop is selected, display ALL its routes on map
+  // and isolate ONLY the trains/buses/trams operating on those routes.
+  const stationRouteShapes = useMemo(() => {
+    if (!selectedStop || !stopArrivals?.lineShapes || stopArrivals.lineShapes.length === 0) {
+      return null;
+    }
+    if (!selectedStopLine) return stopArrivals.lineShapes;
+    const upper = selectedStopLine.trim().toUpperCase();
+    return stopArrivals.lineShapes.filter((s) => s.line.trim().toUpperCase() === upper);
+  }, [selectedStop, stopArrivals?.lineShapes, selectedStopLine]);
+
+  const stationWhitelistVehicleIds = useMemo(() => {
+    if (!selectedStop || !stopArrivals) return null;
+    if (selectedStopLine) {
+      const upper = selectedStopLine.trim().toUpperCase();
+      const set = new Set<string>();
+      for (const ls of stopArrivals.lineShapes ?? []) {
+        if (ls.line.trim().toUpperCase() === upper) {
+          for (const vid of ls.vehicleIds) set.add(vid);
+        }
+      }
+      for (const a of stopArrivals.arrivals) {
+        if (a.line.trim().toUpperCase() === upper && a.vehicleId) {
+          set.add(a.vehicleId);
+        }
+      }
+      return set;
+    }
+    const ids = new Set<string>(stopArrivals.servingVehicleIds ?? []);
+    for (const a of stopArrivals.arrivals) {
+      if (a.vehicleId) ids.add(a.vehicleId);
+    }
+    return ids;
+  }, [selectedStop, stopArrivals, selectedStopLine]);
+
   return (
     <main className="relative h-screen w-screen overflow-hidden bg-[#ffffff] select-none">
       <GlobeViewer
@@ -366,6 +401,7 @@ export default function App() {
               vehicle={selectedVehicle}
               route={selectedRoute}
               highlightedLineShape={highlightedLineShape}
+              stationRouteShapes={stationRouteShapes}
             />
             <AirportLayer
               viewer={viewer}
@@ -392,6 +428,7 @@ export default function App() {
                   : null
               }
               followSelected={followSelected}
+              whitelistVehicleIds={stationWhitelistVehicleIds}
               onLiveTelemetry={setLiveSelectedVehicle}
             />
           </>

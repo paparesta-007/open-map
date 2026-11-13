@@ -13,7 +13,9 @@ describe('routeFormatting & polyline splitting', () => {
     expect(formatDelayBadge(20)).toEqual({ label: 'In orario', tone: 'ontime' });
     expect(formatDelayBadge(185)).toEqual({ label: '+3 min ritardo', tone: 'late' });
     expect(formatDelayBadge(-125)).toEqual({ label: '-2 min anticipo', tone: 'early' });
-    expect(formatDelayStatus(undefined)).toEqual({ label: 'Orario n.d.', tone: 'unknown' });
+    expect(formatDelayBadge(undefined, true)).toEqual({ label: 'Annullato', tone: 'cancelled' });
+    expect(formatDelayStatus(undefined)).toEqual({ label: 'In orario', tone: 'unknown' });
+    expect(formatDelayStatus(120, true)).toEqual({ label: 'Annullato', tone: 'cancelled' });
     expect(formatClockTime(undefined)).toBeNull();
     expect(formatClockTime(1_700_000_000_000)).toMatch(/^\d{2}:\d{2}$/);
   });

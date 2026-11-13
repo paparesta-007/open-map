@@ -13,7 +13,9 @@ const HTTP_BASE =
     : 'http://localhost:4000');
 
 const STOP_LAYER_MAX_ALTITUDE_M = 8_500;
+const RAIL_STATION_MAX_ALTITUDE_M = 55_000;
 const STOP_LABEL_MAX_ALTITUDE_M = 2_400;
+const RAIL_LABEL_MAX_ALTITUDE_M = 12_000;
 const DEPTH_BYPASS_M = 2_500_000;
 
 interface StopLayerProps {
@@ -53,12 +55,13 @@ export function StopLayer({ viewer, bbox, altitude, selectedStopId }: StopLayerP
     const labels = labelsRef.current;
     if (!billboards || !labels || viewer.isDestroyed()) return;
 
-    if (altitude > STOP_LAYER_MAX_ALTITUDE_M) {
+    if (altitude > RAIL_STATION_MAX_ALTITUDE_M) {
       billboards.removeAll();
       labels.removeAll();
       return;
     }
 
+    const onlyTrainStations = altitude > STOP_LAYER_MAX_ALTITUDE_M;
     const controller = new AbortController();
     const timer = window.setTimeout(async () => {
       try {
@@ -68,6 +71,9 @@ export function StopLayer({ viewer, bbox, altitude, selectedStopId }: StopLayerP
           minLon: bbox.minLon.toFixed(5),
           maxLon: bbox.maxLon.toFixed(5),
         });
+        if (onlyTrainStations) {
+          params.set('onlyTrainStations', 'true');
+        }
         const res = await fetch(`${HTTP_BASE}/api/stops/bbox?${params.toString()}`, {
           signal: controller.signal,
         });
@@ -82,7 +88,8 @@ export function StopLayer({ viewer, bbox, altitude, selectedStopId }: StopLayerP
 
         const icons = getStopPinIconMap();
         const scratchCarto = new Cesium.Cartographic();
-        const showLabels = altitude <= STOP_LABEL_MAX_ALTITUDE_M;
+        const showStreetLabels = altitude <= STOP_LABEL_MAX_ALTITUDE_M;
+        const showRailLabels = altitude <= RAIL_LABEL_MAX_ALTITUDE_M;
 
         for (let i = 0; i < stops.length; i++) {
           const s = stops[i];
@@ -96,13 +103,15 @@ export function StopLayer({ viewer, bbox, altitude, selectedStopId }: StopLayerP
             id: pickId,
             position: pos,
             image: icons[s.vehicleType] ?? icons.bus,
-            scale: isSelected ? 0.44 : 0.32,
+            scale: isSelected ? 0.44 : s.vehicleType === 'train' ? 0.36 : 0.32,
             verticalOrigin: Cesium.VerticalOrigin.CENTER,
             horizontalOrigin: Cesium.HorizontalOrigin.CENTER,
             disableDepthTestDistance: DEPTH_BYPASS_M,
           });
 
-          if ((showLabels && i < 45) || isSelected) {
+          const wantsLabel =
+            isSelected || (showStreetLabels && i < 45) || (s.vehicleType === 'train' && showRailLabels && i < 25);
+          if (wantsLabel) {
             const labelText = s.stopCode ? `${s.stopName} (#${s.stopCode})` : s.stopName;
             labels.add({
               id: pickId,

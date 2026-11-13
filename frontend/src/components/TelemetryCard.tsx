@@ -1,8 +1,5 @@
-import { useState } from 'react';
 import {
   ArrowRight,
-  ChevronDown,
-  ChevronUp,
   Crosshair,
   ExternalLink,
   Maximize2,
@@ -44,27 +41,23 @@ function StopTimesRow({
   stop: RouteStopInfo;
   mode: 'passed' | 'upcoming';
 }) {
-  const etaStr = formatClockTime(stop.scheduledTimeMs);
-  const rtaStr = formatClockTime(stop.realTimeMs ?? stop.arrivalTimeMs);
+  const etaStr = formatClockTime(stop.scheduledTimeMs ?? stop.arrivalTimeMs ?? stop.realTimeMs);
+  const rtaStr = formatClockTime(stop.realTimeMs ?? stop.arrivalTimeMs ?? stop.scheduledTimeMs);
   const countdown = mode === 'upcoming' ? formatEtaLabel(stop.realTimeMs ?? stop.arrivalTimeMs) : null;
 
   return (
-    <div className="mt-0.5 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[11px] font-mono text-neutral-500">
-      {etaStr && (
-        <span>
-          ETA <span className="text-neutral-700">{etaStr}</span>
+    <div className="mt-0.5 flex flex-wrap items-center gap-x-2.5 gap-y-0.5 text-[11px] font-mono text-neutral-600">
+      <span>
+        ETA <span className="font-medium text-neutral-800">{etaStr ?? '--:--'}</span>
+      </span>
+      <span>
+        RTA{' '}
+        <span className={mode === 'upcoming' ? 'font-bold text-neutral-950' : 'font-medium text-neutral-700'}>
+          {rtaStr ?? '--:--'}
         </span>
-      )}
-      {rtaStr && (
-        <span>
-          RTA{' '}
-          <span className={mode === 'upcoming' ? 'font-semibold text-neutral-900' : 'text-neutral-600'}>
-            {rtaStr}
-          </span>
-        </span>
-      )}
+      </span>
       {countdown && (
-        <span className="ml-auto font-sans text-[11px] font-semibold text-neutral-700">
+        <span className="ml-auto font-sans text-[11px] font-bold text-neutral-800">
           {countdown}
         </span>
       )}
@@ -83,7 +76,6 @@ export function TelemetryCard({
   onSelectAirport,
   onClose,
 }: TelemetryCardProps) {
-  const [showPrevious, setShowPrevious] = useState(true);
   const feedId = vehicle.meta?.source || vehicle.id.split(':')[0] || undefined;
 
   const handleStopClick = (stop: RouteStopInfo) => {
@@ -110,10 +102,32 @@ export function TelemetryCard({
     : `${Math.round(vehicle.speed * 3.6)} km/h`;
 
   const cardinal = formatCardinalDirection(vehicle.heading);
-  const delayStatus = isSurfaceTransit ? formatDelayStatus(route?.delaySec) : null;
+  const delayStatus = isSurfaceTransit
+    ? formatDelayStatus(route?.delaySec, route?.isCancelled)
+    : null;
 
   const previousStops = route?.previousStops ?? [];
   const upcomingPreview = route?.upcomingStops ?? [];
+
+  const statusBadgeClasses = !delayStatus
+    ? ''
+    : delayStatus.tone === 'cancelled'
+      ? 'bg-[#DC2626] text-white'
+      : delayStatus.tone === 'late'
+        ? 'bg-[#EA580C] text-white'
+        : delayStatus.tone === 'early'
+          ? 'bg-[#7C3AED] text-white'
+          : 'bg-[#15803D] text-white';
+
+  const statusValueClasses = !delayStatus
+    ? 'text-neutral-900'
+    : delayStatus.tone === 'cancelled'
+      ? 'text-[#DC2626]'
+      : delayStatus.tone === 'late'
+        ? 'text-[#EA580C]'
+        : delayStatus.tone === 'early'
+          ? 'text-[#7C3AED]'
+          : 'text-[#15803D]';
 
   const canFitRoute = Boolean(
     route && (route.shape.length >= 2 || route.trail.length >= 2),
@@ -127,28 +141,19 @@ export function TelemetryCard({
           <div className="min-w-0">
             <div className="flex flex-wrap items-center gap-1.5">
               <span
-                className={`inline-flex items-center gap-1 rounded-full border px-2.5 py-0.5 text-[11px] font-medium ${theme.badgeClass}`}
+                className={`inline-flex items-center gap-1.5 rounded-full border px-2.5 py-0.5 text-[11px] font-semibold ${theme.badgeClass}`}
               >
                 <VehicleGlyph
                   type={vehicle.type}
                   isHelicopter={vehicle.meta?.isHelicopter}
+                  inverted
                   className="h-3.5 w-3.5"
                 />
                 {vehicle.meta?.isHelicopter ? 'Elicottero' : theme.singularLabel}
               </span>
 
               {delayStatus && (
-                <span
-                  className={`rounded-full px-2.5 py-0.5 text-[11px] font-medium ${
-                    delayStatus.tone === 'ontime'
-                      ? 'bg-emerald-50 text-emerald-700'
-                      : delayStatus.tone === 'late'
-                        ? 'bg-orange-50 text-orange-700'
-                        : delayStatus.tone === 'early'
-                          ? 'bg-purple-50 text-purple-700'
-                          : 'bg-neutral-100 text-neutral-600'
-                  }`}
-                >
+                <span className={`rounded-full px-2.5 py-0.5 text-[11px] font-semibold ${statusBadgeClasses}`}>
                   {delayStatus.label}
                 </span>
               )}
@@ -186,10 +191,16 @@ export function TelemetryCard({
 
           <div className="rounded-xl border border-neutral-200 bg-neutral-50 px-2 py-2">
             <div className="text-[10px] font-medium uppercase tracking-wide text-neutral-500">
-              Rotta
+              {isSurfaceTransit ? 'Status' : 'Rotta'}
             </div>
-            <div className="mt-0.5 font-mono text-xs font-semibold text-neutral-900">
-              {Math.round(vehicle.heading)}° {cardinal}
+            <div
+              className={`mt-0.5 truncate text-xs font-bold ${
+                isSurfaceTransit ? statusValueClasses : 'font-mono text-neutral-900'
+              }`}
+            >
+              {isSurfaceTransit
+                ? delayStatus?.label ?? 'In orario'
+                : `${Math.round(vehicle.heading)}° ${cardinal}`}
             </div>
           </div>
 
@@ -235,82 +246,106 @@ export function TelemetryCard({
                   </div>
                 )}
 
-                {/* Previous / Passed Stops with ETA & RTA */}
-                {previousStops.length > 0 && (
+                {/* Unified Roadmap: Passed Stops -> Live Position Row -> Upcoming Stops */}
+                {(previousStops.length > 0 || upcomingPreview.length > 0) ? (
                   <div className="border-t border-neutral-200 pt-2.5">
-                    <button
-                      type="button"
-                      onClick={() => setShowPrevious((v) => !v)}
-                      className="flex w-full items-center justify-between text-[11px] font-semibold uppercase tracking-wider text-neutral-500 hover:text-neutral-900 cursor-pointer"
-                    >
-                      <span>Fermate precedenti ({previousStops.length})</span>
-                      {showPrevious ? (
-                        <ChevronUp className="h-3.5 w-3.5" />
-                      ) : (
-                        <ChevronDown className="h-3.5 w-3.5" />
-                      )}
-                    </button>
-
-                    {showPrevious && (
-                      <ol className="mt-2 relative ml-1.5 border-l border-neutral-300 space-y-1">
-                        {previousStops.map((stop, idx) => (
-                          <li key={`prev-${stop.id}-${idx}`} className="pl-3 relative">
-                            <span className="absolute -left-[4px] top-2 h-1.5 w-1.5 rounded-full bg-neutral-400" />
-                            <button
-                              type="button"
-                              onClick={() => handleStopClick(stop)}
-                              className="w-full rounded-lg px-2 py-1 text-left transition hover:bg-white cursor-pointer"
-                              title="Clicca per vedere tutti i mezzi a questa fermata"
-                            >
-                              <div className="truncate text-xs font-medium text-neutral-600 hover:text-neutral-900">
-                                {stop.name}
-                              </div>
-                              <StopTimesRow stop={stop} mode="passed" />
-                            </button>
-                          </li>
-                        ))}
-                      </ol>
-                    )}
-                  </div>
-                )}
-
-                {/* Upcoming Stops Timeline with ETA & Real-Time Arrive (RTA) */}
-                {upcomingPreview.length > 0 ? (
-                  <div className="border-t border-neutral-200 pt-2.5">
-                    <div className="mb-2 flex items-center justify-between text-[11px] font-semibold uppercase tracking-wider text-neutral-500">
-                      <span>Prossime fermate ({upcomingPreview.length})</span>
-                      <span className="font-normal normal-case text-neutral-500">ETA · Real-Time</span>
+                    <div className="mb-2.5 flex items-center justify-between text-[11px] font-semibold uppercase tracking-wider text-neutral-600">
+                      <span>Percorso e fermate ({previousStops.length + upcomingPreview.length})</span>
+                      <span className="font-normal normal-case text-neutral-500">ETA · RTA</span>
                     </div>
-                    <ol className="relative ml-1.5 border-l border-neutral-300 space-y-1.5">
-                      {upcomingPreview.map((stop, idx) => (
-                        <li key={`next-${stop.id}-${idx}`} className="pl-3 relative">
-                          <span
-                            className={`absolute -left-[5px] top-2 h-2.5 w-2.5 rounded-full border ${
-                              idx === 0
-                                ? `${theme.dotClass} border-white ring-2 ring-neutral-200`
-                                : 'bg-white border-neutral-400'
-                            }`}
-                          />
-                          <button
-                            type="button"
-                            onClick={() => handleStopClick(stop)}
-                            className="w-full rounded-lg px-2 py-1 text-left transition hover:bg-white cursor-pointer"
-                            title="Clicca per vedere tutti i mezzi a questa fermata"
-                          >
-                            <div
-                              className={`truncate text-xs ${
-                                idx === 0
-                                  ? 'font-semibold text-neutral-900'
-                                  : 'text-neutral-800 hover:text-black'
-                              }`}
-                            >
-                              {stop.name}
-                            </div>
-                            <StopTimesRow stop={stop} mode="upcoming" />
-                          </button>
-                        </li>
-                      ))}
-                    </ol>
+
+                    <div className="relative ml-2">
+                      {/* Passed segment with thick lightened vertical bar */}
+                      {previousStops.length > 0 && (
+                        <ol
+                          className="border-l-[3px] space-y-1 pb-2"
+                          style={{ borderColor: `${theme.hex}4D` }}
+                        >
+                          {previousStops.map((stop, idx) => (
+                            <li key={`prev-${stop.id}-${idx}`} className="pl-3.5 relative">
+                              <span
+                                className="absolute -left-[6px] top-2.5 h-2.5 w-2.5 rounded-full border-2 bg-white"
+                                style={{ borderColor: `${theme.hex}75` }}
+                              />
+                              <button
+                                type="button"
+                                onClick={() => handleStopClick(stop)}
+                                className="w-full rounded-lg px-2 py-1 text-left opacity-75 transition hover:bg-white hover:opacity-100 cursor-pointer"
+                                title="Clicca per vedere tutti i mezzi e le rotte"
+                              >
+                                <div className="truncate text-xs font-medium text-neutral-600">
+                                  {stop.name}
+                                </div>
+                                <StopTimesRow stop={stop} mode="passed" />
+                              </button>
+                            </li>
+                          ))}
+                        </ol>
+                      )}
+
+                      {/* Single unified inline row showing exact current position of the vehicle */}
+                      <div
+                        className="relative border-l-[3px] pl-3.5 py-1.5"
+                        style={{ borderColor: theme.hex }}
+                      >
+                        <span
+                          className="absolute -left-[7.5px] top-1/2 -translate-y-1/2 h-3.5 w-3.5 rounded-full border-2 border-white shadow-xs animate-pulse"
+                          style={{ backgroundColor: theme.hex }}
+                        />
+                        <div
+                          className="flex items-center justify-between gap-2 rounded-lg px-2.5 py-1.5 text-[11px] font-semibold text-white shadow-2xs"
+                          style={{ backgroundColor: theme.hex }}
+                        >
+                          <span className="truncate">
+                            In transito · {vehicle.callsign}
+                          </span>
+                          <span className="shrink-0 font-mono text-[10px]">
+                            {Math.round(vehicle.speed * 3.6)} km/h
+                          </span>
+                        </div>
+                      </div>
+
+                      {/* Upcoming segment with thick vivid vertical bar */}
+                      {upcomingPreview.length > 0 && (
+                        <ol
+                          className="border-l-[3px] space-y-1.5 pt-1.5"
+                          style={{ borderColor: theme.hex }}
+                        >
+                          {upcomingPreview.map((stop, idx) => (
+                            <li key={`next-${stop.id}-${idx}`} className="pl-3.5 relative">
+                              <span
+                                className={`absolute -left-[6px] top-2.5 h-2.5 w-2.5 rounded-full border-2 ${
+                                  idx === 0 ? 'ring-2 ring-neutral-200' : 'bg-white'
+                                }`}
+                                style={{
+                                  borderColor: theme.hex,
+                                  backgroundColor: idx === 0 ? theme.hex : '#ffffff',
+                                }}
+                              />
+                              <button
+                                type="button"
+                                onClick={() => handleStopClick(stop)}
+                                className={`w-full rounded-lg px-2 py-1 text-left transition hover:bg-white cursor-pointer ${
+                                  idx === 0 ? 'bg-white shadow-2xs ring-1 ring-neutral-200' : ''
+                                }`}
+                                title="Clicca per vedere tutti i mezzi e le rotte"
+                              >
+                                <div
+                                  className={`truncate text-xs ${
+                                    idx === 0
+                                      ? 'font-bold text-neutral-950'
+                                      : 'font-medium text-neutral-800 hover:text-black'
+                                  }`}
+                                >
+                                  {stop.name}
+                                </div>
+                                <StopTimesRow stop={stop} mode="upcoming" />
+                              </button>
+                            </li>
+                          ))}
+                        </ol>
+                      )}
+                    </div>
                   </div>
                 ) : (
                   route.routeLongName &&

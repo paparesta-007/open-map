@@ -8,8 +8,10 @@ import type {
   SiblingStopInfo,
   StopArrivalInfo,
   StopArrivalsResponse,
+  StopLineShape,
   VehicleRecord,
   VehicleRouteDetails,
+  VehicleType,
 } from '../types.js';
 import { computeBearingDegrees, haversineDistanceMeters } from '../utils/geo.js';
 import {
@@ -27,6 +29,7 @@ import { RouteGeometryService } from './routeGeometryService.js';
 interface CachedTripUpdateEntry {
   tripId?: string;
   routeId?: string;
+  isCancelled?: boolean;
   stopUpdates: Array<{
     stopId: string;
     sequence?: number;
@@ -262,6 +265,10 @@ export class RouteService {
     if (customProvider) {
       const provided = await customProvider(vehicle, trail);
       if (provided) {
+        this.backfillStopTimes(provided.allStops ?? []);
+        this.backfillStopTimes(provided.previousStops ?? []);
+        this.backfillStopTimes(provided.upcomingStops ?? []);
+        if (provided.nextStop) this.backfillStopTimes([provided.nextStop]);
         setBoundedLru(
           this.resolvedCache,
           vehicleId,
@@ -335,17 +342,46 @@ export class RouteService {
     return Array.from(feedIds);
   }
 
+  private backfillStopTimes(stops: RouteStopInfo[], fallbackDelaySec?: number): void {
+    for (const s of stops) {
+      const delay = s.delaySec ?? fallbackDelaySec;
+      const offsetMs = typeof delay === 'number' && Number.isFinite(delay) ? delay * 1000 : 0;
+      const baseMs = s.realTimeMs ?? s.scheduledTimeMs ?? s.arrivalTimeMs;
+      if (baseMs === undefined) continue;
+      if (s.scheduledTimeMs === undefined) {
+        s.scheduledTimeMs = s.realTimeMs !== undefined ? s.realTimeMs - offsetMs : baseMs;
+      }
+      if (s.realTimeMs === undefined) {
+        s.realTimeMs = s.scheduledTimeMs + offsetMs;
+      }
+      if (s.arrivalTimeMs === undefined) {
+        s.arrivalTimeMs = s.realTimeMs ?? s.scheduledTimeMs;
+      }
+    }
+  }
+
   /**
-   * Returns interactive transit stop pins inside a street-level camera bounding box,
-   * flagging stops that have a twin/opposite-direction platform within 65 meters.
+   * Returns interactive transit stop pins inside a camera bounding box.
+   * For regional zooms (or when onlyTrainStations=true), exposes rail stations cleanly.
    */
-  async getStopsInBounds(bbox: BoundingBox, maxStops = 200): Promise<MapStopPin[]> {
+  async getStopsInBounds(
+    bbox: BoundingBox,
+    maxStops = 200,
+    options?: { onlyTrainStations?: boolean },
+  ): Promise<MapStopPin[]> {
     const latSpan = Math.abs(bbox.maxLat - bbox.minLat);
     const lonSpan = Math.abs(bbox.maxLon - bbox.minLon);
-    // Avoid returning tens of thousands of stops when zoomed far out
-    if (latSpan > 0.35 || lonSpan > 0.45) return [];
+    const regionalRailMode = Boolean(options?.onlyTrainStations) || latSpan > 0.35 || lonSpan > 0.45;
 
-    const feedIds = this.discoverFeedsForBBox(bbox);
+    // Avoid returning tens of thousands of pins when zoomed far out at continental scale
+    if (latSpan > 1.35 || lonSpan > 1.85) return [];
+
+    let feedIds = this.discoverFeedsForBBox(bbox);
+    if (regionalRailMode) {
+      feedIds = feedIds.filter((fid) => this.feedsById.get(fid)?.defaultType === 'train');
+    }
+    if (feedIds.length === 0) return [];
+
     const rawStops: MapStopPin[] = [];
 
     await Promise.all(
@@ -620,13 +656,13 @@ export class RouteService {
       options?.lat !== undefined && options?.lon !== undefined
         ? this.store.queryBBox(
             {
-              minLat: options.lat - 0.25,
-              maxLat: options.lat + 0.25,
-              minLon: options.lon - 0.35,
-              maxLon: options.lon + 0.35,
+              minLat: options.lat - 0.95,
+              maxLat: options.lat + 0.95,
+              minLon: options.lon - 1.25,
+              maxLon: options.lon + 1.25,
             },
             ['bus', 'tram', 'metro', 'train', 'ship'],
-            2500,
+            3000,
           )
         : [];
 
@@ -688,6 +724,24 @@ export class RouteService {
         if (!resolvedFeedId) resolvedFeedId = feedId;
         if (resolvedLat === undefined) resolvedLat = staticStop.lat;
         if (resolvedLon === undefined) resolvedLon = staticStop.lon;
+      }
+    }
+
+    // Fallback: if caller omitted lat/lon, query corridor around the static stop coordinates
+    if (candidateVehicles.length === 0 && resolvedLat !== undefined && resolvedLon !== undefined) {
+      const fallbackVehicles = this.store.queryBBox(
+        {
+          minLat: resolvedLat - 0.95,
+          maxLat: resolvedLat + 0.95,
+          minLon: resolvedLon - 1.25,
+          maxLon: resolvedLon + 1.25,
+        },
+        ['bus', 'tram', 'metro', 'train', 'ship'],
+        3000,
+      );
+      for (const v of fallbackVehicles) {
+        candidateVehicles.push(v);
+        if (v.meta?.tripId) vehiclesByTrip.set(v.meta.tripId, v);
       }
     }
 
@@ -772,10 +826,9 @@ export class RouteService {
 
           const realTimeMs = match.arrivalTimeMs;
           const effectiveDelay = match.delaySec ?? entry.delaySec;
+          const offsetMs = typeof effectiveDelay === 'number' ? effectiveDelay * 1000 : 0;
           const scheduledTimeMs =
-            realTimeMs !== undefined && typeof effectiveDelay === 'number'
-              ? realTimeMs - effectiveDelay * 1000
-              : undefined;
+            realTimeMs !== undefined ? realTimeMs - offsetMs : undefined;
 
           poleArrivals.push({
             tripId: tripId || undefined,
@@ -786,8 +839,9 @@ export class RouteService {
             stopId: targetStopId,
             stopCode: targetStopCode,
             scheduledTimeMs,
-            realTimeMs,
+            realTimeMs: realTimeMs ?? scheduledTimeMs,
             delaySec: effectiveDelay,
+            isCancelled: entry.isCancelled || undefined,
             isLive: Boolean(liveVehicle || realTimeMs !== undefined),
             isPassed: realTimeMs !== undefined ? realTimeMs < now - 30_000 : false,
           });
@@ -924,6 +978,87 @@ export class RouteService {
       return at - bt;
     });
 
+    const finalLines = Array.from(allLinesSet);
+    const slicedArrivals = combinedArrivals.slice(0, 45);
+
+    // Build all route shapes serving this station/stop + full set of live vehicles on those routes
+    const servingSet = new Set<string>();
+    const lineVehicleMap = new Map<string, Set<string>>();
+    const lineTypeMap = new Map<string, VehicleType>();
+    const lineFeedMap = new Map<string, string>();
+
+    const primaryFeedType = resolvedFeedId ? this.feedsById.get(resolvedFeedId)?.defaultType : undefined;
+    for (const a of slicedArrivals) {
+      const upperLine = a.line.trim().toUpperCase();
+      if (!lineTypeMap.has(upperLine)) lineTypeMap.set(upperLine, a.vehicleType);
+      if (a.vehicleId) {
+        servingSet.add(a.vehicleId);
+        let set = lineVehicleMap.get(upperLine);
+        if (!set) {
+          set = new Set<string>();
+          lineVehicleMap.set(upperLine, set);
+        }
+        set.add(a.vehicleId);
+        const src = a.vehicleId.split(':')[0];
+        if (!lineFeedMap.has(upperLine) && this.feedsById.has(src)) {
+          lineFeedMap.set(upperLine, src);
+        }
+      }
+    }
+
+    const lineUpperSet = new Set(finalLines.map((l) => l.trim().toUpperCase()));
+    const allowedStopTypes = new Set<VehicleType>(lineTypeMap.values());
+    if (allowedStopTypes.size === 0 && primaryFeedType) {
+      allowedStopTypes.add(primaryFeedType);
+    }
+
+    for (const v of candidateVehicles) {
+      if (allowedStopTypes.size > 0 && !allowedStopTypes.has(v.type)) continue;
+      const vSrc = v.meta?.source || v.id.split(':')[0];
+      if (resolvedFeedId && vSrc !== resolvedFeedId && allowedStopTypes.size === 1 && !allowedStopTypes.has('train')) {
+        continue;
+      }
+      const rawLine = (v.meta?.routeId || v.callsign || '').replace(/^(GTT|ATM|ATAC|TRENITALIA)\s+/i, '').trim().toUpperCase();
+      const stripped = rawLine.endsWith('U') && rawLine.length > 1 ? rawLine.slice(0, -1) : rawLine;
+      const matchedLine = lineUpperSet.has(rawLine) ? rawLine : lineUpperSet.has(stripped) ? stripped : null;
+      if (matchedLine) {
+        servingSet.add(v.id);
+        let set = lineVehicleMap.get(matchedLine);
+        if (!set) {
+          set = new Set<string>();
+          lineVehicleMap.set(matchedLine, set);
+        }
+        set.add(v.id);
+        if (!lineFeedMap.has(matchedLine) && this.feedsById.has(vSrc)) {
+          lineFeedMap.set(matchedLine, vSrc);
+        }
+      }
+    }
+
+    const linesForShapes = finalLines.slice(0, 10);
+    const resolvedShapes = await Promise.all(
+      linesForShapes.map(async (lineName): Promise<StopLineShape | null> => {
+        const upper = lineName.trim().toUpperCase();
+        const fId = lineFeedMap.get(upper) || resolvedFeedId || '';
+        if (!fId) return null;
+        const shape = await this.getLineShape(fId, lineName).catch(() => []);
+        if (shape.length < 2) return null;
+        const vType =
+          lineTypeMap.get(upper) ||
+          this.feedsById.get(fId)?.defaultType ||
+          primaryFeedType ||
+          'bus';
+        return {
+          line: lineName,
+          vehicleType: vType,
+          shape,
+          vehicleIds: Array.from(lineVehicleMap.get(upper) ?? []),
+        };
+      }),
+    );
+
+    const lineShapes = resolvedShapes.filter((s): s is StopLineShape => s !== null);
+
     return {
       stopId,
       stopCode: resolvedCode,
@@ -933,9 +1068,11 @@ export class RouteService {
       lat: resolvedLat,
       lon: resolvedLon,
       directionLabel: primaryData.directionLabel,
-      lines: Array.from(allLinesSet),
+      lines: finalLines,
       siblingStops: cappedSiblings,
-      arrivals: combinedArrivals.slice(0, 45),
+      arrivals: slicedArrivals,
+      lineShapes,
+      servingVehicleIds: Array.from(servingSet),
     };
   }
 
@@ -1156,6 +1293,9 @@ export class RouteService {
     }
 
     const nextStop = nextIdx >= 0 ? allStops[nextIdx] : undefined;
+    const delaySec = nextStop?.delaySec ?? tuEntry?.delaySec;
+    this.backfillStopTimes(allStops, delaySec);
+
     const previousStops = nextIdx > 0 ? allStops.slice(0, nextIdx) : [];
     const upcomingStops = nextIdx >= 0 ? allStops.slice(nextIdx) : [];
     const lastStop = allStops.length > 0 ? allStops[allStops.length - 1] : undefined;
@@ -1169,8 +1309,6 @@ export class RouteService {
       destination = parts.length > 1 ? parts[parts.length - 1] : routeMeta.longName;
     }
 
-    const delaySec = nextStop?.delaySec ?? tuEntry?.delaySec;
-
     return {
       vehicleId: vehicle.id,
       routeShortName: routeMeta?.shortName || vehicle.meta?.routeId,
@@ -1183,6 +1321,7 @@ export class RouteService {
       shape,
       trail,
       delaySec,
+      isCancelled: tuEntry?.isCancelled || undefined,
       source: shape.length > 0 || allStops.length > 0 || Boolean(destination) ? 'gtfs' : 'trail',
     };
   }
@@ -1364,6 +1503,7 @@ export class RouteService {
           const entry: CachedTripUpdateEntry = {
             tripId: tu.trip?.tripId || undefined,
             routeId: tu.trip?.routeId || undefined,
+            isCancelled: tu.trip?.scheduleRelationship === 3,
             stopUpdates,
             delaySec: typeof tu.delay === 'number' ? tu.delay : undefined,
           };

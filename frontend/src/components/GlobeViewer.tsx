@@ -212,7 +212,7 @@ export function GlobeViewer({
       } else {
         onSelectVehicleRef.current(null);
         onSelectAirportRef.current?.(null);
-        if (cesiumViewer.camera.positionCartographic.height < 8_500 && onMapCoordinateClickRef.current) {
+        if (cesiumViewer.camera.positionCartographic.height < 25_000 && onMapCoordinateClickRef.current) {
           const ray = cesiumViewer.camera.getPickRay(movement.position);
           const cartesian = ray ? cesiumViewer.scene.globe.pick(ray, cesiumViewer.scene) : undefined;
           if (cartesian) {

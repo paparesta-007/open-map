@@ -1,7 +1,7 @@
 import { useEffect, useRef } from 'react';
 import * as Cesium from 'cesium';
 import { CATEGORY_THEMES } from '../config/theme';
-import type { VehicleRecord, VehicleRouteDetails } from '../types';
+import type { StopLineShape, VehicleRecord, VehicleRouteDetails } from '../types';
 import { splitRouteAtVehicle } from '../utils/routeFormatting';
 
 const DEPTH_BYPASS_M = 2_500_000;
@@ -11,6 +11,7 @@ interface RouteLayerProps {
   vehicle: VehicleRecord | null;
   route: VehicleRouteDetails | null;
   highlightedLineShape?: Array<[number, number]> | null;
+  stationRouteShapes?: StopLineShape[] | null;
 }
 
 function buildTerrainAwarePositions(
@@ -34,6 +35,7 @@ export function RouteLayer({
   vehicle,
   route,
   highlightedLineShape,
+  stationRouteShapes,
 }: RouteLayerProps) {
   const polylinesRef = useRef<Cesium.PolylineCollection | null>(null);
   const stopPointsRef = useRef<Cesium.PointPrimitiveCollection | null>(null);
@@ -81,7 +83,8 @@ export function RouteLayer({
     if (!polylines || viewer.isDestroyed()) return;
 
     const hasHighlightedLine = Boolean(highlightedLineShape && highlightedLineShape.length >= 2);
-    if ((!vType || !route) && !hasHighlightedLine) {
+    const hasStationShapes = Boolean(stationRouteShapes && stationRouteShapes.length > 0);
+    if ((!vType || !route) && !hasHighlightedLine && !hasStationShapes) {
       polylines.removeAll();
       return;
     }
@@ -100,16 +103,37 @@ export function RouteLayer({
       if (viewer.isDestroyed() || !polylinesRef.current) return;
       polylines.removeAll();
 
+      // Multi-route overlay when a railway station or bus/tram stop is selected (crisp thin/standard width, never over-thickened)
+      if (stationRouteShapes && stationRouteShapes.length > 0) {
+        for (const item of stationRouteShapes) {
+          if (item.shape.length < 2) continue;
+          const itemPos = buildTerrainAwarePositions(viewer, item.shape, null);
+          const lineColor = Cesium.Color.fromCssColorString(
+            CATEGORY_THEMES[item.vehicleType]?.hex || '#7C3AED',
+          );
+          polylines.add({
+            positions: itemPos,
+            width: 4.8,
+            material: colorMaterial(Cesium.Color.WHITE.withAlpha(0.82)),
+          });
+          polylines.add({
+            positions: itemPos,
+            width: 2.8,
+            material: colorMaterial(lineColor.withAlpha(0.88)),
+          });
+        }
+      }
+
       if (highlightedLineShape && highlightedLineShape.length >= 2) {
         const hlPos = buildTerrainAwarePositions(viewer, highlightedLineShape, null);
         polylines.add({
           positions: hlPos,
-          width: 7.0,
+          width: 5.4,
           material: colorMaterial(Cesium.Color.WHITE.withAlpha(0.9)),
         });
         polylines.add({
           positions: hlPos,
-          width: 4.2,
+          width: 3.2,
           material: colorMaterial(Cesium.Color.fromCssColorString('#E11D48').withAlpha(0.92)),
         });
       }
@@ -143,11 +167,24 @@ export function RouteLayer({
       if (route.shape.length >= 2) {
         const { passed, remaining } = splitRouteAtVehicle(route.shape, liveLat, liveLon);
 
+        // Already-passed segment: equally thick but clearly lightened vs upcoming vivid segment
         if (passed.length >= 2) {
+          const passedPos = buildTerrainAwarePositions(viewer, passed, fixedAlt);
+          const lightenedColor = Cesium.Color.lerp(
+            baseColor,
+            Cesium.Color.WHITE,
+            0.58,
+            new Cesium.Color(),
+          );
           polylines.add({
-            positions: buildTerrainAwarePositions(viewer, passed, fixedAlt),
-            width: 3.2,
-            material: colorMaterial(baseColor.withAlpha(0.32)),
+            positions: passedPos,
+            width: 6.4,
+            material: colorMaterial(Cesium.Color.WHITE.withAlpha(0.68)),
+          });
+          polylines.add({
+            positions: passedPos,
+            width: 4.0,
+            material: colorMaterial(lightenedColor.withAlpha(0.88)),
           });
         }
 
@@ -156,12 +193,12 @@ export function RouteLayer({
           polylines.add({
             positions: remPos,
             width: 6.8,
-            material: colorMaterial(Cesium.Color.WHITE.withAlpha(0.88)),
+            material: colorMaterial(Cesium.Color.WHITE.withAlpha(0.92)),
           });
           polylines.add({
             positions: remPos,
             width: 4.0,
-            material: colorMaterial(baseColor.withAlpha(0.92)),
+            material: colorMaterial(baseColor.withAlpha(0.95)),
           });
         }
       } else {
@@ -191,7 +228,7 @@ export function RouteLayer({
     };
 
     renderPolylines();
-  }, [viewer, route, vType, quantizedLat, quantizedLon, highlightedLineShape]);
+  }, [viewer, route, vType, quantizedLat, quantizedLon, highlightedLineShape, stationRouteShapes]);
 
   // Render route stop markers & airport pins (updates only when route data changes, not every GPS tick)
   useEffect(() => {

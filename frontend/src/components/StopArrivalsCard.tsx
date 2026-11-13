@@ -51,7 +51,7 @@ export function StopArrivalsCard({
                 Fermata #{code}
               </span>
               {data?.directionLabel && (
-                <span className="inline-flex items-center gap-1 rounded-full bg-emerald-50 px-2 py-0.5 text-[10px] font-medium text-emerald-800 border border-emerald-200">
+                <span className="inline-flex items-center gap-1 rounded-full bg-[#15803D] px-2.5 py-0.5 text-[10px] font-semibold text-white">
                   <Compass className="h-3 w-3" />
                   {data.directionLabel}
                 </span>
@@ -167,7 +167,7 @@ export function StopArrivalsCard({
             const rta = formatClockTime(arr.realTimeMs);
             const eta = formatClockTime(arr.scheduledTimeMs);
             const countdown = formatEtaLabel(arr.realTimeMs ?? arr.scheduledTimeMs);
-            const delay = formatDelayStatus(arr.delaySec);
+            const delay = formatDelayStatus(arr.delaySec, arr.isCancelled);
             const clickable = Boolean(arr.vehicleId);
 
             return (
@@ -187,7 +187,7 @@ export function StopArrivalsCard({
                     <span
                       className={`inline-flex shrink-0 items-center gap-1 rounded-md border px-1.5 py-0.5 text-[11px] font-bold ${theme.badgeClass}`}
                     >
-                      <VehicleGlyph type={arr.vehicleType} className="h-3 w-3" />
+                      <VehicleGlyph type={arr.vehicleType} inverted className="h-3 w-3" />
                       {arr.line}
                     </span>
                     <span className="flex min-w-0 items-center gap-1 truncate text-xs font-medium text-neutral-900">
@@ -199,7 +199,7 @@ export function StopArrivalsCard({
                   <div className="flex shrink-0 items-center gap-1.5">
                     {arr.isLive && (
                       <span
-                        className="h-1.5 w-1.5 rounded-full bg-emerald-500 animate-pulse"
+                        className="h-2 w-2 rounded-full bg-[#15803D] animate-pulse"
                         title="Posizione in tempo reale"
                       />
                     )}
@@ -211,14 +211,12 @@ export function StopArrivalsCard({
                   </div>
                 </div>
 
-                <div className="mt-1 flex flex-wrap items-center justify-between gap-2 text-[10px] font-mono text-neutral-500">
+                <div className="mt-1 flex flex-wrap items-center justify-between gap-2 text-[10px] font-mono text-neutral-600">
                   <div className="flex items-center gap-2">
-                    {eta && <span>ETA {eta}</span>}
-                    {rta && (
-                      <span>
-                        RTA <strong className="text-neutral-700">{rta}</strong>
-                      </span>
-                    )}
+                    <span>ETA {eta ?? '--:--'}</span>
+                    <span>
+                      RTA <strong className="text-neutral-900">{rta ?? eta ?? '--:--'}</strong>
+                    </span>
                     {arr.platformLabel && (
                       <span className="rounded bg-neutral-200/70 px-1 py-0.2 font-sans text-[9px] text-neutral-700">
                         {arr.platformLabel}
@@ -226,19 +224,19 @@ export function StopArrivalsCard({
                     )}
                     {arr.isPassed && <span className="text-neutral-400">Passato</span>}
                   </div>
-                  {delay.tone !== 'unknown' && (
-                    <span
-                      className={
-                        delay.tone === 'ontime'
-                          ? 'text-emerald-700'
-                          : delay.tone === 'late'
-                            ? 'text-orange-700'
-                            : 'text-purple-700'
-                      }
-                    >
-                      {delay.label}
-                    </span>
-                  )}
+                  <span
+                    className={`font-sans font-semibold ${
+                      delay.tone === 'cancelled'
+                        ? 'text-[#DC2626]'
+                        : delay.tone === 'late'
+                          ? 'text-[#EA580C]'
+                          : delay.tone === 'early'
+                            ? 'text-[#7C3AED]'
+                            : 'text-[#15803D]'
+                    }`}
+                  >
+                    {delay.label}
+                  </span>
                 </div>
               </button>
             );

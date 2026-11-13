@@ -1,9 +1,15 @@
 export interface DelayBadgeInfo {
   label: string;
-  tone: 'ontime' | 'late' | 'early' | 'unknown';
+  tone: 'ontime' | 'late' | 'early' | 'cancelled' | 'unknown';
 }
 
-export function formatDelayBadge(delaySec?: number): DelayBadgeInfo | null {
+export function formatDelayBadge(
+  delaySec?: number,
+  isCancelled?: boolean,
+): DelayBadgeInfo | null {
+  if (isCancelled) {
+    return { label: 'Annullato', tone: 'cancelled' };
+  }
   if (typeof delaySec !== 'number' || !Number.isFinite(delaySec)) return null;
   if (Math.abs(delaySec) < 60) {
     return { label: 'In orario', tone: 'ontime' };
@@ -15,8 +21,16 @@ export function formatDelayBadge(delaySec?: number): DelayBadgeInfo | null {
   return { label: `${mins} min anticipo`, tone: 'early' };
 }
 
-export function formatDelayStatus(delaySec?: number): DelayBadgeInfo {
-  return formatDelayBadge(delaySec) ?? { label: 'Orario n.d.', tone: 'unknown' };
+export function formatDelayStatus(
+  delaySec?: number,
+  isCancelled?: boolean,
+): DelayBadgeInfo {
+  return (
+    formatDelayBadge(delaySec, isCancelled) ?? {
+      label: 'In orario',
+      tone: 'unknown',
+    }
+  );
 }
 
 export function formatClockTime(epochMs?: number): string | null {

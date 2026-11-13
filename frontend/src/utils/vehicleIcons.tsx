@@ -360,6 +360,47 @@ export function getAirportPinUrl(): string {
   return cachedAirportPinUrl;
 }
 
+const headingConeCache = new Map<'bus' | 'tram' | 'metro', string>();
+
+/**
+ * Draws an Apple-Maps-style directional viewing cone ("apertura a ventaglio") pointing North (0°),
+ * designed to sit behind upright circular badges and rotate smoothly with camera + vehicle heading.
+ */
+export function getHeadingConeUrl(type: 'bus' | 'tram' | 'metro'): string {
+  const cached = headingConeCache.get(type);
+  if (cached) return cached;
+
+  const { hex } = CATEGORY_THEMES[type];
+  const r = Number.parseInt(hex.slice(1, 3), 16);
+  const g = Number.parseInt(hex.slice(3, 5), 16);
+  const b = Number.parseInt(hex.slice(5, 7), 16);
+
+  const canvas = createHiDpiCanvas((ctx) => {
+    const cx = 32;
+    const cy = 32;
+    const outerRadius = 31;
+    // Fan cone pointing straight UP (-Math.PI / 2), spreading +/- 34 degrees
+    const startAngle = -Math.PI / 2 - (34 * Math.PI) / 180;
+    const endAngle = -Math.PI / 2 + (34 * Math.PI) / 180;
+
+    const grad = ctx.createRadialGradient(cx, cy, 12, cx, cy, outerRadius);
+    grad.addColorStop(0, `rgba(${r}, ${g}, ${b}, 0.78)`);
+    grad.addColorStop(0.55, `rgba(${r}, ${g}, ${b}, 0.36)`);
+    grad.addColorStop(1, `rgba(${r}, ${g}, ${b}, 0)`);
+
+    ctx.fillStyle = grad;
+    ctx.beginPath();
+    ctx.moveTo(cx, cy);
+    ctx.arc(cx, cy, outerRadius, startAngle, endAngle, false);
+    ctx.closePath();
+    ctx.fill();
+  });
+
+  const url = canvas.toDataURL('image/png');
+  headingConeCache.set(type, url);
+  return url;
+}
+
 export function getVehicleIconMap(): Record<IconVariant, string> {
   if (!cachedIconUrls) {
     const mediumUrl = drawJetIcon().toDataURL('image/png');
@@ -497,13 +538,16 @@ export const CESIUM_STROKE_COLORS: Record<VehicleType, Cesium.Color> = {
 export function VehicleGlyph({
   type,
   isHelicopter,
+  inverted = false,
   className = 'w-4 h-4',
 }: {
   type: VehicleType;
   isHelicopter?: boolean;
+  inverted?: boolean;
   className?: string;
 }) {
-  const color = CATEGORY_THEMES[type].hex;
+  const color = inverted ? '#ffffff' : CATEGORY_THEMES[type].hex;
+  const inner = inverted ? CATEGORY_THEMES[type].hex : '#ffffff';
 
   if (type === 'aircraft' && isHelicopter) {
     return (
@@ -512,7 +556,7 @@ export function VehicleGlyph({
           d="M12 4c2 0 3 2.2 3 5.2 0 2.5-1.2 4.3-2 5.2V20l2 1v1l-3-.6-3 .6v-1l2-1v-5.6c-.8-.9-2-2.7-2-5.2C9 6.2 10 4 12 4Z"
           fill={color}
         />
-        <circle cx="12" cy="7.5" r="1.5" fill="#ffffff" fillOpacity="0.9" />
+        <circle cx="12" cy="7.5" r="1.5" fill={inner} fillOpacity="0.92" />
         <path d="M4.5 5.5l15 8.5M19.5 5.5L4.5 14" stroke={color} strokeWidth="1.9" strokeLinecap="round" />
       </svg>
     );
@@ -532,9 +576,9 @@ export function VehicleGlyph({
       return (
         <svg viewBox="0 0 24 24" className={className} fill="none" shapeRendering="geometricPrecision">
           <rect x="6" y="3" width="12" height="14.5" rx="3.2" fill={color} />
-          <rect x="8" y="5.5" width="8" height="4.8" rx="1.2" fill="#ffffff" />
-          <circle cx="9.2" cy="13.8" r="1.15" fill="#ffffff" />
-          <circle cx="14.8" cy="13.8" r="1.15" fill="#ffffff" />
+          <rect x="8" y="5.5" width="8" height="4.8" rx="1.2" fill={inner} />
+          <circle cx="9.2" cy="13.8" r="1.15" fill={inner} />
+          <circle cx="14.8" cy="13.8" r="1.15" fill={inner} />
           <path d="M8.5 17.8L6.5 21.2M15.5 17.8L17.5 21.2" stroke={color} strokeWidth="1.9" strokeLinecap="round" />
         </svg>
       );
@@ -543,9 +587,9 @@ export function VehicleGlyph({
         <svg viewBox="0 0 24 24" className={className} fill="none" shapeRendering="geometricPrecision">
           <path d="M9 2.8h6M12 2.8v2.4" stroke={color} strokeWidth="1.8" strokeLinecap="round" />
           <rect x="6.5" y="5.2" width="11" height="14.2" rx="3" fill={color} />
-          <rect x="8.3" y="7.4" width="7.4" height="4.6" rx="1" fill="#ffffff" />
-          <circle cx="9.4" cy="15.4" r="1.15" fill="#ffffff" />
-          <circle cx="14.6" cy="15.4" r="1.15" fill="#ffffff" />
+          <rect x="8.3" y="7.4" width="7.4" height="4.6" rx="1" fill={inner} />
+          <circle cx="9.4" cy="15.4" r="1.15" fill={inner} />
+          <circle cx="14.6" cy="15.4" r="1.15" fill={inner} />
           <path d="M9 19.6l-1.5 2M15 19.6l1.5 2" stroke={color} strokeWidth="1.7" strokeLinecap="round" />
         </svg>
       );
@@ -555,7 +599,7 @@ export function VehicleGlyph({
           <circle cx="12" cy="12" r="9.5" fill={color} />
           <path
             d="M8.2 16.2V8.2L12 12.8L15.8 8.2V16.2"
-            stroke="#ffffff"
+            stroke={inner}
             strokeWidth="2.1"
             strokeLinecap="round"
             strokeLinejoin="round"
@@ -566,9 +610,9 @@ export function VehicleGlyph({
       return (
         <svg viewBox="0 0 24 24" className={className} fill="none" shapeRendering="geometricPrecision">
           <rect x="5.5" y="3.5" width="13" height="15.5" rx="3" fill={color} />
-          <rect x="7.5" y="6" width="9" height="5" rx="1.1" fill="#ffffff" />
-          <circle cx="8.8" cy="14.8" r="1.15" fill="#ffffff" />
-          <circle cx="15.2" cy="14.8" r="1.15" fill="#ffffff" />
+          <rect x="7.5" y="6" width="9" height="5" rx="1.1" fill={inner} />
+          <circle cx="8.8" cy="14.8" r="1.15" fill={inner} />
+          <circle cx="15.2" cy="14.8" r="1.15" fill={inner} />
           <path d="M7.5 19.2v1.6M16.5 19.2v1.6" stroke={color} strokeWidth="2.2" strokeLinecap="round" />
         </svg>
       );
@@ -579,7 +623,7 @@ export function VehicleGlyph({
             d="M12 2.5L17.2 9.5L16.2 19.6C16.1 21 15 22 13.6 22H10.4C9 22 7.9 21 7.8 19.6L6.8 9.5L12 2.5Z"
             fill={color}
           />
-          <rect x="9.5" y="10.8" width="5" height="5.5" rx="1" fill="#ffffff" />
+          <rect x="9.5" y="10.8" width="5" height="5.5" rx="1" fill={inner} />
         </svg>
       );
   }

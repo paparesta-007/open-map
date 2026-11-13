@@ -128,6 +128,7 @@ export interface VehicleRouteDetails {
   /** Projected forward trajectory or remaining great-circle flight arc [[lat, lon], ...] */
   projectedPath?: Array<[number, number]>;
   delaySec?: number;
+  isCancelled?: boolean;
   flightInfo?: AircraftFlightInfo;
   source: 'gtfs' | 'trail' | 'flight';
 }
@@ -170,8 +171,16 @@ export interface StopArrivalInfo {
   scheduledTimeMs?: number;
   realTimeMs?: number;
   delaySec?: number;
+  isCancelled?: boolean;
   isLive?: boolean;
   isPassed?: boolean;
+}
+
+export interface StopLineShape {
+  line: string;
+  vehicleType: VehicleType;
+  shape: Array<[number, number]>;
+  vehicleIds: string[];
 }
 
 export interface StopArrivalsResponse {
@@ -186,6 +195,8 @@ export interface StopArrivalsResponse {
   lines: string[];
   siblingStops: SiblingStopInfo[];
   arrivals: StopArrivalInfo[];
+  lineShapes?: StopLineShape[];
+  servingVehicleIds?: string[];
 }
 
 export interface AirportPin {

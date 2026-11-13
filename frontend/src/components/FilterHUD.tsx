@@ -243,7 +243,11 @@ export function FilterHUD({
                     : 'border-neutral-200 bg-[#ffffff] text-neutral-500 hover:bg-neutral-50 hover:text-neutral-800'
                 }`}
               >
-                <VehicleGlyph type={type} className="h-3.5 w-3.5 shrink-0" />
+                <VehicleGlyph
+                  type={type}
+                  inverted={active}
+                  className="h-3.5 w-3.5 shrink-0"
+                />
                 <span>{SHORT_LABELS[type]}</span>
               </button>
             );
