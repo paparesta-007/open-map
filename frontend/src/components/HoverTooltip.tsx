@@ -12,14 +12,14 @@ export function HoverTooltip({ info }: { info: HoveredItemInfo | null }) {
   if (info.kind === 'stop') {
     return (
       <div
-        className="pointer-events-none fixed z-30 flex items-center gap-2 rounded-xl border border-slate-200/90 bg-white/95 px-2.5 py-1.5 shadow-sm backdrop-blur-md"
+        className="pointer-events-none fixed z-30 flex items-center gap-2 rounded-xl border border-neutral-200 bg-[#ffffff] px-2.5 py-1.5 text-neutral-900 shadow-sm"
         style={{ left, top }}
       >
-        <MapPin className="h-3.5 w-3.5 shrink-0 text-slate-500" />
+        <MapPin className="h-3.5 w-3.5 shrink-0 text-neutral-500" />
         <div className="min-w-0">
-          <div className="truncate text-xs font-medium text-slate-800">{info.stopName}</div>
+          <div className="truncate text-xs font-medium text-neutral-900">{info.stopName}</div>
           {info.etaLabel && (
-            <div className="text-[10px] text-slate-500">{info.etaLabel}</div>
+            <div className="text-[10px] text-neutral-600">{info.etaLabel}</div>
           )}
         </div>
       </div>
@@ -35,7 +35,7 @@ export function HoverTooltip({ info }: { info: HoveredItemInfo | null }) {
 
   return (
     <div
-      className="pointer-events-none fixed z-30 flex items-center gap-2 rounded-xl border border-slate-200/90 bg-white/95 px-2.5 py-1.5 shadow-sm backdrop-blur-md"
+      className="pointer-events-none fixed z-30 flex items-center gap-2 rounded-xl border border-neutral-200 bg-[#ffffff] px-2.5 py-1.5 text-neutral-900 shadow-sm"
       style={{ left, top }}
     >
       <VehicleGlyph
@@ -45,14 +45,14 @@ export function HoverTooltip({ info }: { info: HoveredItemInfo | null }) {
       />
       <div className="min-w-0">
         <div className="flex items-center gap-1.5">
-          <span className="truncate text-xs font-semibold text-slate-800">
+          <span className="truncate text-xs font-semibold text-neutral-900">
             {vehicle.callsign}
           </span>
           {vehicle.speed > 0.5 && (
-            <span className="font-mono text-[10px] text-slate-400">{speedText}</span>
+            <span className="font-mono text-[10px] text-neutral-500">{speedText}</span>
           )}
         </div>
-        <div className="truncate text-[10px] text-slate-500">
+        <div className="truncate text-[10px] text-neutral-600">
           {vehicle.meta?.operator || theme.singularLabel}
           {vehicle.meta?.city ? ` · ${vehicle.meta.city}` : ''}
         </div>

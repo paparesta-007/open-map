@@ -16,18 +16,21 @@ import {
   type IconVariant,
 } from '../utils/vehicleIcons';
 
-/** Regional/continental threshold for aircraft, ships, and intercity trains */
-const LONG_RANGE_ICON_ALTITUDE_M = 2_600_000;
-/** City/metropolitan threshold for dense urban buses, trams, and metro */
-const URBAN_ICON_ALTITUDE_M = 240_000;
+/** Regional/continental threshold for aircraft and ships */
+const LONG_RANGE_ICON_ALTITUDE_M = 2_400_000;
+/** City/metropolitan threshold for dense urban buses, trams, metro, and trains */
+const URBAN_ICON_ALTITUDE_M = 120_000;
+const TRAIN_ICON_ALTITUDE_M = 280_000;
 /** Threshold below which vehicle name/line labels appear */
-const LONG_RANGE_LABEL_ALTITUDE_M = 130_000;
+const LONG_RANGE_LABEL_ALTITUDE_M = 150_000;
 const URBAN_LABEL_ALTITUDE_M = 36_000;
 const MAX_VISIBLE_LABELS = 90;
 /** Thresholds for 3D procedural vehicle models in '3d' map mode */
+const AIRCRAFT_3D_ALTITUDE_M = 350_000;
 const LONG_RANGE_3D_ALTITUDE_M = 55_000;
-const URBAN_3D_ALTITUDE_M = 14_000;
-const MAX_ACTIVE_3D_MODELS = 45;
+const URBAN_3D_ALTITUDE_M = 16_000;
+const MAX_ACTIVE_3D_AIRCRAFT = 30;
+const MAX_ACTIVE_3D_GROUND = 35;
 /** Smooth position & heading blend duration in ms after each snapshot */
 const SYNC_BLEND_MS = 850;
 /** Occlude vehicles on the opposite side of Earth (>2,500 km), never clip nearby vehicles */
@@ -74,24 +77,33 @@ function hashVehicleId(id: string): number {
 
 /**
  * Deterministic altitude-based density thinning:
- * as the camera zooms out, fewer vehicles are shown so the globe stays clean and readable.
+ * when zoomed far out, hide trains and urban transit completely and show only larger aircraft and ships.
  */
 function shouldKeepAtAltitude(hash: number, type: VehicleRecord['type'], camAlt: number): boolean {
-  if (camAlt < 120_000) return true;
   if (type === 'bus' || type === 'tram' || type === 'metro') {
-    if (camAlt > 1_200_000) return hash % 14 === 0;
-    if (camAlt > 450_000) return hash % 6 === 0;
-    return hash % 3 === 0;
+    if (camAlt > 140_000) return false;
+    if (camAlt > 65_000) return hash % 4 === 0;
+    if (camAlt > 35_000) return hash % 2 === 0;
+    return true;
   }
-  if (camAlt > 4_000_000) return hash % 5 === 0;
-  if (camAlt > 1_800_000) return hash % 3 === 0;
-  if (camAlt > 700_000) return hash % 2 === 0;
+  if (type === 'train') {
+    if (camAlt > 320_000) return false;
+    if (camAlt > 160_000) return hash % 2 === 0;
+    return true;
+  }
+  // Aircraft & ships remain visible at high altitude with gentle thinning at global scale
+  if (camAlt > 5_000_000) return hash % 5 === 0;
+  if (camAlt > 2_200_000) return hash % 3 === 0;
+  if (camAlt > 900_000) return hash % 2 === 0;
   return true;
 }
 
 function shouldShowDetailedIcon(record: VehicleRecord, cameraAltitude: number): boolean {
-  if (record.type === 'aircraft' || record.type === 'ship' || record.type === 'train') {
+  if (record.type === 'aircraft' || record.type === 'ship') {
     return cameraAltitude < LONG_RANGE_ICON_ALTITUDE_M;
+  }
+  if (record.type === 'train') {
+    return cameraAltitude < TRAIN_ICON_ALTITUDE_M;
   }
   return cameraAltitude < URBAN_ICON_ALTITUDE_M;
 }
@@ -109,7 +121,10 @@ function shouldShow3DModel(
   mapStyle: MapStyle,
 ): boolean {
   if (mapStyle !== '3d') return false;
-  if (record.type === 'aircraft' || record.type === 'ship' || record.type === 'train') {
+  if (record.type === 'aircraft') {
+    return cameraAltitude < AIRCRAFT_3D_ALTITUDE_M;
+  }
+  if (record.type === 'ship' || record.type === 'train') {
     return cameraAltitude < LONG_RANGE_3D_ALTITUDE_M;
   }
   return cameraAltitude < URBAN_3D_ALTITUDE_M;
@@ -175,18 +190,19 @@ export function VehicleLayer({
       const activeSelectedId = selectedIdRef.current;
       const activeHoveredId = hoveredIdRef.current;
 
-      // 256x256 supersampled canvas icons scaled down for razor-sharp rendering
+      // 80x80 crisp icons rendered near 1:2 HiDPI pixel ratio to eliminate WebGL minification jaggedness
       const baseScale =
         camAlt < 12_000
-          ? 0.165
+          ? 0.54
           : camAlt < 60_000
-            ? 0.145
+            ? 0.48
             : camAlt < 400_000
-              ? 0.13
-              : 0.115;
+              ? 0.44
+              : 0.4;
 
       let activeLabels = 0;
-      let activeModels = 0;
+      let activeAircraft3D = 0;
+      let activeGround3D = 0;
 
       for (const item of tracked.values()) {
         const elapsedMs = Math.max(0, nowMs - item.anchorTimeMs);
@@ -217,7 +233,7 @@ export function VehicleLayer({
 
         const visualAlt =
           item.record.type === 'aircraft'
-            ? Math.max(terrainOffset + 30, item.record.altitude)
+            ? Math.max(terrainOffset + 80, item.record.altitude)
             : terrainOffset + 10;
 
         Cesium.Cartesian3.fromDegrees(lon, lat, visualAlt, undefined, scratchCartesian);
@@ -240,12 +256,18 @@ export function VehicleLayer({
         const distToCam = Cesium.Cartesian3.distance(camPos, scratchCartesian);
         const isNearCamera = distToCam < Math.max(camAlt * 2.4, 22_000);
 
+        const isAir = item.record.type === 'aircraft';
+        const has3DQuota = isAir
+          ? activeAircraft3D < MAX_ACTIVE_3D_AIRCRAFT
+          : activeGround3D < MAX_ACTIVE_3D_GROUND;
+
         const wants3D =
           shouldShow3DModel(item.record, camAlt, activeMapStyle) &&
-          (isSelected || isHovered || (isNearCamera && activeModels < MAX_ACTIVE_3D_MODELS));
+          (isSelected || isHovered || (isNearCamera && has3DQuota));
 
         if (wants3D) {
-          activeModels += 1;
+          if (isAir) activeAircraft3D += 1;
+          else activeGround3D += 1;
 
           // If variant changed (e.g. helicopter flag resolved), drop stale model
           if (item.model && item.modelVariant !== item.variant) {
@@ -261,8 +283,8 @@ export function VehicleLayer({
             Cesium.Model.fromGltfAsync({
               url: modelUrls[requestedVariant],
               id: item.record.id,
-              minimumPixelSize: 28,
-              maximumScale: 6,
+              minimumPixelSize: isAir ? 42 : 28,
+              maximumScale: isAir ? 380 : 6,
               scale: isSelected ? 1.35 : 1.0,
             })
               .then((loadedModel) => {
@@ -328,8 +350,15 @@ export function VehicleLayer({
             item.billboard.show = false;
             item.point.show = true;
             item.point.position = scratchCartesian;
-            item.point.pixelSize = item.record.type === 'aircraft' ? 5.5 : 4.2;
-            item.point.outlineWidth = 1.2;
+            item.point.pixelSize =
+              camAlt > 320_000
+                ? item.record.type === 'aircraft'
+                  ? 7.5
+                  : 6.5
+                : item.record.type === 'aircraft'
+                  ? 5.8
+                  : 4.4;
+            item.point.outlineWidth = 1.4;
           }
         }
 
@@ -475,7 +504,7 @@ export function VehicleLayer({
           id: v.id,
           position,
           image: icons[nextVariant],
-          scale: 0.13,
+          scale: 0.46,
           rotation: viewer.camera.heading - Cesium.Math.toRadians(v.heading),
           verticalOrigin: Cesium.VerticalOrigin.CENTER,
           horizontalOrigin: Cesium.HorizontalOrigin.CENTER,
@@ -489,9 +518,9 @@ export function VehicleLayer({
           text: nextBadgeLabel,
           font: '600 11px Inter, system-ui, -apple-system, sans-serif',
           style: Cesium.LabelStyle.FILL,
-          fillColor: Cesium.Color.fromCssColorString('#0f172a'),
+          fillColor: Cesium.Color.fromCssColorString('#171717'),
           showBackground: true,
-          backgroundColor: Cesium.Color.fromCssColorString('rgba(255, 255, 255, 0.92)'),
+          backgroundColor: Cesium.Color.fromCssColorString('rgba(255, 255, 255, 0.94)'),
           backgroundPadding: new Cesium.Cartesian2(5, 2.5),
           pixelOffset: new Cesium.Cartesian2(0, 18),
           verticalOrigin: Cesium.VerticalOrigin.TOP,

@@ -303,7 +303,7 @@ export default function App() {
   }, [hoverPick, selectedId, vehicleMap]);
 
   return (
-    <main className="relative h-screen w-screen overflow-hidden bg-slate-100 select-none">
+    <main className="relative h-screen w-screen overflow-hidden bg-[#ffffff] select-none">
       <GlobeViewer
         mapStyle={mapStyle}
         onCameraChange={handleCameraChange}
@@ -361,6 +361,7 @@ export default function App() {
         viewportCenter={viewportCenter}
         stats={stats}
         mapStyle={mapStyle}
+        hasRightDrawer={Boolean(selectedVehicle)}
         onMapStyleChange={setMapStyle}
         onFlyToPreset={handleFlyToPreset}
       />

@@ -117,6 +117,7 @@ export function GlobeViewer({
       skyBox: false,
       shouldAnimate: true,
       requestRenderMode: false,
+      useBrowserRecommendedResolution: false,
       msaaSamples: 4,
       baseLayer: initialLayer,
       ...(ionToken
@@ -124,15 +125,16 @@ export function GlobeViewer({
         : { terrainProvider: new Cesium.EllipsoidTerrainProvider() }),
     });
 
-    cesiumViewer.scene.backgroundColor = Cesium.Color.fromCssColorString('#eef2f6');
-    cesiumViewer.scene.globe.baseColor = Cesium.Color.fromCssColorString('#dfe7f0');
+    cesiumViewer.resolutionScale = Math.min(window.devicePixelRatio || 1, 2);
+    cesiumViewer.scene.backgroundColor = Cesium.Color.fromCssColorString('#f5f5f4');
+    cesiumViewer.scene.globe.baseColor = Cesium.Color.fromCssColorString('#e7e5e4');
     cesiumViewer.scene.globe.enableLighting = false;
     cesiumViewer.scene.globe.depthTestAgainstTerrain = false;
     cesiumViewer.scene.globe.showGroundAtmosphere = true;
     if (cesiumViewer.scene.skyAtmosphere) {
-      cesiumViewer.scene.skyAtmosphere.hueShift = -0.02;
-      cesiumViewer.scene.skyAtmosphere.saturationShift = -0.28;
-      cesiumViewer.scene.skyAtmosphere.brightnessShift = 0.2;
+      cesiumViewer.scene.skyAtmosphere.hueShift = 0;
+      cesiumViewer.scene.skyAtmosphere.saturationShift = -0.65;
+      cesiumViewer.scene.skyAtmosphere.brightnessShift = 0.25;
     }
 
     const controller = cesiumViewer.scene.screenSpaceCameraController;
@@ -288,7 +290,7 @@ export function GlobeViewer({
             return;
           }
           tileset.style = new Cesium.Cesium3DTileStyle({
-            color: "color('rgba(241, 245, 249, 0.94)')",
+            color: "color('rgba(250, 250, 249, 0.95)')",
           });
           tileset.show = appliedMapStyleRef.current === '3d';
           viewer.scene.primitives.add(tileset);

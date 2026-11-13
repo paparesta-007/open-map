@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { DEFAULT_TRANSIT_FEEDS } from '../config/transitFeeds.js';
 import { FlightEnrichmentService } from '../services/flightEnrichmentService.js';
+import { RouteGeometryService } from '../services/routeGeometryService.js';
 import { RouteService } from '../services/routeService.js';
 import { InMemorySpatialStore } from '../store/spatialStore.js';
 import { buildCompactGtfsIndex } from '../utils/gtfsParser.js';
@@ -67,7 +68,10 @@ describe('RouteService & TransitFeed Classifiers', () => {
           defaultType: 'bus',
         },
       ],
-      { maxStaticFeeds: 2 },
+      {
+        maxStaticFeeds: 2,
+        routeGeometry: new RouteGeometryService({ enabled: false }),
+      },
     );
 
     const staticIdx = buildCompactGtfsIndex(
@@ -141,7 +145,10 @@ describe('RouteService & TransitFeed Classifiers', () => {
           defaultType: 'bus',
         },
       ],
-      { maxStaticFeeds: 2 },
+      {
+        maxStaticFeeds: 2,
+        routeGeometry: new RouteGeometryService({ enabled: false }),
+      },
     );
 
     const staticIdx = buildCompactGtfsIndex(

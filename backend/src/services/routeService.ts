@@ -15,6 +15,7 @@ import { computeBearingDegrees, haversineDistanceMeters } from '../utils/geo.js'
 import { buildCompactGtfsIndex, type CompactGtfsIndex } from '../utils/gtfsParser.js';
 import { fetchSelectiveZipEntries } from '../utils/zipSelectiveExtractor.js';
 import { FlightEnrichmentService } from './flightEnrichmentService.js';
+import { RouteGeometryService } from './routeGeometryService.js';
 
 interface CachedTripUpdateEntry {
   tripId?: string;
@@ -156,6 +157,7 @@ export class RouteService {
 
   private readonly maxStaticFeeds: number;
   private readonly flightEnrichment: FlightEnrichmentService;
+  private readonly routeGeometry: RouteGeometryService;
 
   constructor(
     store: InMemorySpatialStore,
@@ -163,11 +165,13 @@ export class RouteService {
     options?: {
       maxStaticFeeds?: number;
       flightEnrichment?: FlightEnrichmentService;
+      routeGeometry?: RouteGeometryService;
     },
   ) {
     this.store = store;
     this.maxStaticFeeds = options?.maxStaticFeeds ?? 8;
     this.flightEnrichment = options?.flightEnrichment ?? new FlightEnrichmentService();
+    this.routeGeometry = options?.routeGeometry ?? new RouteGeometryService();
     this.registerFeeds(feeds);
   }
 
@@ -232,7 +236,7 @@ export class RouteService {
       return this.buildTrailRoute(vehicle, trail);
     }
 
-    const resolved = this.resolveGtfsRoute(vehicle, trail, staticIdx, tripUpdates);
+    const resolved = await this.resolveGtfsRoute(vehicle, trail, staticIdx, tripUpdates, feedId);
     setBoundedLru(
       this.resolvedCache,
       vehicleId,
@@ -479,33 +483,68 @@ export class RouteService {
     if (!idx) return [];
 
     const target = line.trim().toUpperCase();
+    const strippedTarget = target.endsWith('U') && target.length > 1 ? target.slice(0, -1) : target;
     let matchedRouteId: string | undefined;
 
     for (const [rId, rMeta] of idx.routes) {
-      if (
-        rMeta.shortName.trim().toUpperCase() === target ||
-        rId.trim().toUpperCase() === target
-      ) {
+      const sn = rMeta.shortName.trim().toUpperCase();
+      const ri = rId.trim().toUpperCase();
+      if (sn === target || ri === target || sn === strippedTarget || ri === strippedTarget) {
         matchedRouteId = rId;
         break;
       }
     }
-    if (!matchedRouteId) return [];
 
     const trip =
-      idx.routeFallbackTrips.get(`${matchedRouteId}:0`) ||
-      idx.routeFallbackTrips.get(`${matchedRouteId}:1`) ||
-      idx.routeFallbackTrips.get(matchedRouteId);
+      (matchedRouteId
+        ? idx.routeFallbackTrips.get(`${matchedRouteId}:0`) ||
+          idx.routeFallbackTrips.get(`${matchedRouteId}:1`) ||
+          idx.routeFallbackTrips.get(matchedRouteId)
+        : undefined) ||
+      idx.routeFallbackTrips.get(`sn:${target}:0`) ||
+      idx.routeFallbackTrips.get(`sn:${target}:1`) ||
+      idx.routeFallbackTrips.get(`sn:${target}`) ||
+      idx.routeFallbackTrips.get(`sn:${strippedTarget}:0`) ||
+      idx.routeFallbackTrips.get(`sn:${strippedTarget}`);
 
-    if (!trip?.shapeId) return [];
-    const flat = idx.shapes.get(trip.shapeId);
-    if (!flat) return [];
-
-    const shape: Array<[number, number]> = [];
-    for (let i = 0; i < flat.length; i += 2) {
-      shape.push([flat[i], flat[i + 1]]);
+    if (trip?.shapeId) {
+      const flat = idx.shapes.get(trip.shapeId);
+      if (flat) {
+        const shape: Array<[number, number]> = [];
+        for (let i = 0; i < flat.length; i += 2) {
+          shape.push([flat[i], flat[i + 1]]);
+        }
+        return shape;
+      }
     }
-    return shape;
+
+    // Fallback: if static feed omits shapes.txt (e.g. Trenitalia), snap stops from a live trip update
+    const tuFeed = await this.loadTripUpdates(cfg);
+    if (tuFeed) {
+      for (const entry of tuFeed.byTripId.values()) {
+        const entryRoute = entry.routeId?.trim().toUpperCase();
+        const matchesLine =
+          (matchedRouteId && entry.routeId === matchedRouteId) ||
+          entryRoute === target ||
+          entryRoute === strippedTarget;
+        if (!matchesLine || entry.stopUpdates.length < 2) continue;
+
+        const pts: Array<{ lat: number; lon: number }> = [];
+        for (const stu of entry.stopUpdates) {
+          const sm = idx.stops.get(stu.stopId);
+          if (sm) pts.push({ lat: sm.lat, lon: sm.lon });
+        }
+        if (pts.length >= 2) {
+          return this.routeGeometry.snapStopsToNetwork(
+            `${feedId}:line:${target}`,
+            cfg.defaultType,
+            pts,
+          );
+        }
+      }
+    }
+
+    return [];
   }
 
   async getStopArrivals(
@@ -871,25 +910,46 @@ export class RouteService {
     };
   }
 
-  private resolveGtfsRoute(
+  private async resolveGtfsRoute(
     vehicle: VehicleRecord,
     trail: Array<[number, number]>,
     idx: CompactGtfsIndex,
     tuFeed: CachedTripUpdatesFeed | null,
-  ): VehicleRouteDetails {
+    feedId: string,
+  ): Promise<VehicleRouteDetails> {
     const tripId = vehicle.meta?.tripId || '';
     const rawRouteId = vehicle.meta?.rawRouteId || vehicle.meta?.routeId || '';
+    const shortUpper = (vehicle.meta?.routeId || rawRouteId).trim().toUpperCase();
+    const strippedRouteId =
+      rawRouteId.endsWith('U') && rawRouteId.length > 1 ? rawRouteId.slice(0, -1) : rawRouteId;
+    const strippedShort =
+      shortUpper.endsWith('U') && shortUpper.length > 1 ? shortUpper.slice(0, -1) : shortUpper;
     const dirId = vehicle.meta?.directionId ?? 0;
+
+    const rawVid = vehicle.meta?.vehicleRawId || '';
+    const tuEntry =
+      (tripId && tuFeed?.byTripId.get(tripId)) ||
+      (rawVid && tuFeed?.byVehicleId.get(rawVid)) ||
+      undefined;
+    const tuRoute = tuEntry?.routeId || '';
 
     const tripMeta =
       (tripId ? idx.trips.get(tripId) : undefined) ||
       (rawRouteId ? idx.routeFallbackTrips.get(`${rawRouteId}:${dirId}`) : undefined) ||
-      (rawRouteId ? idx.routeFallbackTrips.get(rawRouteId) : undefined);
+      (rawRouteId ? idx.routeFallbackTrips.get(rawRouteId) : undefined) ||
+      (strippedRouteId ? idx.routeFallbackTrips.get(`${strippedRouteId}:${dirId}`) : undefined) ||
+      (strippedRouteId ? idx.routeFallbackTrips.get(strippedRouteId) : undefined) ||
+      (tuRoute ? idx.routeFallbackTrips.get(`${tuRoute}:${dirId}`) : undefined) ||
+      (tuRoute ? idx.routeFallbackTrips.get(tuRoute) : undefined) ||
+      (shortUpper ? idx.routeFallbackTrips.get(`sn:${shortUpper}:${dirId}`) : undefined) ||
+      (shortUpper ? idx.routeFallbackTrips.get(`sn:${shortUpper}`) : undefined) ||
+      (strippedShort ? idx.routeFallbackTrips.get(`sn:${strippedShort}:${dirId}`) : undefined) ||
+      (strippedShort ? idx.routeFallbackTrips.get(`sn:${strippedShort}`) : undefined);
 
-    const effectiveRouteId = tripMeta?.routeId || rawRouteId;
+    const effectiveRouteId = tripMeta?.routeId || tuRoute || rawRouteId;
     const routeMeta = effectiveRouteId ? idx.routes.get(effectiveRouteId) : undefined;
 
-    const shape: Array<[number, number]> = [];
+    let shape: Array<[number, number]> = [];
     if (tripMeta?.shapeId) {
       const flat = idx.shapes.get(tripMeta.shapeId);
       if (flat) {
@@ -898,12 +958,6 @@ export class RouteService {
         }
       }
     }
-
-    const rawVid = vehicle.meta?.vehicleRawId || '';
-    const tuEntry =
-      (tripId && tuFeed?.byTripId.get(tripId)) ||
-      (rawVid && tuFeed?.byVehicleId.get(rawVid)) ||
-      undefined;
 
     const allStops: RouteStopInfo[] = [];
     const now = Date.now();
@@ -986,9 +1040,8 @@ export class RouteService {
     }
 
     if (shape.length === 0 && allStops.length >= 2) {
-      for (const s of allStops) {
-        shape.push([s.lat, s.lon]);
-      }
+      const geomKey = `${feedId}:${effectiveRouteId || tripId || vehicle.id}:${allStops[0]?.id}:${allStops[allStops.length - 1]?.id}`;
+      shape = await this.routeGeometry.snapStopsToNetwork(geomKey, vehicle.type, allStops);
     }
 
     const nextStop = nextIdx >= 0 ? allStops[nextIdx] : undefined;

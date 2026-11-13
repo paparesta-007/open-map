@@ -5,7 +5,7 @@ import type { VehicleRecord, VehicleType } from '../types';
 
 export type IconVariant = VehicleType | 'helicopter';
 
-const ICON_SIZE = 256;
+const ICON_SIZE = 80;
 
 function createHiDpiCanvas(draw: (ctx: CanvasRenderingContext2D) => void): HTMLCanvasElement {
   const canvas = document.createElement('canvas');
@@ -16,7 +16,7 @@ function createHiDpiCanvas(draw: (ctx: CanvasRenderingContext2D) => void): HTMLC
     ctx.clearRect(0, 0, ICON_SIZE, ICON_SIZE);
     ctx.imageSmoothingEnabled = true;
     ctx.imageSmoothingQuality = 'high';
-    ctx.scale(4, 4); // 4x supersampling over 64x64 logical space
+    ctx.scale(1.25, 1.25); // Matched 1.25x scaling over 64x64 space to avoid WebGL minification aliasing
     ctx.lineJoin = 'round';
     ctx.lineCap = 'round';
     draw(ctx);

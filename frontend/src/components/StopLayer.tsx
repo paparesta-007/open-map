@@ -96,7 +96,7 @@ export function StopLayer({ viewer, bbox, altitude, selectedStopId }: StopLayerP
             id: pickId,
             position: pos,
             image: icons[s.vehicleType] ?? icons.bus,
-            scale: isSelected ? 0.135 : 0.095,
+            scale: isSelected ? 0.44 : 0.32,
             verticalOrigin: Cesium.VerticalOrigin.CENTER,
             horizontalOrigin: Cesium.HorizontalOrigin.CENTER,
             disableDepthTestDistance: DEPTH_BYPASS_M,
@@ -111,7 +111,7 @@ export function StopLayer({ viewer, bbox, altitude, selectedStopId }: StopLayerP
               font: isSelected
                 ? '600 11px Inter, system-ui, sans-serif'
                 : '500 10px Inter, system-ui, sans-serif',
-              fillColor: Cesium.Color.fromCssColorString('#1e293b'),
+              fillColor: Cesium.Color.fromCssColorString('#171717'),
               showBackground: true,
               backgroundColor: Cesium.Color.fromCssColorString(
                 isSelected ? 'rgba(255,255,255,0.96)' : 'rgba(255,255,255,0.84)',

@@ -30,6 +30,7 @@ interface FilterHUDProps {
   viewportCenter?: { lat: number; lon: number };
   stats: StoreStats;
   mapStyle: MapStyle;
+  hasRightDrawer?: boolean;
   onMapStyleChange: (style: MapStyle) => void;
   onFlyToPreset: (preset: RegionPreset) => void;
 }
@@ -62,6 +63,7 @@ export function FilterHUD({
   viewportCenter,
   stats,
   mapStyle,
+  hasRightDrawer = false,
   onMapStyleChange,
   onFlyToPreset,
 }: FilterHUDProps) {
@@ -110,35 +112,35 @@ export function FilterHUD({
       {/* Minimal Top-Left Search & Category Strip */}
       <div className="pointer-events-none fixed top-4 left-4 z-20 flex flex-col gap-2 max-w-[calc(100vw-2rem)]">
         {/* Search Bar */}
-        <div className="pointer-events-auto relative flex w-[320px] max-w-full items-center rounded-2xl border border-slate-200/90 bg-white/92 shadow-sm backdrop-blur-md transition focus-within:border-slate-300 focus-within:bg-white">
-          <Search className="ml-3.5 h-3.5 w-3.5 shrink-0 text-slate-400" />
+        <div className="pointer-events-auto relative flex w-[320px] max-w-full items-center rounded-2xl border border-neutral-200 bg-[#ffffff] shadow-sm transition focus-within:border-neutral-400">
+          <Search className="ml-3.5 h-3.5 w-3.5 shrink-0 text-neutral-400" />
           <input
             type="text"
             value={search}
             onChange={(e) => onSearchChange(e.target.value)}
             placeholder="Cerca linea, volo, fermata o citta..."
-            className="w-full bg-transparent py-2.5 pr-2 pl-2.5 text-xs text-slate-800 placeholder-slate-400 outline-none"
+            className="w-full bg-transparent py-2.5 pr-2 pl-2.5 text-xs text-neutral-900 placeholder-neutral-400 outline-none"
           />
           {search ? (
             <button
               type="button"
               onClick={() => onSearchChange('')}
-              className="mr-2.5 rounded-full p-1 text-slate-400 hover:bg-slate-100 hover:text-slate-700 cursor-pointer"
+              className="mr-2.5 rounded-full p-1 text-neutral-400 hover:bg-neutral-100 hover:text-neutral-800 cursor-pointer"
               aria-label="Cancella ricerca"
             >
               <X className="h-3.5 w-3.5" />
             </button>
           ) : (
             <div
-              className="mr-3 flex shrink-0 items-center gap-1.5 text-[11px] text-slate-400"
+              className="mr-3 flex shrink-0 items-center gap-1.5 text-[11px] text-neutral-500"
               title={`${stats.total.toLocaleString('it-IT')} mezzi attivi totali`}
             >
               <span
                 className={`h-1.5 w-1.5 rounded-full ${
-                  status === 'connected' ? 'bg-emerald-500' : 'bg-amber-400 animate-pulse'
+                  status === 'connected' ? 'bg-emerald-500' : 'bg-amber-500 animate-pulse'
                 }`}
               />
-              <span className="font-mono text-[10px] text-slate-500">
+              <span className="font-mono text-[10px] text-neutral-600">
                 {vehicles.length.toLocaleString('it-IT')}
               </span>
             </div>
@@ -147,21 +149,21 @@ export function FilterHUD({
 
         {/* Search Dropdown (Stops + Live Vehicles) */}
         {search.trim() && (quickResults.length > 0 || stopResults.length > 0) && (
-          <div className="pointer-events-auto w-[320px] max-w-full max-h-[55vh] overflow-y-auto rounded-2xl border border-slate-200/90 bg-white/96 shadow-md backdrop-blur-md divide-y divide-slate-100">
+          <div className="pointer-events-auto w-[320px] max-w-full max-h-[55vh] overflow-y-auto rounded-2xl border border-neutral-200 bg-[#ffffff] shadow-md divide-y divide-neutral-100">
             {stopResults.map((s) => (
               <button
                 key={`stop-res-${s.feedId}-${s.stopId}`}
                 type="button"
                 onClick={() => onSelectStopFromSearch?.(s)}
-                className="flex w-full items-center justify-between gap-2 px-3 py-2 text-left hover:bg-slate-50 transition cursor-pointer"
+                className="flex w-full items-center justify-between gap-2 px-3 py-2 text-left hover:bg-neutral-50 transition cursor-pointer"
               >
                 <div className="flex items-center gap-2 min-w-0">
-                  <MapPin className="h-3.5 w-3.5 shrink-0 text-sky-600" />
-                  <span className="truncate text-xs font-medium text-slate-800">
+                  <MapPin className="h-3.5 w-3.5 shrink-0 text-[#EA580C]" />
+                  <span className="truncate text-xs font-medium text-neutral-900">
                     {s.stopName}
                   </span>
                 </div>
-                <span className="shrink-0 text-[10px] text-slate-400">
+                <span className="shrink-0 text-[10px] text-neutral-500">
                   {s.stopCode ? `#${s.stopCode}` : 'Fermata'}
                 </span>
               </button>
@@ -172,7 +174,7 @@ export function FilterHUD({
                 key={v.id}
                 type="button"
                 onClick={() => onSelectFromSearch(v)}
-                className="flex w-full items-center justify-between gap-2 px-3 py-2 text-left hover:bg-slate-50 transition cursor-pointer"
+                className="flex w-full items-center justify-between gap-2 px-3 py-2 text-left hover:bg-neutral-50 transition cursor-pointer"
               >
                 <div className="flex items-center gap-2 min-w-0">
                   <VehicleGlyph
@@ -180,11 +182,11 @@ export function FilterHUD({
                     isHelicopter={v.meta?.isHelicopter}
                     className="h-3.5 w-3.5 shrink-0"
                   />
-                  <span className="truncate text-xs font-medium text-slate-800">
+                  <span className="truncate text-xs font-medium text-neutral-900">
                     {v.callsign}
                   </span>
                 </div>
-                <span className="shrink-0 text-[10px] text-slate-400">
+                <span className="shrink-0 text-[10px] text-neutral-500">
                   {v.meta?.city || v.meta?.operator || SHORT_LABELS[v.type]}
                 </span>
               </button>
@@ -203,10 +205,10 @@ export function FilterHUD({
                 key={type}
                 type="button"
                 onClick={() => onToggleFilter(type)}
-                className={`inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1 text-[11px] font-medium shadow-2xs backdrop-blur-md transition cursor-pointer ${
+                className={`inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1 text-[11px] font-medium shadow-2xs transition cursor-pointer ${
                   active
-                    ? `${theme.pillActiveClass} bg-white/92`
-                    : 'border-slate-200/80 bg-white/70 text-slate-400 hover:bg-white/90 hover:text-slate-600'
+                    ? theme.pillActiveClass
+                    : 'border-neutral-200 bg-[#ffffff] text-neutral-500 hover:bg-neutral-50 hover:text-neutral-800'
                 }`}
               >
                 <VehicleGlyph type={type} className="h-3.5 w-3.5 shrink-0" />
@@ -219,7 +221,7 @@ export function FilterHUD({
             <button
               type="button"
               onClick={onResetFilters}
-              className="rounded-full border border-slate-200/80 bg-white/85 px-2.5 py-1 text-[11px] font-medium text-slate-500 hover:text-slate-800 backdrop-blur-md cursor-pointer"
+              className="rounded-full border border-neutral-200 bg-[#ffffff] px-2.5 py-1 text-[11px] font-medium text-neutral-600 hover:text-neutral-900 cursor-pointer"
             >
               Tutti
             </button>
@@ -228,23 +230,27 @@ export function FilterHUD({
       </div>
 
       {/* Minimal Centered Bottom City & Layer Dock */}
-      <div className="pointer-events-none fixed bottom-4 inset-x-4 z-20 flex justify-center">
-        <div className="pointer-events-auto flex max-w-full items-center gap-1 overflow-x-auto rounded-full border border-slate-200/90 bg-white/90 px-2 py-1 shadow-sm backdrop-blur-md">
+      <div
+        className={`pointer-events-none fixed bottom-4 left-4 z-20 flex justify-center transition-all ${
+          hasRightDrawer ? 'right-4 lg:right-[392px]' : 'right-4'
+        }`}
+      >
+        <div className="pointer-events-auto flex max-w-full items-center gap-1 overflow-x-auto rounded-full border border-neutral-200 bg-[#ffffff] px-2 py-1 shadow-sm">
           {REGION_PRESETS.map((preset) => (
             <button
               key={preset.label}
               type="button"
               onClick={() => onFlyToPreset(preset)}
-              className="shrink-0 rounded-full px-2.5 py-1 text-[11px] font-medium text-slate-600 transition hover:bg-slate-100 hover:text-slate-900 cursor-pointer"
+              className="shrink-0 rounded-full px-2.5 py-1 text-[11px] font-medium text-neutral-700 transition hover:bg-neutral-100 hover:text-neutral-950 cursor-pointer"
             >
               {preset.label}
             </button>
           ))}
 
-          <div className="mx-1 h-3.5 w-px shrink-0 bg-slate-200" />
+          <div className="mx-1 h-3.5 w-px shrink-0 bg-neutral-200" />
 
           <div
-            className="flex shrink-0 items-center gap-0.5 rounded-full bg-slate-100/80 p-0.5"
+            className="flex shrink-0 items-center gap-0.5 rounded-full bg-neutral-100 p-0.5"
             role="group"
             aria-label="Stile mappa"
           >
@@ -257,11 +263,11 @@ export function FilterHUD({
                   onClick={() => onMapStyleChange(opt.id)}
                   className={`inline-flex shrink-0 items-center gap-1 rounded-full px-2.5 py-0.5 text-[11px] font-medium transition cursor-pointer ${
                     active
-                      ? 'bg-white text-slate-900 shadow-2xs'
-                      : 'text-slate-500 hover:text-slate-800'
+                      ? 'bg-[#ffffff] text-neutral-900 shadow-2xs'
+                      : 'text-neutral-600 hover:text-neutral-900'
                   }`}
                 >
-                  {opt.id === '3d' && <Layers className="h-3 w-3 text-slate-400" />}
+                  {opt.id === '3d' && <Layers className="h-3 w-3 text-neutral-500" />}
                   {opt.label}
                 </button>
               );

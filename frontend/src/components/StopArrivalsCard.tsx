@@ -1,4 +1,4 @@
-import { ArrowRight, Compass, ArrowLeftRight, MapPin, X } from 'lucide-react';
+import { ArrowLeftRight, ArrowRight, Compass, MapPin, X } from 'lucide-react';
 import { CATEGORY_THEMES } from '../config/theme';
 import type { SiblingStopInfo, StopArrivalsResponse, StopSelection } from '../types';
 import { formatClockTime, formatDelayStatus, formatEtaLabel } from '../utils/routeFormatting';
@@ -40,33 +40,33 @@ export function StopArrivalsCard({
   const siblings = data?.siblingStops ?? [];
 
   return (
-    <div className="pointer-events-auto fixed bottom-14 left-4 z-20 w-[372px] max-w-[calc(100vw-2rem)] max-h-[58vh] flex flex-col rounded-2xl border border-slate-200/90 bg-white/95 shadow-lg shadow-slate-900/5 backdrop-blur-md">
+    <div className="pointer-events-auto fixed bottom-14 left-4 z-20 w-[372px] max-w-[calc(100vw-2rem)] max-h-[58vh] flex flex-col rounded-2xl border border-neutral-200 bg-[#ffffff] text-neutral-900 shadow-lg shadow-black/5">
       {/* Header */}
-      <div className="border-b border-slate-100 px-4 py-3">
+      <div className="border-b border-neutral-200 px-4 py-3">
         <div className="flex items-start justify-between gap-2">
           <div className="min-w-0">
             <div className="flex flex-wrap items-center gap-1.5">
-              <span className="inline-flex items-center gap-1 rounded-full bg-slate-100 px-2 py-0.5 text-[10px] font-medium text-slate-600">
-                <MapPin className="h-3 w-3 text-slate-500" />
+              <span className="inline-flex items-center gap-1 rounded-full bg-neutral-100 px-2 py-0.5 text-[10px] font-medium text-neutral-700">
+                <MapPin className="h-3 w-3 text-neutral-500" />
                 Fermata #{code}
               </span>
               {data?.directionLabel && (
-                <span className="inline-flex items-center gap-1 rounded-full bg-sky-50 px-2 py-0.5 text-[10px] font-medium text-sky-700 border border-sky-200/70">
+                <span className="inline-flex items-center gap-1 rounded-full bg-emerald-50 px-2 py-0.5 text-[10px] font-medium text-emerald-800 border border-emerald-200">
                   <Compass className="h-3 w-3" />
                   {data.directionLabel}
                 </span>
               )}
             </div>
-            <h3 className="mt-1 truncate text-sm font-semibold text-slate-900">{title}</h3>
+            <h3 className="mt-1 truncate text-sm font-semibold text-neutral-900">{title}</h3>
             {data?.desc && (
-              <p className="truncate text-[10px] text-slate-400">{data.desc}</p>
+              <p className="truncate text-[10px] text-neutral-500">{data.desc}</p>
             )}
           </div>
 
           <button
             type="button"
             onClick={onClose}
-            className="rounded-full p-1 text-slate-400 transition hover:bg-slate-100 hover:text-slate-700 cursor-pointer"
+            className="rounded-full p-1 text-neutral-500 transition hover:bg-neutral-100 hover:text-neutral-900 cursor-pointer"
             aria-label="Chiudi fermata"
           >
             <X className="h-4 w-4" />
@@ -81,8 +81,8 @@ export function StopArrivalsCard({
               onClick={onToggleIncludeSiblings}
               className={`inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-[10px] font-medium transition cursor-pointer ${
                 includeSiblings
-                  ? 'border-slate-800 bg-slate-800 text-white'
-                  : 'border-slate-200 bg-slate-50 text-slate-600 hover:bg-slate-100'
+                  ? 'border-neutral-900 bg-neutral-900 text-white'
+                  : 'border-neutral-200 bg-neutral-50 text-neutral-700 hover:bg-neutral-100'
               }`}
               title="Mostra insieme i mezzi di entrambe le direzioni"
             >
@@ -96,7 +96,7 @@ export function StopArrivalsCard({
                   key={sib.stopId}
                   type="button"
                   onClick={() => onSwitchSiblingStop(sib)}
-                  className="inline-flex items-center gap-1 rounded-full border border-slate-200 bg-white px-2 py-0.5 text-[10px] font-medium text-slate-600 hover:border-slate-300 hover:bg-slate-50 cursor-pointer"
+                  className="inline-flex items-center gap-1 rounded-full border border-neutral-200 bg-white px-2 py-0.5 text-[10px] font-medium text-neutral-700 hover:border-neutral-300 hover:bg-neutral-50 cursor-pointer"
                   title={
                     sib.headsigns.length > 0
                       ? `Direzione: ${sib.headsigns.join(', ')}`
@@ -120,8 +120,8 @@ export function StopArrivalsCard({
               onClick={() => onSelectLine(null, data?.feedId || stop.feedId)}
               className={`shrink-0 rounded-full border px-2 py-0.5 text-[10px] font-semibold transition cursor-pointer ${
                 selectedLine === null
-                  ? 'border-slate-800 bg-slate-800 text-white'
-                  : 'border-slate-200 bg-white text-slate-600 hover:bg-slate-50'
+                  ? 'border-neutral-900 bg-neutral-900 text-white'
+                  : 'border-neutral-200 bg-white text-neutral-700 hover:bg-neutral-50'
               }`}
             >
               Tutte ({allArrivals.length})
@@ -137,8 +137,8 @@ export function StopArrivalsCard({
                   }
                   className={`shrink-0 rounded-full border px-2 py-0.5 text-[10px] font-bold transition cursor-pointer ${
                     active
-                      ? 'border-slate-800 bg-slate-800 text-white'
-                      : 'border-slate-200 bg-slate-50 text-slate-700 hover:border-slate-300 hover:bg-white'
+                      ? 'border-neutral-900 bg-neutral-900 text-white'
+                      : 'border-neutral-200 bg-neutral-50 text-neutral-800 hover:border-neutral-300 hover:bg-white'
                   }`}
                 >
                   {line}
@@ -152,11 +152,11 @@ export function StopArrivalsCard({
       {/* Arrivals list */}
       <div className="overflow-y-auto px-3 py-2.5 space-y-1.5">
         {loading && arrivals.length === 0 ? (
-          <div className="py-4 text-center text-xs text-slate-400 animate-pulse">
+          <div className="py-4 text-center text-xs text-neutral-500 animate-pulse">
             Caricamento mezzi in arrivo...
           </div>
         ) : arrivals.length === 0 ? (
-          <div className="py-4 text-center text-xs text-slate-500">
+          <div className="py-4 text-center text-xs text-neutral-600">
             {selectedLine
               ? `Nessun passaggio imminente per la linea ${selectedLine}.`
               : 'Nessun passaggio live rilevato per questa fermata al momento.'}
@@ -178,8 +178,8 @@ export function StopArrivalsCard({
                 onClick={() => arr.vehicleId && onSelectVehicle(arr.vehicleId)}
                 className={`w-full rounded-xl border px-3 py-2 text-left transition ${
                   clickable
-                    ? 'border-slate-100 bg-slate-50/75 hover:border-slate-300 hover:bg-white cursor-pointer'
-                    : 'border-slate-100/70 bg-slate-50/40 opacity-85 cursor-default'
+                    ? 'border-neutral-200 bg-neutral-50/75 hover:border-neutral-300 hover:bg-white cursor-pointer'
+                    : 'border-neutral-100 bg-neutral-50/40 opacity-85 cursor-default'
                 }`}
               >
                 <div className="flex items-center justify-between gap-2">
@@ -190,8 +190,8 @@ export function StopArrivalsCard({
                       <VehicleGlyph type={arr.vehicleType} className="h-3 w-3" />
                       {arr.line}
                     </span>
-                    <span className="flex min-w-0 items-center gap-1 truncate text-xs font-medium text-slate-800">
-                      <ArrowRight className="h-3 w-3 shrink-0 text-slate-400" />
+                    <span className="flex min-w-0 items-center gap-1 truncate text-xs font-medium text-neutral-900">
+                      <ArrowRight className="h-3 w-3 shrink-0 text-neutral-400" />
                       <span className="truncate">{arr.destination || 'In servizio'}</span>
                     </span>
                   </div>
@@ -204,36 +204,36 @@ export function StopArrivalsCard({
                       />
                     )}
                     {countdown && (
-                      <span className="font-mono text-xs font-semibold text-slate-900">
+                      <span className="font-mono text-xs font-semibold text-neutral-900">
                         {countdown}
                       </span>
                     )}
                   </div>
                 </div>
 
-                <div className="mt-1 flex flex-wrap items-center justify-between gap-2 text-[10px] font-mono text-slate-400">
+                <div className="mt-1 flex flex-wrap items-center justify-between gap-2 text-[10px] font-mono text-neutral-500">
                   <div className="flex items-center gap-2">
                     {eta && <span>ETA {eta}</span>}
                     {rta && (
                       <span>
-                        RTA <strong className="text-slate-600">{rta}</strong>
+                        RTA <strong className="text-neutral-700">{rta}</strong>
                       </span>
                     )}
                     {arr.platformLabel && (
-                      <span className="rounded bg-slate-200/70 px-1 py-0.2 font-sans text-[9px] text-slate-600">
+                      <span className="rounded bg-neutral-200/70 px-1 py-0.2 font-sans text-[9px] text-neutral-700">
                         {arr.platformLabel}
                       </span>
                     )}
-                    {arr.isPassed && <span className="text-slate-400">Passato</span>}
+                    {arr.isPassed && <span className="text-neutral-400">Passato</span>}
                   </div>
                   {delay.tone !== 'unknown' && (
                     <span
                       className={
                         delay.tone === 'ontime'
-                          ? 'text-emerald-600'
+                          ? 'text-emerald-700'
                           : delay.tone === 'late'
-                            ? 'text-amber-600'
-                            : 'text-sky-600'
+                            ? 'text-orange-700'
+                            : 'text-purple-700'
                       }
                     >
                       {delay.label}

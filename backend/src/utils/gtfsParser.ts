@@ -147,6 +147,19 @@ export function buildCompactGtfsIndex(files: Map<string, string>): CompactGtfsIn
     if (!routeFallbackTrips.has(routeId) || (!routeFallbackTrips.get(routeId)!.shapeId && meta.shapeId)) {
       routeFallbackTrips.set(routeId, meta);
     }
+
+    const rMeta = routes.get(routeId);
+    const shortUpper = rMeta?.shortName?.trim().toUpperCase();
+    if (shortUpper) {
+      const sDirKey = `sn:${shortUpper}:${meta.directionId}`;
+      if (!routeFallbackTrips.has(sDirKey) || (!routeFallbackTrips.get(sDirKey)!.shapeId && meta.shapeId)) {
+        routeFallbackTrips.set(sDirKey, meta);
+      }
+      const sKey = `sn:${shortUpper}`;
+      if (!routeFallbackTrips.has(sKey) || (!routeFallbackTrips.get(sKey)!.shapeId && meta.shapeId)) {
+        routeFallbackTrips.set(sKey, meta);
+      }
+    }
   });
 
   // Parse shapes.txt into sorted, gently simplified Float32Array polylines

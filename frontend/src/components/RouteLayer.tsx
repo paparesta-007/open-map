@@ -76,7 +76,7 @@ export function RouteLayer({
 
     const baseColor = vType
       ? Cesium.Color.fromCssColorString(CATEGORY_THEMES[vType].hex)
-      : Cesium.Color.fromCssColorString('#3b7197');
+      : Cesium.Color.fromCssColorString('#EA580C');
     const fixedAlt = vType === 'aircraft' ? Math.max(40, vAlt) : null;
 
     const colorMaterial = (color: Cesium.Color) =>
@@ -97,7 +97,7 @@ export function RouteLayer({
         polylines.add({
           positions: hlPos,
           width: 4.2,
-          material: colorMaterial(Cesium.Color.fromCssColorString('#0284c7').withAlpha(0.92)),
+          material: colorMaterial(Cesium.Color.fromCssColorString('#E11D48').withAlpha(0.92)),
         });
       }
 

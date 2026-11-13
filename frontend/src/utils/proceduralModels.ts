@@ -9,9 +9,9 @@ function hexToRgb01(hex: string): RGB {
   return [((n >> 16) & 255) / 255, ((n >> 8) & 255) / 255, (n & 255) / 255];
 }
 
-const WHITE: RGB = [0.97, 0.98, 0.99];
-const GLASS: RGB = [0.15, 0.22, 0.34];
-const SLATE: RGB = [0.28, 0.34, 0.43];
+const WHITE: RGB = [0.99, 0.99, 0.99];
+const GLASS: RGB = [0.14, 0.14, 0.16];
+const SLATE: RGB = [0.22, 0.22, 0.24];
 
 class MeshBuilder {
   private positions: number[] = [];
@@ -229,17 +229,22 @@ export function buildVehicleGlb(variant: IconVariant): Uint8Array {
   switch (variant) {
     case 'aircraft': {
       const c = hexToRgb01(CATEGORY_THEMES.aircraft.hex);
-      // Fuselage + nose + cockpit
-      b.addBox(0, 1.8, 0, 2.8, 2.8, 22, WHITE);
-      b.addBox(0, 1.6, 12.2, 2.0, 2.0, 3.2, c);
-      b.addBox(0, 2.5, 10.8, 2.1, 0.9, 1.6, GLASS);
-      // Main wings + twin engines
-      b.addBox(0, 1.5, 0.5, 22, 0.55, 4.4, c);
-      b.addBox(-4.6, 0.8, 1.5, 1.3, 1.3, 3.2, SLATE);
-      b.addBox(4.6, 0.8, 1.5, 1.3, 1.3, 3.2, SLATE);
-      // Tail stabilizer & vertical fin
-      b.addBox(0, 1.9, -9.8, 7.8, 0.45, 2.2, c);
-      b.addBox(0, 4.2, -9.5, 0.55, 4.2, 2.8, c);
+      // Sleek fuselage + tapered nosecone + panoramic flight deck
+      b.addBox(0, 1.8, -0.5, 3.0, 2.9, 23, WHITE);
+      b.addBox(0, 1.8, 12.1, 2.1, 2.0, 2.6, c);
+      b.addBox(0, 1.65, 14.0, 1.15, 1.15, 1.7, c);
+      b.addBox(0, 2.75, 10.6, 2.15, 0.95, 1.8, GLASS);
+      // Swept primary wings (inner + outer span) + winglets + twin turbofans
+      b.addBox(0, 1.45, 1.2, 13.5, 0.6, 4.6, c);
+      b.addBox(-10.2, 1.55, -0.6, 7.6, 0.45, 2.8, c);
+      b.addBox(10.2, 1.55, -0.6, 7.6, 0.45, 2.8, c);
+      b.addBox(-13.8, 2.45, -1.2, 0.38, 1.9, 1.5, c);
+      b.addBox(13.8, 2.45, -1.2, 0.38, 1.9, 1.5, c);
+      b.addBox(-5.1, 0.75, 2.0, 1.45, 1.45, 3.6, SLATE);
+      b.addBox(5.1, 0.75, 2.0, 1.45, 1.45, 3.6, SLATE);
+      // Tail stabilizer & tall vertical fin
+      b.addBox(0, 2.0, -10.8, 8.8, 0.45, 2.4, c);
+      b.addBox(0, 4.7, -10.4, 0.6, 5.2, 3.2, c);
       break;
     }
     case 'helicopter': {
