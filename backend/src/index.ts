@@ -1,0 +1,59 @@
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import dotenv from 'dotenv';
+import { createServerApp } from './app.js';
+import { FlightWorker } from './workers/flightWorker.js';
+import { ShipWorker } from './workers/shipWorker.js';
+import { TransitWorker } from './workers/transitWorker.js';
+
+const __dirname = path.dirname(fileURLToPath(import.meta.url));
+dotenv.config({ path: path.resolve(__dirname, '../.env') });
+
+const PORT = Number(process.env.PORT || 4000);
+const VEHICLE_TTL_MS = Number(process.env.VEHICLE_TTL_MS || 120_000);
+const BROADCAST_INTERVAL_MS = Number(process.env.BROADCAST_INTERVAL_MS || 2_000);
+
+async function bootstrap(): Promise<void> {
+  const { fastify, store, gateway, routeService } = await createServerApp({
+    corsOrigin: process.env.CORS_ORIGIN || 'http://localhost:5173',
+    ttlMs: VEHICLE_TTL_MS,
+    broadcastIntervalMs: BROADCAST_INTERVAL_MS,
+  });
+
+  store.startCleanup();
+
+  const flightWorker = new FlightWorker(store, {
+    getFocusPoints: () => gateway.getActiveFocusPoints(),
+  });
+  gateway.setViewportFocusListener((lat, lon) => flightWorker.triggerViewportFetch(lat, lon));
+
+  const shipWorker = new ShipWorker(store);
+  const transitWorker = new TransitWorker(store);
+  routeService.registerFeeds(transitWorker.getFeeds());
+
+  await fastify.listen({ port: PORT, host: '0.0.0.0' });
+  console.log(`[Server] Backend LiveTracking in ascolto su http://localhost:${PORT} (WS: /ws)`);
+
+  gateway.start();
+  flightWorker.start();
+  shipWorker.start();
+  transitWorker.start();
+
+  const shutdown = async () => {
+    flightWorker.stop();
+    shipWorker.stop();
+    transitWorker.stop();
+    gateway.stop();
+    store.stopCleanup();
+    await fastify.close();
+    process.exit(0);
+  };
+
+  process.on('SIGINT', () => void shutdown());
+  process.on('SIGTERM', () => void shutdown());
+}
+
+bootstrap().catch((err) => {
+  console.error('[Server] Errore fatale avvio:', err);
+  process.exit(1);
+});

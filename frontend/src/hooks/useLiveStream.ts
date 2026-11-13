@@ -1,0 +1,143 @@
+import { useCallback, useEffect, useRef, useState } from 'react';
+import type {
+  BoundingBox,
+  SnapshotPayload,
+  StoreStats,
+  VehicleRecord,
+  VehicleType,
+} from '../types';
+
+export type ConnectionStatus = 'connecting' | 'connected' | 'reconnecting';
+
+interface SubscriptionState {
+  bbox: BoundingBox;
+  altitude: number;
+  filters: VehicleType[];
+  search: string;
+}
+
+const DEFAULT_WS_URL = import.meta.env.VITE_WS_URL || 'ws://localhost:4000/ws';
+
+const EMPTY_STATS: StoreStats = {
+  aircraft: 0,
+  ship: 0,
+  train: 0,
+  metro: 0,
+  tram: 0,
+  bus: 0,
+  total: 0,
+};
+
+export function useLiveStream(initialSub: SubscriptionState) {
+  const [status, setStatus] = useState<ConnectionStatus>('connecting');
+  const [vehicles, setVehicles] = useState<VehicleRecord[]>([]);
+  const [stats, setStats] = useState<StoreStats>(EMPTY_STATS);
+  const [lastUpdateAt, setLastUpdateAt] = useState<number | null>(null);
+
+  const wsRef = useRef<WebSocket | null>(null);
+  const subRef = useRef<SubscriptionState>(initialSub);
+  const reconnectAttemptRef = useRef(0);
+  const reconnectTimerRef = useRef<number | null>(null);
+  const disposedRef = useRef(false);
+
+  const sendSubscription = useCallback((sub: SubscriptionState) => {
+    subRef.current = sub;
+    const ws = wsRef.current;
+    if (ws && ws.readyState === WebSocket.OPEN) {
+      ws.send(
+        JSON.stringify({
+          type: 'subscribe',
+          bbox: sub.bbox,
+          altitude: sub.altitude,
+          filters: sub.filters,
+          search: sub.search,
+        }),
+      );
+    }
+  }, []);
+
+  useEffect(() => {
+    disposedRef.current = false;
+
+    const detachSocket = (ws: WebSocket | null) => {
+      if (!ws) return;
+      ws.onopen = null;
+      ws.onmessage = null;
+      ws.onclose = null;
+      ws.onerror = null;
+      if (ws.readyState === WebSocket.OPEN || ws.readyState === WebSocket.CONNECTING) {
+        ws.close();
+      }
+    };
+
+    const connect = () => {
+      if (disposedRef.current) return;
+      setStatus(reconnectAttemptRef.current === 0 ? 'connecting' : 'reconnecting');
+
+      const ws = new WebSocket(DEFAULT_WS_URL);
+      wsRef.current = ws;
+
+      ws.onopen = () => {
+        if (disposedRef.current) return;
+        reconnectAttemptRef.current = 0;
+        setStatus('connected');
+        const sub = subRef.current;
+        ws.send(
+          JSON.stringify({
+            type: 'subscribe',
+            bbox: sub.bbox,
+            altitude: sub.altitude,
+            filters: sub.filters,
+            search: sub.search,
+          }),
+        );
+      };
+
+      ws.onmessage = (event) => {
+        if (disposedRef.current) return;
+        try {
+          const payload = JSON.parse(event.data as string) as SnapshotPayload;
+          if (payload.type === 'snapshot') {
+            setVehicles(payload.vehicles);
+            setStats(payload.stats);
+            setLastUpdateAt(payload.timestamp);
+          }
+        } catch {
+          // Ignore malformed payloads
+        }
+      };
+
+      ws.onclose = () => {
+        if (disposedRef.current) return;
+        setStatus('reconnecting');
+        const delay = Math.min(12_000, 1_200 * Math.pow(2, reconnectAttemptRef.current));
+        reconnectAttemptRef.current += 1;
+        reconnectTimerRef.current = window.setTimeout(connect, delay);
+      };
+
+      ws.onerror = () => {
+        ws.close();
+      };
+    };
+
+    connect();
+
+    return () => {
+      disposedRef.current = true;
+      if (reconnectTimerRef.current !== null) {
+        window.clearTimeout(reconnectTimerRef.current);
+        reconnectTimerRef.current = null;
+      }
+      detachSocket(wsRef.current);
+      wsRef.current = null;
+    };
+  }, []);
+
+  return {
+    status,
+    vehicles,
+    stats,
+    lastUpdateAt,
+    sendSubscription,
+  };
+}

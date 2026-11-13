@@ -1,0 +1,62 @@
+import { MapPin } from 'lucide-react';
+import { CATEGORY_THEMES } from '../config/theme';
+import type { HoveredItemInfo } from '../types';
+import { VehicleGlyph } from '../utils/vehicleIcons';
+
+export function HoverTooltip({ info }: { info: HoveredItemInfo | null }) {
+  if (!info) return null;
+
+  const left = `${Math.min(window.innerWidth - 230, info.x + 14)}px`;
+  const top = `${Math.max(12, info.y - 16)}px`;
+
+  if (info.kind === 'stop') {
+    return (
+      <div
+        className="pointer-events-none fixed z-30 flex items-center gap-2 rounded-xl border border-slate-200/90 bg-white/95 px-2.5 py-1.5 shadow-sm backdrop-blur-md"
+        style={{ left, top }}
+      >
+        <MapPin className="h-3.5 w-3.5 shrink-0 text-slate-500" />
+        <div className="min-w-0">
+          <div className="truncate text-xs font-medium text-slate-800">{info.stopName}</div>
+          {info.etaLabel && (
+            <div className="text-[10px] text-slate-500">{info.etaLabel}</div>
+          )}
+        </div>
+      </div>
+    );
+  }
+
+  const { vehicle } = info;
+  const theme = CATEGORY_THEMES[vehicle.type];
+  const speedText =
+    vehicle.type === 'aircraft' || vehicle.type === 'ship'
+      ? `${Math.round(vehicle.speed * 1.94384)} kts`
+      : `${Math.round(vehicle.speed * 3.6)} km/h`;
+
+  return (
+    <div
+      className="pointer-events-none fixed z-30 flex items-center gap-2 rounded-xl border border-slate-200/90 bg-white/95 px-2.5 py-1.5 shadow-sm backdrop-blur-md"
+      style={{ left, top }}
+    >
+      <VehicleGlyph
+        type={vehicle.type}
+        isHelicopter={vehicle.meta?.isHelicopter}
+        className="h-4 w-4 shrink-0"
+      />
+      <div className="min-w-0">
+        <div className="flex items-center gap-1.5">
+          <span className="truncate text-xs font-semibold text-slate-800">
+            {vehicle.callsign}
+          </span>
+          {vehicle.speed > 0.5 && (
+            <span className="font-mono text-[10px] text-slate-400">{speedText}</span>
+          )}
+        </div>
+        <div className="truncate text-[10px] text-slate-500">
+          {vehicle.meta?.operator || theme.singularLabel}
+          {vehicle.meta?.city ? ` · ${vehicle.meta.city}` : ''}
+        </div>
+      </div>
+    </div>
+  );
+}
