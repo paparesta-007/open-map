@@ -450,13 +450,13 @@ export function VehicleLayer({
         item.lastArticulationTimeMs = nowMs;
         let rearHeading = heading;
         if (rec.type === 'tram' || rec.type === 'train') {
-          const wheelbaseM = rec.type === 'train' ? 28 : 13.5;
+          const wheelbaseM = rec.type === 'train' ? 22 : 8.0;
           item.rearHeading = stepArticulatedHeading(
             item.rearHeading,
             heading,
             rec.speed * artDtSec,
             wheelbaseM,
-            rec.type === 'train' ? 36 : 46,
+            rec.type === 'train' ? 16 : 22,
           );
           rearHeading = item.rearHeading;
 

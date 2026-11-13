@@ -93,12 +93,12 @@ describe('vehicle3dGeometry', () => {
   });
 
   it('articulates rear car heading smoothly around curves and snaps to route polyline curves', () => {
-    const nextRear = stepArticulatedHeading(0, 40, 6.75, 13.5, 46);
-    expect(nextRear).toBeCloseTo(20, 1);
+    const nextRear = stepArticulatedHeading(0, 20, 4.0, 8.0, 22);
+    expect(nextRear).toBeCloseTo(10, 1);
 
     // Turning past 90 deg clamps articulation hinge angle safely instead of jackknifing
-    const clamped = stepArticulatedHeading(0, 90, 0, 13.5, 46);
-    expect(clamped).toBeCloseTo(44, 1);
+    const clamped = stepArticulatedHeading(0, 90, 0, 8.0, 22);
+    expect(clamped).toBeCloseTo(68, 1);
 
     // 90-degree corner road shape heading North then East
     const cornerShape: Array<[number, number]> = [

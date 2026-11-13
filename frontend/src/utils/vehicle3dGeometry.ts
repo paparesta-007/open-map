@@ -32,19 +32,17 @@ export function stepArticulatedHeading(
   currentRearHeading: number,
   frontHeading: number,
   distanceTraveledM: number,
-  wheelbaseM = 13.5,
-  maxBendDeg = 46,
+  wheelbaseM = 8.0,
+  maxBendDeg = 22,
 ): number {
   const diff = normalizeSignedDegrees(frontHeading - currentRearHeading);
   if (Math.abs(diff) < 0.25) return wrap360Degrees(frontHeading);
 
-  let nextRear = currentRearHeading;
-  if (distanceTraveledM > 0.05) {
-    const chase = Math.min(1, distanceTraveledM / wheelbaseM);
-    nextRear = wrap360Degrees(currentRearHeading + diff * chase);
-  }
+  // Relax slowly toward frontHeading even when stopped at a station/light so GPS jitter
+  // doesn't leave a tram stuck crooked on a straight track.
+  const chase = distanceTraveledM > 0.05 ? Math.min(1, distanceTraveledM / wheelbaseM) : 0.08;
+  let nextRear = wrap360Degrees(currentRearHeading + diff * chase);
 
-  // Clamp maximum physical hinge deflection to avoid jackknife on noisy headings
   const clampedDiff = normalizeSignedDegrees(frontHeading - nextRear);
   if (Math.abs(clampedDiff) > maxBendDeg) {
     nextRear = wrap360Degrees(frontHeading - Math.sign(clampedDiff) * maxBendDeg);
