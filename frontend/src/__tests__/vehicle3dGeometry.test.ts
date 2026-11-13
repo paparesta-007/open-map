@@ -3,6 +3,8 @@ import {
   buildOrientedBoxRing,
   buildVehicle3dFeatures,
   isWithinViewportBounds,
+  sampleRouteCurveHeadings,
+  stepArticulatedHeading,
   supports3dExtrusionModel,
 } from '../utils/vehicle3dGeometry';
 
@@ -27,18 +29,19 @@ describe('vehicle3dGeometry', () => {
     expect(metroFeatures).toHaveLength(0);
   });
 
-  it('builds a sculpted multi-tier 4-car 3D train (undercarriage, chamfered loco cab, 3 coaches, roof pods)', () => {
+  it('builds a sculpted multi-tier 4-car 3D train with panoramic glass and roof pods', () => {
     const features = buildVehicle3dFeatures({
       id: 'trenitalia:REG:3248',
       type: 'train',
       lat: 45.062,
       lon: 7.679,
       heading: 35,
+      rearHeading: 25,
       isSelected: false,
       isHovered: false,
     });
 
-    expect(features).toHaveLength(4);
+    expect(features).toHaveLength(6);
     for (const f of features) {
       expect(f.properties?.pickId).toBe('trenitalia:REG:3248');
     }
@@ -47,24 +50,31 @@ describe('vehicle3dGeometry', () => {
     if (features[2].geometry.type === 'MultiPolygon') {
       expect(features[2].geometry.coordinates).toHaveLength(3);
     }
-    expect(features[3].properties?.baseHeight).toBe(3.6);
-    expect(features[3].properties?.height).toBeGreaterThan(4);
+    expect(features[3].properties?.color).toBe('#18181B');
+    expect(features[5].properties?.baseHeight).toBe(3.35);
+    expect(features[5].properties?.height).toBeGreaterThan(3.7);
   });
 
-  it('builds articulated multi-tier 3D tram cars and chamfered bus coach with HVAC roof', () => {
+  it('builds articulated 2-car 3D tram with pivot joint & window ribbon, and sculpted 5-tier bus', () => {
     const tramFeatures = buildVehicle3dFeatures({
       id: 'torino-gtt:4:101',
       type: 'tram',
       lat: 45.062,
       lon: 7.679,
-      heading: 90,
+      heading: 120,
+      rearHeading: 90,
       isSelected: false,
       isHovered: false,
     });
-    expect(tramFeatures).toHaveLength(3);
-    expect(tramFeatures[1].geometry.type).toBe('MultiPolygon');
-    if (tramFeatures[1].geometry.type === 'MultiPolygon') {
-      expect(tramFeatures[1].geometry.coordinates).toHaveLength(2);
+    expect(tramFeatures).toHaveLength(6);
+    expect(tramFeatures[0].geometry.type).toBe('Polygon'); // center pivot turntable joint
+    expect(tramFeatures[2].geometry.type).toBe('MultiPolygon');
+    if (tramFeatures[2].geometry.type === 'MultiPolygon') {
+      expect(tramFeatures[2].geometry.coordinates).toHaveLength(2);
+      // Verify front car & rear car pivot outward around different angles when turning
+      const frontTip = tramFeatures[2].geometry.coordinates[0][0][0];
+      const rearTip = tramFeatures[2].geometry.coordinates[1][0][4];
+      expect(frontTip).not.toEqual(rearTip);
     }
 
     const busFeatures = buildVehicle3dFeatures({
@@ -76,9 +86,30 @@ describe('vehicle3dGeometry', () => {
       isSelected: false,
       isHovered: false,
     });
-    expect(busFeatures).toHaveLength(3);
+    expect(busFeatures).toHaveLength(5);
     expect(busFeatures[1].geometry.type).toBe('Polygon');
-    expect(busFeatures[2].properties?.baseHeight).toBeGreaterThan(2.5);
+    expect(busFeatures[2].properties?.color).toBe('#18181B');
+    expect(busFeatures[4].properties?.baseHeight).toBeGreaterThan(2.8);
+  });
+
+  it('articulates rear car heading smoothly around curves and snaps to route polyline curves', () => {
+    const nextRear = stepArticulatedHeading(0, 40, 6.75, 13.5, 46);
+    expect(nextRear).toBeCloseTo(20, 1);
+
+    // Turning past 90 deg clamps articulation hinge angle safely instead of jackknifing
+    const clamped = stepArticulatedHeading(0, 90, 0, 13.5, 46);
+    expect(clamped).toBeCloseTo(44, 1);
+
+    // 90-degree corner road shape heading North then East
+    const cornerShape: Array<[number, number]> = [
+      [45.0, 7.6],
+      [45.001, 7.6],
+      [45.001, 7.601],
+    ];
+    const sampled = sampleRouteCurveHeadings(cornerShape, 45.001, 7.6, 12, 12);
+    expect(sampled).not.toBeNull();
+    expect(sampled!.frontHeading).toBeCloseTo(90, 0);
+    expect(sampled!.rearHeading).toBeCloseTo(0, 0);
   });
 
   it('orients rectangular rings accurately along heading and filters viewport bounds', () => {

@@ -7,11 +7,176 @@ export const MAX_SURFACE_3D_MODELS = 80;
 const METERS_PER_DEG_LAT = 111_320;
 
 /**
- * Exclude metro systems because they run underground; render 3D rectangular models
+ * Exclude metro systems because they run underground; render 3D models
  * only for above-ground rail/transit vehicles when in tilted 3D close-up view.
  */
 export function supports3dExtrusionModel(type: VehicleType): boolean {
   return type === 'train' || type === 'tram' || type === 'bus';
+}
+
+export function normalizeSignedDegrees(deg: number): number {
+  let d = ((deg % 360) + 540) % 360 - 180;
+  if (d >= 180) d -= 360;
+  return d;
+}
+
+export function wrap360Degrees(deg: number): number {
+  return ((deg % 360) + 360) % 360;
+}
+
+/**
+ * Articulated vehicle kinematic model: rear car tracks behind front car along distance traveled,
+ * clamping maximum hinge bend so stationary vehicles stopped mid-intersection stay bent along the curve.
+ */
+export function stepArticulatedHeading(
+  currentRearHeading: number,
+  frontHeading: number,
+  distanceTraveledM: number,
+  wheelbaseM = 13.5,
+  maxBendDeg = 46,
+): number {
+  const diff = normalizeSignedDegrees(frontHeading - currentRearHeading);
+  if (Math.abs(diff) < 0.25) return wrap360Degrees(frontHeading);
+
+  let nextRear = currentRearHeading;
+  if (distanceTraveledM > 0.05) {
+    const chase = Math.min(1, distanceTraveledM / wheelbaseM);
+    nextRear = wrap360Degrees(currentRearHeading + diff * chase);
+  }
+
+  // Clamp maximum physical hinge deflection to avoid jackknife on noisy headings
+  const clampedDiff = normalizeSignedDegrees(frontHeading - nextRear);
+  if (Math.abs(clampedDiff) > maxBendDeg) {
+    nextRear = wrap360Degrees(frontHeading - Math.sign(clampedDiff) * maxBendDeg);
+  }
+  return nextRear;
+}
+
+export function projectLatLonAlongHeading(
+  lat: number,
+  lon: number,
+  headingDeg: number,
+  alongM: number,
+  acrossM = 0,
+): [number, number] {
+  const rad = (headingDeg * Math.PI) / 180;
+  const fx = Math.sin(rad);
+  const fy = Math.cos(rad);
+  const rx = Math.cos(rad);
+  const ry = -Math.sin(rad);
+
+  const cosLat = Math.max(0.15, Math.cos((lat * Math.PI) / 180));
+  const metersPerDegLon = METERS_PER_DEG_LAT * cosLat;
+
+  const eastM = fx * alongM + rx * acrossM;
+  const northM = fy * alongM + ry * acrossM;
+  return [lat + northM / METERS_PER_DEG_LAT, lon + eastM / metersPerDegLon];
+}
+
+function bearingMeters(lat1: number, lon1: number, lat2: number, lon2: number): number {
+  const midLatRad = (((lat1 + lat2) * 0.5) * Math.PI) / 180;
+  const northM = (lat2 - lat1) * METERS_PER_DEG_LAT;
+  const eastM = (lon2 - lon1) * METERS_PER_DEG_LAT * Math.max(0.15, Math.cos(midLatRad));
+  return Math.hypot(eastM, northM);
+}
+
+function walkPolylinePoint(
+  shape: Array<[number, number]>,
+  segIdx: number,
+  segT: number,
+  distanceM: number,
+): [number, number] {
+  const dir = distanceM >= 0 ? 1 : -1;
+  let remaining = Math.abs(distanceM);
+  let i = segIdx;
+  let curLat = shape[i][0] + (shape[i + 1][0] - shape[i][0]) * segT;
+  let curLon = shape[i][1] + (shape[i + 1][1] - shape[i][1]) * segT;
+
+  while (remaining > 0) {
+    const targetPt = dir > 0 ? shape[i + 1] : shape[i];
+    const d = bearingMeters(curLat, curLon, targetPt[0], targetPt[1]);
+    if (d >= remaining && d > 0.01) {
+      const f = remaining / d;
+      return [curLat + (targetPt[0] - curLat) * f, curLon + (targetPt[1] - curLon) * f];
+    }
+    remaining -= d;
+    curLat = targetPt[0];
+    curLon = targetPt[1];
+    if (dir > 0) {
+      if (i + 1 >= shape.length - 1) break;
+      i++;
+    } else {
+      if (i - 1 < 0) break;
+      i--;
+    }
+  }
+  return [curLat, curLon];
+}
+
+function computeLocalBearingDeg(lat1: number, lon1: number, lat2: number, lon2: number): number | null {
+  const midLatRad = (((lat1 + lat2) * 0.5) * Math.PI) / 180;
+  const dy = (lat2 - lat1) * METERS_PER_DEG_LAT;
+  const dx = (lon2 - lon1) * METERS_PER_DEG_LAT * Math.max(0.15, Math.cos(midLatRad));
+  if (Math.hypot(dx, dy) < 0.2) return null;
+  return wrap360Degrees((Math.atan2(dx, dy) * 180) / Math.PI);
+}
+
+/**
+ * Samples true road/rail curve headings ahead & behind a vehicle along its route polyline shape.
+ */
+export function sampleRouteCurveHeadings(
+  shape: Array<[number, number]>,
+  lat: number,
+  lon: number,
+  frontSpanM = 12,
+  rearSpanM = 12,
+): { frontHeading: number; rearHeading: number } | null {
+  if (shape.length < 2) return null;
+
+  const cosLat = Math.max(0.15, Math.cos((lat * Math.PI) / 180));
+  let bestIdx = 0;
+  let bestT = 0;
+  let bestDistSq = Infinity;
+
+  for (let i = 0; i < shape.length - 1; i++) {
+    const ax = shape[i][1] * cosLat;
+    const ay = shape[i][0];
+    const bx = shape[i + 1][1] * cosLat;
+    const by = shape[i + 1][0];
+    const px = lon * cosLat;
+    const py = lat;
+
+    const abx = bx - ax;
+    const aby = by - ay;
+    const lenSq = abx * abx + aby * aby;
+    const t = lenSq > 1e-12 ? Math.max(0, Math.min(1, ((px - ax) * abx + (py - ay) * aby) / lenSq)) : 0;
+    const cx = ax + abx * t;
+    const cy = ay + aby * t;
+    const distSq = (px - cx) ** 2 + (py - cy) ** 2;
+    if (distSq < bestDistSq) {
+      bestDistSq = distSq;
+      bestIdx = i;
+      bestT = t;
+    }
+  }
+
+  // Only bind to curve headings when vehicle lies within ~75m of the snapped shape
+  if (Math.sqrt(bestDistSq) * METERS_PER_DEG_LAT > 75) {
+    return null;
+  }
+
+  const centerPt = walkPolylinePoint(shape, bestIdx, bestT, 0);
+  const aheadPt = walkPolylinePoint(shape, bestIdx, bestT, frontSpanM);
+  const behindPt = walkPolylinePoint(shape, bestIdx, bestT, -rearSpanM);
+
+  const frontHeading = computeLocalBearingDeg(centerPt[0], centerPt[1], aheadPt[0], aheadPt[1]);
+  const rearHeading = computeLocalBearingDeg(behindPt[0], behindPt[1], centerPt[0], centerPt[1]);
+  if (frontHeading === null && rearHeading === null) return null;
+
+  return {
+    frontHeading: frontHeading ?? rearHeading!,
+    rearHeading: rearHeading ?? frontHeading!,
+  };
 }
 
 export function buildOrientedBoxRing(
@@ -41,20 +206,9 @@ export function buildChamferedBoxRing(
   frontTaper = 0.58,
   backTaper = 0.78,
 ): Array<[number, number]> {
-  const rad = (headingDeg * Math.PI) / 180;
-  // Local tangent unit vectors: forward (along heading) & right (+90 deg) in (east, north)
-  const fx = Math.sin(rad);
-  const fy = Math.cos(rad);
-  const rx = Math.cos(rad);
-  const ry = -Math.sin(rad);
-
-  const cosLat = Math.max(0.15, Math.cos((lat * Math.PI) / 180));
-  const metersPerDegLon = METERS_PER_DEG_LAT * cosLat;
-
   const project = (alongM: number, acrossM: number): [number, number] => {
-    const eastM = fx * alongM + rx * acrossM;
-    const northM = fy * alongM + ry * acrossM;
-    return [lon + eastM / metersPerDegLon, lat + northM / METERS_PER_DEG_LAT];
+    const [pLat, pLon] = projectLatLonAlongHeading(lat, lon, headingDeg, alongM, acrossM);
+    return [pLon, pLat];
   };
 
   if (frontChamferM <= 0 && backChamferM <= 0) {
@@ -84,14 +238,35 @@ export function buildChamferedBoxRing(
   return pts;
 }
 
+function buildPivotJointRing(lat: number, lon: number, radiusM = 0.92): Array<[number, number]> {
+  const cosLat = Math.max(0.15, Math.cos((lat * Math.PI) / 180));
+  const metersPerDegLon = METERS_PER_DEG_LAT * cosLat;
+  const pts: Array<[number, number]> = [];
+  for (let i = 0; i < 8; i++) {
+    const ang = (i * Math.PI) / 4;
+    pts.push([
+      lon + (Math.cos(ang) * radiusM) / metersPerDegLon,
+      lat + (Math.sin(ang) * radiusM) / METERS_PER_DEG_LAT,
+    ]);
+  }
+  pts.push(pts[0]);
+  return pts;
+}
+
 export interface Vehicle3dBuildInput {
   id: string;
   type: VehicleType;
   lat: number;
   lon: number;
   heading: number;
+  rearHeading?: number;
   isSelected: boolean;
   isHovered: boolean;
+}
+
+function lerpDeg(a: number, b: number, t: number): number {
+  const diff = normalizeSignedDegrees(b - a);
+  return wrap360Degrees(a + diff * t);
 }
 
 export function buildVehicle3dFeatures(input: Vehicle3dBuildInput): GeoJSON.Feature[] {
@@ -100,135 +275,201 @@ export function buildVehicle3dFeatures(input: Vehicle3dBuildInput): GeoJSON.Feat
     return [];
   }
 
+  const rearHeading = input.rearHeading ?? heading;
+
   if (type === 'train') {
     const cabBody = isSelected ? '#7C3AED' : isHovered ? '#6D28D9' : '#4C1D95';
     const coachBody = isSelected ? '#9333EA' : isHovered ? '#7C3AED' : '#6D28D9';
-    const roofTint = isSelected ? '#DDD6FE' : '#C4B5FD';
+    const crownColor = isSelected ? '#A855F7' : '#8B5CF6';
+    const roofPodColor = isSelected ? '#F5F3FF' : '#E5E5E5';
 
-    // Disjoint vertical tiers prevent Z-fighting while MapLibre shades stepped loco cab + 3 coaches
+    // Progressive articulation along hinge joints: lead loco -> coach 1 -> coach 2 -> coach 3
+    const h0 = heading;
+    const h1 = lerpDeg(heading, rearHeading, 0.32);
+    const h2 = lerpDeg(heading, rearHeading, 0.68);
+    const h3 = rearHeading;
+
+    const p0: [number, number] = [lat, lon];
+    const p1 = projectLatLonAlongHeading(p0[0], p0[1], h0, -13.6);
+    const p2 = projectLatLonAlongHeading(p1[0], p1[1], h1, -13.6);
+    const p3 = projectLatLonAlongHeading(p2[0], p2[1], h2, -13.6);
+
     const chassisRings = [
-      buildChamferedBoxRing(lat, lon, heading, 26.2, 13.8, 1.38, 1.2, 0.3, 0.62, 0.9),
-      buildOrientedBoxRing(lat, lon, heading, 12.2, -0.2, 1.32),
-      buildOrientedBoxRing(lat, lon, heading, -1.7, -14.1, 1.32),
-      buildOrientedBoxRing(lat, lon, heading, -15.6, -28.0, 1.32),
+      buildChamferedBoxRing(p0[0], p0[1], h0, 13.0, 0.4, 1.24, 1.2, 0.25, 0.58, 0.9),
+      buildOrientedBoxRing(p1[0], p1[1], h1, 13.0, 0.4, 1.22),
+      buildOrientedBoxRing(p2[0], p2[1], h2, 13.0, 0.4, 1.22),
+      buildChamferedBoxRing(p3[0], p3[1], h3, 13.0, 0.4, 1.22, 0.25, 0.7, 0.9, 0.72),
     ];
 
-    const cabHullRing = buildChamferedBoxRing(lat, lon, heading, 27.4, 13.5, 1.65, 3.2, 0.25, 0.44, 0.95);
+    const locoHullRing = buildChamferedBoxRing(p0[0], p0[1], h0, 13.8, 0.2, 1.44, 3.0, 0.2, 0.42, 0.96);
     const coachHullRings = [
-      buildChamferedBoxRing(lat, lon, heading, 12.6, -0.4, 1.6, 0.4, 0.4, 0.88, 0.88),
-      buildChamferedBoxRing(lat, lon, heading, -1.3, -14.3, 1.6, 0.4, 0.4, 0.88, 0.88),
-      buildChamferedBoxRing(lat, lon, heading, -15.2, -28.2, 1.6, 0.4, 0.8, 0.88, 0.72),
+      buildChamferedBoxRing(p1[0], p1[1], h1, 13.2, 0.2, 1.42, 0.35, 0.35, 0.9, 0.9),
+      buildChamferedBoxRing(p2[0], p2[1], h2, 13.2, 0.2, 1.42, 0.35, 0.35, 0.9, 0.9),
+      buildChamferedBoxRing(p3[0], p3[1], h3, 13.2, 0.2, 1.42, 0.35, 0.9, 0.9, 0.7),
+    ];
+
+    // Dark tinted panoramic passenger window belt
+    const glassRings = [
+      buildChamferedBoxRing(p0[0], p0[1], h0, 12.9, 0.45, 1.38, 2.2, 0.2, 0.44, 0.96),
+      buildOrientedBoxRing(p1[0], p1[1], h1, 12.7, 0.65, 1.37),
+      buildOrientedBoxRing(p2[0], p2[1], h2, 12.7, 0.65, 1.37),
+      buildOrientedBoxRing(p3[0], p3[1], h3, 12.7, 0.85, 1.37),
+    ];
+
+    const crownRings = [
+      buildChamferedBoxRing(p0[0], p0[1], h0, 11.4, 0.35, 1.28, 1.6, 0.2, 0.5, 0.95),
+      buildChamferedBoxRing(p1[0], p1[1], h1, 12.8, 0.35, 1.28, 0.3, 0.3, 0.92, 0.92),
+      buildChamferedBoxRing(p2[0], p2[1], h2, 12.8, 0.35, 1.28, 0.3, 0.3, 0.92, 0.92),
+      buildChamferedBoxRing(p3[0], p3[1], h3, 12.8, 0.5, 1.28, 0.3, 0.7, 0.92, 0.78),
     ];
 
     const roofPodRings = [
-      buildChamferedBoxRing(lat, lon, heading, 23.4, 14.5, 1.05, 1.4, 0.3, 0.55, 0.92),
-      buildOrientedBoxRing(lat, lon, heading, 10.6, 1.6, 0.95),
-      buildOrientedBoxRing(lat, lon, heading, -3.3, -12.3, 0.95),
-      buildOrientedBoxRing(lat, lon, heading, -17.2, -26.2, 0.95),
+      buildOrientedBoxRing(p0[0], p0[1], h0, 9.2, 2.4, 0.74),
+      buildOrientedBoxRing(p1[0], p1[1], h1, 10.6, 2.8, 0.72),
+      buildOrientedBoxRing(p2[0], p2[1], h2, 10.6, 2.8, 0.72),
+      buildOrientedBoxRing(p3[0], p3[1], h3, 10.6, 2.8, 0.72),
     ];
 
     return [
       {
         type: 'Feature',
-        geometry: {
-          type: 'MultiPolygon',
-          coordinates: chassisRings.map((ring) => [ring]),
-        },
-        properties: { pickId: id, color: '#1E1B4B', height: 0.68, baseHeight: 0 },
+        geometry: { type: 'MultiPolygon', coordinates: chassisRings.map((r) => [r]) },
+        properties: { pickId: id, color: '#18181B', height: 0.52, baseHeight: 0 },
       },
       {
         type: 'Feature',
-        geometry: {
-          type: 'Polygon',
-          coordinates: [cabHullRing],
-        },
-        properties: { pickId: id, color: cabBody, height: 3.78, baseHeight: 0.68 },
+        geometry: { type: 'Polygon', coordinates: [locoHullRing] },
+        properties: { pickId: id, color: cabBody, height: 1.85, baseHeight: 0.52 },
       },
       {
         type: 'Feature',
-        geometry: {
-          type: 'MultiPolygon',
-          coordinates: coachHullRings.map((ring) => [ring]),
-        },
-        properties: { pickId: id, color: coachBody, height: 3.6, baseHeight: 0.68 },
+        geometry: { type: 'MultiPolygon', coordinates: coachHullRings.map((r) => [r]) },
+        properties: { pickId: id, color: coachBody, height: 1.85, baseHeight: 0.52 },
       },
       {
         type: 'Feature',
-        geometry: {
-          type: 'MultiPolygon',
-          coordinates: roofPodRings.map((ring) => [ring]),
-        },
-        properties: { pickId: id, color: roofTint, height: 4.18, baseHeight: 3.6 },
+        geometry: { type: 'MultiPolygon', coordinates: glassRings.map((r) => [r]) },
+        properties: { pickId: id, color: '#18181B', height: 2.65, baseHeight: 1.85 },
+      },
+      {
+        type: 'Feature',
+        geometry: { type: 'MultiPolygon', coordinates: crownRings.map((r) => [r]) },
+        properties: { pickId: id, color: crownColor, height: 3.35, baseHeight: 2.65 },
+      },
+      {
+        type: 'Feature',
+        geometry: { type: 'MultiPolygon', coordinates: roofPodRings.map((r) => [r]) },
+        properties: { pickId: id, color: roofPodColor, height: 3.74, baseHeight: 3.35 },
       },
     ];
   }
 
   if (type === 'tram') {
-    const tramBody = isSelected ? '#22C55E' : isHovered ? '#16A34A' : '#15803D';
-    const bellowsRing = buildOrientedBoxRing(lat, lon, heading, 1.25, -1.25, 0.92);
-    const carRings = [
-      buildChamferedBoxRing(lat, lon, heading, 13.6, 1.1, 1.28, 1.6, 0.2, 0.56, 0.95),
-      buildChamferedBoxRing(lat, lon, heading, -1.1, -13.6, 1.28, 0.2, 1.6, 0.95, 0.56),
+    const tramLower = isSelected ? '#16A34A' : isHovered ? '#15803D' : '#15803D';
+    const tramCrown = isSelected ? '#4ADE80' : '#22C55E';
+
+    // Center articulation joint sits at (lat, lon): front car extends ahead at `heading`,
+    // rear car pivots backward along `rearHeading` so curves bend smoothly instead of cutting corners!
+    const pivotJoint = buildPivotJointRing(lat, lon, 0.94);
+
+    const skirtRings = [
+      buildChamferedBoxRing(lat, lon, heading, 12.2, 0.9, 0.98, 1.3, 0.2, 0.56, 0.94),
+      buildChamferedBoxRing(lat, lon, rearHeading, -0.9, -12.2, 0.98, 0.2, 1.3, 0.94, 0.56),
+    ];
+    const bodyRings = [
+      buildChamferedBoxRing(lat, lon, heading, 12.6, 0.85, 1.12, 1.65, 0.15, 0.54, 0.95),
+      buildChamferedBoxRing(lat, lon, rearHeading, -0.85, -12.6, 1.12, 0.15, 1.65, 0.95, 0.54),
+    ];
+    const windowRings = [
+      buildChamferedBoxRing(lat, lon, heading, 12.2, 1.0, 1.07, 1.5, 0.1, 0.56, 0.95),
+      buildChamferedBoxRing(lat, lon, rearHeading, -1.0, -12.2, 1.07, 0.1, 1.5, 0.95, 0.56),
     ];
     const roofRings = [
-      buildOrientedBoxRing(lat, lon, heading, 9.8, 3.2, 0.72),
-      buildOrientedBoxRing(lat, lon, heading, -3.2, -9.8, 0.72),
+      buildChamferedBoxRing(lat, lon, heading, 11.4, 1.05, 0.98, 1.2, 0.1, 0.6, 0.95),
+      buildChamferedBoxRing(lat, lon, rearHeading, -1.05, -11.4, 0.98, 0.1, 1.2, 0.95, 0.6),
+    ];
+    const hvacAndPantographRings = [
+      buildOrientedBoxRing(lat, lon, heading, 8.8, 4.4, 0.56),
+      buildOrientedBoxRing(lat, lon, rearHeading, -4.4, -8.8, 0.56),
     ];
 
     return [
       {
         type: 'Feature',
-        geometry: {
-          type: 'Polygon',
-          coordinates: [bellowsRing],
-        },
-        properties: { pickId: id, color: '#262626', height: 3.05, baseHeight: 0.3 },
+        geometry: { type: 'Polygon', coordinates: [pivotJoint] },
+        properties: { pickId: id, color: '#262626', height: 3.05, baseHeight: 0.26 },
       },
       {
         type: 'Feature',
-        geometry: {
-          type: 'MultiPolygon',
-          coordinates: carRings.map((ring) => [ring]),
-        },
-        properties: { pickId: id, color: tramBody, height: 3.25, baseHeight: 0.4 },
+        geometry: { type: 'MultiPolygon', coordinates: skirtRings.map((r) => [r]) },
+        properties: { pickId: id, color: '#14532D', height: 0.42, baseHeight: 0 },
       },
       {
         type: 'Feature',
-        geometry: {
-          type: 'MultiPolygon',
-          coordinates: roofRings.map((ring) => [ring]),
-        },
-        properties: { pickId: id, color: '#BBF7D0', height: 3.72, baseHeight: 3.25 },
+        geometry: { type: 'MultiPolygon', coordinates: bodyRings.map((r) => [r]) },
+        properties: { pickId: id, color: tramLower, height: 1.72, baseHeight: 0.42 },
+      },
+      {
+        type: 'Feature',
+        geometry: { type: 'MultiPolygon', coordinates: windowRings.map((r) => [r]) },
+        properties: { pickId: id, color: '#18181B', height: 2.58, baseHeight: 1.72 },
+      },
+      {
+        type: 'Feature',
+        geometry: { type: 'MultiPolygon', coordinates: roofRings.map((r) => [r]) },
+        properties: { pickId: id, color: tramCrown, height: 3.16, baseHeight: 2.58 },
+      },
+      {
+        type: 'Feature',
+        geometry: { type: 'MultiPolygon', coordinates: hvacAndPantographRings.map((r) => [r]) },
+        properties: { pickId: id, color: '#E5E5E5', height: 3.56, baseHeight: 3.16 },
       },
     ];
   }
 
-  // Bus: chamfered aerodynamic hull + dark chassis skirt + rooftop HVAC pod
-  const busColor = isSelected ? '#FB923C' : isHovered ? '#F97316' : '#EA580C';
+  // Bus: sleeker lane-accurate width + dark tinted window belt + cream rooftop HVAC pod
+  const busLower = isSelected ? '#F97316' : isHovered ? '#FB923C' : '#EA580C';
+  const busCrown = isSelected ? '#FB923C' : '#F97316';
   return [
     {
       type: 'Feature',
       geometry: {
         type: 'Polygon',
-        coordinates: [buildChamferedBoxRing(lat, lon, heading, 5.9, -5.9, 1.14, 0.7, 0.4, 0.72, 0.85)],
+        coordinates: [buildChamferedBoxRing(lat, lon, heading, 5.7, -5.7, 1.02, 0.65, 0.4, 0.72, 0.85)],
       },
-      properties: { pickId: id, color: '#292524', height: 0.52, baseHeight: 0 },
+      properties: { pickId: id, color: '#1C1917', height: 0.42, baseHeight: 0 },
     },
     {
       type: 'Feature',
       geometry: {
         type: 'Polygon',
-        coordinates: [buildChamferedBoxRing(lat, lon, heading, 6.2, -6.2, 1.32, 0.95, 0.45, 0.68, 0.88)],
+        coordinates: [buildChamferedBoxRing(lat, lon, heading, 6.0, -6.0, 1.18, 0.9, 0.45, 0.68, 0.88)],
       },
-      properties: { pickId: id, color: busColor, height: 2.86, baseHeight: 0.52 },
+      properties: { pickId: id, color: busLower, height: 1.62, baseHeight: 0.42 },
     },
     {
       type: 'Feature',
       geometry: {
         type: 'Polygon',
-        coordinates: [buildOrientedBoxRing(lat, lon, heading, 2.8, -3.8, 0.86)],
+        coordinates: [buildChamferedBoxRing(lat, lon, heading, 5.85, -5.85, 1.13, 0.85, 0.35, 0.68, 0.9)],
       },
-      properties: { pickId: id, color: '#FED7AA', height: 3.26, baseHeight: 2.86 },
+      properties: { pickId: id, color: '#18181B', height: 2.42, baseHeight: 1.62 },
+    },
+    {
+      type: 'Feature',
+      geometry: {
+        type: 'Polygon',
+        coordinates: [buildChamferedBoxRing(lat, lon, heading, 5.55, -5.65, 1.09, 0.75, 0.35, 0.72, 0.9)],
+      },
+      properties: { pickId: id, color: busCrown, height: 2.86, baseHeight: 2.42 },
+    },
+    {
+      type: 'Feature',
+      geometry: {
+        type: 'Polygon',
+        coordinates: [buildOrientedBoxRing(lat, lon, heading, 2.4, -3.4, 0.72)],
+      },
+      properties: { pickId: id, color: '#FFEDD5', height: 3.22, baseHeight: 2.86 },
     },
   ];
 }

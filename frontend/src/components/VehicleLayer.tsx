@@ -25,7 +25,10 @@ import {
   buildVehicle3dFeatures,
   isWithinViewportBounds,
   MAX_SURFACE_3D_MODELS,
+  projectLatLonAlongHeading,
+  sampleRouteCurveHeadings,
   SELECTED_3D_ALTITUDE_M,
+  stepArticulatedHeading,
   SURFACE_3D_ALTITUDE_M,
   supports3dExtrusionModel,
 } from '../utils/vehicle3dGeometry';
@@ -74,6 +77,8 @@ interface TrackedVehicle {
   offsetLat: number;
   offsetLon: number;
   prevHeading: number;
+  rearHeading: number;
+  lastArticulationTimeMs: number;
 }
 
 function getVariantScaleMultiplier(variant: IconVariant): number {
@@ -115,6 +120,7 @@ interface VehicleLayerProps {
   hoveredId: string | null;
   followSelected: boolean;
   whitelistVehicleIds?: Set<string> | null;
+  selectedRouteShape?: Array<[number, number]> | null;
   onLiveTelemetry?: (vehicle: VehicleRecord | null) => void;
 }
 
@@ -131,6 +137,7 @@ export function VehicleLayer({
   hoveredId,
   followSelected,
   whitelistVehicleIds,
+  selectedRouteShape,
   onLiveTelemetry,
 }: VehicleLayerProps) {
   const trackedRef = useRef<Map<string, TrackedVehicle>>(new Map());
@@ -139,6 +146,7 @@ export function VehicleLayer({
   const followRef = useRef(followSelected);
   const mapStyleRef = useRef(mapStyle);
   const whitelistRef = useRef(whitelistVehicleIds);
+  const selectedRouteShapeRef = useRef(selectedRouteShape);
   const onLiveTelemetryRef = useRef(onLiveTelemetry);
   const dirtyRef = useRef(true);
 
@@ -147,12 +155,13 @@ export function VehicleLayer({
   followRef.current = followSelected;
   mapStyleRef.current = mapStyle;
   whitelistRef.current = whitelistVehicleIds;
+  selectedRouteShapeRef.current = selectedRouteShape;
   onLiveTelemetryRef.current = onLiveTelemetry;
 
-  // Trigger an immediate frame update when selection/hover/style/whitelist changes
+  // Trigger an immediate frame update when selection/hover/style/whitelist/shape changes
   useEffect(() => {
     dirtyRef.current = true;
-  }, [selectedId, hoveredId, mapStyle, whitelistVehicleIds]);
+  }, [selectedId, hoveredId, mapStyle, whitelistVehicleIds, selectedRouteShape]);
 
   // Attach GeoJSON sources, crisp 3x sprites & MapLibre GPU layers (resilient across style swaps)
   useEffect(() => {
@@ -434,7 +443,37 @@ export function VehicleLayer({
 
         const lat = extrap.lat + item.offsetLat * decay;
         const lon = extrap.lon + item.offsetLon * decay;
-        const heading = lerpHeadingDegrees(item.prevHeading, rec.heading, blendFactor);
+        let heading = lerpHeadingDegrees(item.prevHeading, rec.heading, blendFactor);
+
+        // Articulated rear-car kinematics: follow road/rail curves smoothly instead of cutting corners
+        const artDtSec = Math.max(0, Math.min(1, (nowMs - item.lastArticulationTimeMs) / 1000));
+        item.lastArticulationTimeMs = nowMs;
+        let rearHeading = heading;
+        if (rec.type === 'tram' || rec.type === 'train') {
+          const wheelbaseM = rec.type === 'train' ? 28 : 13.5;
+          item.rearHeading = stepArticulatedHeading(
+            item.rearHeading,
+            heading,
+            rec.speed * artDtSec,
+            wheelbaseM,
+            rec.type === 'train' ? 36 : 46,
+          );
+          rearHeading = item.rearHeading;
+
+          if (isSelected && selectedRouteShapeRef.current && selectedRouteShapeRef.current.length >= 2) {
+            const curve = sampleRouteCurveHeadings(
+              selectedRouteShapeRef.current,
+              lat,
+              lon,
+              rec.type === 'train' ? 18 : 11,
+              rec.type === 'train' ? 22 : 11,
+            );
+            if (curve) {
+              heading = curve.frontHeading;
+              rearHeading = curve.rearHeading;
+            }
+          }
+        }
 
         let wants3dBox = false;
         if (show3dSurfaceModels && supports3dExtrusionModel(rec.type)) {
@@ -455,6 +494,7 @@ export function VehicleLayer({
                 lat,
                 lon,
                 heading,
+                rearHeading,
                 isSelected,
                 isHovered,
               }),
@@ -514,7 +554,7 @@ export function VehicleLayer({
         const liftPx = isAirborneAircraft
           ? -Math.round(Math.min(34, (rec.altitude / 12_000) * 28 * pitchRatio))
           : wants3dBox && mode === 'circle'
-            ? -14
+            ? -18
             : 0;
 
         const wantsLabel =
@@ -537,27 +577,72 @@ export function VehicleLayer({
           labelBudget--;
         }
 
-        vehicleFeatures.push({
-          type: 'Feature',
-          geometry: {
-            type: 'Point',
-            coordinates: [lon, lat],
-          },
-          properties: {
-            pickId: id,
-            mode,
-            spriteId,
-            heading: isRotatedSprite ? heading : 0,
-            iconScale: baseScale,
-            iconOffset: liftPx !== 0 ? [0, liftPx] : [0, 0],
-            dotSize: isSelected ? 7.5 : isHovered ? 6 : 4.2,
-            color: CATEGORY_THEMES[rec.type].hex,
-            hasShadow: isAirborneAircraft && mode === 'dir' ? 1 : 0,
-            shadowRadius: isSelected ? 6.5 : 4.6,
-            label: wantsLabel ? item.badgeLabel : '',
-            priority: isSelected ? 100 : isHovered ? 50 : 0,
-          },
-        });
+        if (use2dTopDownSprite && mode === 'dir' && rec.type === 'tram') {
+          // Render two separate pivoted tram car sprites in 2D street close-up so bends follow intersections
+          const [fLat, fLon] = projectLatLonAlongHeading(lat, lon, heading, 6.2);
+          const [rLat, rLon] = projectLatLonAlongHeading(lat, lon, rearHeading, -6.2);
+          const carScale = baseScale * 0.82;
+          vehicleFeatures.push(
+            {
+              type: 'Feature',
+              geometry: { type: 'Point', coordinates: [rLon, rLat] },
+              properties: {
+                pickId: id,
+                mode: 'dir',
+                spriteId: 'veh2d:tram_rear',
+                heading: rearHeading,
+                iconScale: carScale,
+                iconOffset: [0, 0],
+                dotSize: 4.2,
+                color: CATEGORY_THEMES.tram.hex,
+                hasShadow: 0,
+                shadowRadius: 0,
+                label: '',
+                priority: isSelected ? 100 : isHovered ? 50 : 0,
+              },
+            },
+            {
+              type: 'Feature',
+              geometry: { type: 'Point', coordinates: [fLon, fLat] },
+              properties: {
+                pickId: id,
+                mode: 'dir',
+                spriteId: 'veh2d:tram_front',
+                heading,
+                iconScale: carScale,
+                iconOffset: [0, 0],
+                dotSize: 4.2,
+                color: CATEGORY_THEMES.tram.hex,
+                hasShadow: 0,
+                shadowRadius: 0,
+                label: wantsLabel ? item.badgeLabel : '',
+                priority: isSelected ? 101 : isHovered ? 51 : 1,
+              },
+            },
+          );
+        } else {
+          vehicleFeatures.push({
+            type: 'Feature',
+            geometry: {
+              type: 'Point',
+              coordinates: [lon, lat],
+            },
+            properties: {
+              pickId: id,
+              mode,
+              spriteId,
+              heading: isRotatedSprite ? heading : 0,
+              iconScale: baseScale,
+              iconOffset: liftPx !== 0 ? [0, liftPx] : [0, 0],
+              dotSize: isSelected ? 7.5 : isHovered ? 6 : 4.2,
+              color: CATEGORY_THEMES[rec.type].hex,
+              hasShadow: isAirborneAircraft && mode === 'dir' ? 1 : 0,
+              shadowRadius: isSelected ? 6.5 : 4.6,
+              label: wantsLabel ? item.badgeLabel : '',
+              priority: isSelected ? 100 : isHovered ? 50 : 0,
+            },
+          });
+        }
 
         // Apple/iPhone-Maps-style radial heading fan cone behind moving circular bus/tram/metro badges
         if (mode === 'circle' && (isSelected || altitude <= 8_000)) {
@@ -686,6 +771,9 @@ export function VehicleLayer({
           existing.anchorTimeMs = nowMs;
           existing.offsetLat = snapImmediately ? 0 : curLat - v.lat;
           existing.offsetLon = snapImmediately ? 0 : curLon - v.lon;
+          if (snapImmediately) {
+            existing.rearHeading = v.heading;
+          }
         }
         existing.record = v;
       } else {
@@ -701,6 +789,8 @@ export function VehicleLayer({
           offsetLat: 0,
           offsetLon: 0,
           prevHeading: v.heading,
+          rearHeading: v.heading,
+          lastArticulationTimeMs: nowMs,
         });
       }
     }

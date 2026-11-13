@@ -420,6 +420,7 @@ export default function App() {
               }
               followSelected={followSelected}
               whitelistVehicleIds={stationWhitelistVehicleIds}
+              selectedRouteShape={selectedRoute?.shape ?? null}
               onLiveTelemetry={setLiveSelectedVehicle}
             />
           </>

@@ -338,45 +338,65 @@ function draw2dBusSprite(): HTMLCanvasElement {
   });
 }
 
-function draw2dTramSprite(): HTMLCanvasElement {
+function draw2dTramCarSprite(isFront: boolean): HTMLCanvasElement {
   const { hex, strokeHex } = CATEGORY_THEMES.tram;
   return createHiDpiCanvas((ctx) => {
-    // 2 coupled tram cars + central articulation joint
-    ctx.lineWidth = 4.4;
-    ctx.strokeStyle = '#ffffff';
-    ctx.beginPath();
-    ctx.roundRect(23.5, 6, 17, 23.5, 5);
-    ctx.roundRect(23.5, 34.5, 17, 23.5, 5);
-    ctx.stroke();
+    const hull = isFront
+      ? 'M32 7 C38.5 7 42 12 42 18.5 V55 C42 56.5 40.8 57.5 39.2 57.5 H24.8 C23.2 57.5 22 56.5 22 55 V18.5 C22 12 25.5 7 32 7 Z'
+      : 'M24.8 6.5 H39.2 C40.8 6.5 42 7.5 42 9 V45.5 C42 52 38.5 57 32 57 C25.5 57 22 52 22 45.5 V9 C22 7.5 23.2 6.5 24.8 6.5 Z';
 
-    ctx.fillStyle = '#262626';
-    ctx.fillRect(26, 28, 12, 8);
+    const path = new Path2D(hull);
+    ctx.lineWidth = 4.6;
+    ctx.strokeStyle = '#ffffff';
+    ctx.stroke(path);
 
     ctx.fillStyle = hex;
-    ctx.beginPath();
-    ctx.roundRect(23.5, 6, 17, 23.5, 5);
-    ctx.roundRect(23.5, 34.5, 17, 23.5, 5);
-    ctx.fill();
-    ctx.lineWidth = 1.3;
+    ctx.fill(path);
+    ctx.lineWidth = 1.35;
     ctx.strokeStyle = strokeHex;
-    ctx.stroke();
+    ctx.stroke(path);
 
-    // Front driver cab glass + roof pantograph diamond
+    // Driver windshield
     ctx.fillStyle = '#171717';
-    ctx.beginPath();
-    ctx.roundRect(25.5, 8, 13, 5.2, 2.4);
-    ctx.fill();
+    if (isFront) {
+      ctx.beginPath();
+      ctx.moveTo(25, 14.5);
+      ctx.quadraticCurveTo(32, 9.5, 39, 14.5);
+      ctx.lineTo(38, 19);
+      ctx.lineTo(26, 19);
+      ctx.closePath();
+      ctx.fill();
 
-    ctx.strokeStyle = '#ffffff';
-    ctx.lineWidth = 1.5;
-    ctx.beginPath();
-    ctx.moveTo(32, 16);
-    ctx.lineTo(36, 20.5);
-    ctx.lineTo(32, 25);
-    ctx.lineTo(28, 20.5);
-    ctx.closePath();
-    ctx.stroke();
+      // Pantograph diamond on lead roof
+      ctx.strokeStyle = '#ffffff';
+      ctx.lineWidth = 1.6;
+      ctx.beginPath();
+      ctx.moveTo(32, 23.5);
+      ctx.lineTo(36.5, 29);
+      ctx.lineTo(32, 34.5);
+      ctx.lineTo(27.5, 29);
+      ctx.closePath();
+      ctx.stroke();
+    } else {
+      ctx.beginPath();
+      ctx.roundRect(26, 22, 12, 16, 2);
+      ctx.fillStyle = 'rgba(255,255,255,0.68)';
+      ctx.fill();
+
+      ctx.fillStyle = '#171717';
+      ctx.beginPath();
+      ctx.moveTo(25, 49.5);
+      ctx.quadraticCurveTo(32, 54.5, 39, 49.5);
+      ctx.lineTo(38, 45);
+      ctx.lineTo(26, 45);
+      ctx.closePath();
+      ctx.fill();
+    }
   });
+}
+
+function draw2dTramSprite(): HTMLCanvasElement {
+  return draw2dTramCarSprite(true);
 }
 
 function draw2dTrainSprite(): HTMLCanvasElement {
@@ -760,6 +780,8 @@ export function ensureStaticMapSprites(map: MapLibreMap): void {
   registerCanvasSprite(map, 'veh:ship', drawShipIcon());
   registerCanvasSprite(map, 'veh2d:train', draw2dTrainSprite());
   registerCanvasSprite(map, 'veh2d:tram', draw2dTramSprite());
+  registerCanvasSprite(map, 'veh2d:tram_front', draw2dTramCarSprite(true));
+  registerCanvasSprite(map, 'veh2d:tram_rear', draw2dTramCarSprite(false));
   registerCanvasSprite(map, 'veh2d:bus', draw2dBusSprite());
 
   for (const t of CONE_TYPES) {
@@ -854,21 +876,17 @@ export function VehicleGlyph({
         </svg>
       );
     case 'metro':
-      // 3 coupled metro train cars
+      // Classic Italian "M" square Metro emblem
       return (
         <svg viewBox="0 0 24 24" className={className} fill="none" shapeRendering="geometricPrecision">
-          <path d="M1 14.4c0-2.9 1-4.8 2.8-5.1h4.1v6.2H1v-1.1Z" fill={color} />
-          <rect x="8.1" y="10.2" width="0.8" height="4.6" fill={color} opacity="0.7" />
-          <rect x="9.1" y="9.3" width="5.8" height="6.2" rx="0.6" fill={color} />
-          <rect x="15.1" y="10.2" width="0.8" height="4.6" fill={color} opacity="0.7" />
-          <path d="M16.1 9.3h4.1c1.8.3 2.8 2.2 2.8 5.1v1.1h-6.9V9.3Z" fill={color} />
-          <rect x="2.5" y="10.7" width="2" height="2.1" rx="0.5" fill={inner} />
-          <rect x="5.3" y="10.7" width="1.8" height="2.1" rx="0.5" fill={inner} />
-          <rect x="10.1" y="10.7" width="1.6" height="2.1" rx="0.5" fill={inner} />
-          <rect x="12.3" y="10.7" width="1.6" height="2.1" rx="0.5" fill={inner} />
-          <rect x="16.9" y="10.7" width="1.8" height="2.1" rx="0.5" fill={inner} />
-          <rect x="19.5" y="10.7" width="2" height="2.1" rx="0.5" fill={inner} />
-          <path d="M1.5 17.5h21" stroke={color} strokeWidth="1.5" strokeLinecap="round" />
+          <rect x="2.5" y="2.5" width="19" height="19" rx="4.2" fill={color} />
+          <path
+            d="M7.2 16.8V7.2L12 13.1L16.8 7.2V16.8"
+            stroke={inner}
+            strokeWidth="2.5"
+            strokeLinecap="square"
+            strokeLinejoin="miter"
+          />
         </svg>
       );
     case 'bus':
