@@ -1,4 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { AirportBoardCard } from './components/AirportBoardCard';
+import { AirportLayer } from './components/AirportLayer';
 import { FilterHUD } from './components/FilterHUD';
 import {
   GlobeViewer,
@@ -12,6 +14,7 @@ import { StopLayer } from './components/StopLayer';
 import { TelemetryCard } from './components/TelemetryCard';
 import { VehicleLayer } from './components/VehicleLayer';
 import { ALL_VEHICLE_TYPES } from './config/theme';
+import { useAirportBoard } from './hooks/useAirportBoard';
 import { useLiveStream } from './hooks/useLiveStream';
 import {
   fetchLineShape,
@@ -20,6 +23,7 @@ import {
 } from './hooks/useStopArrivals';
 import { useVehicleRoute } from './hooks/useVehicleRoute';
 import type {
+  AirportPin,
   BoundingBox,
   FitBoundsTarget,
   HoveredItemInfo,
@@ -45,6 +49,7 @@ export default function App() {
   const [mapStyle, setMapStyle] = useState<MapStyle>('normal');
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [selectedStop, setSelectedStop] = useState<StopSelection | null>(null);
+  const [selectedAirportCode, setSelectedAirportCode] = useState<string | null>(null);
   const [includeSiblings, setIncludeSiblings] = useState(false);
   const [selectedStopLine, setSelectedStopLine] = useState<string | null>(null);
   const [highlightedLineShape, setHighlightedLineShape] = useState<
@@ -74,6 +79,8 @@ export default function App() {
     selectedStop,
     includeSiblings,
   );
+  const { board: airportBoard, loading: airportBoardLoading } =
+    useAirportBoard(selectedAirportCode);
 
   // Escape key closes active selection or clears search
   useEffect(() => {
@@ -83,6 +90,8 @@ export default function App() {
           setSelectedStop(null);
           setSelectedStopLine(null);
           setHighlightedLineShape(null);
+        } else if (selectedAirportCode) {
+          setSelectedAirportCode(null);
         } else if (selectedId) {
           setSelectedId(null);
           setFollowSelected(false);
@@ -94,7 +103,7 @@ export default function App() {
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [selectedId, selectedStop, search]);
+  }, [selectedId, selectedStop, selectedAirportCode, search]);
 
   useEffect(() => {
     const timer = window.setTimeout(() => {
@@ -136,7 +145,20 @@ export default function App() {
 
   const handleSelectVehicle = useCallback((id: string | null) => {
     setSelectedId(id);
-    if (!id) {
+    if (id) {
+      setSelectedAirportCode(null);
+      setSelectedStop(null);
+    } else {
+      setFollowSelected(false);
+      setLiveSelectedVehicle(null);
+    }
+  }, []);
+
+  const handleSelectAirport = useCallback((code: string | null) => {
+    setSelectedAirportCode(code);
+    if (code) {
+      setSelectedId(null);
+      setSelectedStop(null);
       setFollowSelected(false);
       setLiveSelectedVehicle(null);
     }
@@ -146,7 +168,9 @@ export default function App() {
     setSelectedStop(stop);
     setSelectedStopLine(null);
     setHighlightedLineShape(null);
-    if (!stop) {
+    if (stop) {
+      setSelectedAirportCode(null);
+    } else {
       setIncludeSiblings(false);
     }
   }, []);
@@ -221,6 +245,20 @@ export default function App() {
     });
   }, []);
 
+  const handleSelectAirportFromSearch = useCallback(
+    (airport: AirportPin) => {
+      setSearch('');
+      handleSelectAirport(airport.iata || airport.icao);
+      setFlyToTarget({
+        lat: airport.lat,
+        lon: airport.lon,
+        altitude: 42_000,
+        nonce: Date.now(),
+      });
+    },
+    [handleSelectAirport],
+  );
+
   const handleSelectStopFromSearch = useCallback(
     (stop: MapStopPin) => {
       setSearch('');
@@ -288,10 +326,15 @@ export default function App() {
       };
     }
     if (hoverPick.id.startsWith('airport::')) {
-      const [, apCode = ''] = hoverPick.id.split('::');
+      const [, rawApCode = '', rawApName = '', rawApCity = ''] = hoverPick.id.split('::');
+      const iata = decodeURIComponent(rawApCode);
+      const name = rawApName ? decodeURIComponent(rawApName) : `Aeroporto ${iata}`;
+      const city = rawApCity ? decodeURIComponent(rawApCity) : '';
       return {
-        kind: 'stop',
-        stopName: `Aeroporto ${apCode}`,
+        kind: 'airport',
+        iata,
+        name,
+        city,
         x: hoverPick.x,
         y: hoverPick.y,
       };
@@ -309,6 +352,7 @@ export default function App() {
         onCameraChange={handleCameraChange}
         onSelectVehicle={handleSelectVehicle}
         onSelectStop={handleSelectStop}
+        onSelectAirport={handleSelectAirport}
         onMapCoordinateClick={handleMapCoordinateClick}
         onHoverPick={setHoverPick}
         onUserPanStart={handleUserPanStart}
@@ -322,6 +366,12 @@ export default function App() {
               vehicle={selectedVehicle}
               route={selectedRoute}
               highlightedLineShape={highlightedLineShape}
+            />
+            <AirportLayer
+              viewer={viewer}
+              bbox={cameraBBox}
+              altitude={cameraAltitude}
+              selectedAirportCode={selectedAirportCode}
             />
             <StopLayer
               viewer={viewer}
@@ -358,10 +408,11 @@ export default function App() {
         vehicles={vehicles}
         onSelectFromSearch={handleSelectFromSearch}
         onSelectStopFromSearch={handleSelectStopFromSearch}
+        onSelectAirportFromSearch={handleSelectAirportFromSearch}
         viewportCenter={viewportCenter}
         stats={stats}
         mapStyle={mapStyle}
-        hasRightDrawer={Boolean(selectedVehicle)}
+        hasRightDrawer={Boolean(selectedVehicle || selectedStop || selectedAirportCode)}
         onMapStyleChange={setMapStyle}
         onFlyToPreset={handleFlyToPreset}
       />
@@ -377,7 +428,18 @@ export default function App() {
           onToggleFollow={() => setFollowSelected((prev) => !prev)}
           onFitRoute={handleFitRoute}
           onSelectStop={(stop) => handleSelectStop(stop)}
+          onSelectAirport={(code) => handleSelectAirport(code)}
           onClose={() => handleSelectVehicle(null)}
+        />
+      )}
+
+      {selectedAirportCode && !selectedVehicle && !selectedStop && (
+        <AirportBoardCard
+          airportCode={selectedAirportCode}
+          board={airportBoard}
+          loading={airportBoardLoading}
+          onSelectFlight={(vehicleId) => handleSelectVehicle(vehicleId)}
+          onClose={() => handleSelectAirport(null)}
         />
       )}
 

@@ -65,26 +65,39 @@ export function RouteLayer({
   const vLon = vehicle?.lon ?? 0;
   const vAlt = vehicle?.altitude ?? 0;
 
-  // Render polylines (updates smoothly when route, live vehicle position, or highlighted stop line updates)
+  // Quantize live vehicle position to ~55m steps so sub-second GPS jitter never wipes/flickers the route polyline
+  const quantizedLat = Math.round(vLat * 2000) / 2000;
+  const quantizedLon = Math.round(vLon * 2000) / 2000;
+  const vLatRef = useRef(vLat);
+  const vLonRef = useRef(vLon);
+  const vAltRef = useRef(vAlt);
+  vLatRef.current = vLat;
+  vLonRef.current = vLon;
+  vAltRef.current = vAlt;
+
+  // Render polylines smoothly when route, highlighted shape, or ~55m vehicle progress changes
   useEffect(() => {
     const polylines = polylinesRef.current;
     if (!polylines || viewer.isDestroyed()) return;
 
-    polylines.removeAll();
     const hasHighlightedLine = Boolean(highlightedLineShape && highlightedLineShape.length >= 2);
-    if ((!vType || !route) && !hasHighlightedLine) return;
+    if ((!vType || !route) && !hasHighlightedLine) {
+      polylines.removeAll();
+      return;
+    }
 
     const baseColor = vType
       ? Cesium.Color.fromCssColorString(CATEGORY_THEMES[vType].hex)
       : Cesium.Color.fromCssColorString('#EA580C');
-    const fixedAlt = vType === 'aircraft' ? Math.max(40, vAlt) : null;
+    const fixedAlt = vType === 'aircraft' ? Math.max(40, vAltRef.current) : null;
+    const liveLat = vLatRef.current;
+    const liveLon = vLonRef.current;
 
     const colorMaterial = (color: Cesium.Color) =>
       Cesium.Material.fromType('Color', { color });
 
     const renderPolylines = () => {
       if (viewer.isDestroyed() || !polylinesRef.current) return;
-      // PolylineCollection.removeAll() destroys attached materials, so each polyline gets a fresh Material
       polylines.removeAll();
 
       if (highlightedLineShape && highlightedLineShape.length >= 2) {
@@ -128,7 +141,7 @@ export function RouteLayer({
       }
 
       if (route.shape.length >= 2) {
-        const { passed, remaining } = splitRouteAtVehicle(route.shape, vLat, vLon);
+        const { passed, remaining } = splitRouteAtVehicle(route.shape, liveLat, liveLon);
 
         if (passed.length >= 2) {
           polylines.add({
@@ -153,7 +166,7 @@ export function RouteLayer({
         }
       } else {
         if (route.trail.length >= 2) {
-          const trailCoords: Array<[number, number]> = [...route.trail, [vLat, vLon]];
+          const trailCoords: Array<[number, number]> = [...route.trail, [liveLat, liveLon]];
           const trailPos = buildTerrainAwarePositions(viewer, trailCoords, fixedAlt);
           polylines.add({
             positions: trailPos,
@@ -178,9 +191,7 @@ export function RouteLayer({
     };
 
     renderPolylines();
-    const settleTimer = window.setTimeout(renderPolylines, 1100);
-    return () => window.clearTimeout(settleTimer);
-  }, [viewer, route, vType, vLat, vLon, vAlt, highlightedLineShape]);
+  }, [viewer, route, vType, quantizedLat, quantizedLon, highlightedLineShape]);
 
   // Render route stop markers & airport pins (updates only when route data changes, not every GPS tick)
   useEffect(() => {
@@ -206,9 +217,10 @@ export function RouteLayer({
         ].filter(Boolean);
         for (const ap of airports) {
           if (!ap) continue;
+          const apCode = ap.iata || ap.icao || '';
           const pos = Cesium.Cartesian3.fromDegrees(ap.lon, ap.lat, 80);
           stopPoints.add({
-            id: `airport::${ap.iata || ap.icao || ap.name}`,
+            id: `airport::${encodeURIComponent(apCode)}::${encodeURIComponent(ap.name)}`,
             position: pos,
             pixelSize: 10,
             color: baseColor,

@@ -1,5 +1,5 @@
 import type { InMemorySpatialStore } from '../store/spatialStore.js';
-import type { VehicleRecord } from '../types.js';
+import type { AircraftSizeCategory, VehicleRecord } from '../types.js';
 import { computeBearingDegrees, haversineDistanceMeters } from '../utils/geo.js';
 
 export interface HubPoint {
@@ -43,6 +43,44 @@ const HELICOPTER_TYPES = new Set([
   'EC35', 'EC45', 'EC55', 'EC75', 'H125', 'H135', 'H145', 'H160',
   'MD52', 'NH90', 'R22', 'R44', 'R66', 'S76', 'S92', 'UH1',
 ]);
+
+const EXACT_HEAVIES = new Set(['C17', 'C5', 'C5M']);
+const HEAVY_PREFIXES = [
+  'A38', 'B74', 'B77', 'A35', 'A34', 'A33', 'B78', 'B76', 'B75',
+  'A30', 'A310', 'MD11', 'DC10', 'A400', 'AN12', 'B70', 'IL76',
+];
+const REGIONAL_PREFIXES = [
+  'AT4', 'AT7', 'DH8', 'CRJ', 'E135', 'E145', 'SF34', 'E170', 'E175',
+  'C56', 'C68', 'C750', 'GLF', 'GLEX', 'CL3', 'CL6', 'FA', 'LJ', 'PC12', 'PC24',
+  'F50', 'F70', 'F100', 'B190', 'SW4', 'D328', 'E55P', 'E50P',
+];
+const LIGHT_PREFIXES = [
+  'C15', 'C17', 'C18', 'C20', 'C21', 'P28', 'PA', 'SR2', 'DA2', 'DA4', 'DA6',
+  'DR4', 'M20', 'BE3', 'BE5', 'BE7', 'RV', 'ULAC', 'GLID', 'TBM', 'S22T',
+];
+
+export function classifyAircraftSize(
+  typeCode?: string,
+  category?: string,
+  openSkyCat?: number,
+): AircraftSizeCategory {
+  const t = (typeCode || '').trim().toUpperCase();
+  const cat = (category || '').trim().toUpperCase();
+
+  if (cat === 'A7' || openSkyCat === 8 || (t && HELICOPTER_TYPES.has(t))) {
+    return 'helicopter';
+  }
+  if (t) {
+    if (EXACT_HEAVIES.has(t) || HEAVY_PREFIXES.some((p) => t.startsWith(p))) return 'heavy';
+    if (LIGHT_PREFIXES.some((p) => t.startsWith(p))) return 'light';
+    if (REGIONAL_PREFIXES.some((p) => t.startsWith(p))) return 'regional';
+  }
+  if (cat === 'A5' || openSkyCat === 6) return 'heavy';
+  if (cat === 'A1' || openSkyCat === 2) return 'light';
+  if (cat === 'A2' || openSkyCat === 3) return 'regional';
+  if (openSkyCat === 5) return 'heavy';
+  return 'medium';
+}
 
 const DEFAULT_HUBS: HubPoint[] = [
   { lat: 45.25, lon: 8.50, radiusNm: 250 },   // Nord Italia (Torino, Milano, Venezia, Alpi)
@@ -271,8 +309,8 @@ export class FlightWorker {
       }
 
       const typeCode = ac.t?.trim().toUpperCase();
-      const isHelicopter =
-        ac.category === 'A7' || (typeCode ? HELICOPTER_TYPES.has(typeCode) : false);
+      const aircraftSize = classifyAircraftSize(typeCode, ac.category);
+      const isHelicopter = aircraftSize === 'helicopter';
 
       const callsign = ac.flight?.trim() || ac.r?.trim() || ac.hex.toUpperCase();
 
@@ -291,6 +329,7 @@ export class FlightWorker {
           squawk: ac.squawk,
           registration: ac.r,
           aircraftType: typeCode,
+          aircraftSize,
           isHelicopter,
           source: activeHost,
         },
@@ -335,6 +374,8 @@ export class FlightWorker {
       const velocity = typeof s[9] === 'number' ? s[9] : 0;
       const trueTrack = typeof s[10] === 'number' ? s[10] : 0;
       const geoAlt = typeof s[13] === 'number' ? s[13] : baroAlt;
+      const openSkyCat = typeof s[17] === 'number' ? s[17] : undefined;
+      const aircraftSize = classifyAircraftSize(undefined, undefined, openSkyCat);
 
       if (!icao24 || lat === null || lon === null) continue;
 
@@ -349,8 +390,10 @@ export class FlightWorker {
         heading: trueTrack,
         updatedAt: now,
         meta: {
-          operator: 'Volo OpenSky',
+          operator: aircraftSize === 'helicopter' ? 'Elicottero OpenSky' : 'Volo OpenSky',
           origin: originCountry,
+          aircraftSize,
+          isHelicopter: aircraftSize === 'helicopter',
           source: 'opensky',
         },
       });

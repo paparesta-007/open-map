@@ -12,8 +12,15 @@ import type {
   VehicleRouteDetails,
 } from '../types.js';
 import { computeBearingDegrees, haversineDistanceMeters } from '../utils/geo.js';
-import { buildCompactGtfsIndex, type CompactGtfsIndex } from '../utils/gtfsParser.js';
-import { fetchSelectiveZipEntries } from '../utils/zipSelectiveExtractor.js';
+import {
+  buildCompactGtfsIndex,
+  parseCsvLine,
+  type CompactGtfsIndex,
+} from '../utils/gtfsParser.js';
+import {
+  fetchSelectiveZipEntries,
+  streamZipEntryLines,
+} from '../utils/zipSelectiveExtractor.js';
 import { FlightEnrichmentService } from './flightEnrichmentService.js';
 import { RouteGeometryService } from './routeGeometryService.js';
 
@@ -49,6 +56,7 @@ const RAD_TO_DEG = 180 / Math.PI;
 const CITY_FEED_COVERAGE: Array<{ feedId: string; bbox: BoundingBox }> = [
   { feedId: 'torino-gtt', bbox: { minLat: 44.85, maxLat: 45.28, minLon: 7.42, maxLon: 7.95 } },
   { feedId: 'roma-atac', bbox: { minLat: 41.65, maxLat: 42.12, minLon: 12.2, maxLon: 12.78 } },
+  { feedId: 'milano-atm', bbox: { minLat: 45.38, maxLat: 45.58, minLon: 9.04, maxLon: 9.31 } },
   { feedId: 'milano-autoguidovie', bbox: { minLat: 45.25, maxLat: 45.68, minLon: 8.95, maxLon: 9.55 } },
   { feedId: 'napoli-anm', bbox: { minLat: 40.75, maxLat: 40.98, minLon: 14.12, maxLon: 14.42 } },
   { feedId: 'bologna-tper', bbox: { minLat: 44.38, maxLat: 44.62, minLon: 11.18, maxLon: 11.52 } },
@@ -141,12 +149,36 @@ function decodeLong(val: unknown): number | undefined {
   return undefined;
 }
 
+export type LiveRouteProvider = (
+  vehicle: VehicleRecord,
+  trail: Array<[number, number]>,
+) => VehicleRouteDetails | null | Promise<VehicleRouteDetails | null>;
+
+interface StaticStopTimeEntry {
+  stopId: string;
+  sequence: number;
+  arrivalSec?: number;
+}
+
+function parseGtfsClockToEpochMs(rawTime: string): number | undefined {
+  const m = rawTime.trim().match(/^(\d{1,2}):(\d{2}):(\d{2})$/);
+  if (!m) return undefined;
+  const h = Number(m[1]);
+  const min = Number(m[2]);
+  const s = Number(m[3]);
+  const d = new Date();
+  d.setHours(0, 0, 0, 0);
+  return d.getTime() + (h * 3600 + min * 60 + s) * 1000;
+}
+
 export class RouteService {
   private readonly store: InMemorySpatialStore;
   private readonly feedsById = new Map<string, TransitFeedConfig>();
+  private readonly liveProviders = new Map<string, LiveRouteProvider>();
 
   private readonly staticCache = new Map<string, CompactGtfsIndex>();
   private readonly tripUpdatesCache = new Map<string, CachedTripUpdatesFeed>();
+  private readonly tripStopTimesCache = new Map<string, StaticStopTimeEntry[]>();
   private readonly resolvedCache = new Map<
     string,
     { data: VehicleRouteDetails; expiresAt: number }
@@ -154,6 +186,7 @@ export class RouteService {
 
   private readonly inFlightStatic = new Map<string, Promise<CompactGtfsIndex | null>>();
   private readonly inFlightTripUpdates = new Map<string, Promise<CachedTripUpdatesFeed | null>>();
+  private readonly inFlightStopTimes = new Map<string, Promise<StaticStopTimeEntry[]>>();
 
   private readonly maxStaticFeeds: number;
   private readonly flightEnrichment: FlightEnrichmentService;
@@ -179,6 +212,10 @@ export class RouteService {
     for (const f of feeds) {
       this.feedsById.set(f.id, f);
     }
+  }
+
+  registerLiveRouteProvider(sourceId: string, provider: LiveRouteProvider): void {
+    this.liveProviders.set(sourceId, provider);
   }
 
   /** Allows tests to pre-seed a static GTFS index without network calls */
@@ -221,6 +258,20 @@ export class RouteService {
     }
 
     const feedId = vehicle.meta?.source || vehicleId.split(':')[0];
+    const customProvider = this.liveProviders.get(feedId);
+    if (customProvider) {
+      const provided = await customProvider(vehicle, trail);
+      if (provided) {
+        setBoundedLru(
+          this.resolvedCache,
+          vehicleId,
+          { data: provided, expiresAt: now + RESOLVED_TTL_MS },
+          150,
+        );
+        return provided;
+      }
+    }
+
     const feedCfg = this.feedsById.get(feedId);
 
     if (!feedCfg?.staticGtfsUrl) {
@@ -236,7 +287,14 @@ export class RouteService {
       return this.buildTrailRoute(vehicle, trail);
     }
 
-    const resolved = await this.resolveGtfsRoute(vehicle, trail, staticIdx, tripUpdates, feedId);
+    const resolved = await this.resolveGtfsRoute(
+      vehicle,
+      trail,
+      staticIdx,
+      tripUpdates,
+      feedId,
+      feedCfg,
+    );
     setBoundedLru(
       this.resolvedCache,
       vehicleId,
@@ -916,6 +974,7 @@ export class RouteService {
     idx: CompactGtfsIndex,
     tuFeed: CachedTripUpdatesFeed | null,
     feedId: string,
+    feedCfg?: TransitFeedConfig,
   ): Promise<VehicleRouteDetails> {
     const tripId = vehicle.meta?.tripId || '';
     const rawRouteId = vehicle.meta?.rawRouteId || vehicle.meta?.routeId || '';
@@ -961,8 +1020,60 @@ export class RouteService {
 
     const allStops: RouteStopInfo[] = [];
     const now = Date.now();
+    const resolvedTripId = tripId || tuEntry?.tripId || '';
 
-    if (tuEntry && tuEntry.stopUpdates.length > 0) {
+    // Merge static stop_times.txt with GTFS-RT stop updates so BOTH all passed stops and all upcoming stops are complete
+    const rtByStopId = new Map<string, (typeof tuEntry extends undefined ? never : NonNullable<typeof tuEntry>['stopUpdates'][number])>();
+    const rtBySeq = new Map<number, (typeof tuEntry extends undefined ? never : NonNullable<typeof tuEntry>['stopUpdates'][number])>();
+    if (tuEntry) {
+      for (const stu of tuEntry.stopUpdates) {
+        if (!rtByStopId.has(stu.stopId)) rtByStopId.set(stu.stopId, stu);
+        if (stu.sequence !== undefined) rtBySeq.set(stu.sequence, stu);
+      }
+    }
+
+    const shouldLoadStaticStops =
+      Boolean(resolvedTripId) &&
+      Boolean(feedCfg?.staticGtfsUrl) &&
+      !feedCfg?.staticGtfsUrl?.startsWith('http://localhost') &&
+      (!tuEntry || tuEntry.stopUpdates.length <= 2 || !vehicle.meta?.stopSequence || vehicle.meta.stopSequence > 1);
+
+    const staticStops = shouldLoadStaticStops && feedCfg
+      ? await this.loadTripStopTimes(feedCfg, resolvedTripId)
+      : [];
+
+    if (staticStops.length >= (tuEntry?.stopUpdates.length ?? 0) && staticStops.length >= 2) {
+      for (const st of staticStops) {
+        const stopMeta = idx.stops.get(st.stopId);
+        if (!stopMeta) continue;
+        const rt = rtBySeq.get(st.sequence) ?? rtByStopId.get(st.stopId);
+        const realTimeMs = rt?.arrivalTimeMs;
+        const effectiveDelay = rt?.delaySec ?? tuEntry?.delaySec;
+        const scheduledTimeMs =
+          st.arrivalSec !== undefined
+            ? (() => {
+                const d = new Date();
+                d.setHours(0, 0, 0, 0);
+                return d.getTime() + st.arrivalSec * 1000;
+              })()
+            : realTimeMs !== undefined && typeof effectiveDelay === 'number'
+              ? realTimeMs - effectiveDelay * 1000
+              : undefined;
+
+        allStops.push({
+          id: st.stopId,
+          code: stopMeta.code,
+          name: stopMeta.name,
+          lat: stopMeta.lat,
+          lon: stopMeta.lon,
+          sequence: st.sequence,
+          arrivalTimeMs: realTimeMs ?? scheduledTimeMs,
+          scheduledTimeMs,
+          realTimeMs: realTimeMs ?? (typeof effectiveDelay === 'number' && scheduledTimeMs !== undefined ? scheduledTimeMs + effectiveDelay * 1000 : undefined),
+          delaySec: effectiveDelay,
+        });
+      }
+    } else if (tuEntry && tuEntry.stopUpdates.length > 0) {
       for (const stu of tuEntry.stopUpdates) {
         const stopMeta = idx.stops.get(stu.stopId);
         if (!stopMeta) continue;
@@ -1046,7 +1157,7 @@ export class RouteService {
 
     const nextStop = nextIdx >= 0 ? allStops[nextIdx] : undefined;
     const previousStops = nextIdx > 0 ? allStops.slice(0, nextIdx) : [];
-    const upcomingStops = nextIdx >= 0 ? allStops.slice(nextIdx, nextIdx + 10) : [];
+    const upcomingStops = nextIdx >= 0 ? allStops.slice(nextIdx) : [];
     const lastStop = allStops.length > 0 ? allStops[allStops.length - 1] : undefined;
 
     let destination = tripMeta?.headsign?.trim() || '';
@@ -1074,6 +1185,87 @@ export class RouteService {
       delaySec,
       source: shape.length > 0 || allStops.length > 0 || Boolean(destination) ? 'gtfs' : 'trail',
     };
+  }
+
+  private async loadTripStopTimes(
+    feedCfg: TransitFeedConfig,
+    tripId: string,
+  ): Promise<StaticStopTimeEntry[]> {
+    if (!feedCfg.staticGtfsUrl || !tripId) return [];
+    const cacheKey = `${feedCfg.id}:${tripId}`;
+    const cached = this.tripStopTimesCache.get(cacheKey);
+    if (cached) return cached;
+
+    const existing = this.inFlightStopTimes.get(cacheKey);
+    if (existing) return existing;
+
+    const promise = (async () => {
+      try {
+        let tripCol = -1;
+        let stopCol = -1;
+        let seqCol = -1;
+        let arrCol = -1;
+        let depCol = -1;
+        const rows: StaticStopTimeEntry[] = [];
+        let seenTarget = false;
+
+        await streamZipEntryLines(
+          feedCfg.staticGtfsUrl!,
+          'stop_times.txt',
+          (line, lineIdx) => {
+            if (lineIdx === 0) {
+              const cleaned = line.charCodeAt(0) === 0xfeff ? line.slice(1) : line;
+              const headers = parseCsvLine(cleaned).map((h) => h.trim());
+              tripCol = headers.indexOf('trip_id');
+              stopCol = headers.indexOf('stop_id');
+              seqCol = headers.indexOf('stop_sequence');
+              arrCol = headers.indexOf('arrival_time');
+              depCol = headers.indexOf('departure_time');
+              return tripCol >= 0 && stopCol >= 0;
+            }
+            // Fast raw substring check before expensive CSV tokenization
+            if (!line.includes(tripId)) {
+              // Most GTFS stop_times.txt group rows contiguously by trip_id; exit early once past block
+              if (seenTarget) return false;
+              return;
+            }
+            const cols = parseCsvLine(line);
+            if ((cols[tripCol] || '').trim() !== tripId) {
+              if (seenTarget) return false;
+              return;
+            }
+            seenTarget = true;
+            const stopId = (cols[stopCol] || '').trim();
+            if (!stopId) return;
+            const sequence = Number(cols[seqCol] || rows.length + 1);
+            const rawTime = (cols[arrCol] || cols[depCol] || '').trim();
+            let arrivalSec: number | undefined;
+            const epoch = rawTime ? parseGtfsClockToEpochMs(rawTime) : undefined;
+            if (epoch !== undefined) {
+              const d = new Date();
+              d.setHours(0, 0, 0, 0);
+              arrivalSec = Math.round((epoch - d.getTime()) / 1000);
+            }
+            rows.push({ stopId, sequence, arrivalSec });
+          },
+          feedCfg.headers ?? {},
+          18_000,
+        );
+
+        rows.sort((a, b) => a.sequence - b.sequence);
+        if (rows.length > 0) {
+          setBoundedLru(this.tripStopTimesCache, cacheKey, rows, 250);
+        }
+        return rows;
+      } catch {
+        return [];
+      } finally {
+        this.inFlightStopTimes.delete(cacheKey);
+      }
+    })();
+
+    this.inFlightStopTimes.set(cacheKey, promise);
+    return promise;
   }
 
   private async loadStaticIndex(feedCfg: TransitFeedConfig): Promise<CompactGtfsIndex | null> {

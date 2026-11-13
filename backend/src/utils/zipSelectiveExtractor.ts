@@ -1,3 +1,4 @@
+import { Readable } from 'node:stream';
 import zlib from 'node:zlib';
 
 const EOCD_SIGNATURE = 0x06054b50;
@@ -325,4 +326,254 @@ async function extractFromReadableStream(
   }
 
   return result;
+}
+
+async function consumeTextLines(
+  textStream: NodeJS.ReadableStream,
+  onLine: (line: string, lineIndex: number) => void | boolean,
+  onAbort?: () => void,
+): Promise<boolean> {
+  let remainder = '';
+  let lineIdx = 0;
+
+  for await (const chunk of textStream) {
+    const str = remainder + Buffer.from(chunk as Uint8Array).toString('utf8');
+    let start = 0;
+    for (let i = 0; i < str.length; i++) {
+      if (str.charCodeAt(i) === 10) {
+        let end = i;
+        if (end > start && str.charCodeAt(end - 1) === 13) end--;
+        if (end > start) {
+          const keepGoing = onLine(str.slice(start, end), lineIdx++);
+          if (keepGoing === false) {
+            onAbort?.();
+            return true;
+          }
+        }
+        start = i + 1;
+      }
+    }
+    remainder = str.slice(start);
+  }
+
+  if (remainder.length > 0) {
+    const trimmed = remainder.endsWith('\r') ? remainder.slice(0, -1) : remainder;
+    if (trimmed.length > 0) onLine(trimmed, lineIdx);
+  }
+  return true;
+}
+
+async function streamEntryFromHttp200(
+  body: ReadableStream<Uint8Array>,
+  entryName: string,
+  onLine: (line: string, lineIndex: number) => void | boolean,
+  abortCtrl: AbortController,
+): Promise<boolean> {
+  const reader = body.getReader();
+  let buffer = Buffer.alloc(0);
+  let skipBytesRemaining = 0;
+
+  try {
+    while (true) {
+      if (skipBytesRemaining > 0 && buffer.length > 0) {
+        const drop = Math.min(skipBytesRemaining, buffer.length);
+        buffer = buffer.subarray(drop);
+        skipBytesRemaining -= drop;
+      }
+
+      if (skipBytesRemaining === 0 && buffer.length >= 30) {
+        const sig = buffer.readUInt32LE(0);
+        if (sig !== LOCAL_FILE_SIGNATURE) {
+          abortCtrl.abort();
+          return false;
+        }
+        const flags = buffer.readUInt16LE(6);
+        if ((flags & 0x08) !== 0) {
+          abortCtrl.abort();
+          return false;
+        }
+
+        const method = buffer.readUInt16LE(8);
+        const compSize = buffer.readUInt32LE(18);
+        const nameLen = buffer.readUInt16LE(26);
+        const extraLen = buffer.readUInt16LE(28);
+        const headerTotal = 30 + nameLen + extraLen;
+        if (buffer.length >= headerTotal) {
+          const rawName = buffer.subarray(30, 30 + nameLen).toString('utf8');
+          const baseName = rawName.split('/').pop() || rawName;
+
+          if (baseName !== entryName) {
+            buffer = buffer.subarray(headerTotal);
+            const drop = Math.min(compSize, buffer.length);
+            buffer = buffer.subarray(drop);
+            skipBytesRemaining = compSize - drop;
+            continue;
+          }
+
+          // Stream exact compressed bytes of `entryName` incrementally into InflateRaw
+          let remainingComp = compSize;
+          const compressedStream = new Readable({ read() {} });
+          const firstChunk = buffer.subarray(headerTotal, Math.min(buffer.length, headerTotal + remainingComp));
+          if (firstChunk.length > 0) {
+            compressedStream.push(firstChunk);
+            remainingComp -= firstChunk.length;
+          }
+
+          const feedLoop = (async () => {
+            try {
+              while (remainingComp > 0) {
+                const { done, value } = await reader.read();
+                if (done || !value) break;
+                const chunk = Buffer.from(value);
+                const slice = chunk.length > remainingComp ? chunk.subarray(0, remainingComp) : chunk;
+                compressedStream.push(slice);
+                remainingComp -= slice.length;
+              }
+            } finally {
+              compressedStream.push(null);
+            }
+          })();
+
+          const textStream: NodeJS.ReadableStream =
+            method === 0 ? compressedStream : compressedStream.pipe(zlib.createInflateRaw());
+
+          const ok = await consumeTextLines(textStream, onLine, () => {
+            remainingComp = 0;
+            abortCtrl.abort();
+          });
+          await feedLoop.catch(() => {});
+          abortCtrl.abort();
+          return ok;
+        }
+      }
+
+      const { done, value } = await reader.read();
+      if (done) break;
+      const chunk = Buffer.from(value);
+      if (skipBytesRemaining > 0) {
+        if (chunk.length <= skipBytesRemaining) {
+          skipBytesRemaining -= chunk.length;
+          continue;
+        }
+        const leftover = chunk.subarray(skipBytesRemaining);
+        skipBytesRemaining = 0;
+        buffer = buffer.length === 0 ? leftover : Buffer.concat([buffer, leftover]);
+      } else {
+        buffer = buffer.length === 0 ? chunk : Buffer.concat([buffer, chunk]);
+      }
+    }
+  } catch {
+    return false;
+  } finally {
+    reader.releaseLock();
+  }
+  return false;
+}
+
+/**
+ * Streams a single possibly huge ZIP entry (e.g. `stop_times.txt`, 50–150 MB uncompressed)
+ * line by line via HTTP Range + `InflateRaw` (or HTTP 200 streaming fallback) without buffering in RAM.
+ */
+export async function streamZipEntryLines(
+  url: string,
+  entryName: string,
+  onLine: (line: string, lineIndex: number) => void | boolean,
+  headers: Record<string, string> = {},
+  timeoutMs = 35_000,
+): Promise<boolean> {
+  const baseHeaders: Record<string, string> = {
+    'User-Agent': 'GlobalTransit3D/1.0',
+    ...headers,
+  };
+
+  const probeCtrl = new AbortController();
+  const probeTimer = setTimeout(() => probeCtrl.abort(), timeoutMs);
+
+  try {
+    const probe = await fetch(url, {
+      headers: { ...baseHeaders, Range: 'bytes=0-0' },
+      signal: probeCtrl.signal,
+    });
+
+    const contentRange = probe.headers.get('content-range');
+    if (probe.status !== 206 || !contentRange) {
+      if (probe.ok && probe.body) {
+        clearTimeout(probeTimer);
+        return await streamEntryFromHttp200(probe.body, entryName, onLine, probeCtrl);
+      }
+      await probe.arrayBuffer().catch(() => {});
+      return false;
+    }
+    await probe.arrayBuffer().catch(() => {});
+    clearTimeout(probeTimer);
+
+    const totalSize = Number(contentRange.split('/')[1]);
+    if (!Number.isFinite(totalSize) || totalSize <= 22) return false;
+
+    const tailLen = Math.min(totalSize, 131_072);
+    const tailStart = totalSize - tailLen;
+    const tailRes = await fetch(url, {
+      headers: { ...baseHeaders, Range: `bytes=${tailStart}-${totalSize - 1}` },
+      signal: AbortSignal.timeout(timeoutMs),
+    });
+    if (tailRes.status !== 206) return false;
+    const tailBuf = Buffer.from(await tailRes.arrayBuffer());
+    const eocd = parseCentralDirectoryTail(tailBuf, tailStart);
+    if (!eocd) return false;
+
+    let cdBuf: Buffer;
+    if (eocd.cdOffset >= tailStart && eocd.cdOffset + eocd.cdSize <= totalSize) {
+      const rel = eocd.cdOffset - tailStart;
+      cdBuf = tailBuf.subarray(rel, rel + eocd.cdSize);
+    } else {
+      const cdRes = await fetch(url, {
+        headers: {
+          ...headers,
+          ...baseHeaders,
+          Range: `bytes=${eocd.cdOffset}-${eocd.cdOffset + eocd.cdSize - 1}`,
+        },
+        signal: AbortSignal.timeout(timeoutMs),
+      });
+      if (cdRes.status !== 206) return false;
+      cdBuf = Buffer.from(await cdRes.arrayBuffer());
+    }
+
+    const entry = parseCentralDirectoryEntries(cdBuf).find((e) => e.name === entryName);
+    if (!entry) return false;
+
+    const lhRes = await fetch(url, {
+      headers: {
+        ...baseHeaders,
+        Range: `bytes=${entry.localHeaderOffset}-${Math.min(totalSize - 1, entry.localHeaderOffset + 30 + 256)}`,
+      },
+      signal: AbortSignal.timeout(timeoutMs),
+    });
+    if (lhRes.status !== 206) return false;
+    const lhBuf = Buffer.from(await lhRes.arrayBuffer());
+    if (lhBuf.length < 30 || lhBuf.readUInt32LE(0) !== LOCAL_FILE_SIGNATURE) return false;
+    const nameLen = lhBuf.readUInt16LE(26);
+    const extraLen = lhBuf.readUInt16LE(28);
+    const dataStart = entry.localHeaderOffset + 30 + nameLen + extraLen;
+    const dataEnd = Math.min(totalSize - 1, dataStart + entry.compressedSize - 1);
+
+    const dataRes = await fetch(url, {
+      headers: { ...baseHeaders, Range: `bytes=${dataStart}-${dataEnd}` },
+      signal: AbortSignal.timeout(timeoutMs),
+    });
+    if (dataRes.status !== 206 || !dataRes.body) return false;
+
+    const compressedStream = Readable.fromWeb(
+      dataRes.body as unknown as import('node:stream/web').ReadableStream,
+    );
+    const textStream: NodeJS.ReadableStream =
+      entry.compressionMethod === 0
+        ? compressedStream
+        : compressedStream.pipe(zlib.createInflateRaw());
+
+    return await consumeTextLines(textStream, onLine, () => compressedStream.destroy());
+  } catch {
+    return false;
+  } finally {
+    clearTimeout(probeTimer);
+  }
 }

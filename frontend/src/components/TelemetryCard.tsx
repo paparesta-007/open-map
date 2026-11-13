@@ -33,6 +33,7 @@ interface TelemetryCardProps {
   onToggleFollow: () => void;
   onFitRoute: () => void;
   onSelectStop?: (stop: StopSelection) => void;
+  onSelectAirport?: (code: string) => void;
   onClose: () => void;
 }
 
@@ -79,6 +80,7 @@ export function TelemetryCard({
   onToggleFollow,
   onFitRoute,
   onSelectStop,
+  onSelectAirport,
   onClose,
 }: TelemetryCardProps) {
   const [showPrevious, setShowPrevious] = useState(true);
@@ -276,7 +278,7 @@ export function TelemetryCard({
                 {upcomingPreview.length > 0 ? (
                   <div className="border-t border-neutral-200 pt-2.5">
                     <div className="mb-2 flex items-center justify-between text-[11px] font-semibold uppercase tracking-wider text-neutral-500">
-                      <span>Prossime fermate</span>
+                      <span>Prossime fermate ({upcomingPreview.length})</span>
                       <span className="font-normal normal-case text-neutral-500">ETA · Real-Time</span>
                     </div>
                     <ol className="relative ml-1.5 border-l border-neutral-300 space-y-1.5">
@@ -371,12 +373,22 @@ export function TelemetryCard({
                   {route.flightInfo.originAirport && route.flightInfo.destinationAirport && (
                     <div className="rounded-xl border border-neutral-200 bg-neutral-50 p-3.5">
                       <div className="flex items-center justify-between gap-2">
-                        <div className="min-w-0">
+                        <button
+                          type="button"
+                          onClick={() => {
+                            const code =
+                              route.flightInfo?.originAirport?.iata ||
+                              route.flightInfo?.originAirport?.icao;
+                            if (code) onSelectAirport?.(code);
+                          }}
+                          className="min-w-0 rounded-lg px-1.5 py-1 text-left transition hover:bg-white cursor-pointer"
+                          title="Apri tabellone Partenze / Arrivi aeroportuale"
+                        >
                           <div className="flex items-center gap-1 text-[10px] font-medium uppercase text-neutral-500">
                             <PlaneTakeoff className="h-3 w-3" />
                             <span>Partenza</span>
                           </div>
-                          <div className="font-mono text-lg font-bold text-neutral-900">
+                          <div className="font-mono text-lg font-bold text-neutral-900 underline decoration-neutral-300 underline-offset-2">
                             {route.flightInfo.originAirport.iata ||
                               route.flightInfo.originAirport.icao}
                           </div>
@@ -384,7 +396,7 @@ export function TelemetryCard({
                             {route.flightInfo.originAirport.city ||
                               route.flightInfo.originAirport.name}
                           </div>
-                        </div>
+                        </button>
 
                         <div className="flex flex-col items-center px-1 text-neutral-500">
                           <ArrowRight className="h-4 w-4" style={{ color: theme.hex }} />
@@ -395,12 +407,22 @@ export function TelemetryCard({
                           )}
                         </div>
 
-                        <div className="min-w-0 text-right">
+                        <button
+                          type="button"
+                          onClick={() => {
+                            const code =
+                              route.flightInfo?.destinationAirport?.iata ||
+                              route.flightInfo?.destinationAirport?.icao;
+                            if (code) onSelectAirport?.(code);
+                          }}
+                          className="min-w-0 rounded-lg px-1.5 py-1 text-right transition hover:bg-white cursor-pointer"
+                          title="Apri tabellone Partenze / Arrivi aeroportuale"
+                        >
                           <div className="flex items-center justify-end gap-1 text-[10px] font-medium uppercase text-neutral-500">
                             <span>Arrivo</span>
                             <PlaneLanding className="h-3 w-3" />
                           </div>
-                          <div className="font-mono text-lg font-bold text-neutral-900">
+                          <div className="font-mono text-lg font-bold text-neutral-900 underline decoration-neutral-300 underline-offset-2">
                             {route.flightInfo.destinationAirport.iata ||
                               route.flightInfo.destinationAirport.icao}
                           </div>
@@ -408,7 +430,7 @@ export function TelemetryCard({
                             {route.flightInfo.destinationAirport.city ||
                               route.flightInfo.destinationAirport.name}
                           </div>
-                        </div>
+                        </button>
                       </div>
 
                       {route.flightInfo.progressPct !== undefined && (

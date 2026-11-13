@@ -11,6 +11,7 @@ import {
   CESIUM_STROKE_COLORS,
   CESIUM_VEHICLE_COLORS,
   extractVehicleBadgeLabel,
+  getNumberedCircleBadgeUrl,
   getVehicleIconMap,
   resolveIconVariant,
   type IconVariant,
@@ -21,16 +22,16 @@ const LONG_RANGE_ICON_ALTITUDE_M = 2_400_000;
 /** City/metropolitan threshold for dense urban buses, trams, metro, and trains */
 const URBAN_ICON_ALTITUDE_M = 120_000;
 const TRAIN_ICON_ALTITUDE_M = 280_000;
-/** Threshold below which vehicle name/line labels appear */
+/** Threshold below which vehicle name/line labels appear (for non-circle badges like aircraft/ship/train) */
 const LONG_RANGE_LABEL_ALTITUDE_M = 150_000;
 const URBAN_LABEL_ALTITUDE_M = 36_000;
-const MAX_VISIBLE_LABELS = 90;
+const MAX_VISIBLE_LABELS = 45;
 /** Thresholds for 3D procedural vehicle models in '3d' map mode */
 const AIRCRAFT_3D_ALTITUDE_M = 350_000;
 const LONG_RANGE_3D_ALTITUDE_M = 55_000;
 const URBAN_3D_ALTITUDE_M = 16_000;
-const MAX_ACTIVE_3D_AIRCRAFT = 30;
-const MAX_ACTIVE_3D_GROUND = 35;
+const MAX_ACTIVE_3D_AIRCRAFT = 20;
+const MAX_ACTIVE_3D_GROUND = 20;
 /** Smooth position & heading blend duration in ms after each snapshot */
 const SYNC_BLEND_MS = 850;
 /** Occlude vehicles on the opposite side of Earth (>2,500 km), never clip nearby vehicles */
@@ -47,6 +48,9 @@ interface TrackedVehicle {
   offsetLat: number;
   offsetLon: number;
   prevHeading: number;
+  cachedTerrainOffset: number;
+  cachedTerrainLat: number | null;
+  cachedTerrainLon: number | null;
   point: Cesium.PointPrimitive;
   billboard: Cesium.Billboard;
   label: Cesium.Label;
@@ -54,6 +58,53 @@ interface TrackedVehicle {
   modelVariant: IconVariant | null;
   modelRequested: boolean;
   disposed: boolean;
+}
+
+function getVariant2DScaleMultiplier(variant: IconVariant): number {
+  switch (variant) {
+    case 'aircraft_heavy':
+      return 1.24;
+    case 'aircraft':
+    case 'aircraft_medium':
+      return 1.04;
+    case 'aircraft_regional':
+      return 0.90;
+    case 'aircraft_light':
+      return 0.78;
+    case 'helicopter':
+      return 0.94;
+    default:
+      return 1.0;
+  }
+}
+
+function getVariant3DScaleMultiplier(variant: IconVariant): number {
+  switch (variant) {
+    case 'aircraft_heavy':
+      return 1.38;
+    case 'aircraft_regional':
+      return 0.85;
+    case 'aircraft_light':
+      return 0.65;
+    default:
+      return 1.0;
+  }
+}
+
+function isUprightCircleType(type: VehicleRecord['type']): boolean {
+  return type === 'bus' || type === 'tram' || type === 'metro';
+}
+
+function resolveVehicleBillboardImage(
+  v: VehicleRecord,
+  variant: IconVariant,
+  badgeLabel: string,
+  icons: Record<IconVariant, string>,
+): string {
+  if (v.type === 'bus' || v.type === 'tram' || v.type === 'metro') {
+    return getNumberedCircleBadgeUrl(v.type, badgeLabel);
+  }
+  return icons[variant];
 }
 
 interface VehicleLayerProps {
@@ -205,6 +256,21 @@ export function VehicleLayer({
       let activeGround3D = 0;
 
       for (const item of tracked.values()) {
+        const isSelected = item.record.id === activeSelectedId;
+        const isHovered = item.record.id === activeHoveredId;
+        const visibleByZoom =
+          isSelected ||
+          isHovered ||
+          shouldKeepAtAltitude(item.hash, item.record.type, camAlt);
+
+        if (!visibleByZoom) {
+          if (item.model) item.model.show = false;
+          if (item.billboard.show) item.billboard.show = false;
+          if (item.point.show) item.point.show = false;
+          if (item.label.show) item.label.show = false;
+          continue;
+        }
+
         const elapsedMs = Math.max(0, nowMs - item.anchorTimeMs);
         const dtSec = elapsedMs / 1000;
 
@@ -227,8 +293,21 @@ export function VehicleLayer({
 
         let terrainOffset = 0;
         if (camAlt < 350_000) {
-          Cesium.Cartographic.fromDegrees(lon, lat, 0, scratchCarto);
-          terrainOffset = Math.max(0, viewer.scene.globe.getHeight(scratchCarto) ?? 0);
+          if (
+            item.cachedTerrainLat === null ||
+            item.cachedTerrainLon === null ||
+            Math.abs(lat - item.cachedTerrainLat) > 0.001 ||
+            Math.abs(lon - item.cachedTerrainLon) > 0.001
+          ) {
+            Cesium.Cartographic.fromDegrees(lon, lat, 0, scratchCarto);
+            item.cachedTerrainOffset = Math.max(
+              0,
+              viewer.scene.globe.getHeight(scratchCarto) ?? 0,
+            );
+            item.cachedTerrainLat = lat;
+            item.cachedTerrainLon = lon;
+          }
+          terrainOffset = item.cachedTerrainOffset;
         }
 
         const visualAlt =
@@ -237,21 +316,6 @@ export function VehicleLayer({
             : terrainOffset + 10;
 
         Cesium.Cartesian3.fromDegrees(lon, lat, visualAlt, undefined, scratchCartesian);
-
-        const isSelected = item.record.id === activeSelectedId;
-        const isHovered = item.record.id === activeHoveredId;
-        const visibleByZoom =
-          isSelected ||
-          isHovered ||
-          shouldKeepAtAltitude(item.hash, item.record.type, camAlt);
-
-        if (!visibleByZoom) {
-          if (item.model) item.model.show = false;
-          item.billboard.show = false;
-          item.point.show = false;
-          item.label.show = false;
-          continue;
-        }
 
         const distToCam = Cesium.Cartesian3.distance(camPos, scratchCartesian);
         const isNearCamera = distToCam < Math.max(camAlt * 2.4, 22_000);
@@ -322,7 +386,8 @@ export function VehicleLayer({
             scratchMatrix,
           );
           Cesium.Matrix4.clone(scratchMatrix, item.model.modelMatrix);
-          item.model.scale = isSelected ? 1.35 : isHovered ? 1.18 : 1.0;
+          const modelSizeMult = getVariant3DScaleMultiplier(item.variant);
+          item.model.scale = (isSelected ? 1.35 : isHovered ? 1.18 : 1.0) * modelSizeMult;
           item.model.show = true;
 
           item.billboard.show = false;
@@ -338,14 +403,16 @@ export function VehicleLayer({
             item.point.show = false;
             item.billboard.show = true;
             item.billboard.position = scratchCartesian;
-            item.billboard.rotation = camHeading - Cesium.Math.toRadians(heading);
+            // Bus/tram/metro numbered circle badges stay upright for clean map legibility
+            item.billboard.rotation = isUprightCircleType(item.record.type)
+              ? 0
+              : camHeading - Cesium.Math.toRadians(heading);
+            const iconMult = getVariant2DScaleMultiplier(item.variant);
             item.billboard.scale = isSelected
-              ? baseScale * 1.38
+              ? baseScale * iconMult * 1.35
               : isHovered
-                ? baseScale * 1.2
-                : item.record.type === 'aircraft'
-                  ? baseScale * 1.08
-                  : baseScale;
+                ? baseScale * iconMult * 1.18
+                : baseScale * iconMult;
           } else {
             item.billboard.show = false;
             item.point.show = true;
@@ -362,7 +429,9 @@ export function VehicleLayer({
           }
         }
 
+        // Numbered circle badges already show the line label inside the circle, avoiding floating label clutter
         const showLabel =
+          !isUprightCircleType(item.record.type) &&
           Boolean(item.badgeLabel) &&
           (isSelected ||
             isHovered ||
@@ -374,7 +443,7 @@ export function VehicleLayer({
           activeLabels += 1;
           item.label.show = true;
           item.label.position = scratchCartesian;
-        } else {
+        } else if (item.label.show) {
           item.label.show = false;
         }
 
@@ -391,7 +460,7 @@ export function VehicleLayer({
             });
           }
 
-          if (nowMs - lastTelemetryEmit > 100) {
+          if (nowMs - lastTelemetryEmit > 450) {
             lastTelemetryEmit = nowMs;
             onLiveTelemetryRef.current?.({
               ...item.record,
@@ -469,9 +538,9 @@ export function VehicleLayer({
         const dLon = renderedLon - v.lon;
         const isSmoothable = Math.abs(dLat) < 0.35 && Math.abs(dLon) < 0.35;
 
-        if (existing.variant !== nextVariant) {
+        if (existing.variant !== nextVariant || (isUprightCircleType(v.type) && existing.badgeLabel !== nextBadgeLabel)) {
           existing.variant = nextVariant;
-          existing.billboard.image = icons[nextVariant];
+          existing.billboard.image = resolveVehicleBillboardImage(v, nextVariant, nextBadgeLabel, icons);
         }
         if (existing.badgeLabel !== nextBadgeLabel) {
           existing.badgeLabel = nextBadgeLabel;
@@ -503,9 +572,11 @@ export function VehicleLayer({
         const billboard = billboards.add({
           id: v.id,
           position,
-          image: icons[nextVariant],
+          image: resolveVehicleBillboardImage(v, nextVariant, nextBadgeLabel, icons),
           scale: 0.46,
-          rotation: viewer.camera.heading - Cesium.Math.toRadians(v.heading),
+          rotation: isUprightCircleType(v.type)
+            ? 0
+            : viewer.camera.heading - Cesium.Math.toRadians(v.heading),
           verticalOrigin: Cesium.VerticalOrigin.CENTER,
           horizontalOrigin: Cesium.HorizontalOrigin.CENTER,
           disableDepthTestDistance: DEPTH_TEST_BYPASS_DISTANCE_M,
@@ -540,6 +611,9 @@ export function VehicleLayer({
           offsetLat: 0,
           offsetLon: 0,
           prevHeading: v.heading,
+          cachedTerrainOffset: 0,
+          cachedTerrainLat: null,
+          cachedTerrainLon: null,
           point,
           billboard,
           label,

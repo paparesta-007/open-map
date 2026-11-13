@@ -1,13 +1,15 @@
 import { useEffect, useMemo, useState } from 'react';
-import { Layers, MapPin, Search, X } from 'lucide-react';
+import { Layers, MapPin, Plane, Search, X } from 'lucide-react';
 import {
   ALL_VEHICLE_TYPES,
   CATEGORY_THEMES,
   REGION_PRESETS,
 } from '../config/theme';
+import { searchAirports } from '../hooks/useAirportBoard';
 import type { ConnectionStatus } from '../hooks/useLiveStream';
 import { API_HTTP_BASE } from '../hooks/useStopArrivals';
 import type {
+  AirportPin,
   MapStopPin,
   MapStyle,
   RegionPreset,
@@ -27,6 +29,7 @@ interface FilterHUDProps {
   vehicles: VehicleRecord[];
   onSelectFromSearch: (vehicle: VehicleRecord) => void;
   onSelectStopFromSearch?: (stop: MapStopPin) => void;
+  onSelectAirportFromSearch?: (airport: AirportPin) => void;
   viewportCenter?: { lat: number; lon: number };
   stats: StoreStats;
   mapStyle: MapStyle;
@@ -60,6 +63,7 @@ export function FilterHUD({
   vehicles,
   onSelectFromSearch,
   onSelectStopFromSearch,
+  onSelectAirportFromSearch,
   viewportCenter,
   stats,
   mapStyle,
@@ -68,11 +72,13 @@ export function FilterHUD({
   onFlyToPreset,
 }: FilterHUDProps) {
   const [stopResults, setStopResults] = useState<MapStopPin[]>([]);
+  const [airportResults, setAirportResults] = useState<AirportPin[]>([]);
 
   useEffect(() => {
     const q = search.trim();
     if (q.length < 2) {
       setStopResults([]);
+      setAirportResults([]);
       return;
     }
 
@@ -84,12 +90,19 @@ export function FilterHUD({
           params.set('lat', String(viewportCenter.lat));
           params.set('lon', String(viewportCenter.lon));
         }
-        const res = await fetch(`${API_HTTP_BASE}/api/stops/search?${params.toString()}`, {
-          signal: controller.signal,
-        });
-        if (!res.ok) return;
-        const json = (await res.json()) as { stops?: MapStopPin[] };
-        setStopResults(json.stops ?? []);
+        const [stopsRes, apList] = await Promise.all([
+          fetch(`${API_HTTP_BASE}/api/stops/search?${params.toString()}`, {
+            signal: controller.signal,
+          }),
+          searchAirports(q, controller.signal),
+        ]);
+        if (!controller.signal.aborted) {
+          setAirportResults(apList);
+          if (stopsRes.ok) {
+            const json = (await stopsRes.json()) as { stops?: MapStopPin[] };
+            setStopResults(json.stops ?? []);
+          }
+        }
       } catch {
         // Ignore abort / transient errors
       }
@@ -118,7 +131,7 @@ export function FilterHUD({
             type="text"
             value={search}
             onChange={(e) => onSearchChange(e.target.value)}
-            placeholder="Cerca linea, volo, fermata o citta..."
+            placeholder="Cerca linea, volo, aeroporto o fermata..."
             className="w-full bg-transparent py-2.5 pr-2 pl-2.5 text-xs text-neutral-900 placeholder-neutral-400 outline-none"
           />
           {search ? (
@@ -147,9 +160,28 @@ export function FilterHUD({
           )}
         </div>
 
-        {/* Search Dropdown (Stops + Live Vehicles) */}
-        {search.trim() && (quickResults.length > 0 || stopResults.length > 0) && (
+        {/* Search Dropdown (Airports + Stops + Live Vehicles) */}
+        {search.trim() && (airportResults.length > 0 || quickResults.length > 0 || stopResults.length > 0) && (
           <div className="pointer-events-auto w-[320px] max-w-full max-h-[55vh] overflow-y-auto rounded-2xl border border-neutral-200 bg-[#ffffff] shadow-md divide-y divide-neutral-100">
+            {airportResults.map((ap) => (
+              <button
+                key={`ap-res-${ap.iata}`}
+                type="button"
+                onClick={() => onSelectAirportFromSearch?.(ap)}
+                className="flex w-full items-center justify-between gap-2 px-3 py-2 text-left hover:bg-neutral-50 transition cursor-pointer"
+              >
+                <div className="flex items-center gap-2 min-w-0">
+                  <Plane className="h-3.5 w-3.5 shrink-0 text-[#E11D48]" />
+                  <span className="truncate text-xs font-medium text-neutral-900">
+                    {ap.name}
+                  </span>
+                </div>
+                <span className="shrink-0 font-mono text-[10px] font-semibold text-neutral-500">
+                  {ap.iata}
+                </span>
+              </button>
+            ))}
+
             {stopResults.map((s) => (
               <button
                 key={`stop-res-${s.feedId}-${s.stopId}`}

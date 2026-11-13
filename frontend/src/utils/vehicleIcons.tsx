@@ -3,7 +3,18 @@ import * as Cesium from 'cesium';
 import { CATEGORY_THEMES } from '../config/theme';
 import type { VehicleRecord, VehicleType } from '../types';
 
-export type IconVariant = VehicleType | 'helicopter';
+export type IconVariant =
+  | 'aircraft'
+  | 'aircraft_heavy'
+  | 'aircraft_medium'
+  | 'aircraft_regional'
+  | 'aircraft_light'
+  | 'helicopter'
+  | 'train'
+  | 'tram'
+  | 'metro'
+  | 'bus'
+  | 'ship';
 
 const ICON_SIZE = 80;
 
@@ -24,6 +35,43 @@ function createHiDpiCanvas(draw: (ctx: CanvasRenderingContext2D) => void): HTMLC
   return canvas;
 }
 
+/**
+ * Widebody heavy jet silhouette (B777 / A350 / A380 / B747) — FR24 style
+ */
+function drawHeavyJetIcon(): HTMLCanvasElement {
+  const { hex, strokeHex } = CATEGORY_THEMES.aircraft;
+  return createHiDpiCanvas((ctx) => {
+    const airframe = new Path2D(
+      'M32 4 C34.8 4 36.2 7.8 36.5 13 L36.7 21.5 L58.5 34.5 L58.5 39.2 L36.6 32.8 L36.1 47.2 L45.5 53.5 L45.5 57.2 L32 53.8 L18.5 57.2 L18.5 53.5 L27.9 47.2 L27.4 32.8 L5.5 39.2 L5.5 34.5 L27.3 21.5 L27.5 13 C27.8 7.8 29.2 4 32 4 Z',
+    );
+    ctx.lineWidth = 4.6;
+    ctx.strokeStyle = '#ffffff';
+    ctx.stroke(airframe);
+    ctx.fillStyle = hex;
+    ctx.fill(airframe);
+    ctx.lineWidth = 1.25;
+    ctx.strokeStyle = strokeHex;
+    ctx.stroke(airframe);
+
+    // Subtle 4 under-wing engine nacelle ticks for widebody distinction
+    ctx.fillStyle = strokeHex;
+    ctx.fillRect(19.5, 25.5, 2.2, 4.5);
+    ctx.fillRect(42.3, 25.5, 2.2, 4.5);
+
+    ctx.fillStyle = 'rgba(255,255,255,0.92)';
+    ctx.beginPath();
+    ctx.moveTo(29.8, 10.6);
+    ctx.quadraticCurveTo(32, 8.2, 34.2, 10.6);
+    ctx.lineTo(33.7, 12.8);
+    ctx.quadraticCurveTo(32, 11.7, 30.3, 12.8);
+    ctx.closePath();
+    ctx.fill();
+  });
+}
+
+/**
+ * Standard commercial single-aisle jet (A320 / B737 / A220) — FR24 style
+ */
 function drawJetIcon(): HTMLCanvasElement {
   const { hex, strokeHex } = CATEGORY_THEMES.aircraft;
   return createHiDpiCanvas((ctx) => {
@@ -49,6 +97,61 @@ function drawJetIcon(): HTMLCanvasElement {
     ctx.quadraticCurveTo(32, 13.1, 30.5, 14.2);
     ctx.closePath();
     ctx.fill();
+  });
+}
+
+/**
+ * Regional turboprop / commuter jet (ATR72 / Dash-8 / CRJ / E175) — FR24 style
+ */
+function drawRegionalAircraftIcon(): HTMLCanvasElement {
+  const { hex, strokeHex } = CATEGORY_THEMES.aircraft;
+  return createHiDpiCanvas((ctx) => {
+    const airframe = new Path2D(
+      'M32 8 C33.8 8 34.8 11 35 15 L35.1 25.5 L54.5 29.2 L54.5 33.4 L35.1 32 L34.7 46.5 L41.8 51.2 L41.8 54.4 L32 51.8 L22.2 54.4 L22.2 51.2 L29.3 46.5 L28.9 32 L9.5 33.4 L9.5 29.2 L28.9 25.5 L29 15 C29.2 11 30.2 8 32 8 Z',
+    );
+    ctx.lineWidth = 4.5;
+    ctx.strokeStyle = '#ffffff';
+    ctx.stroke(airframe);
+    ctx.fillStyle = hex;
+    ctx.fill(airframe);
+    ctx.lineWidth = 1.2;
+    ctx.strokeStyle = strokeHex;
+    ctx.stroke(airframe);
+  });
+}
+
+/**
+ * Light propeller aircraft (Cessna / Piper / ultralight) — FR24 style
+ */
+function drawLightAircraftIcon(): HTMLCanvasElement {
+  const { hex, strokeHex } = CATEGORY_THEMES.aircraft;
+  return createHiDpiCanvas((ctx) => {
+    const airframe = new Path2D(
+      'M32 10 C33.5 10 34.4 13 34.5 17 L34.5 25 L52 26.2 L52 31.2 L34.4 31 L33.8 46.8 L40.5 50.8 L40.5 53.6 L32 51.4 L23.5 53.6 L23.5 50.8 L30.2 46.8 L29.6 31 L12 31.2 L12 26.2 L29.5 25 L29.5 17 C29.6 13 30.5 10 32 10 Z',
+    );
+    // Propeller arc at nose
+    ctx.strokeStyle = '#ffffff';
+    ctx.lineWidth = 3.8;
+    ctx.beginPath();
+    ctx.moveTo(25, 9.5);
+    ctx.lineTo(39, 9.5);
+    ctx.stroke();
+
+    ctx.lineWidth = 4.4;
+    ctx.strokeStyle = '#ffffff';
+    ctx.stroke(airframe);
+    ctx.fillStyle = hex;
+    ctx.fill(airframe);
+    ctx.lineWidth = 1.2;
+    ctx.strokeStyle = strokeHex;
+    ctx.stroke(airframe);
+
+    ctx.strokeStyle = strokeHex;
+    ctx.lineWidth = 1.8;
+    ctx.beginPath();
+    ctx.moveTo(25.5, 9.5);
+    ctx.lineTo(38.5, 9.5);
+    ctx.stroke();
   });
 }
 
@@ -141,65 +244,51 @@ function drawTrainIcon(): HTMLCanvasElement {
   });
 }
 
-function drawTramIcon(): HTMLCanvasElement {
-  return drawDirectionalBadge('tram', (ctx) => {
-    ctx.strokeStyle = '#ffffff';
-    ctx.lineWidth = 1.7;
+function drawCleanCircleBadge(
+  type: 'bus' | 'tram' | 'metro',
+  text: string,
+): HTMLCanvasElement {
+  const { hex, strokeHex } = CATEGORY_THEMES[type];
+  return createHiDpiCanvas((ctx) => {
+    const cx = 32;
+    const cy = 32;
+    const radius = 21.5;
+
     ctx.beginPath();
-    ctx.moveTo(28, 22);
-    ctx.lineTo(36, 22);
-    ctx.moveTo(32, 22);
-    ctx.lineTo(32, 25);
+    ctx.arc(cx, cy, radius, 0, Math.PI * 2);
+    ctx.lineWidth = 4.6;
+    ctx.strokeStyle = '#ffffff';
     ctx.stroke();
 
+    ctx.fillStyle = hex;
+    ctx.fill();
+
+    ctx.lineWidth = 1.4;
+    ctx.strokeStyle = strokeHex;
+    ctx.stroke();
+
+    const cleanText = text.trim().slice(0, 5) || (type === 'metro' ? 'M' : type === 'tram' ? 'T' : 'B');
+    const fontSize =
+      cleanText.length <= 2 ? 17.5 : cleanText.length === 3 ? 14 : cleanText.length === 4 ? 11.5 : 9.8;
+
     ctx.fillStyle = '#ffffff';
-    ctx.beginPath();
-    ctx.roundRect(24.5, 25, 15, 16, 3);
-    ctx.fill();
-
-    ctx.fillStyle = CATEGORY_THEMES.tram.hex;
-    ctx.beginPath();
-    ctx.roundRect(26.5, 27.2, 11, 5.8, 1.2);
-    ctx.fill();
-
-    ctx.beginPath();
-    ctx.arc(28, 37.2, 1.35, 0, Math.PI * 2);
-    ctx.arc(36, 37.2, 1.35, 0, Math.PI * 2);
-    ctx.fill();
+    ctx.font = `800 ${fontSize}px Inter, system-ui, -apple-system, sans-serif`;
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText(cleanText, cx, cy + 0.8);
   });
+}
+
+function drawTramIcon(): HTMLCanvasElement {
+  return drawCleanCircleBadge('tram', 'T');
 }
 
 function drawMetroIcon(): HTMLCanvasElement {
-  return drawDirectionalBadge('metro', (ctx) => {
-    ctx.strokeStyle = '#ffffff';
-    ctx.lineWidth = 3.2;
-    ctx.beginPath();
-    ctx.moveTo(24.5, 42);
-    ctx.lineTo(24.5, 26);
-    ctx.lineTo(32, 35);
-    ctx.lineTo(39.5, 26);
-    ctx.lineTo(39.5, 42);
-    ctx.stroke();
-  });
+  return drawCleanCircleBadge('metro', 'M');
 }
 
 function drawBusIcon(): HTMLCanvasElement {
-  return drawDirectionalBadge('bus', (ctx) => {
-    ctx.fillStyle = '#ffffff';
-    ctx.beginPath();
-    ctx.roundRect(24, 24.5, 16, 17, 3);
-    ctx.fill();
-
-    ctx.fillStyle = CATEGORY_THEMES.bus.hex;
-    ctx.beginPath();
-    ctx.roundRect(26, 26.8, 12, 6, 1.2);
-    ctx.fill();
-
-    ctx.beginPath();
-    ctx.arc(27.5, 37.5, 1.35, 0, Math.PI * 2);
-    ctx.arc(36.5, 37.5, 1.35, 0, Math.PI * 2);
-    ctx.fill();
-  });
+  return drawCleanCircleBadge('bus', 'B');
 }
 
 function drawShipIcon(): HTMLCanvasElement {
@@ -215,11 +304,71 @@ function drawShipIcon(): HTMLCanvasElement {
 }
 
 let cachedIconUrls: Record<IconVariant, string> | null = null;
+const numberedCircleCache = new Map<string, string>();
+const MAX_CIRCLE_BADGE_CACHE = 350;
+let cachedAirportPinUrl: string | null = null;
+
+/**
+ * Generates a crisp upright solid circle badge containing only the line number/letter/identifier.
+ */
+export function getNumberedCircleBadgeUrl(type: 'bus' | 'tram' | 'metro', label: string): string {
+  const cleanLabel = label.trim().slice(0, 5) || (type === 'metro' ? 'M' : type === 'tram' ? 'T' : 'B');
+  const key = `${type}:${cleanLabel}`;
+  const existing = numberedCircleCache.get(key);
+  if (existing) {
+    numberedCircleCache.delete(key);
+    numberedCircleCache.set(key, existing);
+    return existing;
+  }
+
+  const url = drawCleanCircleBadge(type, cleanLabel).toDataURL('image/png');
+  numberedCircleCache.set(key, url);
+  if (numberedCircleCache.size > MAX_CIRCLE_BADGE_CACHE) {
+    const oldest = numberedCircleCache.keys().next().value;
+    if (oldest) numberedCircleCache.delete(oldest);
+  }
+  return url;
+}
+
+/**
+ * Crisp airport pin marker (amber/crimson non-blue palette) for interactive map airport pins.
+ */
+export function getAirportPinUrl(): string {
+  if (cachedAirportPinUrl) return cachedAirportPinUrl;
+  const canvas = createHiDpiCanvas((ctx) => {
+    ctx.fillStyle = '#ffffff';
+    ctx.strokeStyle = '#9F1239';
+    ctx.lineWidth = 2.4;
+    ctx.beginPath();
+    ctx.roundRect(12, 12, 40, 40, 11);
+    ctx.fill();
+    ctx.stroke();
+
+    ctx.fillStyle = '#E11D48';
+    ctx.beginPath();
+    ctx.roundRect(16, 16, 32, 32, 8);
+    ctx.fill();
+
+    // Small crisp takeoff jet silhouette inside pin
+    ctx.fillStyle = '#ffffff';
+    const plane = new Path2D(
+      'M32 21 C33 21 33.7 22.8 33.8 25.2 L33.9 28.8 L42.5 33.6 L42.5 35.8 L33.9 33 L33.6 38.8 L37.2 41.2 L37.2 43 L32 41.6 L26.8 43 L26.8 41.2 L30.4 38.8 L30.1 33 L21.5 35.8 L21.5 33.6 L30.1 28.8 L30.2 25.2 C30.3 22.8 31 21 32 21 Z',
+    );
+    ctx.fill(plane);
+  });
+  cachedAirportPinUrl = canvas.toDataURL('image/png');
+  return cachedAirportPinUrl;
+}
 
 export function getVehicleIconMap(): Record<IconVariant, string> {
   if (!cachedIconUrls) {
+    const mediumUrl = drawJetIcon().toDataURL('image/png');
     cachedIconUrls = {
-      aircraft: drawJetIcon().toDataURL('image/png'),
+      aircraft: mediumUrl,
+      aircraft_heavy: drawHeavyJetIcon().toDataURL('image/png'),
+      aircraft_medium: mediumUrl,
+      aircraft_regional: drawRegionalAircraftIcon().toDataURL('image/png'),
+      aircraft_light: drawLightAircraftIcon().toDataURL('image/png'),
       helicopter: drawHelicopterIcon().toDataURL('image/png'),
       train: drawTrainIcon().toDataURL('image/png'),
       tram: drawTramIcon().toDataURL('image/png'),
@@ -291,8 +440,15 @@ export function getStopPinIconMap(): Record<VehicleType, string> {
 }
 
 export function resolveIconVariant(record: VehicleRecord): IconVariant {
-  if (record.type === 'aircraft' && record.meta?.isHelicopter) {
-    return 'helicopter';
+  if (record.type === 'aircraft') {
+    const size = record.meta?.aircraftSize;
+    if (size === 'helicopter' || record.meta?.isHelicopter) {
+      return 'helicopter';
+    }
+    if (size === 'heavy') return 'aircraft_heavy';
+    if (size === 'regional') return 'aircraft_regional';
+    if (size === 'light') return 'aircraft_light';
+    return 'aircraft_medium';
   }
   return record.type;
 }

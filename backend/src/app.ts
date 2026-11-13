@@ -2,6 +2,7 @@ import cors from '@fastify/cors';
 import Fastify, { type FastifyInstance } from 'fastify';
 import { DEFAULT_TRANSIT_FEEDS, type TransitFeedConfig } from './config/transitFeeds.js';
 import type { FlightEnrichmentService } from './services/flightEnrichmentService.js';
+import { AirportService } from './services/airportService.js';
 import { RouteService } from './services/routeService.js';
 import { InMemorySpatialStore } from './store/spatialStore.js';
 import { ClientGateway } from './ws/clientGateway.js';
@@ -11,6 +12,7 @@ export interface AppContext {
   store: InMemorySpatialStore;
   gateway: ClientGateway;
   routeService: RouteService;
+  airportService: AirportService;
 }
 
 export async function createServerApp(options?: {
@@ -29,9 +31,14 @@ export async function createServerApp(options?: {
 
   const store = new InMemorySpatialStore(options?.ttlMs ?? 120_000);
   const gateway = new ClientGateway(fastify.server, store, options?.broadcastIntervalMs ?? 2_000);
+  const { FlightEnrichmentService: FlightEnrichCls } = await import(
+    './services/flightEnrichmentService.js'
+  );
+  const flightEnrichment = options?.flightEnrichment ?? new FlightEnrichCls();
   const routeService = new RouteService(store, options?.feeds ?? DEFAULT_TRANSIT_FEEDS, {
-    flightEnrichment: options?.flightEnrichment,
+    flightEnrichment,
   });
+  const airportService = new AirportService(store, flightEnrichment);
 
   fastify.get('/health', async () => {
     const mem = process.memoryUsage();
@@ -146,5 +153,35 @@ export async function createServerApp(options?: {
     });
   });
 
-  return { fastify, store, gateway, routeService };
+  fastify.get<{
+    Querystring: { minLat?: string; maxLat?: string; minLon?: string; maxLon?: string };
+  }>('/api/airports/bbox', async (req) => {
+    const minLat = Number(req.query.minLat);
+    const maxLat = Number(req.query.maxLat);
+    const minLon = Number(req.query.minLon);
+    const maxLon = Number(req.query.maxLon);
+    if (
+      !Number.isFinite(minLat) ||
+      !Number.isFinite(maxLat) ||
+      !Number.isFinite(minLon) ||
+      !Number.isFinite(maxLon)
+    ) {
+      return { airports: [] };
+    }
+    return { airports: airportService.getAirportsInBounds({ minLat, maxLat, minLon, maxLon }) };
+  });
+
+  fastify.get<{ Querystring: { q?: string } }>('/api/airports/search', async (req) => {
+    return { airports: airportService.searchAirports(req.query.q ?? '', 5) };
+  });
+
+  fastify.get<{ Params: { code: string } }>('/api/airports/:code/board', async (req, reply) => {
+    const board = await airportService.getAirportBoard(decodeURIComponent(req.params.code));
+    if (!board) {
+      return reply.code(404).send({ error: 'Aeroporto non trovato' });
+    }
+    return board;
+  });
+
+  return { fastify, store, gateway, routeService, airportService };
 }

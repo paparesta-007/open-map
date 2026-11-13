@@ -19,8 +19,8 @@ export function useVehicleRoute(selectedId: string | null) {
   const [loading, setLoading] = useState(false);
 
   useEffect(() => {
+    setRoute(null);
     if (!selectedId) {
-      setRoute(null);
       setLoading(false);
       return;
     }

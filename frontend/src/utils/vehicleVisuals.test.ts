@@ -1,11 +1,19 @@
 import { describe, expect, it } from 'vitest';
 import { buildVehicleGlb } from './proceduralModels';
-import { extractVehicleBadgeLabel, type IconVariant } from './vehicleIcons';
+import {
+  extractVehicleBadgeLabel,
+  resolveIconVariant,
+  type IconVariant,
+} from './vehicleIcons';
 import type { VehicleRecord } from '../types';
 
 describe('proceduralModels', () => {
   const variants: IconVariant[] = [
     'aircraft',
+    'aircraft_heavy',
+    'aircraft_medium',
+    'aircraft_regional',
+    'aircraft_light',
     'helicopter',
     'train',
     'tram',
@@ -73,5 +81,28 @@ describe('extractVehicleBadgeLabel', () => {
       updatedAt: Date.now(),
     };
     expect(extractVehicleBadgeLabel(plane)).toBe('RYR42AB');
+  });
+});
+
+describe('resolveIconVariant', () => {
+  const basePlane: VehicleRecord = {
+    id: 'a1',
+    type: 'aircraft',
+    callsign: 'ITA101',
+    lat: 41.8,
+    lon: 12.2,
+    altitude: 8000,
+    speed: 220,
+    heading: 120,
+    updatedAt: Date.now(),
+  };
+
+  it('maps FR24 aircraft sizes and helicopters accurately', () => {
+    expect(resolveIconVariant({ ...basePlane, meta: { aircraftSize: 'heavy' } })).toBe('aircraft_heavy');
+    expect(resolveIconVariant({ ...basePlane, meta: { aircraftSize: 'medium' } })).toBe('aircraft_medium');
+    expect(resolveIconVariant({ ...basePlane, meta: { aircraftSize: 'regional' } })).toBe('aircraft_regional');
+    expect(resolveIconVariant({ ...basePlane, meta: { aircraftSize: 'light' } })).toBe('aircraft_light');
+    expect(resolveIconVariant({ ...basePlane, meta: { isHelicopter: true } })).toBe('helicopter');
+    expect(resolveIconVariant(basePlane)).toBe('aircraft_medium');
   });
 });

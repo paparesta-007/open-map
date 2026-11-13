@@ -101,12 +101,14 @@ export class RouteGeometryService {
             : await this.routeRoad(waypoints);
 
         const result = snapped && snapped.length >= 2 ? decimatePolyline(snapped) : straightFallback();
-        setBoundedLru(
-          this.cache,
-          cacheKey,
-          { coords: result, expiresAt: Date.now() + CACHE_TTL_MS },
-          MAX_CACHE,
-        );
+        if (snapped && snapped.length >= 2) {
+          setBoundedLru(
+            this.cache,
+            cacheKey,
+            { coords: result, expiresAt: Date.now() + CACHE_TTL_MS },
+            MAX_CACHE,
+          );
+        }
         return result;
       } catch {
         return straightFallback();

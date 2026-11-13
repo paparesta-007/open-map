@@ -3,6 +3,7 @@ import { fileURLToPath } from 'node:url';
 import dotenv from 'dotenv';
 import { createServerApp } from './app.js';
 import { FlightWorker } from './workers/flightWorker.js';
+import { MetroAndMilanoWorker } from './workers/metroAndMilanoWorker.js';
 import { ShipWorker } from './workers/shipWorker.js';
 import { TransitWorker } from './workers/transitWorker.js';
 
@@ -30,6 +31,7 @@ async function bootstrap(): Promise<void> {
   const shipWorker = new ShipWorker(store);
   const transitWorker = new TransitWorker(store);
   routeService.registerFeeds(transitWorker.getFeeds());
+  const metroWorker = new MetroAndMilanoWorker(store, routeService);
 
   await fastify.listen({ port: PORT, host: '0.0.0.0' });
   console.log(`[Server] Backend LiveTracking in ascolto su http://localhost:${PORT} (WS: /ws)`);
@@ -38,11 +40,13 @@ async function bootstrap(): Promise<void> {
   flightWorker.start();
   shipWorker.start();
   transitWorker.start();
+  metroWorker.start();
 
   const shutdown = async () => {
     flightWorker.stop();
     shipWorker.stop();
     transitWorker.stop();
+    metroWorker.stop();
     gateway.stop();
     store.stopCleanup();
     await fastify.close();

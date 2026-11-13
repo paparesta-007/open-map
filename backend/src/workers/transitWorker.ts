@@ -3,6 +3,8 @@ import { DEFAULT_TRANSIT_FEEDS, type TransitFeedConfig } from '../config/transit
 import type { InMemorySpatialStore } from '../store/spatialStore.js';
 import type { VehicleRecord, VehicleType } from '../types.js';
 import { computeBearingDegrees, haversineDistanceMeters } from '../utils/geo.js';
+import { forEachCsvRow } from '../utils/gtfsParser.js';
+import { fetchSelectiveZipEntries } from '../utils/zipSelectiveExtractor.js';
 
 const MAX_SPEED_BY_TYPE: Record<VehicleType, number> = {
   aircraft: 340,
@@ -19,6 +21,8 @@ export class TransitWorker {
   private readonly store: InMemorySpatialStore;
   private readonly feeds: TransitFeedConfig[];
   private readonly intervalMs: number;
+  private readonly feedStopsCache = new Map<string, Map<string, { lat: number; lon: number }>>();
+  private readonly loadingStops = new Map<string, Promise<Map<string, { lat: number; lon: number }>>>();
   private timer?: NodeJS.Timeout;
   private isPolling = false;
 
@@ -137,6 +141,51 @@ export class TransitWorker {
     throw lastErr instanceof Error ? lastErr : new Error(String(lastErr));
   }
 
+  private async getFeedStopsMap(
+    feedCfg: TransitFeedConfig,
+  ): Promise<Map<string, { lat: number; lon: number }>> {
+    if (!feedCfg.staticGtfsUrl) return new Map();
+    const key = feedCfg.staticGtfsUrl;
+    const cached = this.feedStopsCache.get(key);
+    if (cached) return cached;
+
+    const inflight = this.loadingStops.get(key);
+    if (inflight) return inflight;
+
+    const promise = (async () => {
+      try {
+        const files = await fetchSelectiveZipEntries(
+          key,
+          ['stops.txt'],
+          feedCfg.headers ?? {},
+          18_000,
+        );
+        const map = new Map<string, { lat: number; lon: number }>();
+        forEachCsvRow(files.get('stops.txt'), (h, row) => {
+          const idIdx = h.get('stop_id');
+          const latIdx = h.get('stop_lat');
+          const lonIdx = h.get('stop_lon');
+          if (idIdx === undefined || latIdx === undefined || lonIdx === undefined) return;
+          const id = (row[idIdx] || '').trim();
+          const lat = Number(row[latIdx]);
+          const lon = Number(row[lonIdx]);
+          if (id && Number.isFinite(lat) && Number.isFinite(lon)) {
+            map.set(id, { lat, lon });
+          }
+        });
+        if (map.size > 0) this.feedStopsCache.set(key, map);
+        return map;
+      } catch {
+        return new Map<string, { lat: number; lon: number }>();
+      } finally {
+        this.loadingStops.delete(key);
+      }
+    })();
+
+    this.loadingStops.set(key, promise);
+    return promise;
+  }
+
   private async pollFeed(feedCfg: TransitFeedConfig): Promise<void> {
     try {
       const buffer = await this.fetchFeedBuffer(feedCfg);
@@ -144,16 +193,51 @@ export class TransitWorker {
         new Uint8Array(buffer),
       );
 
+      // Collect next stops from TripUpdates in the same feed (used when VehiclePosition omits GPS lat/lon, e.g. NYC MTA Subway)
+      const nextStopsByTrip = new Map<string, string[]>();
+      let needsStopLookup = false;
+      for (const entity of feed.entity) {
+        if (entity.tripUpdate?.trip?.tripId && entity.tripUpdate.stopTimeUpdate?.length) {
+          nextStopsByTrip.set(
+            entity.tripUpdate.trip.tripId,
+            entity.tripUpdate.stopTimeUpdate
+              .map((s) => s.stopId || '')
+              .filter(Boolean),
+          );
+        }
+        if (entity.vehicle && !entity.vehicle.position && entity.vehicle.stopId) {
+          needsStopLookup = true;
+        }
+      }
+
+      const stopCoords = needsStopLookup ? await this.getFeedStopsMap(feedCfg) : null;
       const now = Date.now();
       const batch: VehicleRecord[] = [];
 
       for (const entity of feed.entity) {
         const vp = entity.vehicle;
-        const pos = vp?.position;
-        if (!vp || !pos) continue;
-        if (typeof pos.latitude !== 'number' || typeof pos.longitude !== 'number') continue;
-        if (Math.abs(pos.latitude) > 90 || Math.abs(pos.longitude) > 180) continue;
-        if (pos.latitude === 0 && pos.longitude === 0) continue;
+        if (!vp) continue;
+
+        let lat = vp.position?.latitude;
+        let lon = vp.position?.longitude;
+        let resolvedFromStop = false;
+
+        if (
+          (typeof lat !== 'number' || typeof lon !== 'number' || (lat === 0 && lon === 0)) &&
+          vp.stopId &&
+          stopCoords
+        ) {
+          const st = stopCoords.get(vp.stopId);
+          if (st) {
+            lat = st.lat;
+            lon = st.lon;
+            resolvedFromStop = true;
+          }
+        }
+
+        if (typeof lat !== 'number' || typeof lon !== 'number') continue;
+        if (Math.abs(lat) > 90 || Math.abs(lon) > 180) continue;
+        if (lat === 0 && lon === 0) continue;
 
         const rawVehicleId = String(vp.vehicle?.id || entity.id || batch.length);
         const rawLabel = (vp.vehicle?.label || '').trim();
@@ -173,23 +257,42 @@ export class TransitWorker {
         const id = `${feedCfg.id}:${rawVehicleId}`;
         const prev = this.store.get(id);
 
-        let speed = typeof pos.speed === 'number' && pos.speed > 0 ? pos.speed : 0;
+        let speed =
+          typeof vp.position?.speed === 'number' && vp.position.speed > 0
+            ? vp.position.speed
+            : resolvedFromStop
+              ? 12
+              : 0;
         const reportedBearing =
-          typeof pos.bearing === 'number' && pos.bearing > 0 ? pos.bearing : undefined;
+          typeof vp.position?.bearing === 'number' && vp.position.bearing > 0
+            ? vp.position.bearing
+            : undefined;
         let heading = reportedBearing ?? prev?.heading ?? 0;
+
+        if (resolvedFromStop && tripId && stopCoords && vp.stopId) {
+          const tripStops = nextStopsByTrip.get(tripId);
+          if (tripStops && tripStops.length >= 2) {
+            const idx = tripStops.indexOf(vp.stopId);
+            const nextId = idx >= 0 && idx + 1 < tripStops.length ? tripStops[idx + 1] : tripStops[1];
+            const nextCoord = nextId ? stopCoords.get(nextId) : undefined;
+            if (nextCoord) {
+              heading = computeBearingDegrees(lat, lon, nextCoord.lat, nextCoord.lon);
+            }
+          }
+        }
 
         if (prev) {
           const dtSec = (now - prev.updatedAt) / 1000;
-          const distM = haversineDistanceMeters(prev.lat, prev.lon, pos.latitude, pos.longitude);
+          const distM = haversineDistanceMeters(prev.lat, prev.lon, lat, lon);
           if (dtSec >= 4 && dtSec <= 90) {
             if (distM > 4) {
               if (speed <= 0.1) {
                 speed = Math.min(MAX_SPEED_BY_TYPE[classified.type], distM / dtSec);
               }
               if (reportedBearing === undefined) {
-                heading = computeBearingDegrees(prev.lat, prev.lon, pos.latitude, pos.longitude);
+                heading = computeBearingDegrees(prev.lat, prev.lon, lat, lon);
               }
-            } else if (distM <= 2 && typeof pos.speed !== 'number') {
+            } else if (distM <= 2 && typeof vp.position?.speed !== 'number' && !resolvedFromStop) {
               speed = 0;
               // Keep previous heading while stopped at traffic light/station
               heading = prev.heading;
@@ -201,8 +304,8 @@ export class TransitWorker {
           id,
           type: classified.type,
           callsign: classified.callsign,
-          lat: pos.latitude,
-          lon: pos.longitude,
+          lat,
+          lon,
           altitude: 0,
           speed,
           heading,

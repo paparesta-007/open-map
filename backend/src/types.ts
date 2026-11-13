@@ -1,5 +1,7 @@
 export type VehicleType = 'aircraft' | 'ship' | 'train' | 'metro' | 'tram' | 'bus';
 
+export type AircraftSizeCategory = 'heavy' | 'medium' | 'regional' | 'light' | 'helicopter';
+
 export interface VehicleMeta {
   operator?: string;
   city?: string;
@@ -13,10 +15,13 @@ export interface VehicleMeta {
   currentStatus?: string;
   squawk?: string;
   origin?: string;
+  destination?: string;
   mmsi?: string;
   registration?: string;
   aircraftType?: string;
+  aircraftSize?: AircraftSizeCategory;
   isHelicopter?: boolean;
+  isScheduled?: boolean;
   source?: string;
 }
 
@@ -181,4 +186,39 @@ export interface StopArrivalsResponse {
   lines: string[];
   siblingStops: SiblingStopInfo[];
   arrivals: StopArrivalInfo[];
+}
+
+export interface AirportPin {
+  iata: string;
+  icao: string;
+  name: string;
+  city: string;
+  country: string;
+  lat: number;
+  lon: number;
+}
+
+export interface AirportBoardFlight {
+  vehicleId: string;
+  callsign: string;
+  airline?: string;
+  aircraftModel?: string;
+  aircraftSize?: AircraftSizeCategory;
+  registration?: string;
+  remoteIata?: string;
+  remoteIcao?: string;
+  remoteCity?: string;
+  remoteName?: string;
+  altitudeM: number;
+  speedKts: number;
+  distanceKm: number;
+  etaMs?: number;
+  status: 'in_approach' | 'landed' | 'departing' | 'en_route';
+}
+
+export interface AirportBoardResponse {
+  airport: AirportPin;
+  departures: AirportBoardFlight[];
+  arrivals: AirportBoardFlight[];
+  updatedAt: number;
 }

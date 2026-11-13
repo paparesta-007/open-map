@@ -227,6 +227,10 @@ export function buildVehicleGlb(variant: IconVariant): Uint8Array {
   const b = new MeshBuilder();
 
   switch (variant) {
+    case 'aircraft_heavy':
+    case 'aircraft_medium':
+    case 'aircraft_regional':
+    case 'aircraft_light':
     case 'aircraft': {
       const c = hexToRgb01(CATEGORY_THEMES.aircraft.hex);
       // Sleek fuselage + tapered nosecone + panoramic flight deck
@@ -327,17 +331,18 @@ let cachedModelUrls: Record<IconVariant, string> | null = null;
 
 export function getVehicleModelUrlMap(): Record<IconVariant, string> {
   if (!cachedModelUrls) {
-    const variants: IconVariant[] = [
-      'aircraft',
-      'helicopter',
-      'train',
-      'tram',
-      'metro',
-      'bus',
-      'ship',
-    ];
+    const aircraftUrl = URL.createObjectURL(
+      new Blob([buildVehicleGlb('aircraft').buffer as ArrayBuffer], { type: 'model/gltf-binary' }),
+    );
     const map = {} as Record<IconVariant, string>;
-    for (const v of variants) {
+    map.aircraft = aircraftUrl;
+    map.aircraft_heavy = aircraftUrl;
+    map.aircraft_medium = aircraftUrl;
+    map.aircraft_regional = aircraftUrl;
+    map.aircraft_light = aircraftUrl;
+
+    const restVariants: IconVariant[] = ['helicopter', 'train', 'tram', 'metro', 'bus', 'ship'];
+    for (const v of restVariants) {
       const glb = buildVehicleGlb(v);
       const blob = new Blob([glb.buffer as ArrayBuffer], { type: 'model/gltf-binary' });
       map[v] = URL.createObjectURL(blob);

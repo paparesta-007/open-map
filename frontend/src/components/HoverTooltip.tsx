@@ -1,4 +1,4 @@
-import { MapPin } from 'lucide-react';
+import { MapPin, Plane } from 'lucide-react';
 import { CATEGORY_THEMES } from '../config/theme';
 import type { HoveredItemInfo } from '../types';
 import { VehicleGlyph } from '../utils/vehicleIcons';
@@ -8,6 +8,24 @@ export function HoverTooltip({ info }: { info: HoveredItemInfo | null }) {
 
   const left = `${Math.min(window.innerWidth - 230, info.x + 14)}px`;
   const top = `${Math.max(12, info.y - 16)}px`;
+
+  if (info.kind === 'airport') {
+    return (
+      <div
+        className="pointer-events-none fixed z-30 flex items-center gap-2 rounded-xl border border-neutral-200 bg-[#ffffff] px-2.5 py-1.5 text-neutral-900 shadow-sm"
+        style={{ left, top }}
+      >
+        <Plane className="h-3.5 w-3.5 shrink-0 text-[#E11D48]" />
+        <div className="min-w-0">
+          <div className="truncate text-xs font-semibold text-neutral-900">{info.name}</div>
+          <div className="font-mono text-[10px] text-neutral-600">
+            {info.iata}
+            {info.city ? ` · ${info.city}` : ''} · Tabellone live
+          </div>
+        </div>
+      </div>
+    );
+  }
 
   if (info.kind === 'stop') {
     return (

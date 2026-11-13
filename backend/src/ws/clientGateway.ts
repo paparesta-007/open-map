@@ -10,6 +10,7 @@ interface ClientSession {
   altitude: number;
   filters: VehicleType[];
   search?: string;
+  hasSubscribed: boolean;
 }
 
 const VALID_TYPES = new Set<VehicleType>(['aircraft', 'ship', 'train', 'metro', 'tram', 'bus']);
@@ -51,6 +52,7 @@ export class ClientGateway {
         bbox: { ...DEFAULT_BBOX },
         altitude: 4_000_000,
         filters: ['aircraft', 'ship', 'train', 'metro', 'tram', 'bus'],
+        hasSubscribed: false,
       };
       this.clients.set(ws, session);
       this.sendSnapshot(session);
@@ -59,6 +61,7 @@ export class ClientGateway {
         try {
           const msg = JSON.parse(raw.toString()) as Partial<ClientSubscribeMessage>;
           if (msg.type === 'subscribe' && msg.bbox) {
+            session.hasSubscribed = true;
             session.bbox = {
               minLat: Number(msg.bbox.minLat ?? -85),
               maxLat: Number(msg.bbox.maxLat ?? 85),
@@ -139,19 +142,33 @@ export class ClientGateway {
 
     const maxResults =
       session.altitude < 30_000
-        ? 3500
+        ? 1400
         : session.altitude < 180_000
-          ? 1800
+          ? 750
           : session.altitude < 700_000
-            ? 900
+            ? 380
             : session.altitude < 2_500_000
-              ? 450
-              : 220;
+              ? 240
+              : 160;
+
+    // Server-side zoom declutter so high-altitude snapshots never serialize thousands of hidden urban buses
+    const shouldDeclutter = session.hasSubscribed && !session.search?.trim();
+    const effectiveFilters = shouldDeclutter
+      ? session.filters.filter((type) => {
+          if ((type === 'bus' || type === 'tram' || type === 'metro') && session.altitude > 140_000) {
+            return false;
+          }
+          if (type === 'train' && session.altitude > 320_000) {
+            return false;
+          }
+          return true;
+        })
+      : session.filters;
 
     const vehicles =
-      session.filters.length === 0
+      effectiveFilters.length === 0
         ? []
-        : this.store.queryBBox(session.bbox, session.filters, maxResults, session.search);
+        : this.store.queryBBox(session.bbox, effectiveFilters, maxResults, session.search);
 
     session.ws.send(
       JSON.stringify({

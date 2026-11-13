@@ -27,6 +27,7 @@ interface GlobeViewerProps {
   onCameraChange: (bbox: BoundingBox, altitude: number) => void;
   onSelectVehicle: (vehicleId: string | null) => void;
   onSelectStop?: (stop: StopSelection | null) => void;
+  onSelectAirport?: (code: string | null) => void;
   onMapCoordinateClick?: (lat: number, lon: number) => void;
   onHoverPick: (pick: HoverPickEvent | null) => void;
   onUserPanStart?: () => void;
@@ -64,6 +65,7 @@ export function GlobeViewer({
   onCameraChange,
   onSelectVehicle,
   onSelectStop,
+  onSelectAirport,
   onMapCoordinateClick,
   onHoverPick,
   onUserPanStart,
@@ -80,6 +82,7 @@ export function GlobeViewer({
   const onCameraChangeRef = useRef(onCameraChange);
   const onSelectVehicleRef = useRef(onSelectVehicle);
   const onSelectStopRef = useRef(onSelectStop);
+  const onSelectAirportRef = useRef(onSelectAirport);
   const onMapCoordinateClickRef = useRef(onMapCoordinateClick);
   const onHoverPickRef = useRef(onHoverPick);
   const onUserPanStartRef = useRef(onUserPanStart);
@@ -87,6 +90,7 @@ export function GlobeViewer({
   onCameraChangeRef.current = onCameraChange;
   onSelectVehicleRef.current = onSelectVehicle;
   onSelectStopRef.current = onSelectStop;
+  onSelectAirportRef.current = onSelectAirport;
   onMapCoordinateClickRef.current = onMapCoordinateClick;
   onHoverPickRef.current = onHoverPick;
   onUserPanStartRef.current = onUserPanStart;
@@ -118,19 +122,21 @@ export function GlobeViewer({
       shouldAnimate: true,
       requestRenderMode: false,
       useBrowserRecommendedResolution: false,
-      msaaSamples: 4,
+      msaaSamples: 1,
       baseLayer: initialLayer,
       ...(ionToken
         ? { terrain: Cesium.Terrain.fromWorldTerrain() }
         : { terrainProvider: new Cesium.EllipsoidTerrainProvider() }),
     });
 
-    cesiumViewer.resolutionScale = Math.min(window.devicePixelRatio || 1, 2);
+    cesiumViewer.resolutionScale = Math.min(window.devicePixelRatio || 1, 1.5);
     cesiumViewer.scene.backgroundColor = Cesium.Color.fromCssColorString('#f5f5f4');
     cesiumViewer.scene.globe.baseColor = Cesium.Color.fromCssColorString('#e7e5e4');
     cesiumViewer.scene.globe.enableLighting = false;
     cesiumViewer.scene.globe.depthTestAgainstTerrain = false;
     cesiumViewer.scene.globe.showGroundAtmosphere = true;
+    cesiumViewer.scene.globe.maximumScreenSpaceError = 2.8;
+    cesiumViewer.scene.globe.tileCacheSize = 200;
     if (cesiumViewer.scene.skyAtmosphere) {
       cesiumViewer.scene.skyAtmosphere.hueShift = 0;
       cesiumViewer.scene.skyAtmosphere.saturationShift = -0.65;
@@ -192,11 +198,20 @@ export function GlobeViewer({
             lat: Number.isFinite(lat) ? lat : undefined,
             lon: Number.isFinite(lon) ? lon : undefined,
           });
-        } else if (!picked.id.startsWith('airport::')) {
+        } else if (picked.id.startsWith('airport::')) {
+          const [, rawCode = ''] = picked.id.split('::');
+          if (rawCode) {
+            onSelectVehicleRef.current(null);
+            onSelectStopRef.current?.(null);
+            onSelectAirportRef.current?.(decodeURIComponent(rawCode).toUpperCase());
+          }
+        } else {
+          onSelectAirportRef.current?.(null);
           onSelectVehicleRef.current(picked.id);
         }
       } else {
         onSelectVehicleRef.current(null);
+        onSelectAirportRef.current?.(null);
         if (cesiumViewer.camera.positionCartographic.height < 8_500 && onMapCoordinateClickRef.current) {
           const ray = cesiumViewer.camera.getPickRay(movement.position);
           const cartesian = ray ? cesiumViewer.scene.globe.pick(ray, cesiumViewer.scene) : undefined;
