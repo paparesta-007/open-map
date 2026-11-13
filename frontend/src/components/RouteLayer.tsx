@@ -28,49 +28,29 @@ function buildTerrainAwarePositions(
   });
 }
 
-interface RouteMaterials {
-  passed: Cesium.Material;
-  active: Cesium.Material;
-  casing: Cesium.Material;
-  projected: Cesium.Material;
-}
-
 export function RouteLayer({ viewer, vehicle, route }: RouteLayerProps) {
   const polylinesRef = useRef<Cesium.PolylineCollection | null>(null);
   const stopPointsRef = useRef<Cesium.PointPrimitiveCollection | null>(null);
-  const materialsRef = useRef<RouteMaterials | null>(null);
 
   useEffect(() => {
     if (viewer.isDestroyed()) return;
 
     const polylines = new Cesium.PolylineCollection();
     const stopPoints = new Cesium.PointPrimitiveCollection();
-    const materials: RouteMaterials = {
-      passed: Cesium.Material.fromType('Color', { color: Cesium.Color.WHITE }),
-      active: Cesium.Material.fromType('Color', { color: Cesium.Color.WHITE }),
-      casing: Cesium.Material.fromType('Color', { color: Cesium.Color.WHITE.withAlpha(0.88) }),
-      projected: Cesium.Material.fromType('Color', { color: Cesium.Color.WHITE }),
-    };
 
     viewer.scene.primitives.add(polylines);
     viewer.scene.primitives.add(stopPoints);
 
     polylinesRef.current = polylines;
     stopPointsRef.current = stopPoints;
-    materialsRef.current = materials;
 
     return () => {
       if (!viewer.isDestroyed()) {
         viewer.scene.primitives.remove(polylines);
         viewer.scene.primitives.remove(stopPoints);
       }
-      materials.passed.destroy();
-      materials.active.destroy();
-      materials.casing.destroy();
-      materials.projected.destroy();
       polylinesRef.current = null;
       stopPointsRef.current = null;
-      materialsRef.current = null;
     };
   }, [viewer]);
 
@@ -82,22 +62,20 @@ export function RouteLayer({ viewer, vehicle, route }: RouteLayerProps) {
   // Render polylines (updates smoothly when route or live vehicle position updates)
   useEffect(() => {
     const polylines = polylinesRef.current;
-    const mats = materialsRef.current;
-    if (!polylines || !mats || viewer.isDestroyed()) return;
+    if (!polylines || viewer.isDestroyed()) return;
 
     polylines.removeAll();
     if (!vType || !route) return;
 
     const baseColor = Cesium.Color.fromCssColorString(CATEGORY_THEMES[vType].hex);
-    mats.passed.uniforms.color = baseColor.withAlpha(0.32);
-    mats.active.uniforms.color = baseColor.withAlpha(0.92);
-    mats.casing.uniforms.color = Cesium.Color.WHITE.withAlpha(0.88);
-    mats.projected.uniforms.color = baseColor.withAlpha(0.45);
-
     const fixedAlt = vType === 'aircraft' ? Math.max(40, vAlt) : null;
 
+    const colorMaterial = (color: Cesium.Color) =>
+      Cesium.Material.fromType('Color', { color });
+
     const renderPolylines = () => {
-      if (viewer.isDestroyed() || !polylinesRef.current || !materialsRef.current) return;
+      if (viewer.isDestroyed() || !polylinesRef.current) return;
+      // PolylineCollection.removeAll() destroys attached materials, so each polyline gets a fresh Material
       polylines.removeAll();
 
       if (route.shape.length >= 2) {
@@ -107,7 +85,7 @@ export function RouteLayer({ viewer, vehicle, route }: RouteLayerProps) {
           polylines.add({
             positions: buildTerrainAwarePositions(viewer, passed, fixedAlt),
             width: 3.2,
-            material: mats.passed,
+            material: colorMaterial(baseColor.withAlpha(0.32)),
           });
         }
 
@@ -116,12 +94,12 @@ export function RouteLayer({ viewer, vehicle, route }: RouteLayerProps) {
           polylines.add({
             positions: remPos,
             width: 6.8,
-            material: mats.casing,
+            material: colorMaterial(Cesium.Color.WHITE.withAlpha(0.88)),
           });
           polylines.add({
             positions: remPos,
             width: 4.0,
-            material: mats.active,
+            material: colorMaterial(baseColor.withAlpha(0.92)),
           });
         }
       } else {
@@ -131,12 +109,12 @@ export function RouteLayer({ viewer, vehicle, route }: RouteLayerProps) {
           polylines.add({
             positions: trailPos,
             width: 5.2,
-            material: mats.casing,
+            material: colorMaterial(Cesium.Color.WHITE.withAlpha(0.88)),
           });
           polylines.add({
             positions: trailPos,
             width: 3.0,
-            material: mats.active,
+            material: colorMaterial(baseColor.withAlpha(0.92)),
           });
         }
 
@@ -144,7 +122,7 @@ export function RouteLayer({ viewer, vehicle, route }: RouteLayerProps) {
           polylines.add({
             positions: buildTerrainAwarePositions(viewer, route.projectedPath, fixedAlt),
             width: 2.2,
-            material: mats.projected,
+            material: colorMaterial(baseColor.withAlpha(0.45)),
           });
         }
       }

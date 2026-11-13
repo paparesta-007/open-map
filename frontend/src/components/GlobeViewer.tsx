@@ -33,26 +33,28 @@ interface GlobeViewerProps {
   children?: (viewer: Cesium.Viewer) => React.ReactNode;
 }
 
-function createImageryProvider(style: MapStyle): Cesium.UrlTemplateImageryProvider {
-  if (style === 'satellite') {
-    return new Cesium.UrlTemplateImageryProvider({
-      url: 'https://services.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}',
+function createBaseImageryLayer(style: MapStyle, hasIonToken: boolean): Cesium.ImageryLayer {
+  if (hasIonToken) {
+    return Cesium.ImageryLayer.fromProviderAsync(
+      Cesium.createWorldImageryAsync({
+        style:
+          style === 'satellite'
+            ? Cesium.IonWorldImageryStyle.AERIAL_WITH_LABELS
+            : Cesium.IonWorldImageryStyle.ROAD,
+      }),
+    );
+  }
+
+  return new Cesium.ImageryLayer(
+    new Cesium.UrlTemplateImageryProvider({
+      url:
+        style === 'satellite'
+          ? 'https://services.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}'
+          : 'https://services.arcgisonline.com/ArcGIS/rest/services/World_Street_Map/MapServer/tile/{z}/{y}/{x}',
       maximumLevel: 19,
-      credit: 'Esri World Imagery',
-    });
-  }
-  if (style === '3d') {
-    return new Cesium.UrlTemplateImageryProvider({
-      url: 'https://services.arcgisonline.com/ArcGIS/rest/services/Canvas/World_Light_Gray_Base/MapServer/tile/{z}/{y}/{x}',
-      maximumLevel: 16,
-      credit: 'Esri Light Gray / OSM 3D',
-    });
-  }
-  return new Cesium.UrlTemplateImageryProvider({
-    url: 'https://services.arcgisonline.com/ArcGIS/rest/services/World_Street_Map/MapServer/tile/{z}/{y}/{x}',
-    maximumLevel: 19,
-    credit: 'Esri World Street Map',
-  });
+      credit: 'Esri World Map',
+    }),
+  );
 }
 
 export function GlobeViewer({
@@ -91,7 +93,7 @@ export function GlobeViewer({
     }
 
     const initialStyle = appliedMapStyleRef.current;
-    const initialLayer = new Cesium.ImageryLayer(createImageryProvider(initialStyle));
+    const initialLayer = createBaseImageryLayer(initialStyle, Boolean(ionToken));
 
     const cesiumViewer = new Cesium.Viewer(container, {
       animation: false,
@@ -237,7 +239,7 @@ export function GlobeViewer({
       appliedMapStyleRef.current = mapStyle;
       const layers = viewer.imageryLayers;
       layers.removeAll(true);
-      layers.addImageryProvider(createImageryProvider(mapStyle));
+      layers.add(createBaseImageryLayer(mapStyle, Boolean(ENV_ION_TOKEN)));
     }
 
     const want3d = mapStyle === '3d';
