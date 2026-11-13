@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { DEFAULT_TRANSIT_FEEDS } from '../config/transitFeeds.js';
+import { FlightEnrichmentService } from '../services/flightEnrichmentService.js';
 import { RouteService } from '../services/routeService.js';
 import { InMemorySpatialStore } from '../store/spatialStore.js';
 import { buildCompactGtfsIndex } from '../utils/gtfsParser.js';
@@ -117,10 +118,71 @@ describe('RouteService & TransitFeed Classifiers', () => {
       updatedAt: Date.now(),
     });
 
-    const routeService = new RouteService(store, []);
+    const routeService = new RouteService(store, [], {
+      flightEnrichment: new FlightEnrichmentService({ enabled: false }),
+    });
     const details = await routeService.getVehicleRoute('air:4ca123');
     expect(details).not.toBeNull();
     expect(details!.source).toBe('trail');
     expect(details!.projectedPath?.length).toBe(3);
+  });
+
+  it('resolves sibling twin stops and line shapes for transit stops', async () => {
+    const store = new InMemorySpatialStore(60_000);
+    const routeService = new RouteService(
+      store,
+      [
+        {
+          id: 'torino-gtt',
+          operator: 'GTT Torino',
+          city: 'Torino',
+          url: 'http://localhost/vp.pb',
+          staticGtfsUrl: 'http://localhost/gtfs.zip',
+          defaultType: 'bus',
+        },
+      ],
+      { maxStaticFeeds: 2 },
+    );
+
+    const staticIdx = buildCompactGtfsIndex(
+      new Map([
+        ['routes.txt', 'route_id,route_short_name,route_long_name\n15U,15,Sassi - Braccini\n'],
+        [
+          'stops.txt',
+          [
+            'stop_id,stop_code,stop_name,stop_lat,stop_lon',
+            'S100,100,Porta Nuova,45.0625,7.6788',
+            'S101,101,Porta Nuova,45.0627,7.6790',
+          ].join('\n'),
+        ],
+        [
+          'trips.txt',
+          'route_id,service_id,trip_id,trip_headsign,direction_id,shape_id\n15U,W,T15,BRACCINI,0,SH_15\n',
+        ],
+        [
+          'shapes.txt',
+          'shape_id,shape_pt_lat,shape_pt_lon,shape_pt_sequence\nSH_15,45.0625,7.6788,1\nSH_15,45.0650,7.6810,2\n',
+        ],
+      ]),
+    );
+
+    routeService.seedStaticIndex('torino-gtt', staticIdx);
+
+    const pins = await routeService.getStopsInBounds({
+      minLat: 45.06,
+      maxLat: 45.07,
+      minLon: 7.67,
+      maxLon: 7.69,
+    });
+    expect(pins.length).toBe(2);
+    expect(pins[0].twinCount).toBe(2);
+
+    const arrivals = await routeService.getStopArrivals('S100', { feedId: 'torino-gtt' });
+    expect(arrivals.stopName).toBe('Porta Nuova');
+    expect(arrivals.siblingStops).toHaveLength(1);
+    expect(arrivals.siblingStops[0].stopId).toBe('S101');
+
+    const shape = await routeService.getLineShape('torino-gtt', '15');
+    expect(shape).toHaveLength(2);
   });
 });

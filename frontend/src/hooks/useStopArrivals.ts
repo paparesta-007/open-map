@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react';
-import type { StopArrivalsResponse, StopSelection } from '../types';
+import type { MapStopPin, StopArrivalsResponse, StopSelection } from '../types';
 
-const HTTP_BASE =
+export const API_HTTP_BASE =
   (import.meta.env.VITE_API_URL as string | undefined) ||
   ((import.meta.env.VITE_WS_URL as string | undefined)
     ? (import.meta.env.VITE_WS_URL as string)
@@ -10,7 +10,44 @@ const HTTP_BASE =
         .replace(/\/ws\/?$/i, '')
     : 'http://localhost:4000');
 
-export function useStopArrivals(stop: StopSelection | null): {
+export async function lookupNearbyStop(
+  lat: number,
+  lon: number,
+  radiusMeters = 55,
+): Promise<MapStopPin | null> {
+  try {
+    const params = new URLSearchParams({
+      lat: String(lat),
+      lon: String(lon),
+      radius: String(radiusMeters),
+    });
+    const res = await fetch(`${API_HTTP_BASE}/api/stops/nearby?${params.toString()}`);
+    if (!res.ok) return null;
+    return (await res.json()) as MapStopPin;
+  } catch {
+    return null;
+  }
+}
+
+export async function fetchLineShape(
+  feedId: string,
+  line: string,
+): Promise<Array<[number, number]>> {
+  try {
+    const params = new URLSearchParams({ feedId, line });
+    const res = await fetch(`${API_HTTP_BASE}/api/lines/shape?${params.toString()}`);
+    if (!res.ok) return [];
+    const json = (await res.json()) as { shape?: Array<[number, number]> };
+    return json.shape ?? [];
+  } catch {
+    return [];
+  }
+}
+
+export function useStopArrivals(
+  stop: StopSelection | null,
+  includeSiblings = false,
+): {
   data: StopArrivalsResponse | null;
   loading: boolean;
 } {
@@ -35,8 +72,9 @@ export function useStopArrivals(stop: StopSelection | null): {
         if (stop.lat !== undefined) params.set('lat', String(stop.lat));
         if (stop.lon !== undefined) params.set('lon', String(stop.lon));
         if (stop.stopName) params.set('name', stop.stopName);
+        if (includeSiblings) params.set('includeSiblings', 'true');
 
-        const url = `${HTTP_BASE}/api/stops/${encodeURIComponent(stop.stopId)}/arrivals?${params.toString()}`;
+        const url = `${API_HTTP_BASE}/api/stops/${encodeURIComponent(stop.stopId)}/arrivals?${params.toString()}`;
         const res = await fetch(url, { signal: controller.signal });
         if (!res.ok) return;
         const json = (await res.json()) as StopArrivalsResponse;
@@ -60,7 +98,7 @@ export function useStopArrivals(stop: StopSelection | null): {
       controller.abort();
       window.clearInterval(timer);
     };
-  }, [stop?.stopId, stop?.feedId, stop?.lat, stop?.lon, stop?.stopName]);
+  }, [stop?.stopId, stop?.feedId, stop?.lat, stop?.lon, stop?.stopName, includeSiblings]);
 
   return { data, loading };
 }

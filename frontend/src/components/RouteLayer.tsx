@@ -2,7 +2,7 @@ import { useEffect, useRef } from 'react';
 import * as Cesium from 'cesium';
 import { CATEGORY_THEMES } from '../config/theme';
 import type { VehicleRecord, VehicleRouteDetails } from '../types';
-import { formatEtaLabel, splitRouteAtVehicle } from '../utils/routeFormatting';
+import { splitRouteAtVehicle } from '../utils/routeFormatting';
 
 const DEPTH_BYPASS_M = 2_500_000;
 
@@ -10,6 +10,7 @@ interface RouteLayerProps {
   viewer: Cesium.Viewer;
   vehicle: VehicleRecord | null;
   route: VehicleRouteDetails | null;
+  highlightedLineShape?: Array<[number, number]> | null;
 }
 
 function buildTerrainAwarePositions(
@@ -28,7 +29,12 @@ function buildTerrainAwarePositions(
   });
 }
 
-export function RouteLayer({ viewer, vehicle, route }: RouteLayerProps) {
+export function RouteLayer({
+  viewer,
+  vehicle,
+  route,
+  highlightedLineShape,
+}: RouteLayerProps) {
   const polylinesRef = useRef<Cesium.PolylineCollection | null>(null);
   const stopPointsRef = useRef<Cesium.PointPrimitiveCollection | null>(null);
 
@@ -59,15 +65,18 @@ export function RouteLayer({ viewer, vehicle, route }: RouteLayerProps) {
   const vLon = vehicle?.lon ?? 0;
   const vAlt = vehicle?.altitude ?? 0;
 
-  // Render polylines (updates smoothly when route or live vehicle position updates)
+  // Render polylines (updates smoothly when route, live vehicle position, or highlighted stop line updates)
   useEffect(() => {
     const polylines = polylinesRef.current;
     if (!polylines || viewer.isDestroyed()) return;
 
     polylines.removeAll();
-    if (!vType || !route) return;
+    const hasHighlightedLine = Boolean(highlightedLineShape && highlightedLineShape.length >= 2);
+    if ((!vType || !route) && !hasHighlightedLine) return;
 
-    const baseColor = Cesium.Color.fromCssColorString(CATEGORY_THEMES[vType].hex);
+    const baseColor = vType
+      ? Cesium.Color.fromCssColorString(CATEGORY_THEMES[vType].hex)
+      : Cesium.Color.fromCssColorString('#3b7197');
     const fixedAlt = vType === 'aircraft' ? Math.max(40, vAlt) : null;
 
     const colorMaterial = (color: Cesium.Color) =>
@@ -77,6 +86,46 @@ export function RouteLayer({ viewer, vehicle, route }: RouteLayerProps) {
       if (viewer.isDestroyed() || !polylinesRef.current) return;
       // PolylineCollection.removeAll() destroys attached materials, so each polyline gets a fresh Material
       polylines.removeAll();
+
+      if (highlightedLineShape && highlightedLineShape.length >= 2) {
+        const hlPos = buildTerrainAwarePositions(viewer, highlightedLineShape, null);
+        polylines.add({
+          positions: hlPos,
+          width: 7.0,
+          material: colorMaterial(Cesium.Color.WHITE.withAlpha(0.9)),
+        });
+        polylines.add({
+          positions: hlPos,
+          width: 4.2,
+          material: colorMaterial(Cesium.Color.fromCssColorString('#0284c7').withAlpha(0.92)),
+        });
+      }
+
+      if (!vType || !route) return;
+
+      if (route.source === 'flight') {
+        if (route.shape.length >= 2) {
+          const flownPos = buildTerrainAwarePositions(viewer, route.shape, fixedAlt);
+          polylines.add({
+            positions: flownPos,
+            width: 5.5,
+            material: colorMaterial(Cesium.Color.WHITE.withAlpha(0.85)),
+          });
+          polylines.add({
+            positions: flownPos,
+            width: 3.2,
+            material: colorMaterial(baseColor.withAlpha(0.95)),
+          });
+        }
+        if (route.projectedPath && route.projectedPath.length >= 2) {
+          polylines.add({
+            positions: buildTerrainAwarePositions(viewer, route.projectedPath, fixedAlt),
+            width: 2.5,
+            material: colorMaterial(baseColor.withAlpha(0.45)),
+          });
+        }
+        return;
+      }
 
       if (route.shape.length >= 2) {
         const { passed, remaining } = splitRouteAtVehicle(route.shape, vLat, vLon);
@@ -131,15 +180,15 @@ export function RouteLayer({ viewer, vehicle, route }: RouteLayerProps) {
     renderPolylines();
     const settleTimer = window.setTimeout(renderPolylines, 1100);
     return () => window.clearTimeout(settleTimer);
-  }, [viewer, route, vType, vLat, vLon, vAlt]);
+  }, [viewer, route, vType, vLat, vLon, vAlt, highlightedLineShape]);
 
-  // Render route stop markers (updates only when route data changes, not every GPS tick)
+  // Render route stop markers & airport pins (updates only when route data changes, not every GPS tick)
   useEffect(() => {
     const stopPoints = stopPointsRef.current;
     if (!stopPoints || viewer.isDestroyed()) return;
 
     stopPoints.removeAll();
-    if (!vType || !route || route.allStops.length === 0) return;
+    if (!vType || !route) return;
 
     const baseColor = Cesium.Color.fromCssColorString(CATEGORY_THEMES[vType].hex);
     const feedId = vehicle?.meta?.source || vehicle?.id.split(':')[0] || '';
@@ -149,6 +198,29 @@ export function RouteLayer({ viewer, vehicle, route }: RouteLayerProps) {
       stopPoints.removeAll();
 
       const scratchCarto = new Cesium.Cartographic();
+
+      if (route.source === 'flight' && route.flightInfo) {
+        const airports = [
+          route.flightInfo.originAirport,
+          route.flightInfo.destinationAirport,
+        ].filter(Boolean);
+        for (const ap of airports) {
+          if (!ap) continue;
+          const pos = Cesium.Cartesian3.fromDegrees(ap.lon, ap.lat, 80);
+          stopPoints.add({
+            id: `airport::${ap.iata || ap.icao || ap.name}`,
+            position: pos,
+            pixelSize: 10,
+            color: baseColor,
+            outlineColor: Cesium.Color.WHITE,
+            outlineWidth: 2.5,
+            disableDepthTestDistance: DEPTH_BYPASS_M,
+          });
+        }
+        return;
+      }
+
+      if (route.allStops.length === 0) return;
       const totalStops = route.allStops.length;
 
       route.allStops.forEach((stop, idx) => {
@@ -159,15 +231,14 @@ export function RouteLayer({ viewer, vehicle, route }: RouteLayerProps) {
         const isTerminus = idx === totalStops - 1;
         const isNext = Boolean(stop.isNext);
         const isPassed = Boolean(stop.isPassed);
-        const eta = formatEtaLabel(stop.realTimeMs ?? stop.arrivalTimeMs) ?? '';
 
         stopPoints.add({
-          id: `stop::${encodeURIComponent(stop.id)}::${encodeURIComponent(stop.name)}::${encodeURIComponent(eta)}::${encodeURIComponent(feedId)}::${stop.lat}::${stop.lon}`,
+          id: `stop::${encodeURIComponent(stop.id)}::${encodeURIComponent(stop.name)}::${encodeURIComponent(stop.code || '')}::${encodeURIComponent(feedId)}::${stop.lat}::${stop.lon}`,
           position: pos,
-          pixelSize: isNext || isTerminus ? 8.5 : 6.0,
+          pixelSize: isNext || isTerminus ? 9 : 6.2,
           color: isNext || isTerminus ? baseColor : Cesium.Color.WHITE,
           outlineColor: isPassed ? baseColor.withAlpha(0.45) : baseColor,
-          outlineWidth: isNext || isTerminus ? 2.4 : 1.8,
+          outlineWidth: isNext || isTerminus ? 2.4 : 1.9,
           disableDepthTestDistance: DEPTH_BYPASS_M,
         });
       });

@@ -1,7 +1,22 @@
 import { useState } from 'react';
-import { ArrowRight, ChevronDown, ChevronUp, Crosshair, Maximize2, X } from 'lucide-react';
+import {
+  ArrowRight,
+  ChevronDown,
+  ChevronUp,
+  Crosshair,
+  ExternalLink,
+  Maximize2,
+  PlaneLanding,
+  PlaneTakeoff,
+  X,
+} from 'lucide-react';
 import { CATEGORY_THEMES } from '../config/theme';
-import type { RouteStopInfo, VehicleRecord, VehicleRouteDetails } from '../types';
+import type {
+  RouteStopInfo,
+  StopSelection,
+  VehicleRecord,
+  VehicleRouteDetails,
+} from '../types';
 import { formatCardinalDirection } from '../utils/interpolation';
 import {
   formatClockTime,
@@ -17,6 +32,7 @@ interface TelemetryCardProps {
   followSelected: boolean;
   onToggleFollow: () => void;
   onFitRoute: () => void;
+  onSelectStop?: (stop: StopSelection) => void;
   onClose: () => void;
 }
 
@@ -62,9 +78,22 @@ export function TelemetryCard({
   followSelected,
   onToggleFollow,
   onFitRoute,
+  onSelectStop,
   onClose,
 }: TelemetryCardProps) {
   const [showPrevious, setShowPrevious] = useState(true);
+  const feedId = vehicle.meta?.source || vehicle.id.split(':')[0] || undefined;
+
+  const handleStopClick = (stop: RouteStopInfo) => {
+    onSelectStop?.({
+      stopId: stop.id,
+      stopCode: stop.code,
+      stopName: stop.name,
+      feedId,
+      lat: stop.lat,
+      lon: stop.lon,
+    });
+  };
 
   const theme = CATEGORY_THEMES[vehicle.type];
   const isAviationOrMarine = vehicle.type === 'aircraft' || vehicle.type === 'ship';
@@ -183,14 +212,21 @@ export function TelemetryCard({
                   </button>
 
                   {showPrevious && (
-                    <ol className="mt-1.5 relative ml-1.5 border-l border-slate-200/80 space-y-1.5 max-h-36 overflow-y-auto pr-1">
+                    <ol className="mt-1.5 relative ml-1.5 border-l border-slate-200/80 space-y-1 max-h-40 overflow-y-auto pr-1">
                       {previousStops.map((stop, idx) => (
-                        <li key={`prev-${stop.id}-${idx}`} className="pl-3 relative">
-                          <span className="absolute -left-[4px] top-1.5 h-1.5 w-1.5 rounded-full bg-slate-300" />
-                          <div className="truncate text-[11px] text-slate-500">
-                            {stop.name}
-                          </div>
-                          <StopTimesRow stop={stop} mode="passed" />
+                        <li key={`prev-${stop.id}-${idx}`} className="pl-2.5 relative">
+                          <span className="absolute -left-[4px] top-2 h-1.5 w-1.5 rounded-full bg-slate-300" />
+                          <button
+                            type="button"
+                            onClick={() => handleStopClick(stop)}
+                            className="w-full rounded-lg px-1.5 py-0.5 text-left transition hover:bg-white hover:shadow-2xs cursor-pointer"
+                            title="Clicca per vedere tutti i mezzi a questa fermata"
+                          >
+                            <div className="truncate text-[11px] font-medium text-slate-600 hover:text-slate-900">
+                              {stop.name}
+                            </div>
+                            <StopTimesRow stop={stop} mode="passed" />
+                          </button>
                         </li>
                       ))}
                     </ol>
@@ -205,26 +241,33 @@ export function TelemetryCard({
                     <span>Prossime fermate</span>
                     <span className="font-normal normal-case text-slate-400">ETA · Real-Time</span>
                   </div>
-                  <ol className="relative ml-1.5 border-l border-slate-200 space-y-2">
+                  <ol className="relative ml-1.5 border-l border-slate-200 space-y-1">
                     {upcomingPreview.map((stop, idx) => (
-                      <li key={`next-${stop.id}-${idx}`} className="pl-3 relative">
+                      <li key={`next-${stop.id}-${idx}`} className="pl-2.5 relative">
                         <span
-                          className={`absolute -left-[4.5px] top-1.5 h-2 w-2 rounded-full border ${
+                          className={`absolute -left-[4.5px] top-2 h-2 w-2 rounded-full border ${
                             idx === 0
                               ? `${theme.dotClass} border-white ring-2 ring-slate-200`
                               : 'bg-white border-slate-300'
                           }`}
                         />
-                        <div
-                          className={`truncate text-xs ${
-                            idx === 0
-                              ? 'font-semibold text-slate-900'
-                              : 'text-slate-600'
-                          }`}
+                        <button
+                          type="button"
+                          onClick={() => handleStopClick(stop)}
+                          className="w-full rounded-lg px-1.5 py-1 text-left transition hover:bg-white hover:shadow-2xs cursor-pointer"
+                          title="Clicca per vedere tutti i mezzi a questa fermata"
                         >
-                          {stop.name}
-                        </div>
-                        <StopTimesRow stop={stop} mode="upcoming" />
+                          <div
+                            className={`truncate text-xs ${
+                              idx === 0
+                                ? 'font-semibold text-slate-900'
+                                : 'text-slate-700 hover:text-slate-950'
+                            }`}
+                          >
+                            {stop.name}
+                          </div>
+                          <StopTimesRow stop={stop} mode="upcoming" />
+                        </button>
                       </li>
                     ))}
                   </ol>
@@ -279,19 +322,153 @@ export function TelemetryCard({
         </div>
       </div>
 
-      {/* Aviation / Marine compact metadata line */}
-      {!isSurfaceTransit && (vehicle.meta?.aircraftType || vehicle.meta?.registration) && (
+      {/* Enriched Aviation Card: Photo, Origin -> Destination, Progress & Airframe */}
+      {vehicle.type === 'aircraft' && (
+        <div className="mt-3 space-y-2.5">
+          {routeLoading && !route?.flightInfo ? (
+            <div className="rounded-xl border border-slate-100 bg-slate-50/80 p-3 flex items-center gap-2 text-xs text-slate-400 animate-pulse">
+              <span className="h-2 w-2 rounded-full bg-slate-300" />
+              Caricamento rotta e dettagli aeromobile...
+            </div>
+          ) : (
+            route?.flightInfo && (
+              <>
+                {(route.flightInfo.photoUrl || route.flightInfo.photoThumbUrl) && (
+                  <div className="relative overflow-hidden rounded-xl border border-slate-200/80 bg-slate-100">
+                    <img
+                      src={route.flightInfo.photoUrl || route.flightInfo.photoThumbUrl}
+                      alt={vehicle.callsign}
+                      className="h-36 w-full object-cover"
+                      loading="lazy"
+                    />
+                    {(route.flightInfo.photoAuthor || route.flightInfo.photoLink) && (
+                      <div className="absolute bottom-1.5 right-1.5 flex items-center gap-1 rounded-full bg-slate-900/70 px-2 py-0.5 text-[9px] text-white backdrop-blur-xs">
+                        <span>{route.flightInfo.photoAuthor || 'Planespotters'}</span>
+                        {route.flightInfo.photoLink && (
+                          <a
+                            href={route.flightInfo.photoLink}
+                            target="_blank"
+                            rel="noreferrer"
+                            className="hover:text-sky-300"
+                            aria-label="Apri foto originale"
+                          >
+                            <ExternalLink className="h-2.5 w-2.5" />
+                          </a>
+                        )}
+                      </div>
+                    )}
+                  </div>
+                )}
+
+                {route.flightInfo.originAirport && route.flightInfo.destinationAirport && (
+                  <div className="rounded-xl border border-slate-100 bg-slate-50/85 p-3">
+                    <div className="flex items-center justify-between gap-2">
+                      <div className="min-w-0">
+                        <div className="flex items-center gap-1 text-[10px] text-slate-400">
+                          <PlaneTakeoff className="h-3 w-3" />
+                          <span>Partenza</span>
+                        </div>
+                        <div className="font-mono text-base font-bold text-slate-900">
+                          {route.flightInfo.originAirport.iata ||
+                            route.flightInfo.originAirport.icao}
+                        </div>
+                        <div className="truncate text-[10px] text-slate-500">
+                          {route.flightInfo.originAirport.city ||
+                            route.flightInfo.originAirport.name}
+                        </div>
+                      </div>
+
+                      <div className="flex flex-col items-center px-1 text-slate-400">
+                        <ArrowRight className="h-4 w-4" />
+                        {route.flightInfo.totalDistanceKm !== undefined && (
+                          <span className="mt-0.5 font-mono text-[9px]">
+                            {route.flightInfo.totalDistanceKm.toLocaleString('it-IT')} km
+                          </span>
+                        )}
+                      </div>
+
+                      <div className="min-w-0 text-right">
+                        <div className="flex items-center justify-end gap-1 text-[10px] text-slate-400">
+                          <span>Arrivo</span>
+                          <PlaneLanding className="h-3 w-3" />
+                        </div>
+                        <div className="font-mono text-base font-bold text-slate-900">
+                          {route.flightInfo.destinationAirport.iata ||
+                            route.flightInfo.destinationAirport.icao}
+                        </div>
+                        <div className="truncate text-[10px] text-slate-500">
+                          {route.flightInfo.destinationAirport.city ||
+                            route.flightInfo.destinationAirport.name}
+                        </div>
+                      </div>
+                    </div>
+
+                    {route.flightInfo.progressPct !== undefined && (
+                      <div className="mt-2.5">
+                        <div className="h-1.5 w-full overflow-hidden rounded-full bg-slate-200">
+                          <div
+                            className="h-full rounded-full bg-[#3b7197] transition-all"
+                            style={{ width: `${route.flightInfo.progressPct}%` }}
+                          />
+                        </div>
+                        <div className="mt-1 flex items-center justify-between text-[10px] font-mono text-slate-500">
+                          <span>{route.flightInfo.flownDistanceKm} km percorsi</span>
+                          {route.flightInfo.estimatedArrivalMs && (
+                            <span>
+                              ETA {formatClockTime(route.flightInfo.estimatedArrivalMs)}
+                            </span>
+                          )}
+                          <span>-{route.flightInfo.remainingDistanceKm} km</span>
+                        </div>
+                      </div>
+                    )}
+                  </div>
+                )}
+
+                <div className="rounded-xl border border-slate-100 bg-slate-50/70 px-3 py-2 text-[11px] text-slate-600 space-y-1">
+                  {route.flightInfo.airline && (
+                    <div className="flex justify-between gap-2">
+                      <span className="text-slate-400">Compagnia</span>
+                      <span className="truncate font-medium text-slate-800">
+                        {route.flightInfo.airline}
+                      </span>
+                    </div>
+                  )}
+                  {(route.flightInfo.aircraftModel || vehicle.meta?.aircraftType) && (
+                    <div className="flex justify-between gap-2">
+                      <span className="text-slate-400">Aeromobile</span>
+                      <span className="truncate font-mono font-medium text-slate-800">
+                        {route.flightInfo.aircraftModel || vehicle.meta?.aircraftType}
+                      </span>
+                    </div>
+                  )}
+                  {(route.flightInfo.registration || vehicle.meta?.registration) && (
+                    <div className="flex justify-between gap-2">
+                      <span className="text-slate-400">Registrazione</span>
+                      <span className="font-mono font-medium text-slate-800">
+                        {route.flightInfo.registration || vehicle.meta?.registration}
+                      </span>
+                    </div>
+                  )}
+                  {route.flightInfo.country && (
+                    <div className="flex justify-between gap-2">
+                      <span className="text-slate-400">Paese</span>
+                      <span className="truncate text-slate-700">{route.flightInfo.country}</span>
+                    </div>
+                  )}
+                </div>
+              </>
+            )
+          )}
+        </div>
+      )}
+
+      {/* Marine compact metadata line */}
+      {vehicle.type === 'ship' && vehicle.meta?.mmsi && (
         <div className="mt-2.5 flex items-center justify-between px-1 text-[11px] text-slate-500">
-          {vehicle.meta.aircraftType && (
-            <span>
-              Modello <strong className="font-mono text-slate-700">{vehicle.meta.aircraftType}</strong>
-            </span>
-          )}
-          {vehicle.meta.registration && (
-            <span>
-              Reg <strong className="font-mono text-slate-700">{vehicle.meta.registration}</strong>
-            </span>
-          )}
+          <span>
+            MMSI <strong className="font-mono text-slate-700">{vehicle.meta.mmsi}</strong>
+          </span>
         </div>
       )}
 

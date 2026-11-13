@@ -8,18 +8,25 @@ import {
 import { HoverTooltip } from './components/HoverTooltip';
 import { RouteLayer } from './components/RouteLayer';
 import { StopArrivalsCard } from './components/StopArrivalsCard';
+import { StopLayer } from './components/StopLayer';
 import { TelemetryCard } from './components/TelemetryCard';
 import { VehicleLayer } from './components/VehicleLayer';
 import { ALL_VEHICLE_TYPES } from './config/theme';
 import { useLiveStream } from './hooks/useLiveStream';
-import { useStopArrivals } from './hooks/useStopArrivals';
+import {
+  fetchLineShape,
+  lookupNearbyStop,
+  useStopArrivals,
+} from './hooks/useStopArrivals';
 import { useVehicleRoute } from './hooks/useVehicleRoute';
 import type {
   BoundingBox,
   FitBoundsTarget,
   HoveredItemInfo,
+  MapStopPin,
   MapStyle,
   RegionPreset,
+  SiblingStopInfo,
   StopSelection,
   VehicleRecord,
   VehicleType,
@@ -38,11 +45,19 @@ export default function App() {
   const [mapStyle, setMapStyle] = useState<MapStyle>('normal');
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [selectedStop, setSelectedStop] = useState<StopSelection | null>(null);
+  const [includeSiblings, setIncludeSiblings] = useState(false);
+  const [selectedStopLine, setSelectedStopLine] = useState<string | null>(null);
+  const [highlightedLineShape, setHighlightedLineShape] = useState<
+    Array<[number, number]> | null
+  >(null);
   const [liveSelectedVehicle, setLiveSelectedVehicle] = useState<VehicleRecord | null>(null);
   const [hoverPick, setHoverPick] = useState<HoverPickEvent | null>(null);
   const [followSelected, setFollowSelected] = useState(false);
   const [flyToTarget, setFlyToTarget] = useState<CameraTarget | null>(null);
   const [fitBoundsTarget, setFitBoundsTarget] = useState<FitBoundsTarget | null>(null);
+
+  const [cameraBBox, setCameraBBox] = useState<BoundingBox>(INITIAL_ITALY_BBOX);
+  const [cameraAltitude, setCameraAltitude] = useState<number>(1_550_000);
 
   const bboxRef = useRef<BoundingBox>(INITIAL_ITALY_BBOX);
   const altitudeRef = useRef<number>(1_550_000);
@@ -55,7 +70,10 @@ export default function App() {
   });
 
   const { route: selectedRoute, loading: routeLoading } = useVehicleRoute(selectedId);
-  const { data: stopArrivals, loading: stopArrivalsLoading } = useStopArrivals(selectedStop);
+  const { data: stopArrivals, loading: stopArrivalsLoading } = useStopArrivals(
+    selectedStop,
+    includeSiblings,
+  );
 
   // Escape key closes active selection or clears search
   useEffect(() => {
@@ -63,6 +81,8 @@ export default function App() {
       if (e.key === 'Escape') {
         if (selectedStop) {
           setSelectedStop(null);
+          setSelectedStopLine(null);
+          setHighlightedLineShape(null);
         } else if (selectedId) {
           setSelectedId(null);
           setFollowSelected(false);
@@ -92,6 +112,8 @@ export default function App() {
     (bbox: BoundingBox, altitude: number) => {
       bboxRef.current = bbox;
       altitudeRef.current = altitude;
+      setCameraBBox(bbox);
+      setCameraAltitude(altitude);
       sendSubscription({
         bbox,
         altitude,
@@ -119,6 +141,57 @@ export default function App() {
       setLiveSelectedVehicle(null);
     }
   }, []);
+
+  const handleSelectStop = useCallback((stop: StopSelection | null) => {
+    setSelectedStop(stop);
+    setSelectedStopLine(null);
+    setHighlightedLineShape(null);
+    if (!stop) {
+      setIncludeSiblings(false);
+    }
+  }, []);
+
+  const handleSwitchSiblingStop = useCallback((sib: SiblingStopInfo) => {
+    setSelectedStop({
+      stopId: sib.stopId,
+      stopCode: sib.stopCode,
+      stopName: sib.stopName,
+      feedId: sib.feedId,
+      lat: sib.lat,
+      lon: sib.lon,
+    });
+    setSelectedStopLine(null);
+    setHighlightedLineShape(null);
+  }, []);
+
+  const handleSelectStopLine = useCallback(async (line: string | null, feedId?: string) => {
+    setSelectedStopLine(line);
+    if (!line || !feedId) {
+      setHighlightedLineShape(null);
+      return;
+    }
+    const shape = await fetchLineShape(feedId, line);
+    setHighlightedLineShape(shape.length >= 2 ? shape : null);
+  }, []);
+
+  const handleMapCoordinateClick = useCallback(
+    async (lat: number, lon: number) => {
+      const nearby = await lookupNearbyStop(lat, lon, 55);
+      if (nearby) {
+        handleSelectStop({
+          stopId: nearby.stopId,
+          stopCode: nearby.stopCode,
+          stopName: nearby.stopName,
+          feedId: nearby.feedId,
+          lat: nearby.lat,
+          lon: nearby.lon,
+        });
+      } else {
+        handleSelectStop(null);
+      }
+    },
+    [handleSelectStop],
+  );
 
   const handleUserPanStart = useCallback(() => {
     setFollowSelected(false);
@@ -148,6 +221,27 @@ export default function App() {
     });
   }, []);
 
+  const handleSelectStopFromSearch = useCallback(
+    (stop: MapStopPin) => {
+      setSearch('');
+      handleSelectStop({
+        stopId: stop.stopId,
+        stopCode: stop.stopCode,
+        stopName: stop.stopName,
+        feedId: stop.feedId,
+        lat: stop.lat,
+        lon: stop.lon,
+      });
+      setFlyToTarget({
+        lat: stop.lat,
+        lon: stop.lon,
+        altitude: 1_800,
+        nonce: Date.now(),
+      });
+    },
+    [handleSelectStop],
+  );
+
   const vehicleMap = useMemo(() => {
     const map = new Map<string, VehicleRecord>();
     for (const v of vehicles) map.set(v.id, v);
@@ -171,16 +265,33 @@ export default function App() {
     setFitBoundsTarget({ points: pts, nonce: Date.now() });
   }, [selectedRoute]);
 
+  const viewportCenter = useMemo(
+    () => ({
+      lat: (cameraBBox.minLat + cameraBBox.maxLat) / 2,
+      lon: (cameraBBox.minLon + cameraBBox.maxLon) / 2,
+    }),
+    [cameraBBox],
+  );
+
   const hoveredInfo: HoveredItemInfo | null = useMemo(() => {
     if (!hoverPick) return null;
     if (hoverPick.id.startsWith('stop::')) {
-      const [, , rawStopName = '', rawEta = ''] = hoverPick.id.split('::');
+      const [, , rawStopName = '', rawCode = ''] = hoverPick.id.split('::');
       const stopName = decodeURIComponent(rawStopName);
-      const etaLabel = rawEta ? decodeURIComponent(rawEta) : '';
+      const stopCode = rawCode ? `#${decodeURIComponent(rawCode)}` : '';
       return {
         kind: 'stop',
         stopName,
-        etaLabel: etaLabel || undefined,
+        etaLabel: stopCode || undefined,
+        x: hoverPick.x,
+        y: hoverPick.y,
+      };
+    }
+    if (hoverPick.id.startsWith('airport::')) {
+      const [, apCode = ''] = hoverPick.id.split('::');
+      return {
+        kind: 'stop',
+        stopName: `Aeroporto ${apCode}`,
         x: hoverPick.x,
         y: hoverPick.y,
       };
@@ -197,7 +308,8 @@ export default function App() {
         mapStyle={mapStyle}
         onCameraChange={handleCameraChange}
         onSelectVehicle={handleSelectVehicle}
-        onSelectStop={setSelectedStop}
+        onSelectStop={handleSelectStop}
+        onMapCoordinateClick={handleMapCoordinateClick}
         onHoverPick={setHoverPick}
         onUserPanStart={handleUserPanStart}
         flyToTarget={flyToTarget}
@@ -209,13 +321,26 @@ export default function App() {
               viewer={viewer}
               vehicle={selectedVehicle}
               route={selectedRoute}
+              highlightedLineShape={highlightedLineShape}
+            />
+            <StopLayer
+              viewer={viewer}
+              bbox={cameraBBox}
+              altitude={cameraAltitude}
+              selectedStopId={selectedStop?.stopId ?? null}
             />
             <VehicleLayer
               viewer={viewer}
               vehicles={vehicles}
               mapStyle={mapStyle}
               selectedId={selectedId}
-              hoveredId={hoverPick && !hoverPick.id.startsWith('stop::') ? hoverPick.id : null}
+              hoveredId={
+                hoverPick &&
+                !hoverPick.id.startsWith('stop::') &&
+                !hoverPick.id.startsWith('airport::')
+                  ? hoverPick.id
+                  : null
+              }
               followSelected={followSelected}
               onLiveTelemetry={setLiveSelectedVehicle}
             />
@@ -232,6 +357,8 @@ export default function App() {
         onSearchChange={setSearch}
         vehicles={vehicles}
         onSelectFromSearch={handleSelectFromSearch}
+        onSelectStopFromSearch={handleSelectStopFromSearch}
+        viewportCenter={viewportCenter}
         stats={stats}
         mapStyle={mapStyle}
         onMapStyleChange={setMapStyle}
@@ -248,6 +375,7 @@ export default function App() {
           followSelected={followSelected}
           onToggleFollow={() => setFollowSelected((prev) => !prev)}
           onFitRoute={handleFitRoute}
+          onSelectStop={(stop) => handleSelectStop(stop)}
           onClose={() => handleSelectVehicle(null)}
         />
       )}
@@ -257,11 +385,16 @@ export default function App() {
           stop={selectedStop}
           data={stopArrivals}
           loading={stopArrivalsLoading}
+          selectedLine={selectedStopLine}
+          includeSiblings={includeSiblings}
+          onToggleIncludeSiblings={() => setIncludeSiblings((v) => !v)}
+          onSelectLine={handleSelectStopLine}
+          onSwitchSiblingStop={handleSwitchSiblingStop}
           onSelectVehicle={(vehicleId) => {
-            setSelectedStop(null);
+            handleSelectStop(null);
             handleSelectVehicle(vehicleId);
           }}
-          onClose={() => setSelectedStop(null)}
+          onClose={() => handleSelectStop(null)}
         />
       )}
     </main>

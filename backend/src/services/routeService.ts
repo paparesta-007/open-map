@@ -2,15 +2,19 @@ import GtfsRealtimeBindings from 'gtfs-realtime-bindings';
 import type { TransitFeedConfig } from '../config/transitFeeds.js';
 import type { InMemorySpatialStore } from '../store/spatialStore.js';
 import type {
+  BoundingBox,
+  MapStopPin,
   RouteStopInfo,
+  SiblingStopInfo,
   StopArrivalInfo,
   StopArrivalsResponse,
   VehicleRecord,
   VehicleRouteDetails,
 } from '../types.js';
-import { haversineDistanceMeters } from '../utils/geo.js';
+import { computeBearingDegrees, haversineDistanceMeters } from '../utils/geo.js';
 import { buildCompactGtfsIndex, type CompactGtfsIndex } from '../utils/gtfsParser.js';
 import { fetchSelectiveZipEntries } from '../utils/zipSelectiveExtractor.js';
+import { FlightEnrichmentService } from './flightEnrichmentService.js';
 
 interface CachedTripUpdateEntry {
   tripId?: string;
@@ -27,6 +31,8 @@ interface CachedTripUpdateEntry {
 interface CachedTripUpdatesFeed {
   byTripId: Map<string, CachedTripUpdateEntry>;
   byVehicleId: Map<string, CachedTripUpdateEntry>;
+  /** Inverted index: stopId -> list of matching trip entries for O(1) stop board lookup */
+  byStopId: Map<string, Array<{ entry: CachedTripUpdateEntry; stopIdx: number }>>;
   fetchedAt: number;
 }
 
@@ -37,6 +43,48 @@ const RESOLVED_TTL_MS = 15_000;           // 15 seconds
 const EARTH_RADIUS_M = 6_371_000;
 const DEG_TO_RAD = Math.PI / 180;
 const RAD_TO_DEG = 180 / Math.PI;
+
+/** Geographic bounding boxes for proactive GTFS stop discovery even before vehicles are clicked */
+const CITY_FEED_COVERAGE: Array<{ feedId: string; bbox: BoundingBox }> = [
+  { feedId: 'torino-gtt', bbox: { minLat: 44.85, maxLat: 45.28, minLon: 7.42, maxLon: 7.95 } },
+  { feedId: 'roma-atac', bbox: { minLat: 41.65, maxLat: 42.12, minLon: 12.2, maxLon: 12.78 } },
+  { feedId: 'milano-autoguidovie', bbox: { minLat: 45.25, maxLat: 45.68, minLon: 8.95, maxLon: 9.55 } },
+  { feedId: 'napoli-anm', bbox: { minLat: 40.75, maxLat: 40.98, minLon: 14.12, maxLon: 14.42 } },
+  { feedId: 'bologna-tper', bbox: { minLat: 44.38, maxLat: 44.62, minLon: 11.18, maxLon: 11.52 } },
+  { feedId: 'firenze-toscana', bbox: { minLat: 43.68, maxLat: 43.88, minLon: 11.1, maxLon: 11.38 } },
+  { feedId: 'venezia-actv-terra', bbox: { minLat: 45.38, maxLat: 45.55, minLon: 12.18, maxLon: 12.45 } },
+  { feedId: 'venezia-vaporetti', bbox: { minLat: 45.38, maxLat: 45.52, minLon: 12.22, maxLon: 12.48 } },
+  { feedId: 'bari-amtab', bbox: { minLat: 41.04, maxLat: 41.18, minLon: 16.75, maxLon: 17.0 } },
+  { feedId: 'italia-trenitalia', bbox: { minLat: 36.5, maxLat: 47.2, minLon: 6.5, maxLon: 18.6 } },
+  { feedId: 'helsinki-hsl', bbox: { minLat: 60.05, maxLat: 60.4, minLon: 24.55, maxLon: 25.25 } },
+  { feedId: 'boston-mbta', bbox: { minLat: 42.18, maxLat: 42.55, minLon: -71.3, maxLon: -70.85 } },
+];
+
+function bboxesOverlap(a: BoundingBox, b: BoundingBox): boolean {
+  return a.minLat <= b.maxLat && a.maxLat >= b.minLat && a.minLon <= b.maxLon && a.maxLon >= b.minLon;
+}
+
+function normalizeStopName(name: string): string {
+  return name
+    .toLowerCase()
+    .replace(/[^a-z0-9àèéìòù]+/g, ' ')
+    .trim();
+}
+
+function bearingToItalianLabel(deg: number): string {
+  const norm = ((deg % 360) + 360) % 360;
+  const dirs = [
+    '↑ Dir. Nord',
+    '↗ Dir. Nord-Est',
+    '→ Dir. Est',
+    '↘ Dir. Sud-Est',
+    '↓ Dir. Sud',
+    '↙ Dir. Sud-Ovest',
+    '← Dir. Ovest',
+    '↖ Dir. Nord-Ovest',
+  ];
+  return dirs[Math.round(norm / 45) % 8];
+}
 
 function projectPoint(
   latDeg: number,
@@ -77,7 +125,12 @@ function setBoundedLru<K, V>(map: Map<K, V>, key: K, value: V, maxSize: number):
 
 function decodeLong(val: unknown): number | undefined {
   if (typeof val === 'number' && Number.isFinite(val)) return val;
-  if (val && typeof val === 'object' && 'toNumber' in val && typeof (val as { toNumber: () => number }).toNumber === 'function') {
+  if (
+    val &&
+    typeof val === 'object' &&
+    'toNumber' in val &&
+    typeof (val as { toNumber: () => number }).toNumber === 'function'
+  ) {
     return (val as { toNumber: () => number }).toNumber();
   }
   if (typeof val === 'string' && val.length > 0) {
@@ -93,20 +146,28 @@ export class RouteService {
 
   private readonly staticCache = new Map<string, CompactGtfsIndex>();
   private readonly tripUpdatesCache = new Map<string, CachedTripUpdatesFeed>();
-  private readonly resolvedCache = new Map<string, { data: VehicleRouteDetails; expiresAt: number }>();
+  private readonly resolvedCache = new Map<
+    string,
+    { data: VehicleRouteDetails; expiresAt: number }
+  >();
 
   private readonly inFlightStatic = new Map<string, Promise<CompactGtfsIndex | null>>();
   private readonly inFlightTripUpdates = new Map<string, Promise<CachedTripUpdatesFeed | null>>();
 
   private readonly maxStaticFeeds: number;
+  private readonly flightEnrichment: FlightEnrichmentService;
 
   constructor(
     store: InMemorySpatialStore,
     feeds: TransitFeedConfig[],
-    options?: { maxStaticFeeds?: number },
+    options?: {
+      maxStaticFeeds?: number;
+      flightEnrichment?: FlightEnrichmentService;
+    },
   ) {
     this.store = store;
-    this.maxStaticFeeds = options?.maxStaticFeeds ?? 4;
+    this.maxStaticFeeds = options?.maxStaticFeeds ?? 8;
+    this.flightEnrichment = options?.flightEnrichment ?? new FlightEnrichmentService();
     this.registerFeeds(feeds);
   }
 
@@ -143,6 +204,18 @@ export class RouteService {
     }
 
     const trail = this.store.getTrail(vehicleId);
+
+    if (vehicle.type === 'aircraft') {
+      const enriched = await this.flightEnrichment.buildEnrichedFlightRoute(vehicle, trail);
+      setBoundedLru(
+        this.resolvedCache,
+        vehicleId,
+        { data: enriched, expiresAt: now + RESOLVED_TTL_MS },
+        150,
+      );
+      return enriched;
+    }
+
     const feedId = vehicle.meta?.source || vehicleId.split(':')[0];
     const feedCfg = this.feedsById.get(feedId);
 
@@ -169,9 +242,281 @@ export class RouteService {
     return resolved;
   }
 
+  private discoverFeedsForBBox(bbox: BoundingBox): string[] {
+    const feedIds = new Set<string>();
+
+    // Check pre-seeded static caches first
+    for (const feedId of this.staticCache.keys()) {
+      if (this.feedsById.has(feedId)) feedIds.add(feedId);
+    }
+
+    // Check known city coverages
+    for (const cov of CITY_FEED_COVERAGE) {
+      if (bboxesOverlap(bbox, cov.bbox) && this.feedsById.has(cov.feedId)) {
+        feedIds.add(cov.feedId);
+      }
+    }
+
+    // Check live vehicles near bbox
+    const padBBox: BoundingBox = {
+      minLat: bbox.minLat - 0.08,
+      maxLat: bbox.maxLat + 0.08,
+      minLon: bbox.minLon - 0.1,
+      maxLon: bbox.maxLon + 0.1,
+    };
+    const nearby = this.store.queryBBox(padBBox, ['bus', 'tram', 'metro', 'train', 'ship'], 400);
+    for (const v of nearby) {
+      const src = v.meta?.source || v.id.split(':')[0];
+      if (this.feedsById.has(src)) feedIds.add(src);
+    }
+
+    return Array.from(feedIds);
+  }
+
+  /**
+   * Returns interactive transit stop pins inside a street-level camera bounding box,
+   * flagging stops that have a twin/opposite-direction platform within 65 meters.
+   */
+  async getStopsInBounds(bbox: BoundingBox, maxStops = 200): Promise<MapStopPin[]> {
+    const latSpan = Math.abs(bbox.maxLat - bbox.minLat);
+    const lonSpan = Math.abs(bbox.maxLon - bbox.minLon);
+    // Avoid returning tens of thousands of stops when zoomed far out
+    if (latSpan > 0.35 || lonSpan > 0.45) return [];
+
+    const feedIds = this.discoverFeedsForBBox(bbox);
+    const rawStops: MapStopPin[] = [];
+
+    await Promise.all(
+      feedIds.map(async (feedId) => {
+        const cfg = this.feedsById.get(feedId);
+        if (!cfg) return;
+        const idx = await this.loadStaticIndex(cfg);
+        if (!idx) return;
+
+        for (const [stopId, meta] of idx.stops) {
+          if (
+            meta.lat >= bbox.minLat &&
+            meta.lat <= bbox.maxLat &&
+            meta.lon >= bbox.minLon &&
+            meta.lon <= bbox.maxLon
+          ) {
+            rawStops.push({
+              stopId,
+              stopCode: meta.code,
+              stopName: meta.name,
+              desc: meta.desc,
+              feedId,
+              vehicleType: cfg.defaultType,
+              lat: meta.lat,
+              lon: meta.lon,
+            });
+          }
+        }
+      }),
+    );
+
+    if (rawStops.length === 0) return [];
+
+    // Sort by proximity to viewport center so central stops are prioritized
+    const centerLat = (bbox.minLat + bbox.maxLat) / 2;
+    const centerLon = (bbox.minLon + bbox.maxLon) / 2;
+    rawStops.sort((a, b) => {
+      const da = (a.lat - centerLat) ** 2 + (a.lon - centerLon) ** 2;
+      const db = (b.lat - centerLat) ** 2 + (b.lon - centerLon) ** 2;
+      return da - db;
+    });
+
+    const selected = rawStops.slice(0, maxStops);
+
+    // Annotate twin / opposite-side stops within 65 meters
+    for (let i = 0; i < selected.length; i++) {
+      let twins = 0;
+      for (let j = 0; j < selected.length; j++) {
+        if (i === j) continue;
+        const d = haversineDistanceMeters(
+          selected[i].lat,
+          selected[i].lon,
+          selected[j].lat,
+          selected[j].lon,
+        );
+        if (d <= 65) twins++;
+      }
+      if (twins > 0) selected[i].twinCount = twins + 1;
+    }
+
+    return selected;
+  }
+
+  /**
+   * Finds the closest GTFS stop within radiusMeters of a clicked map coordinate
+   * (enables clicking directly on transit symbols rendered on the base road map).
+   */
+  async findNearbyStop(
+    lat: number,
+    lon: number,
+    radiusMeters = 55,
+  ): Promise<MapStopPin | null> {
+    const delta = 0.002; // ~220m
+    const stops = await this.getStopsInBounds(
+      {
+        minLat: lat - delta,
+        maxLat: lat + delta,
+        minLon: lon - delta,
+        maxLon: lon + delta,
+      },
+      80,
+    );
+
+    let best: MapStopPin | null = null;
+    let bestDist = radiusMeters;
+
+    for (const s of stops) {
+      const d = haversineDistanceMeters(lat, lon, s.lat, s.lon);
+      if (d <= bestDist) {
+        bestDist = d;
+        best = s;
+      }
+    }
+
+    return best;
+  }
+
+  /**
+   * Searches stops by name or pole code across cached and viewport-adjacent GTFS feeds.
+   */
+  async searchStops(
+    query: string,
+    lat?: number,
+    lon?: number,
+    limit = 6,
+  ): Promise<MapStopPin[]> {
+    const q = query.trim().toLowerCase();
+    if (q.length < 2) return [];
+
+    if (lat !== undefined && lon !== undefined) {
+      const feedIds = this.discoverFeedsForBBox({
+        minLat: lat - 0.15,
+        maxLat: lat + 0.15,
+        minLon: lon - 0.2,
+        maxLon: lon + 0.2,
+      });
+      await Promise.all(
+        feedIds.slice(0, 3).map((fid) => {
+          const cfg = this.feedsById.get(fid);
+          return cfg ? this.loadStaticIndex(cfg) : Promise.resolve(null);
+        }),
+      );
+    }
+
+    const matches: Array<{ pin: MapStopPin; score: number }> = [];
+
+    for (const [feedId, idx] of this.staticCache) {
+      const cfg = this.feedsById.get(feedId);
+      if (!cfg) continue;
+
+      for (const [stopId, meta] of idx.stops) {
+        const nameLower = meta.name.toLowerCase();
+        const codeLower = meta.code?.toLowerCase() || '';
+        const idLower = stopId.toLowerCase();
+
+        let score = 0;
+        if (codeLower === q || idLower === q) score = 100;
+        else if (nameLower === q) score = 95;
+        else if (nameLower.startsWith(q)) score = 80;
+        else if (nameLower.includes(q)) score = 60;
+        else continue;
+
+        if (lat !== undefined && lon !== undefined) {
+          const distKm = haversineDistanceMeters(lat, lon, meta.lat, meta.lon) / 1000;
+          score -= Math.min(30, distKm * 0.5);
+        }
+
+        matches.push({
+          pin: {
+            stopId,
+            stopCode: meta.code,
+            stopName: meta.name,
+            desc: meta.desc,
+            feedId,
+            vehicleType: cfg.defaultType,
+            lat: meta.lat,
+            lon: meta.lon,
+          },
+          score,
+        });
+      }
+    }
+
+    matches.sort((a, b) => b.score - a.score);
+
+    // Deduplicate identical (name + feedId) pairs within 80m in search dropdown, showing twin count
+    const deduped: MapStopPin[] = [];
+    for (const { pin } of matches) {
+      const existing = deduped.find(
+        (p) =>
+          p.feedId === pin.feedId &&
+          normalizeStopName(p.stopName) === normalizeStopName(pin.stopName) &&
+          haversineDistanceMeters(p.lat, p.lon, pin.lat, pin.lon) < 90,
+      );
+      if (existing) {
+        existing.twinCount = (existing.twinCount ?? 1) + 1;
+        continue;
+      }
+      deduped.push(pin);
+      if (deduped.length >= limit) break;
+    }
+
+    return deduped;
+  }
+
+  /**
+   * Returns the static GTFS polyline shape for a given transit line (e.g. when filtering by line chip at a stop).
+   */
+  async getLineShape(feedId: string, line: string): Promise<Array<[number, number]>> {
+    const cfg = this.feedsById.get(feedId);
+    if (!cfg) return [];
+    const idx = await this.loadStaticIndex(cfg);
+    if (!idx) return [];
+
+    const target = line.trim().toUpperCase();
+    let matchedRouteId: string | undefined;
+
+    for (const [rId, rMeta] of idx.routes) {
+      if (
+        rMeta.shortName.trim().toUpperCase() === target ||
+        rId.trim().toUpperCase() === target
+      ) {
+        matchedRouteId = rId;
+        break;
+      }
+    }
+    if (!matchedRouteId) return [];
+
+    const trip =
+      idx.routeFallbackTrips.get(`${matchedRouteId}:0`) ||
+      idx.routeFallbackTrips.get(`${matchedRouteId}:1`) ||
+      idx.routeFallbackTrips.get(matchedRouteId);
+
+    if (!trip?.shapeId) return [];
+    const flat = idx.shapes.get(trip.shapeId);
+    if (!flat) return [];
+
+    const shape: Array<[number, number]> = [];
+    for (let i = 0; i < flat.length; i += 2) {
+      shape.push([flat[i], flat[i + 1]]);
+    }
+    return shape;
+  }
+
   async getStopArrivals(
     stopId: string,
-    options?: { feedId?: string; lat?: number; lon?: number; name?: string },
+    options?: {
+      feedId?: string;
+      lat?: number;
+      lon?: number;
+      name?: string;
+      includeSiblings?: boolean;
+    },
   ): Promise<StopArrivalsResponse> {
     const now = Date.now();
     const candidateVehicles =
@@ -183,7 +528,7 @@ export class RouteService {
               minLon: options.lon - 0.35,
               maxLon: options.lon + 0.35,
             },
-            ['bus', 'tram', 'metro', 'train'],
+            ['bus', 'tram', 'metro', 'train', 'ship'],
             2500,
           )
         : [];
@@ -191,6 +536,16 @@ export class RouteService {
     const feedIds = new Set<string>();
     if (options?.feedId && this.feedsById.has(options.feedId)) {
       feedIds.add(options.feedId);
+    }
+    if (options?.lat !== undefined && options?.lon !== undefined) {
+      for (const fid of this.discoverFeedsForBBox({
+        minLat: options.lat - 0.02,
+        maxLat: options.lat + 0.02,
+        minLon: options.lon - 0.02,
+        maxLon: options.lon + 0.02,
+      })) {
+        feedIds.add(fid);
+      }
     }
     for (const v of candidateVehicles) {
       const src = v.meta?.source || v.id.split(':')[0];
@@ -200,53 +555,123 @@ export class RouteService {
     }
 
     const vehiclesByTrip = new Map<string, VehicleRecord>();
-    const vehiclesByRawId = new Map<string, VehicleRecord>();
     for (const v of candidateVehicles) {
       if (v.meta?.tripId) vehiclesByTrip.set(v.meta.tripId, v);
-      if (v.meta?.vehicleRawId) vehiclesByRawId.set(v.meta.vehicleRawId, v);
     }
 
     let resolvedName = options?.name?.trim() || '';
+    let resolvedCode: string | undefined;
+    let resolvedDesc: string | undefined;
+    let resolvedFeedId = options?.feedId;
     let resolvedLat = options?.lat;
     let resolvedLon = options?.lon;
-    const arrivals: StopArrivalInfo[] = [];
-    const seenKeys = new Set<string>();
+
+    // Load feeds & locate primary stop
+    const loadedFeeds: Array<{
+      feedId: string;
+      cfg: TransitFeedConfig;
+      staticIdx: CompactGtfsIndex | null;
+      tuFeed: CachedTripUpdatesFeed | null;
+    }> = [];
 
     for (const feedId of feedIds) {
-      const feedCfg = this.feedsById.get(feedId);
-      if (!feedCfg) continue;
-
+      const cfg = this.feedsById.get(feedId);
+      if (!cfg) continue;
       const [staticIdx, tuFeed] = await Promise.all([
-        this.loadStaticIndex(feedCfg),
-        this.loadTripUpdates(feedCfg),
+        this.loadStaticIndex(cfg),
+        this.loadTripUpdates(cfg),
       ]);
+      loadedFeeds.push({ feedId, cfg, staticIdx, tuFeed });
 
       const staticStop = staticIdx?.stops.get(stopId);
       if (staticStop) {
         if (!resolvedName) resolvedName = staticStop.name;
+        if (!resolvedCode) resolvedCode = staticStop.code;
+        if (!resolvedDesc) resolvedDesc = staticStop.desc;
+        if (!resolvedFeedId) resolvedFeedId = feedId;
         if (resolvedLat === undefined) resolvedLat = staticStop.lat;
         if (resolvedLon === undefined) resolvedLon = staticStop.lon;
       }
+    }
 
-      if (tuFeed) {
-        for (const [tripId, entry] of tuFeed.byTripId) {
-          const match = entry.stopUpdates.find((stu) => stu.stopId === stopId);
-          if (!match) continue;
+    // Helper that collects arrivals + direction summary for any given single pole (targetStopId)
+    const collectForPole = (
+      targetStopId: string,
+      targetStopCode?: string,
+    ): {
+      arrivals: StopArrivalInfo[];
+      directionLabel?: string;
+      headsigns: string[];
+      lines: string[];
+    } => {
+      const poleArrivals: StopArrivalInfo[] = [];
+      const seenKeys = new Set<string>();
+      const bearings: number[] = [];
+      const headsignSet = new Set<string>();
+      const lineSet = new Set<string>();
 
-          const liveVehicle = vehiclesByTrip.get(tripId);
-          const dedupeKey = liveVehicle ? liveVehicle.id : `${feedId}:${tripId}`;
+      for (const { feedId, cfg, staticIdx, tuFeed } of loadedFeeds) {
+        const originStop = staticIdx?.stops.get(targetStopId);
+        const stopMatches = tuFeed?.byStopId.get(targetStopId) ?? [];
+
+        for (const { entry, stopIdx } of stopMatches) {
+          const match = entry.stopUpdates[stopIdx];
+          const tripId = entry.tripId || '';
+          const liveVehicle = tripId ? vehiclesByTrip.get(tripId) : undefined;
+          const dedupeKey = liveVehicle ? liveVehicle.id : `${feedId}:${tripId || poleArrivals.length}`;
           if (seenKeys.has(dedupeKey)) continue;
           seenKeys.add(dedupeKey);
 
-          const tripMeta = staticIdx?.trips.get(tripId);
-          const effectiveRouteId = entry.routeId || tripMeta?.routeId || liveVehicle?.meta?.routeId || '';
-          const routeMeta = effectiveRouteId ? staticIdx?.routes.get(effectiveRouteId) : undefined;
+          const tripMeta = tripId ? staticIdx?.trips.get(tripId) : undefined;
+          const rawRId = entry.routeId || tripMeta?.routeId || liveVehicle?.meta?.rawRouteId || '';
+          const routeMeta = rawRId ? staticIdx?.routes.get(rawRId) : undefined;
+
+          const classified = cfg.classify
+            ? cfg.classify(routeMeta?.shortName || rawRId, '')
+            : undefined;
+          const vehicleType = liveVehicle?.type ?? classified?.type ?? cfg.defaultType;
           const line =
+            classified?.cleanRoute ||
             routeMeta?.shortName ||
             liveVehicle?.meta?.routeId ||
-            effectiveRouteId ||
+            rawRId ||
             liveVehicle?.callsign ||
             '?';
+
+          lineSet.add(line);
+
+          // Infer travel bearing from this stop -> next stop in StopTimeUpdates
+          if (originStop && stopIdx + 1 < entry.stopUpdates.length) {
+            const nextStopMeta = staticIdx?.stops.get(entry.stopUpdates[stopIdx + 1].stopId);
+            if (nextStopMeta) {
+              const d = haversineDistanceMeters(
+                originStop.lat,
+                originStop.lon,
+                nextStopMeta.lat,
+                nextStopMeta.lon,
+              );
+              if (d > 15) {
+                bearings.push(
+                  computeBearingDegrees(
+                    originStop.lat,
+                    originStop.lon,
+                    nextStopMeta.lat,
+                    nextStopMeta.lon,
+                  ),
+                );
+              }
+            }
+          }
+
+          let dest = tripMeta?.headsign?.trim() || '';
+          if (!dest && entry.stopUpdates.length > 0) {
+            const lastId = entry.stopUpdates[entry.stopUpdates.length - 1].stopId;
+            dest = staticIdx?.stops.get(lastId)?.name || '';
+          }
+          if (!dest && routeMeta?.longName) {
+            dest = routeMeta.longName;
+          }
+          if (dest) headsignSet.add(dest);
 
           const realTimeMs = match.arrivalTimeMs;
           const effectiveDelay = match.delaySec ?? entry.delaySec;
@@ -255,39 +680,145 @@ export class RouteService {
               ? realTimeMs - effectiveDelay * 1000
               : undefined;
 
-          arrivals.push({
-            tripId,
+          poleArrivals.push({
+            tripId: tripId || undefined,
             vehicleId: liveVehicle?.id,
-            vehicleType: liveVehicle?.type ?? feedCfg.defaultType,
+            vehicleType,
             line,
-            destination: tripMeta?.headsign?.trim() || routeMeta?.longName || undefined,
+            destination: dest || undefined,
+            stopId: targetStopId,
+            stopCode: targetStopCode,
             scheduledTimeMs,
             realTimeMs,
             delaySec: effectiveDelay,
+            isLive: Boolean(liveVehicle || realTimeMs !== undefined),
             isPassed: realTimeMs !== undefined ? realTimeMs < now - 30_000 : false,
+          });
+        }
+
+        // Also check live vehicles currently reporting this exact stopId
+        for (const v of candidateVehicles) {
+          if (v.meta?.stopId !== targetStopId) continue;
+          if (seenKeys.has(v.id)) continue;
+          seenKeys.add(v.id);
+          const tripMeta = v.meta?.tripId ? staticIdx?.trips.get(v.meta.tripId) : undefined;
+          const routeMeta = v.meta?.rawRouteId ? staticIdx?.routes.get(v.meta.rawRouteId) : undefined;
+          const line = v.meta?.routeId || routeMeta?.shortName || v.callsign;
+          lineSet.add(line);
+          const dest = tripMeta?.headsign?.trim() || routeMeta?.longName || undefined;
+          if (dest) headsignSet.add(dest);
+          if (v.speed > 0.5) bearings.push(v.heading);
+
+          poleArrivals.push({
+            tripId: v.meta?.tripId,
+            vehicleId: v.id,
+            vehicleType: v.type,
+            line,
+            destination: dest,
+            stopId: targetStopId,
+            stopCode: targetStopCode,
+            isLive: true,
+            isPassed: false,
           });
         }
       }
 
-      // Also include live vehicles currently reporting this exact stopId even if TripUpdates missed them
-      for (const v of candidateVehicles) {
-        if (v.meta?.stopId !== stopId) continue;
-        if (seenKeys.has(v.id)) continue;
-        seenKeys.add(v.id);
-        const tripMeta = v.meta?.tripId ? staticIdx?.trips.get(v.meta.tripId) : undefined;
-        const routeMeta = v.meta?.rawRouteId ? staticIdx?.routes.get(v.meta.rawRouteId) : undefined;
-        arrivals.push({
-          tripId: v.meta?.tripId,
-          vehicleId: v.id,
-          vehicleType: v.type,
-          line: routeMeta?.shortName || v.meta?.routeId || v.callsign,
-          destination: tripMeta?.headsign?.trim() || routeMeta?.longName || undefined,
-          isPassed: false,
-        });
+      // Circular mean of bearings for accurate compass direction label
+      let directionLabel: string | undefined;
+      if (bearings.length > 0) {
+        let sumSin = 0;
+        let sumCos = 0;
+        for (const b of bearings) {
+          sumSin += Math.sin(b * DEG_TO_RAD);
+          sumCos += Math.cos(b * DEG_TO_RAD);
+        }
+        const avgDeg = Math.atan2(sumSin, sumCos) * RAD_TO_DEG;
+        directionLabel = bearingToItalianLabel(avgDeg);
+      }
+
+      return {
+        arrivals: poleArrivals,
+        directionLabel,
+        headsigns: Array.from(headsignSet).slice(0, 3),
+        lines: Array.from(lineSet),
+      };
+    };
+
+    const primaryData = collectForPole(stopId, resolvedCode);
+
+    // Discover twin / opposite-direction stops within 80m (or same normalized name within 140m)
+    const siblingStops: SiblingStopInfo[] = [];
+    if (resolvedLat !== undefined && resolvedLon !== undefined) {
+      const normPrimary = normalizeStopName(resolvedName);
+
+      for (const { feedId, staticIdx } of loadedFeeds) {
+        if (!staticIdx) continue;
+        for (const [candId, meta] of staticIdx.stops) {
+          if (candId === stopId) continue;
+          // Fast degree pre-filter (~200m)
+          if (
+            Math.abs(meta.lat - resolvedLat) > 0.002 ||
+            Math.abs(meta.lon - resolvedLon) > 0.0028
+          ) {
+            continue;
+          }
+          const distM = haversineDistanceMeters(resolvedLat, resolvedLon, meta.lat, meta.lon);
+          const sameName = normPrimary.length > 0 && normalizeStopName(meta.name) === normPrimary;
+
+          if (distM <= 80 || (sameName && distM <= 140)) {
+            const sibData = collectForPole(candId, meta.code);
+            siblingStops.push({
+              stopId: candId,
+              stopCode: meta.code,
+              stopName: meta.name,
+              desc: meta.desc,
+              feedId,
+              lat: meta.lat,
+              lon: meta.lon,
+              distanceMeters: Math.round(distM),
+              directionLabel: sibData.directionLabel,
+              headsigns: sibData.headsigns,
+              lines: sibData.lines,
+            });
+          }
+        }
+      }
+
+      siblingStops.sort((a, b) => a.distanceMeters - b.distanceMeters);
+    }
+
+    const cappedSiblings = siblingStops.slice(0, 4);
+    let combinedArrivals = [...primaryData.arrivals];
+    const allLinesSet = new Set<string>(primaryData.lines);
+
+    if (options?.includeSiblings && cappedSiblings.length > 0) {
+      const primaryTag = [
+        resolvedCode ? `#${resolvedCode}` : `#${stopId}`,
+        primaryData.directionLabel,
+      ]
+        .filter(Boolean)
+        .join(' · ');
+      for (const a of combinedArrivals) {
+        a.platformLabel = primaryTag;
+      }
+
+      for (const sib of cappedSiblings) {
+        const sibData = collectForPole(sib.stopId, sib.stopCode);
+        const sibTag = [
+          sib.stopCode ? `#${sib.stopCode}` : `#${sib.stopId}`,
+          sib.directionLabel || `${sib.distanceMeters}m`,
+        ]
+          .filter(Boolean)
+          .join(' · ');
+        for (const l of sibData.lines) allLinesSet.add(l);
+        for (const a of sibData.arrivals) {
+          a.platformLabel = sibTag;
+          combinedArrivals.push(a);
+        }
       }
     }
 
-    arrivals.sort((a, b) => {
+    combinedArrivals.sort((a, b) => {
       const aPassed = a.isPassed ? 1 : 0;
       const bPassed = b.isPassed ? 1 : 0;
       if (aPassed !== bPassed) return aPassed - bPassed;
@@ -298,10 +829,16 @@ export class RouteService {
 
     return {
       stopId,
+      stopCode: resolvedCode,
       stopName: resolvedName || stopId,
+      desc: resolvedDesc,
+      feedId: resolvedFeedId,
       lat: resolvedLat,
       lon: resolvedLon,
-      arrivals: arrivals.slice(0, 30),
+      directionLabel: primaryData.directionLabel,
+      lines: Array.from(allLinesSet),
+      siblingStops: cappedSiblings,
+      arrivals: combinedArrivals.slice(0, 45),
     };
   }
 
@@ -352,7 +889,6 @@ export class RouteService {
     const effectiveRouteId = tripMeta?.routeId || rawRouteId;
     const routeMeta = effectiveRouteId ? idx.routes.get(effectiveRouteId) : undefined;
 
-    // Extract shape polyline
     const shape: Array<[number, number]> = [];
     if (tripMeta?.shapeId) {
       const flat = idx.shapes.get(tripMeta.shapeId);
@@ -363,7 +899,6 @@ export class RouteService {
       }
     }
 
-    // Match live TripUpdate by tripId or raw vehicle ID
     const rawVid = vehicle.meta?.vehicleRawId || '';
     const tuEntry =
       (tripId && tuFeed?.byTripId.get(tripId)) ||
@@ -385,6 +920,7 @@ export class RouteService {
             : undefined;
         allStops.push({
           id: stu.stopId,
+          code: stopMeta.code,
           name: stopMeta.name,
           lat: stopMeta.lat,
           lon: stopMeta.lon,
@@ -400,6 +936,7 @@ export class RouteService {
       if (singleStop) {
         allStops.push({
           id: vehicle.meta.stopId,
+          code: singleStop.code,
           name: singleStop.name,
           lat: singleStop.lat,
           lon: singleStop.lon,
@@ -409,7 +946,6 @@ export class RouteService {
       }
     }
 
-    // Determine which stop is next along the trip
     let nextIdx = -1;
     if (allStops.length > 0) {
       if (vehicle.meta?.stopId) {
@@ -426,7 +962,6 @@ export class RouteService {
         );
       }
       if (nextIdx === -1) {
-        // Geometric fallback: pick nearest stop (preferring the stop ahead when mid-segment)
         let bestIdx = 0;
         let bestDist = Number.POSITIVE_INFINITY;
         for (let i = 0; i < allStops.length; i++) {
@@ -450,7 +985,6 @@ export class RouteService {
       });
     }
 
-    // If static shapes.txt was omitted by the operator, connect ordered stops as route line
     if (shape.length === 0 && allStops.length >= 2) {
       for (const s of allStops) {
         shape.push([s.lat, s.lon]);
@@ -459,7 +993,7 @@ export class RouteService {
 
     const nextStop = nextIdx >= 0 ? allStops[nextIdx] : undefined;
     const previousStops = nextIdx > 0 ? allStops.slice(0, nextIdx) : [];
-    const upcomingStops = nextIdx >= 0 ? allStops.slice(nextIdx, nextIdx + 8) : [];
+    const upcomingStops = nextIdx >= 0 ? allStops.slice(nextIdx, nextIdx + 10) : [];
     const lastStop = allStops.length > 0 ? allStops[allStops.length - 1] : undefined;
 
     let destination = tripMeta?.headsign?.trim() || '';
@@ -494,7 +1028,6 @@ export class RouteService {
 
     const existing = this.staticCache.get(feedCfg.id);
     if (existing && Date.now() - existing.createdAt < STATIC_TTL_MS) {
-      // Touch LRU order
       setBoundedLru(this.staticCache, feedCfg.id, existing, this.maxStaticFeeds);
       return existing;
     }
@@ -555,6 +1088,10 @@ export class RouteService {
 
         const byTripId = new Map<string, CachedTripUpdateEntry>();
         const byVehicleId = new Map<string, CachedTripUpdateEntry>();
+        const byStopId = new Map<
+          string,
+          Array<{ entry: CachedTripUpdateEntry; stopIdx: number }>
+        >();
 
         for (const entity of decoded.entity) {
           const tu = entity.tripUpdate;
@@ -592,14 +1129,24 @@ export class RouteService {
           if (tu.vehicle?.id) {
             byVehicleId.set(tu.vehicle.id, entry);
           }
+          for (let i = 0; i < stopUpdates.length; i++) {
+            const sid = stopUpdates[i].stopId;
+            let list = byStopId.get(sid);
+            if (!list) {
+              list = [];
+              byStopId.set(sid, list);
+            }
+            list.push({ entry, stopIdx: i });
+          }
         }
 
         const feedData: CachedTripUpdatesFeed = {
           byTripId,
           byVehicleId,
+          byStopId,
           fetchedAt: Date.now(),
         };
-        setBoundedLru(this.tripUpdatesCache, feedCfg.id, feedData, 8);
+        setBoundedLru(this.tripUpdatesCache, feedCfg.id, feedData, 10);
         return feedData;
       } catch {
         return null;

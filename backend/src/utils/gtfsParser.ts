@@ -5,6 +5,8 @@ export interface GtfsRouteMeta {
 
 export interface GtfsStopMeta {
   name: string;
+  code?: string;
+  desc?: string;
   lat: number;
   lon: number;
 }
@@ -114,8 +116,12 @@ export function buildCompactGtfsIndex(files: Map<string, string>): CompactGtfsIn
     const lat = Number(getCol(h, row, 'stop_lat'));
     const lon = Number(getCol(h, row, 'stop_lon'));
     if (!id || !Number.isFinite(lat) || !Number.isFinite(lon)) return;
+    const code = getCol(h, row, 'stop_code') || undefined;
+    const desc = getCol(h, row, 'stop_desc') || undefined;
     stops.set(id, {
       name: getCol(h, row, 'stop_name') || id,
+      code,
+      desc,
       lat,
       lon,
     });

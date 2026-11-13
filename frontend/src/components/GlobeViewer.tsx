@@ -27,6 +27,7 @@ interface GlobeViewerProps {
   onCameraChange: (bbox: BoundingBox, altitude: number) => void;
   onSelectVehicle: (vehicleId: string | null) => void;
   onSelectStop?: (stop: StopSelection | null) => void;
+  onMapCoordinateClick?: (lat: number, lon: number) => void;
   onHoverPick: (pick: HoverPickEvent | null) => void;
   onUserPanStart?: () => void;
   flyToTarget: CameraTarget | null;
@@ -63,6 +64,7 @@ export function GlobeViewer({
   onCameraChange,
   onSelectVehicle,
   onSelectStop,
+  onMapCoordinateClick,
   onHoverPick,
   onUserPanStart,
   flyToTarget,
@@ -78,12 +80,14 @@ export function GlobeViewer({
   const onCameraChangeRef = useRef(onCameraChange);
   const onSelectVehicleRef = useRef(onSelectVehicle);
   const onSelectStopRef = useRef(onSelectStop);
+  const onMapCoordinateClickRef = useRef(onMapCoordinateClick);
   const onHoverPickRef = useRef(onHoverPick);
   const onUserPanStartRef = useRef(onUserPanStart);
 
   onCameraChangeRef.current = onCameraChange;
   onSelectVehicleRef.current = onSelectVehicle;
   onSelectStopRef.current = onSelectStop;
+  onMapCoordinateClickRef.current = onMapCoordinateClick;
   onHoverPickRef.current = onHoverPick;
   onUserPanStartRef.current = onUserPanStart;
 
@@ -174,23 +178,38 @@ export function GlobeViewer({
       const picked = cesiumViewer.scene.pick(movement.position);
       if (Cesium.defined(picked) && typeof picked.id === 'string') {
         if (picked.id.startsWith('stop::')) {
-          const [, rawStopId = '', rawName = '', , rawFeedId = '', rawLat = '', rawLon = ''] =
+          const [, rawStopId = '', rawName = '', rawCode = '', rawFeedId = '', rawLat = '', rawLon = ''] =
             picked.id.split('::');
           const lat = Number(rawLat);
           const lon = Number(rawLon);
           onSelectStopRef.current?.({
             stopId: decodeURIComponent(rawStopId),
             stopName: decodeURIComponent(rawName),
+            stopCode: rawCode ? decodeURIComponent(rawCode) : undefined,
             feedId: rawFeedId ? decodeURIComponent(rawFeedId) : undefined,
             lat: Number.isFinite(lat) ? lat : undefined,
             lon: Number.isFinite(lon) ? lon : undefined,
           });
-        } else {
+        } else if (!picked.id.startsWith('airport::')) {
           onSelectVehicleRef.current(picked.id);
         }
       } else {
         onSelectVehicleRef.current(null);
-        onSelectStopRef.current?.(null);
+        if (cesiumViewer.camera.positionCartographic.height < 8_500 && onMapCoordinateClickRef.current) {
+          const ray = cesiumViewer.camera.getPickRay(movement.position);
+          const cartesian = ray ? cesiumViewer.scene.globe.pick(ray, cesiumViewer.scene) : undefined;
+          if (cartesian) {
+            const carto = Cesium.Cartographic.fromCartesian(cartesian);
+            onMapCoordinateClickRef.current(
+              Cesium.Math.toDegrees(carto.latitude),
+              Cesium.Math.toDegrees(carto.longitude),
+            );
+          } else {
+            onSelectStopRef.current?.(null);
+          }
+        } else {
+          onSelectStopRef.current?.(null);
+        }
       }
     }, Cesium.ScreenSpaceEventType.LEFT_CLICK);
 

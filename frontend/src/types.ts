@@ -62,6 +62,7 @@ export interface RegionPreset {
 
 export interface RouteStopInfo {
   id: string;
+  code?: string;
   name: string;
   lat: number;
   lon: number;
@@ -72,6 +73,38 @@ export interface RouteStopInfo {
   delaySec?: number;
   isPassed?: boolean;
   isNext?: boolean;
+}
+
+export interface FlightAirportInfo {
+  iata?: string;
+  icao?: string;
+  name: string;
+  city?: string;
+  country?: string;
+  lat: number;
+  lon: number;
+}
+
+export interface AircraftFlightInfo {
+  airline?: string;
+  callsignIata?: string;
+  callsignIcao?: string;
+  aircraftModel?: string;
+  manufacturer?: string;
+  registration?: string;
+  country?: string;
+  owner?: string;
+  photoUrl?: string;
+  photoThumbUrl?: string;
+  photoAuthor?: string;
+  photoLink?: string;
+  originAirport?: FlightAirportInfo;
+  destinationAirport?: FlightAirportInfo;
+  totalDistanceKm?: number;
+  flownDistanceKm?: number;
+  remainingDistanceKm?: number;
+  progressPct?: number;
+  estimatedArrivalMs?: number;
 }
 
 export interface VehicleRouteDetails {
@@ -87,7 +120,8 @@ export interface VehicleRouteDetails {
   trail: Array<[number, number]>;
   projectedPath?: Array<[number, number]>;
   delaySec?: number;
-  source: 'gtfs' | 'trail';
+  flightInfo?: AircraftFlightInfo;
+  source: 'gtfs' | 'trail' | 'flight';
 }
 
 export type HoveredItemInfo =
@@ -110,8 +144,35 @@ export interface FitBoundsTarget {
   nonce: number;
 }
 
+export interface MapStopPin {
+  stopId: string;
+  stopCode?: string;
+  stopName: string;
+  desc?: string;
+  feedId: string;
+  vehicleType: VehicleType;
+  lat: number;
+  lon: number;
+  twinCount?: number;
+}
+
+export interface SiblingStopInfo {
+  stopId: string;
+  stopCode?: string;
+  stopName: string;
+  desc?: string;
+  feedId: string;
+  lat: number;
+  lon: number;
+  distanceMeters: number;
+  directionLabel?: string;
+  headsigns: string[];
+  lines: string[];
+}
+
 export interface StopSelection {
   stopId: string;
+  stopCode?: string;
   stopName: string;
   feedId?: string;
   lat?: number;
@@ -124,16 +185,26 @@ export interface StopArrivalInfo {
   vehicleType: VehicleType;
   line: string;
   destination?: string;
+  stopId?: string;
+  stopCode?: string;
+  platformLabel?: string;
   scheduledTimeMs?: number;
   realTimeMs?: number;
   delaySec?: number;
+  isLive?: boolean;
   isPassed?: boolean;
 }
 
 export interface StopArrivalsResponse {
   stopId: string;
+  stopCode?: string;
   stopName: string;
+  desc?: string;
+  feedId?: string;
   lat?: number;
   lon?: number;
+  directionLabel?: string;
+  lines: string[];
+  siblingStops: SiblingStopInfo[];
   arrivals: StopArrivalInfo[];
 }

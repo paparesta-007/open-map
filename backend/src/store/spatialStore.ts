@@ -12,7 +12,9 @@ const NUM_LON_CELLS = 360 / CELL_SIZE_DEG; // 90
 const NUM_LAT_CELLS = 180 / CELL_SIZE_DEG; // 45
 
 const MAX_TRAIL_POINTS = 24;
+const MAX_AIRCRAFT_TRAIL_POINTS = 140;
 const MIN_TRAIL_STEP_METERS = 30;
+const MIN_AIRCRAFT_TRAIL_STEP_METERS = 250;
 
 const ALL_TYPES: VehicleType[] = ['aircraft', 'ship', 'train', 'metro', 'tram', 'bus'];
 
@@ -120,8 +122,12 @@ export class InMemorySpatialStore {
       const lastLat = trail[trail.length - 2];
       const lastLon = trail[trail.length - 1];
       const moved = haversineDistanceMeters(lastLat, lastLon, normalized.lat, normalized.lon);
-      if (moved >= MIN_TRAIL_STEP_METERS) {
-        if (trail.length >= MAX_TRAIL_POINTS * 2) {
+      const minStep =
+        normalized.type === 'aircraft' ? MIN_AIRCRAFT_TRAIL_STEP_METERS : MIN_TRAIL_STEP_METERS;
+      const maxPts =
+        normalized.type === 'aircraft' ? MAX_AIRCRAFT_TRAIL_POINTS : MAX_TRAIL_POINTS;
+      if (moved >= minStep) {
+        if (trail.length >= maxPts * 2) {
           trail.splice(0, 2);
         }
         trail.push(normalized.lat, normalized.lon);

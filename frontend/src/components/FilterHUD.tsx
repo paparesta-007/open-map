@@ -1,12 +1,14 @@
-import { useMemo } from 'react';
-import { Layers, Search, X } from 'lucide-react';
+import { useEffect, useMemo, useState } from 'react';
+import { Layers, MapPin, Search, X } from 'lucide-react';
 import {
   ALL_VEHICLE_TYPES,
   CATEGORY_THEMES,
   REGION_PRESETS,
 } from '../config/theme';
 import type { ConnectionStatus } from '../hooks/useLiveStream';
+import { API_HTTP_BASE } from '../hooks/useStopArrivals';
 import type {
+  MapStopPin,
   MapStyle,
   RegionPreset,
   StoreStats,
@@ -24,6 +26,8 @@ interface FilterHUDProps {
   onSearchChange: (value: string) => void;
   vehicles: VehicleRecord[];
   onSelectFromSearch: (vehicle: VehicleRecord) => void;
+  onSelectStopFromSearch?: (stop: MapStopPin) => void;
+  viewportCenter?: { lat: number; lon: number };
   stats: StoreStats;
   mapStyle: MapStyle;
   onMapStyleChange: (style: MapStyle) => void;
@@ -54,15 +58,51 @@ export function FilterHUD({
   onSearchChange,
   vehicles,
   onSelectFromSearch,
+  onSelectStopFromSearch,
+  viewportCenter,
   stats,
   mapStyle,
   onMapStyleChange,
   onFlyToPreset,
 }: FilterHUDProps) {
+  const [stopResults, setStopResults] = useState<MapStopPin[]>([]);
+
+  useEffect(() => {
+    const q = search.trim();
+    if (q.length < 2) {
+      setStopResults([]);
+      return;
+    }
+
+    const controller = new AbortController();
+    const timer = window.setTimeout(async () => {
+      try {
+        const params = new URLSearchParams({ q });
+        if (viewportCenter) {
+          params.set('lat', String(viewportCenter.lat));
+          params.set('lon', String(viewportCenter.lon));
+        }
+        const res = await fetch(`${API_HTTP_BASE}/api/stops/search?${params.toString()}`, {
+          signal: controller.signal,
+        });
+        if (!res.ok) return;
+        const json = (await res.json()) as { stops?: MapStopPin[] };
+        setStopResults(json.stops ?? []);
+      } catch {
+        // Ignore abort / transient errors
+      }
+    }, 180);
+
+    return () => {
+      controller.abort();
+      window.clearTimeout(timer);
+    };
+  }, [search, viewportCenter?.lat, viewportCenter?.lon]);
+
   const quickResults = useMemo(() => {
     const q = search.trim().toLowerCase();
     if (!q) return [];
-    return vehicles.slice(0, 7);
+    return vehicles.slice(0, 5);
   }, [search, vehicles]);
 
   return (
@@ -76,7 +116,7 @@ export function FilterHUD({
             type="text"
             value={search}
             onChange={(e) => onSearchChange(e.target.value)}
-            placeholder="Cerca linea, volo o citta..."
+            placeholder="Cerca linea, volo, fermata o citta..."
             className="w-full bg-transparent py-2.5 pr-2 pl-2.5 text-xs text-slate-800 placeholder-slate-400 outline-none"
           />
           {search ? (
@@ -105,9 +145,28 @@ export function FilterHUD({
           )}
         </div>
 
-        {/* Search Dropdown */}
-        {search.trim() && quickResults.length > 0 && (
-          <div className="pointer-events-auto w-[320px] max-w-full overflow-hidden rounded-2xl border border-slate-200/90 bg-white/96 shadow-md backdrop-blur-md divide-y divide-slate-100">
+        {/* Search Dropdown (Stops + Live Vehicles) */}
+        {search.trim() && (quickResults.length > 0 || stopResults.length > 0) && (
+          <div className="pointer-events-auto w-[320px] max-w-full max-h-[55vh] overflow-y-auto rounded-2xl border border-slate-200/90 bg-white/96 shadow-md backdrop-blur-md divide-y divide-slate-100">
+            {stopResults.map((s) => (
+              <button
+                key={`stop-res-${s.feedId}-${s.stopId}`}
+                type="button"
+                onClick={() => onSelectStopFromSearch?.(s)}
+                className="flex w-full items-center justify-between gap-2 px-3 py-2 text-left hover:bg-slate-50 transition cursor-pointer"
+              >
+                <div className="flex items-center gap-2 min-w-0">
+                  <MapPin className="h-3.5 w-3.5 shrink-0 text-sky-600" />
+                  <span className="truncate text-xs font-medium text-slate-800">
+                    {s.stopName}
+                  </span>
+                </div>
+                <span className="shrink-0 text-[10px] text-slate-400">
+                  {s.stopCode ? `#${s.stopCode}` : 'Fermata'}
+                </span>
+              </button>
+            ))}
+
             {quickResults.map((v) => (
               <button
                 key={v.id}
