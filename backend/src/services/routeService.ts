@@ -8,6 +8,7 @@ import type {
   SiblingStopInfo,
   StopArrivalInfo,
   StopArrivalsResponse,
+  StopLineBranchStop,
   StopLineShape,
   VehicleRecord,
   VehicleRouteDetails,
@@ -1035,29 +1036,217 @@ export class RouteService {
       }
     }
 
-    const linesForShapes = finalLines.slice(0, 10);
-    const resolvedShapes = await Promise.all(
-      linesForShapes.map(async (lineName): Promise<StopLineShape | null> => {
-        const upper = lineName.trim().toUpperCase();
-        const fId = lineFeedMap.get(upper) || resolvedFeedId || '';
-        if (!fId) return null;
-        const shape = await this.getLineShape(fId, lineName).catch(() => []);
-        if (shape.length < 2) return null;
-        const vType =
+    // Build unified multi-branch route shapes radiating from this station/stop
+    interface BranchCandidate {
+      branchKey: string;
+      line: string;
+      headsign?: string;
+      feedId: string;
+      vehicleType: VehicleType;
+      tripId?: string;
+      shapeId?: string;
+      stops?: StopLineBranchStop[];
+      stopUpdatePoints?: Array<{ lat: number; lon: number }>;
+      vehicleIds: Set<string>;
+      fromFallback?: boolean;
+    }
+
+    const loadedByFeedId = new Map(loadedFeeds.map((f) => [f.feedId, f]));
+    const branchCandidates = new Map<string, BranchCandidate>();
+    const coveredLines = new Set<string>();
+
+    const registerBranchCandidate = (opts: {
+      line: string;
+      headsign?: string;
+      feedId: string;
+      vehicleType: VehicleType;
+      tripId?: string;
+      vehicleId?: string;
+      fromFallback?: boolean;
+    }) => {
+      const upperLine = opts.line.trim().toUpperCase();
+      if (!upperLine || !opts.feedId) return;
+      const loaded = loadedByFeedId.get(opts.feedId);
+      const staticIdx = loaded?.staticIdx ?? null;
+      const tripMeta = opts.tripId ? staticIdx?.trips.get(opts.tripId) : undefined;
+      const tuEntry = opts.tripId ? loaded?.tuFeed?.byTripId.get(opts.tripId) : undefined;
+      const shapeId = tripMeta?.shapeId;
+      const headsign = opts.headsign || tripMeta?.headsign || undefined;
+      const branchKey = shapeId
+        ? `${opts.feedId}:sh:${shapeId}`
+        : headsign
+          ? `${opts.feedId}:${upperLine}:hs:${headsign.trim().toUpperCase()}`
+          : opts.tripId
+            ? `${opts.feedId}:${upperLine}:tr:${opts.tripId}`
+            : `${opts.feedId}:${upperLine}:fallback`;
+
+      let existing = branchCandidates.get(branchKey);
+      if (!existing) {
+        if (branchCandidates.size >= 22) return;
+        let stops: StopLineBranchStop[] | undefined;
+        let stopUpdatePoints: Array<{ lat: number; lon: number }> | undefined;
+        if (tuEntry && tuEntry.stopUpdates.length >= 2 && staticIdx) {
+          const pts: Array<{ lat: number; lon: number }> = [];
+          const bStops: StopLineBranchStop[] = [];
+          for (let idxStu = 0; idxStu < tuEntry.stopUpdates.length; idxStu++) {
+            const stu = tuEntry.stopUpdates[idxStu];
+            const sm = staticIdx.stops.get(stu.stopId);
+            if (!sm) continue;
+            pts.push({ lat: sm.lat, lon: sm.lon });
+            bStops.push({
+              id: stu.stopId,
+              name: sm.name,
+              lat: sm.lat,
+              lon: sm.lon,
+              isTerminus: idxStu === tuEntry.stopUpdates.length - 1,
+            });
+          }
+          if (pts.length >= 2) {
+            stopUpdatePoints = pts;
+            // Sample up to 16 stops preserving station origin & final terminus
+            if (bStops.length <= 16) {
+              stops = bStops;
+            } else {
+              const step = Math.ceil(bStops.length / 14);
+              stops = bStops.filter(
+                (st, idx) =>
+                  idx === 0 || idx === bStops.length - 1 || st.id === stopId || idx % step === 0,
+              );
+            }
+          }
+        }
+        existing = {
+          branchKey,
+          line: opts.line,
+          headsign,
+          feedId: opts.feedId,
+          vehicleType: opts.vehicleType,
+          tripId: opts.tripId,
+          shapeId,
+          stops,
+          stopUpdatePoints,
+          vehicleIds: new Set(lineVehicleMap.get(upperLine) ?? []),
+          fromFallback: opts.fromFallback,
+        };
+        branchCandidates.set(branchKey, existing);
+        coveredLines.add(upperLine);
+      }
+      if (opts.vehicleId) existing.vehicleIds.add(opts.vehicleId);
+    };
+
+    for (const a of slicedArrivals) {
+      const upper = a.line.trim().toUpperCase();
+      const vSrc = a.vehicleId?.split(':')[0];
+      const fId = (vSrc && this.feedsById.has(vSrc) ? vSrc : undefined) || lineFeedMap.get(upper) || resolvedFeedId || '';
+      registerBranchCandidate({
+        line: a.line,
+        headsign: a.destination,
+        feedId: fId,
+        vehicleType: a.vehicleType,
+        tripId: a.tripId,
+        vehicleId: a.vehicleId,
+      });
+    }
+
+    for (const v of candidateVehicles) {
+      if (!servingSet.has(v.id)) continue;
+      const vSrc = v.meta?.source || v.id.split(':')[0];
+      const rawLine = (v.meta?.routeId || v.callsign || '').replace(/^(GTT|ATM|ATAC|TRENITALIA)\s+/i, '').trim();
+      const lineLabel = rawLine.endsWith('U') && rawLine.length > 1 ? rawLine.slice(0, -1) : rawLine;
+      if (lineLabel && this.feedsById.has(vSrc)) {
+        registerBranchCandidate({
+          line: lineLabel,
+          feedId: vSrc,
+          vehicleType: v.type,
+          tripId: v.meta?.tripId,
+          vehicleId: v.id,
+        });
+      }
+    }
+
+    for (const lineName of finalLines.slice(0, 12)) {
+      const upper = lineName.trim().toUpperCase();
+      if (coveredLines.has(upper)) continue;
+      const fId = lineFeedMap.get(upper) || resolvedFeedId || '';
+      if (!fId) continue;
+      registerBranchCandidate({
+        line: lineName,
+        feedId: fId,
+        vehicleType:
           lineTypeMap.get(upper) ||
           this.feedsById.get(fId)?.defaultType ||
           primaryFeedType ||
-          'bus';
+          'bus',
+        fromFallback: true,
+      });
+    }
+
+    const resolvedRawShapes = await Promise.all(
+      Array.from(branchCandidates.values()).map(async (cand): Promise<StopLineShape | null> => {
+        const loaded = loadedByFeedId.get(cand.feedId);
+        let shape: Array<[number, number]> = [];
+        if (cand.shapeId && loaded?.staticIdx) {
+          const flat = loaded.staticIdx.shapes.get(cand.shapeId);
+          if (flat) {
+            for (let i = 0; i < flat.length; i += 2) {
+              shape.push([flat[i], flat[i + 1]]);
+            }
+          }
+        }
+        if (shape.length < 2 && cand.stopUpdatePoints && cand.stopUpdatePoints.length >= 2) {
+          shape = await this.routeGeometry
+            .snapStopsToNetwork(cand.branchKey, cand.vehicleType, cand.stopUpdatePoints)
+            .catch(() => []);
+        }
+        if (shape.length < 2) {
+          shape = await this.getLineShape(cand.feedId, cand.line).catch(() => []);
+        }
+        if (shape.length < 2) return null;
+
+        // If fallback shape came from a wide regional line name (e.g. generic RV), ensure it passes near this station
+        if (cand.fromFallback && resolvedLat !== undefined && resolvedLon !== undefined) {
+          let minDist = Number.POSITIVE_INFINITY;
+          for (let i = 0; i < shape.length; i += Math.max(1, Math.floor(shape.length / 40))) {
+            const d = haversineDistanceMeters(resolvedLat, resolvedLon, shape[i][0], shape[i][1]);
+            if (d < minDist) minDist = d;
+          }
+          const maxTolerance = cand.vehicleType === 'train' ? 4_500 : 1_800;
+          if (minDist > maxTolerance) return null;
+        }
+
         return {
-          line: lineName,
-          vehicleType: vType,
+          line: cand.line,
+          branchId: cand.branchKey,
+          headsign: cand.headsign,
+          vehicleType: cand.vehicleType,
           shape,
-          vehicleIds: Array.from(lineVehicleMap.get(upper) ?? []),
+          stops: cand.stops,
+          vehicleIds: Array.from(cand.vehicleIds),
         };
       }),
     );
 
-    const lineShapes = resolvedShapes.filter((s): s is StopLineShape => s !== null);
+    // Deduplicate geometrically identical branches while merging their vehicle IDs
+    const dedupedShapesMap = new Map<string, StopLineShape>();
+    for (const item of resolvedRawShapes) {
+      if (!item) continue;
+      const first = item.shape[0];
+      const mid = item.shape[Math.floor(item.shape.length / 2)];
+      const last = item.shape[item.shape.length - 1];
+      const geoSig = `${item.line.toUpperCase()}|${first[0].toFixed(2)},${first[1].toFixed(2)}>${mid[0].toFixed(2)},${mid[1].toFixed(2)}>${last[0].toFixed(2)},${last[1].toFixed(2)}`;
+      const prev = dedupedShapesMap.get(geoSig);
+      if (!prev) {
+        dedupedShapesMap.set(geoSig, item);
+      } else {
+        const merged = new Set([...prev.vehicleIds, ...item.vehicleIds]);
+        prev.vehicleIds = Array.from(merged);
+        if ((!prev.stops || prev.stops.length === 0) && item.stops?.length) {
+          prev.stops = item.stops;
+        }
+      }
+    }
+
+    const lineShapes = Array.from(dedupedShapesMap.values());
 
     return {
       stopId,

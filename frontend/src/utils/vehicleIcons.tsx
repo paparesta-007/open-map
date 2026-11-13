@@ -1,5 +1,5 @@
 import React from 'react';
-import * as Cesium from 'cesium';
+import type { Map as MapLibreMap } from 'maplibre-gl';
 import { CATEGORY_THEMES } from '../config/theme';
 import type { VehicleRecord, VehicleType } from '../types';
 
@@ -16,7 +16,7 @@ export type IconVariant =
   | 'bus'
   | 'ship';
 
-const ICON_SIZE = 80;
+const ICON_SIZE = 128;
 
 function createHiDpiCanvas(draw: (ctx: CanvasRenderingContext2D) => void): HTMLCanvasElement {
   const canvas = document.createElement('canvas');
@@ -27,7 +27,7 @@ function createHiDpiCanvas(draw: (ctx: CanvasRenderingContext2D) => void): HTMLC
     ctx.clearRect(0, 0, ICON_SIZE, ICON_SIZE);
     ctx.imageSmoothingEnabled = true;
     ctx.imageSmoothingQuality = 'high';
-    ctx.scale(1.25, 1.25); // Matched 1.25x scaling over 64x64 space to avoid WebGL minification aliasing
+    ctx.scale(2, 2); // 2x supersampling over 64x64 space (128x128 @ pixelRatio 3 = razor sharp HiDPI)
     ctx.lineJoin = 'round';
     ctx.lineCap = 'round';
     draw(ctx);
@@ -514,23 +514,159 @@ export function extractVehicleBadgeLabel(record: VehicleRecord): string {
   return cs.length > 10 ? cs.slice(0, 10) : cs;
 }
 
-export const CESIUM_VEHICLE_COLORS: Record<VehicleType, Cesium.Color> = {
-  aircraft: Cesium.Color.fromCssColorString(CATEGORY_THEMES.aircraft.hex),
-  train: Cesium.Color.fromCssColorString(CATEGORY_THEMES.train.hex),
-  tram: Cesium.Color.fromCssColorString(CATEGORY_THEMES.tram.hex),
-  metro: Cesium.Color.fromCssColorString(CATEGORY_THEMES.metro.hex),
-  bus: Cesium.Color.fromCssColorString(CATEGORY_THEMES.bus.hex),
-  ship: Cesium.Color.fromCssColorString(CATEGORY_THEMES.ship.hex),
-};
+function registerCanvasSprite(
+  map: MapLibreMap,
+  spriteId: string,
+  canvas: HTMLCanvasElement,
+  pixelRatio = 3,
+): void {
+  try {
+    if (map.hasImage(spriteId)) return;
+    const ctx = canvas.getContext('2d');
+    if (!ctx) return;
+    const imgData = ctx.getImageData(0, 0, canvas.width, canvas.height);
+    map.addImage(spriteId, imgData, { pixelRatio });
+  } catch {
+    // Map style may still be initializing; sprite will register on style.load / next tick
+  }
+}
 
-export const CESIUM_STROKE_COLORS: Record<VehicleType, Cesium.Color> = {
-  aircraft: Cesium.Color.fromCssColorString('#ffffff'),
-  train: Cesium.Color.fromCssColorString('#ffffff'),
-  tram: Cesium.Color.fromCssColorString('#ffffff'),
-  metro: Cesium.Color.fromCssColorString('#ffffff'),
-  bus: Cesium.Color.fromCssColorString('#ffffff'),
-  ship: Cesium.Color.fromCssColorString('#ffffff'),
-};
+const CONE_TYPES: Array<'bus' | 'tram' | 'metro'> = ['bus', 'tram', 'metro'];
+const STOP_TYPES: VehicleType[] = ['aircraft', 'train', 'tram', 'metro', 'bus', 'ship'];
+
+function buildHeadingConeCanvas(type: 'bus' | 'tram' | 'metro'): HTMLCanvasElement {
+  const { hex } = CATEGORY_THEMES[type];
+  const r = Number.parseInt(hex.slice(1, 3), 16);
+  const g = Number.parseInt(hex.slice(3, 5), 16);
+  const b = Number.parseInt(hex.slice(5, 7), 16);
+
+  return createHiDpiCanvas((ctx) => {
+    const cx = 32;
+    const cy = 32;
+    const outerRadius = 31;
+    const startAngle = -Math.PI / 2 - (34 * Math.PI) / 180;
+    const endAngle = -Math.PI / 2 + (34 * Math.PI) / 180;
+
+    const grad = ctx.createRadialGradient(cx, cy, 12, cx, cy, outerRadius);
+    grad.addColorStop(0, `rgba(${r}, ${g}, ${b}, 0.80)`);
+    grad.addColorStop(0.55, `rgba(${r}, ${g}, ${b}, 0.38)`);
+    grad.addColorStop(1, `rgba(${r}, ${g}, ${b}, 0)`);
+
+    ctx.fillStyle = grad;
+    ctx.beginPath();
+    ctx.moveTo(cx, cy);
+    ctx.arc(cx, cy, outerRadius, startAngle, endAngle, false);
+    ctx.closePath();
+    ctx.fill();
+  });
+}
+
+function buildAirportPinCanvas(): HTMLCanvasElement {
+  return createHiDpiCanvas((ctx) => {
+    ctx.fillStyle = '#ffffff';
+    ctx.strokeStyle = '#9F1239';
+    ctx.lineWidth = 2.4;
+    ctx.beginPath();
+    ctx.roundRect(12, 12, 40, 40, 11);
+    ctx.fill();
+    ctx.stroke();
+
+    ctx.fillStyle = '#E11D48';
+    ctx.beginPath();
+    ctx.roundRect(16, 16, 32, 32, 8);
+    ctx.fill();
+
+    ctx.fillStyle = '#ffffff';
+    const plane = new Path2D(
+      'M32 21 C33 21 33.7 22.8 33.8 25.2 L33.9 28.8 L42.5 33.6 L42.5 35.8 L33.9 33 L33.6 38.8 L37.2 41.2 L37.2 43 L32 41.6 L26.8 43 L26.8 41.2 L30.4 38.8 L30.1 33 L21.5 35.8 L21.5 33.6 L30.1 28.8 L30.2 25.2 C30.3 22.8 31 21 32 21 Z',
+    );
+    ctx.fill(plane);
+  });
+}
+
+function buildStopPinCanvas(t: VehicleType): HTMLCanvasElement {
+  const { hex, strokeHex } = CATEGORY_THEMES[t];
+  return createHiDpiCanvas((ctx) => {
+    ctx.fillStyle = '#ffffff';
+    ctx.strokeStyle = strokeHex;
+    ctx.lineWidth = 2.4;
+    ctx.beginPath();
+    ctx.roundRect(14, 14, 36, 36, 10);
+    ctx.fill();
+    ctx.stroke();
+
+    ctx.fillStyle = hex;
+    ctx.beginPath();
+    ctx.roundRect(18, 18, 28, 28, 7);
+    ctx.fill();
+
+    ctx.fillStyle = '#ffffff';
+    if (t === 'metro') {
+      ctx.strokeStyle = '#ffffff';
+      ctx.lineWidth = 2.8;
+      ctx.beginPath();
+      ctx.moveTo(25.5, 39);
+      ctx.lineTo(25.5, 25.5);
+      ctx.lineTo(32, 33);
+      ctx.lineTo(38.5, 25.5);
+      ctx.lineTo(38.5, 39);
+      ctx.stroke();
+    } else {
+      ctx.beginPath();
+      ctx.roundRect(24.5, 23.5, 15, 16, 2.5);
+      ctx.fill();
+      ctx.fillStyle = hex;
+      ctx.beginPath();
+      ctx.roundRect(26.5, 25.5, 11, 5.5, 1);
+      ctx.fill();
+      ctx.beginPath();
+      ctx.arc(28, 35.5, 1.3, 0, Math.PI * 2);
+      ctx.arc(36, 35.5, 1.3, 0, Math.PI * 2);
+      ctx.fill();
+    }
+  });
+}
+
+/**
+ * Registers all crisp 3x HiDPI static vehicle, cone, stop, and airport sprites on a MapLibre map.
+ * Safe to invoke repeatedly across style reloads.
+ */
+export function ensureStaticMapSprites(map: MapLibreMap): void {
+  const jetCanvas = drawJetIcon();
+  registerCanvasSprite(map, 'veh:aircraft', jetCanvas);
+  registerCanvasSprite(map, 'veh:aircraft_medium', jetCanvas);
+  registerCanvasSprite(map, 'veh:aircraft_heavy', drawHeavyJetIcon());
+  registerCanvasSprite(map, 'veh:aircraft_regional', drawRegionalAircraftIcon());
+  registerCanvasSprite(map, 'veh:aircraft_light', drawLightAircraftIcon());
+  registerCanvasSprite(map, 'veh:helicopter', drawHelicopterIcon());
+  registerCanvasSprite(map, 'veh:train', drawTrainIcon());
+  registerCanvasSprite(map, 'veh:tram', drawTramIcon());
+  registerCanvasSprite(map, 'veh:metro', drawMetroIcon());
+  registerCanvasSprite(map, 'veh:bus', drawBusIcon());
+  registerCanvasSprite(map, 'veh:ship', drawShipIcon());
+
+  for (const t of CONE_TYPES) {
+    registerCanvasSprite(map, `cone:${t}`, buildHeadingConeCanvas(t));
+  }
+  for (const t of STOP_TYPES) {
+    registerCanvasSprite(map, `stop:${t}`, buildStopPinCanvas(t));
+  }
+  registerCanvasSprite(map, 'airport:pin', buildAirportPinCanvas());
+}
+
+/**
+ * Lazily registers a razor-sharp 3x HiDPI circular line badge (e.g. "4", "15", "M1") in MapLibre's sprite atlas.
+ */
+export function ensureNumberedCircleSprite(
+  map: MapLibreMap,
+  type: 'bus' | 'tram' | 'metro',
+  label: string,
+): string {
+  const cleanLabel = label.trim().slice(0, 5) || (type === 'metro' ? 'M' : type === 'tram' ? 'T' : 'B');
+  const spriteId = `badge:${type}:${cleanLabel}`;
+  registerCanvasSprite(map, spriteId, drawCleanCircleBadge(type, cleanLabel), 3);
+  return spriteId;
+}
 
 /**
  * Crisp inline SVG glyph matching each vehicle category for HUD buttons, tooltips, and cards.

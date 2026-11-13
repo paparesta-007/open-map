@@ -1,13 +1,14 @@
 import { useEffect, useRef, useState } from 'react';
-import * as Cesium from 'cesium';
-import 'cesium/Build/Cesium/Widgets/widgets.css';
+import maplibregl from 'maplibre-gl';
+import 'maplibre-gl/dist/maplibre-gl.css';
 import type { BoundingBox, FitBoundsTarget, MapStyle, StopSelection } from '../types';
-import { computeCameraBounds } from '../utils/cameraBounds';
-
-const ENV_ION_TOKEN = (import.meta.env.VITE_CESIUM_ION_TOKEN || '').trim();
-if (ENV_ION_TOKEN) {
-  Cesium.Ion.defaultAccessToken = ENV_ION_TOKEN;
-}
+import { altitudeMetersToZoom, computeCameraBounds } from '../utils/cameraBounds';
+import {
+  applyLightGlobeAtmosphere,
+  ensureOverlayAnchors,
+  resolveMapLibreStyle,
+} from '../utils/mapStyles';
+import { ensureStaticMapSprites } from '../utils/vehicleIcons';
 
 export interface CameraTarget {
   lat: number;
@@ -33,31 +34,36 @@ interface GlobeViewerProps {
   onUserPanStart?: () => void;
   flyToTarget: CameraTarget | null;
   fitBoundsTarget: FitBoundsTarget | null;
-  children?: (viewer: Cesium.Viewer) => React.ReactNode;
+  children?: (map: maplibregl.Map) => React.ReactNode;
 }
 
-function createBaseImageryLayer(style: MapStyle, hasIonToken: boolean): Cesium.ImageryLayer {
-  if (hasIonToken) {
-    return Cesium.ImageryLayer.fromProviderAsync(
-      Cesium.createWorldImageryAsync({
-        style:
-          style === 'satellite'
-            ? Cesium.IonWorldImageryStyle.AERIAL_WITH_LABELS
-            : Cesium.IonWorldImageryStyle.ROAD,
-      }),
-    );
-  }
+const INTERACTIVE_LAYER_IDS = [
+  'vehicles-icons-layer',
+  'vehicles-circles-layer',
+  'vehicles-labels-layer',
+  'vehicles-dots-layer',
+  'airports-icons-layer',
+  'airports-labels-layer',
+  'stops-icons-layer',
+  'stops-labels-layer',
+  'route-stops-layer',
+];
 
-  return new Cesium.ImageryLayer(
-    new Cesium.UrlTemplateImageryProvider({
-      url:
-        style === 'satellite'
-          ? 'https://services.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}'
-          : 'https://services.arcgisonline.com/ArcGIS/rest/services/World_Street_Map/MapServer/tile/{z}/{y}/{x}',
-      maximumLevel: 19,
-      credit: 'Esri World Map',
-    }),
-  );
+function queryTopInteractivePickId(
+  map: maplibregl.Map,
+  point: maplibregl.Point,
+): string | null {
+  const activeLayers = INTERACTIVE_LAYER_IDS.filter((id) => Boolean(map.getLayer(id)));
+  if (activeLayers.length === 0) return null;
+
+  const features = map.queryRenderedFeatures(point, { layers: activeLayers });
+  for (const feat of features) {
+    const pickId = feat.properties?.pickId;
+    if (typeof pickId === 'string' && pickId.length > 0) {
+      return pickId;
+    }
+  }
+  return null;
 }
 
 export function GlobeViewer({
@@ -74,10 +80,8 @@ export function GlobeViewer({
   children,
 }: GlobeViewerProps) {
   const containerRef = useRef<HTMLDivElement>(null);
-  const [viewer, setViewer] = useState<Cesium.Viewer | null>(null);
+  const [mapInstance, setMapInstance] = useState<maplibregl.Map | null>(null);
   const appliedMapStyleRef = useRef<MapStyle>(mapStyle);
-  const osmBuildingsRef = useRef<Cesium.Cesium3DTileset | null>(null);
-  const osmBuildingsLoadingRef = useRef(false);
 
   const onCameraChangeRef = useRef(onCameraChange);
   const onSelectVehicleRef = useRef(onSelectVehicle);
@@ -99,95 +103,76 @@ export function GlobeViewer({
     const container = containerRef.current;
     if (!container) return;
 
-    const ionToken = (import.meta.env.VITE_CESIUM_ION_TOKEN || '').trim();
-    if (ionToken) {
-      Cesium.Ion.defaultAccessToken = ionToken;
-    }
-
-    const initialStyle = appliedMapStyleRef.current;
-    const initialLayer = createBaseImageryLayer(initialStyle, Boolean(ionToken));
-
-    const cesiumViewer = new Cesium.Viewer(container, {
-      animation: false,
-      baseLayerPicker: false,
-      fullscreenButton: false,
-      geocoder: false,
-      homeButton: false,
-      infoBox: false,
-      sceneModePicker: false,
-      selectionIndicator: false,
-      timeline: false,
-      navigationHelpButton: false,
-      skyBox: false,
-      shouldAnimate: true,
-      requestRenderMode: false,
-      useBrowserRecommendedResolution: false,
-      msaaSamples: 1,
-      baseLayer: initialLayer,
-      ...(ionToken
-        ? { terrain: Cesium.Terrain.fromWorldTerrain() }
-        : { terrainProvider: new Cesium.EllipsoidTerrainProvider() }),
+    const initialZoom = altitudeMetersToZoom(1_550_000, 42.6);
+    const map = new maplibregl.Map({
+      container,
+      style: 'https://tiles.openfreemap.org/styles/liberty',
+      center: [11.8, 42.6],
+      zoom: initialZoom,
+      pitch: appliedMapStyleRef.current === '3d' ? 48 : 0,
+      bearing: 0,
+      maxPitch: 75,
+      pixelRatio: Math.min(window.devicePixelRatio || 1, 2),
+      attributionControl: { compact: true },
     });
 
-    cesiumViewer.resolutionScale = Math.min(window.devicePixelRatio || 1, 1.5);
-    cesiumViewer.scene.backgroundColor = Cesium.Color.fromCssColorString('#f5f5f4');
-    cesiumViewer.scene.globe.baseColor = Cesium.Color.fromCssColorString('#e7e5e4');
-    cesiumViewer.scene.globe.enableLighting = false;
-    cesiumViewer.scene.globe.depthTestAgainstTerrain = false;
-    cesiumViewer.scene.globe.showGroundAtmosphere = true;
-    cesiumViewer.scene.globe.maximumScreenSpaceError = 2.8;
-    cesiumViewer.scene.globe.tileCacheSize = 200;
-    if (cesiumViewer.scene.skyAtmosphere) {
-      cesiumViewer.scene.skyAtmosphere.hueShift = 0;
-      cesiumViewer.scene.skyAtmosphere.saturationShift = -0.65;
-      cesiumViewer.scene.skyAtmosphere.brightnessShift = 0.25;
-    }
+    map.addControl(
+      new maplibregl.NavigationControl({ showCompass: true, showZoom: true, visualizePitch: true }),
+      'bottom-left',
+    );
 
-    const controller = cesiumViewer.scene.screenSpaceCameraController;
-    controller.inertiaSpin = 0.9;
-    controller.inertiaTranslate = 0.9;
-    controller.inertiaZoom = 0.84;
-    controller.minimumZoomDistance = 150;
-    controller.maximumZoomDistance = 24_000_000;
+    let destroyed = false;
 
-    cesiumViewer.camera.setView({
-      destination: Cesium.Cartesian3.fromDegrees(11.8, 42.6, 1_550_000),
-    });
+    const handleStyleLoad = () => {
+      if (destroyed) return;
+      applyLightGlobeAtmosphere(map);
+      if (appliedMapStyleRef.current === 'normal' && map.getLayer('building-3d')) {
+        try {
+          map.setLayoutProperty('building-3d', 'visibility', 'none');
+        } catch {
+          // Ignore if layer is absent in fallback styles
+        }
+      }
+      ensureStaticMapSprites(map);
+      ensureOverlayAnchors(map);
+    };
+
+    map.on('style.load', handleStyleLoad);
 
     let debounceTimer: number | null = null;
     const emitBounds = () => {
       if (debounceTimer !== null) window.clearTimeout(debounceTimer);
       debounceTimer = window.setTimeout(() => {
-        if (cesiumViewer.isDestroyed()) return;
-        const { bbox, altitude } = computeCameraBounds(cesiumViewer);
+        if (destroyed) return;
+        const { bbox, altitude } = computeCameraBounds(map);
         onCameraChangeRef.current(bbox, altitude);
-      }, 180);
+      }, 150);
     };
 
-    const removeMoveEnd = cesiumViewer.camera.moveEnd.addEventListener(emitBounds);
-    const removeChanged = cesiumViewer.camera.changed.addEventListener(emitBounds);
-    cesiumViewer.camera.percentageChanged = 0.12;
+    map.on('moveend', emitBounds);
+    map.on('zoomend', emitBounds);
+    map.on('dragstart', () => {
+      onUserPanStartRef.current?.();
+    });
+    map.on('wheel', () => {
+      onUserPanStartRef.current?.();
+    });
 
-    const initial = computeCameraBounds(cesiumViewer);
-    onCameraChangeRef.current(initial.bbox, initial.altitude);
+    map.on('load', () => {
+      if (destroyed) return;
+      handleStyleLoad();
+      const initial = computeCameraBounds(map);
+      onCameraChangeRef.current(initial.bbox, initial.altitude);
+    });
 
-    const handler = new Cesium.ScreenSpaceEventHandler(cesiumViewer.scene.canvas);
-    let pointerDownPos: Cesium.Cartesian2 | null = null;
+    map.on('click', (e) => {
+      if (destroyed) return;
+      const pickId = queryTopInteractivePickId(map, e.point);
 
-    handler.setInputAction((e: Cesium.ScreenSpaceEventHandler.PositionedEvent) => {
-      pointerDownPos = Cesium.Cartesian2.clone(e.position);
-    }, Cesium.ScreenSpaceEventType.LEFT_DOWN);
-
-    handler.setInputAction(() => {
-      pointerDownPos = null;
-    }, Cesium.ScreenSpaceEventType.LEFT_UP);
-
-    handler.setInputAction((movement: Cesium.ScreenSpaceEventHandler.PositionedEvent) => {
-      const picked = cesiumViewer.scene.pick(movement.position);
-      if (Cesium.defined(picked) && typeof picked.id === 'string') {
-        if (picked.id.startsWith('stop::')) {
+      if (pickId) {
+        if (pickId.startsWith('stop::')) {
           const [, rawStopId = '', rawName = '', rawCode = '', rawFeedId = '', rawLat = '', rawLon = ''] =
-            picked.id.split('::');
+            pickId.split('::');
           const lat = Number(rawLat);
           const lon = Number(rawLon);
           onSelectStopRef.current?.({
@@ -198,8 +183,8 @@ export function GlobeViewer({
             lat: Number.isFinite(lat) ? lat : undefined,
             lon: Number.isFinite(lon) ? lon : undefined,
           });
-        } else if (picked.id.startsWith('airport::')) {
-          const [, rawCode = ''] = picked.id.split('::');
+        } else if (pickId.startsWith('airport::')) {
+          const [, rawCode = ''] = pickId.split('::');
           if (rawCode) {
             onSelectVehicleRef.current(null);
             onSelectStopRef.current?.(null);
@@ -207,151 +192,109 @@ export function GlobeViewer({
           }
         } else {
           onSelectAirportRef.current?.(null);
-          onSelectVehicleRef.current(picked.id);
+          onSelectVehicleRef.current(pickId);
         }
-      } else {
-        onSelectVehicleRef.current(null);
-        onSelectAirportRef.current?.(null);
-        if (cesiumViewer.camera.positionCartographic.height < 25_000 && onMapCoordinateClickRef.current) {
-          const ray = cesiumViewer.camera.getPickRay(movement.position);
-          const cartesian = ray ? cesiumViewer.scene.globe.pick(ray, cesiumViewer.scene) : undefined;
-          if (cartesian) {
-            const carto = Cesium.Cartographic.fromCartesian(cartesian);
-            onMapCoordinateClickRef.current(
-              Cesium.Math.toDegrees(carto.latitude),
-              Cesium.Math.toDegrees(carto.longitude),
-            );
-          } else {
-            onSelectStopRef.current?.(null);
-          }
-        } else {
-          onSelectStopRef.current?.(null);
-        }
+        return;
       }
-    }, Cesium.ScreenSpaceEventType.LEFT_CLICK);
+
+      onSelectVehicleRef.current(null);
+      onSelectAirportRef.current?.(null);
+
+      const { altitude } = computeCameraBounds(map);
+      if (altitude < 25_000 && onMapCoordinateClickRef.current) {
+        // Also check base-map transit POIs (rail/metro/bus labels on OpenFreeMap vector tiles) for exact coordinates
+        const baseFeatures = map.queryRenderedFeatures(e.point).filter(
+          (f) =>
+            f.source === 'openmaptiles' &&
+            (f.sourceLayer === 'poi' || f.sourceLayer === 'transportation_name') &&
+            (f.properties?.class === 'railway' ||
+              f.properties?.class === 'bus' ||
+              f.properties?.subclass === 'station' ||
+              f.properties?.subclass === 'halt' ||
+              f.properties?.subclass === 'tram_stop' ||
+              f.properties?.subclass === 'bus_stop' ||
+              f.properties?.subclass === 'subway'),
+        );
+        const poiFeat = baseFeatures[0];
+        if (poiFeat?.geometry?.type === 'Point') {
+          const [lng, lat] = poiFeat.geometry.coordinates as [number, number];
+          onMapCoordinateClickRef.current(lat, lng);
+          return;
+        }
+        onMapCoordinateClickRef.current(e.lngLat.lat, e.lngLat.lng);
+      } else {
+        onSelectStopRef.current?.(null);
+      }
+    });
 
     let lastHoverMs = 0;
-    handler.setInputAction((movement: Cesium.ScreenSpaceEventHandler.MotionEvent) => {
-      if (
-        pointerDownPos &&
-        Cesium.Cartesian2.distance(pointerDownPos, movement.endPosition) > 8
-      ) {
-        pointerDownPos = null;
-        onUserPanStartRef.current?.();
-      }
-
+    map.on('mousemove', (e) => {
+      if (destroyed) return;
       const now = performance.now();
-      if (now - lastHoverMs < 45) return;
+      if (now - lastHoverMs < 40) return;
       lastHoverMs = now;
 
-      const picked = cesiumViewer.scene.pick(movement.endPosition);
-      if (Cesium.defined(picked) && typeof picked.id === 'string') {
-        cesiumViewer.scene.canvas.style.cursor = 'pointer';
+      const pickId = queryTopInteractivePickId(map, e.point);
+      if (pickId) {
+        map.getCanvas().style.cursor = 'pointer';
         onHoverPickRef.current({
-          id: picked.id,
-          x: movement.endPosition.x,
-          y: movement.endPosition.y,
+          id: pickId,
+          x: e.point.x,
+          y: e.point.y,
         });
       } else {
-        cesiumViewer.scene.canvas.style.cursor = 'grab';
+        map.getCanvas().style.cursor = 'grab';
         onHoverPickRef.current(null);
       }
-    }, Cesium.ScreenSpaceEventType.MOUSE_MOVE);
+    });
 
-    setViewer(cesiumViewer);
+    setMapInstance(map);
 
     return () => {
+      destroyed = true;
       if (debounceTimer !== null) window.clearTimeout(debounceTimer);
-      removeMoveEnd();
-      removeChanged();
-      handler.destroy();
-      if (osmBuildingsRef.current) {
-        if (!cesiumViewer.isDestroyed()) {
-          cesiumViewer.scene.primitives.remove(osmBuildingsRef.current);
-        }
-        if (!osmBuildingsRef.current.isDestroyed()) {
-          osmBuildingsRef.current.destroy();
-        }
-        osmBuildingsRef.current = null;
-      }
-      osmBuildingsLoadingRef.current = false;
-      setViewer(null);
-      if (!cesiumViewer.isDestroyed()) {
-        cesiumViewer.destroy();
-      }
+      setMapInstance(null);
+      map.remove();
     };
   }, []);
 
-  // Swap imagery layers & manage 3D buildings tileset cleanly
+  // Swap styles ('normal' | 'satellite' | '3d') & smoothly tilt camera for 3D buildings
   useEffect(() => {
-    if (!viewer || viewer.isDestroyed()) return;
+    if (!mapInstance) return;
+    if (appliedMapStyleRef.current === mapStyle) return;
+    appliedMapStyleRef.current = mapStyle;
 
-    if (appliedMapStyleRef.current !== mapStyle) {
-      appliedMapStyleRef.current = mapStyle;
-      const layers = viewer.imageryLayers;
-      layers.removeAll(true);
-      layers.add(createBaseImageryLayer(mapStyle, Boolean(ENV_ION_TOKEN)));
-    }
-
-    const want3d = mapStyle === '3d';
-    if (osmBuildingsRef.current) {
-      osmBuildingsRef.current.show = want3d;
-    } else if (want3d && ENV_ION_TOKEN && !osmBuildingsLoadingRef.current) {
-      osmBuildingsLoadingRef.current = true;
-      void Cesium.createOsmBuildingsAsync()
-        .then((tileset) => {
-          if (viewer.isDestroyed()) {
-            tileset.destroy();
-            return;
-          }
-          tileset.style = new Cesium.Cesium3DTileStyle({
-            color: "color('rgba(250, 250, 249, 0.95)')",
-          });
-          tileset.show = appliedMapStyleRef.current === '3d';
-          viewer.scene.primitives.add(tileset);
-          osmBuildingsRef.current = tileset;
-        })
-        .catch(() => {
-          // Graceful fallback if Cesium Ion 3D buildings cannot be loaded
-        })
-        .finally(() => {
-          osmBuildingsLoadingRef.current = false;
-        });
-    }
-
-    // Gently tilt camera when enabling 3D buildings while zoomed in top-down
-    if (want3d) {
-      const alt = viewer.camera.positionCartographic.height;
-      if (alt < 25_000 && viewer.camera.pitch < -1.15) {
-        viewer.camera.flyTo({
-          destination: viewer.camera.positionWC,
-          orientation: {
-            heading: viewer.camera.heading,
-            pitch: Cesium.Math.toRadians(-38),
-            roll: 0,
-          },
-          duration: 0.85,
-        });
+    let cancelled = false;
+    void resolveMapLibreStyle(mapStyle).then((spec) => {
+      if (cancelled) return;
+      mapInstance.setStyle(spec);
+      const want3d = mapStyle === '3d';
+      const currentPitch = mapInstance.getPitch();
+      if (want3d && currentPitch < 18) {
+        mapInstance.easeTo({ pitch: 48, duration: 700 });
+      } else if (!want3d && currentPitch > 5) {
+        mapInstance.easeTo({ pitch: 0, duration: 550 });
       }
-    }
-  }, [viewer, mapStyle]);
-
-  useEffect(() => {
-    if (!viewer || viewer.isDestroyed() || !flyToTarget) return;
-    viewer.camera.flyTo({
-      destination: Cesium.Cartesian3.fromDegrees(
-        flyToTarget.lon,
-        flyToTarget.lat,
-        flyToTarget.altitude,
-      ),
-      duration: 1.2,
-      easingFunction: Cesium.EasingFunction.CUBIC_IN_OUT,
     });
-  }, [viewer, flyToTarget]);
 
-  // Smoothly frame an entire route polyline on screen
+    return () => {
+      cancelled = true;
+    };
+  }, [mapInstance, mapStyle]);
+
   useEffect(() => {
-    if (!viewer || viewer.isDestroyed() || !fitBoundsTarget) return;
+    if (!mapInstance || !flyToTarget) return;
+    const targetZoom = altitudeMetersToZoom(flyToTarget.altitude, flyToTarget.lat);
+    mapInstance.flyTo({
+      center: [flyToTarget.lon, flyToTarget.lat],
+      zoom: targetZoom,
+      duration: 950,
+      essential: true,
+    });
+  }, [mapInstance, flyToTarget]);
+
+  useEffect(() => {
+    if (!mapInstance || !fitBoundsTarget) return;
     const pts = fitBoundsTarget.points;
     if (pts.length < 2) return;
 
@@ -367,27 +310,23 @@ export function GlobeViewer({
       if (lon > maxLon) maxLon = lon;
     }
 
-    const latPad = Math.max(0.008, (maxLat - minLat) * 0.28);
-    const lonPad = Math.max(0.01, (maxLon - minLon) * 0.28);
-
-    const rect = Cesium.Rectangle.fromDegrees(
-      Math.max(-180, minLon - lonPad),
-      Math.max(-85, minLat - latPad),
-      Math.min(180, maxLon + lonPad),
-      Math.min(85, maxLat + latPad),
+    mapInstance.fitBounds(
+      [
+        [minLon, minLat],
+        [maxLon, maxLat],
+      ],
+      {
+        padding: { top: 80, bottom: 90, left: 70, right: 420 },
+        maxZoom: 15.6,
+        duration: 950,
+      },
     );
-
-    viewer.camera.flyTo({
-      destination: rect,
-      duration: 1.15,
-      easingFunction: Cesium.EasingFunction.CUBIC_IN_OUT,
-    });
-  }, [viewer, fitBoundsTarget]);
+  }, [mapInstance, fitBoundsTarget]);
 
   return (
     <div className="relative w-full h-full">
       <div ref={containerRef} className="w-full h-full" />
-      {viewer && children ? children(viewer) : null}
+      {mapInstance && children ? children(mapInstance) : null}
     </div>
   );
 }

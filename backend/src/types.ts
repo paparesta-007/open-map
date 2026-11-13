@@ -176,10 +176,21 @@ export interface StopArrivalInfo {
   isPassed?: boolean;
 }
 
+export interface StopLineBranchStop {
+  id: string;
+  name: string;
+  lat: number;
+  lon: number;
+  isTerminus?: boolean;
+}
+
 export interface StopLineShape {
   line: string;
+  branchId?: string;
+  headsign?: string;
   vehicleType: VehicleType;
   shape: Array<[number, number]>;
+  stops?: StopLineBranchStop[];
   vehicleIds: string[];
 }
 

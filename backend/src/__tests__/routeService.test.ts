@@ -211,7 +211,27 @@ describe('RouteService & TransitFeed Classifiers', () => {
         city: 'Torino',
         routeId: 'RV',
         rawRouteId: 'RV',
-        tripId: 'TR_RV',
+        tripId: 'TR_CUNEO',
+        stopId: 'S100',
+        source: 'trenitalia',
+      },
+    });
+    store.upsert({
+      id: 'trenitalia:RV3030',
+      type: 'train',
+      lat: 44.65,
+      lon: 8.12,
+      altitude: 0,
+      speed: 28,
+      heading: 165,
+      callsign: 'RV 3030',
+      timestamp: now,
+      meta: {
+        operator: 'Trenitalia',
+        city: 'Torino',
+        routeId: 'RV',
+        rawRouteId: 'RV',
+        tripId: 'TR_SAVONA',
         stopId: 'S100',
         source: 'trenitalia',
       },
@@ -257,10 +277,26 @@ describe('RouteService & TransitFeed Classifiers', () => {
 
     const staticIdx = buildCompactGtfsIndex(
       new Map([
-        ['routes.txt', 'route_id,route_short_name,route_long_name\nRV,RV,Torino - Cuneo\nFR,FR,Torino - Milano\n'],
+        ['routes.txt', 'route_id,route_short_name,route_long_name\nRV,RV,Torino - Cuneo / Savona\nFR,FR,Torino - Milano\n'],
         ['stops.txt', 'stop_id,stop_name,stop_lat,stop_lon\nS100,Carmagnola,44.847,7.717\nS999,Torino Porta Susa,45.072,7.665\n'],
-        ['trips.txt', 'route_id,service_id,trip_id,trip_headsign,direction_id,shape_id\nRV,W,TR_RV,CUNEO,0,SH_RV\n'],
-        ['shapes.txt', 'shape_id,shape_pt_lat,shape_pt_lon,shape_pt_sequence\nSH_RV,44.847,7.717,1\nSH_RV,45.062,7.678,2\n'],
+        [
+          'trips.txt',
+          [
+            'route_id,service_id,trip_id,trip_headsign,direction_id,shape_id',
+            'RV,W,TR_CUNEO,CUNEO,0,SH_CUNEO',
+            'RV,W,TR_SAVONA,SAVONA,0,SH_SAVONA',
+          ].join('\n'),
+        ],
+        [
+          'shapes.txt',
+          [
+            'shape_id,shape_pt_lat,shape_pt_lon,shape_pt_sequence',
+            'SH_CUNEO,44.847,7.717,1',
+            'SH_CUNEO,44.384,7.541,2',
+            'SH_SAVONA,44.847,7.717,1',
+            'SH_SAVONA,44.309,8.481,2',
+          ].join('\n'),
+        ],
       ]),
     );
     routeService.seedStaticIndex('trenitalia', staticIdx);
@@ -274,8 +310,12 @@ describe('RouteService & TransitFeed Classifiers', () => {
 
     const arrivals = await routeService.getStopArrivals('S100', { feedId: 'trenitalia' });
     expect(arrivals.servingVehicleIds).toContain('trenitalia:RV2025');
+    expect(arrivals.servingVehicleIds).toContain('trenitalia:RV3030');
     expect(arrivals.servingVehicleIds).not.toContain('trenitalia:FR9999');
-    expect(arrivals.lineShapes?.some((s) => s.line === 'RV' && s.shape.length === 2)).toBe(true);
+    const rvBranches = arrivals.lineShapes?.filter((s) => s.line === 'RV') ?? [];
+    expect(rvBranches.length).toBeGreaterThanOrEqual(2);
+    expect(rvBranches.some((s) => s.headsign === 'CUNEO' && s.shape.length === 2)).toBe(true);
+    expect(rvBranches.some((s) => s.headsign === 'SAVONA' && s.shape.length === 2)).toBe(true);
     for (const item of arrivals.arrivals) {
       if (item.realTimeMs != null) {
         expect(item.scheduledTimeMs).toBeTypeOf('number');

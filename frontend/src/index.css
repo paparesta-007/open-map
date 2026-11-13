@@ -12,12 +12,20 @@ body,
   color: #171717;
 }
 
-.cesium-viewer-bottom {
-  opacity: 0.55;
-  filter: grayscale(0.4);
+.maplibregl-ctrl-bottom-right,
+.maplibregl-ctrl-bottom-left {
+  opacity: 0.72;
   transition: opacity 0.2s ease;
 }
 
-.cesium-viewer-bottom:hover {
-  opacity: 0.9;
+.maplibregl-ctrl-bottom-right:hover,
+.maplibregl-ctrl-bottom-left:hover {
+  opacity: 0.96;
+}
+
+.maplibregl-ctrl-attrib {
+  font-size: 10px !important;
+  background: rgba(255, 255, 255, 0.85) !important;
+  color: #525252 !important;
+  border-radius: 8px !important;
 }

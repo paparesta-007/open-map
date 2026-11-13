@@ -1,73 +1,63 @@
 import { describe, expect, it } from 'vitest';
-import * as Cesium from 'cesium';
-import { computeCameraBounds } from '../utils/cameraBounds';
+import type maplibregl from 'maplibre-gl';
+import {
+  altitudeMetersToZoom,
+  computeCameraBounds,
+  zoomToAltitudeMeters,
+} from '../utils/cameraBounds';
 
-function createMockViewer(opts: {
-  latDeg: number;
-  lonDeg: number;
-  height: number;
-  rectDeg?: { south: number; north: number; west: number; east: number } | null;
-}): Cesium.Viewer {
-  const carto = Cesium.Cartographic.fromDegrees(opts.lonDeg, opts.latDeg, opts.height);
-  const rect = opts.rectDeg
-    ? Cesium.Rectangle.fromDegrees(
-        opts.rectDeg.west,
-        opts.rectDeg.south,
-        opts.rectDeg.east,
-        opts.rectDeg.north,
-      )
-    : undefined;
-
+function createMockMap(opts: {
+  lat: number;
+  lon: number;
+  zoom: number;
+  bounds?: { south: number; north: number; west: number; east: number } | null;
+}): maplibregl.Map {
   return {
-    camera: {
-      positionCartographic: carto,
-      computeViewRectangle: () => rect,
-    },
-    scene: {
-      globe: {
-        ellipsoid: Cesium.Ellipsoid.WGS84,
-      },
-    },
-  } as unknown as Cesium.Viewer;
+    getCenter: () => ({ lat: opts.lat, lng: opts.lon }),
+    getZoom: () => opts.zoom,
+    getBounds: () =>
+      opts.bounds
+        ? {
+            getSouth: () => opts.bounds!.south,
+            getNorth: () => opts.bounds!.north,
+            getWest: () => opts.bounds!.west,
+            getEast: () => opts.bounds!.east,
+          }
+        : undefined,
+  } as unknown as maplibregl.Map;
 }
 
-describe('computeCameraBounds', () => {
-  it('returns global bounding box above 6,500 km orbital altitude', () => {
-    const viewer = createMockViewer({ latDeg: 45, lonDeg: 9, height: 8_000_000 });
-    const { bbox, altitude } = computeCameraBounds(viewer);
+describe('computeCameraBounds (MapLibre)', () => {
+  it('maps altitude <-> zoom consistently for planetary, national, and street views', () => {
+    const zWorld = altitudeMetersToZoom(16_000_000, 30);
+    expect(zWorld).toBeLessThan(2.5);
+    expect(zoomToAltitudeMeters(zWorld, 30)).toBeGreaterThan(10_000_000);
 
-    expect(altitude).toBe(8_000_000);
+    const zStreet = altitudeMetersToZoom(2_500, 45.07);
+    expect(zStreet).toBeGreaterThan(13);
+    expect(zoomToAltitudeMeters(zStreet, 45.07)).toBeCloseTo(2_500, -2);
+  });
+
+  it('returns global bounding box above 6,500 km equivalent altitude or zoom < 2.2', () => {
+    const map = createMockMap({ lat: 45, lon: 9, zoom: 1.6 });
+    const { bbox, altitude } = computeCameraBounds(map);
+
+    expect(altitude).toBeGreaterThan(6_500_000);
     expect(bbox).toEqual({ minLat: -85, maxLat: 85, minLon: -180, maxLon: 180 });
   });
 
-  it('pads normal view rectangle by 20% so high-altitude aircraft near edges stay visible', () => {
-    const viewer = createMockViewer({
-      latDeg: 45.07,
-      lonDeg: 7.68,
-      height: 25_000,
-      rectDeg: { south: 44.8, north: 45.3, west: 7.3, east: 8.0 },
+  it('pads view bounds by 20% so high-altitude aircraft near edges stay visible', () => {
+    const map = createMockMap({
+      lat: 45.07,
+      lon: 7.68,
+      zoom: 10.5,
+      bounds: { south: 44.8, north: 45.3, west: 7.3, east: 8.0 },
     });
-    const { bbox } = computeCameraBounds(viewer);
+    const { bbox } = computeCameraBounds(map);
 
     expect(bbox.minLat).toBeLessThan(44.8 - 0.4);
     expect(bbox.maxLat).toBeGreaterThan(45.3 + 0.4);
     expect(bbox.minLon).toBeLessThan(7.3 - 0.5);
     expect(bbox.maxLon).toBeGreaterThan(8.0 + 0.5);
-  });
-
-  it('computes a horizon-safe regional fallback box when camera is tilted and computeViewRectangle returns undefined', () => {
-    const viewer = createMockViewer({
-      latDeg: 45.07,
-      lonDeg: 7.68,
-      height: 15_000,
-      rectDeg: null,
-    });
-    const { bbox } = computeCameraBounds(viewer);
-
-    // Must NOT collapse to [-180, 180] global bbox; should stay centered around Torino
-    expect(bbox.minLat).toBeCloseTo(45.07 - 1.2, 1);
-    expect(bbox.maxLat).toBeCloseTo(45.07 + 1.2, 1);
-    expect(bbox.minLon).toBeGreaterThan(5.0);
-    expect(bbox.maxLon).toBeLessThan(10.5);
   });
 });

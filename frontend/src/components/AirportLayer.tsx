@@ -1,48 +1,42 @@
 import { useEffect, useRef, useState } from 'react';
-import * as Cesium from 'cesium';
+import type { GeoJSONSource, Map as MapLibreMap } from 'maplibre-gl';
 import { fetchAirportsInBounds } from '../hooks/useAirportBoard';
 import type { AirportPin, BoundingBox } from '../types';
-import { getAirportPinUrl } from '../utils/vehicleIcons';
+import {
+  ensureOverlayAnchors,
+  OVERLAY_ANCHORS,
+  safeRemoveLayer,
+  safeRemoveSource,
+} from '../utils/mapStyles';
+import { ensureStaticMapSprites } from '../utils/vehicleIcons';
 
 const AIRPORT_VISIBLE_ALTITUDE_M = 1_850_000;
 const AIRPORT_LABEL_ALTITUDE_M = 450_000;
-const DEPTH_BYPASS_M = 2_500_000;
+
+const AIRPORTS_SOURCE_ID = 'airports-source';
+const AIRPORTS_ICONS_LAYER_ID = 'airports-icons-layer';
+const AIRPORTS_LABELS_LAYER_ID = 'airports-labels-layer';
 
 interface AirportLayerProps {
-  viewer: Cesium.Viewer;
+  map: MapLibreMap;
   bbox: BoundingBox;
   altitude: number;
   selectedAirportCode: string | null;
 }
 
+const EMPTY_FC: GeoJSON.FeatureCollection = {
+  type: 'FeatureCollection',
+  features: [],
+};
+
 export function AirportLayer({
-  viewer,
+  map,
   bbox,
   altitude,
   selectedAirportCode,
 }: AirportLayerProps) {
-  const billboardsRef = useRef<Cesium.BillboardCollection | null>(null);
-  const labelsRef = useRef<Cesium.LabelCollection | null>(null);
   const [airports, setAirports] = useState<AirportPin[]>([]);
-
-  useEffect(() => {
-    if (viewer.isDestroyed()) return;
-    const billboards = new Cesium.BillboardCollection({ scene: viewer.scene });
-    const labels = new Cesium.LabelCollection({ scene: viewer.scene });
-    viewer.scene.primitives.add(billboards);
-    viewer.scene.primitives.add(labels);
-    billboardsRef.current = billboards;
-    labelsRef.current = labels;
-
-    return () => {
-      if (!viewer.isDestroyed()) {
-        viewer.scene.primitives.remove(billboards);
-        viewer.scene.primitives.remove(labels);
-      }
-      billboardsRef.current = null;
-      labelsRef.current = null;
-    };
-  }, [viewer]);
+  const fcRef = useRef<GeoJSON.FeatureCollection>(EMPTY_FC);
 
   useEffect(() => {
     if (altitude > AIRPORT_VISIBLE_ALTITUDE_M) {
@@ -56,7 +50,7 @@ export function AirportLayer({
       if (!controller.signal.aborted) {
         setAirports(list);
       }
-    }, 220);
+    }, 200);
 
     return () => {
       controller.abort();
@@ -65,54 +59,104 @@ export function AirportLayer({
   }, [bbox.minLat, bbox.maxLat, bbox.minLon, bbox.maxLon, altitude]);
 
   useEffect(() => {
-    const billboards = billboardsRef.current;
-    const labels = labelsRef.current;
-    if (!billboards || !labels || viewer.isDestroyed()) return;
-
-    billboards.removeAll();
-    labels.removeAll();
-
-    if (airports.length === 0 || altitude > AIRPORT_VISIBLE_ALTITUDE_M) return;
-
-    const pinUrl = getAirportPinUrl();
     const showLabel = altitude < AIRPORT_LABEL_ALTITUDE_M;
-    const baseScale = altitude < 120_000 ? 0.50 : 0.40;
+    const baseScale = altitude < 120_000 ? 0.72 : 0.58;
     const selectedUpper = (selectedAirportCode || '').toUpperCase();
 
-    for (const ap of airports) {
-      const entityId = `airport::${encodeURIComponent(ap.iata)}::${encodeURIComponent(ap.name)}::${ap.city ? encodeURIComponent(ap.city) : ''}`;
-      const pos = Cesium.Cartesian3.fromDegrees(ap.lon, ap.lat, 35);
+    const features: GeoJSON.Feature[] = airports.map((ap) => {
       const isSelected = selectedUpper === ap.iata || selectedUpper === ap.icao;
+      const pickId = `airport::${encodeURIComponent(ap.iata)}::${encodeURIComponent(ap.name)}::${ap.city ? encodeURIComponent(ap.city) : ''}`;
+      return {
+        type: 'Feature',
+        geometry: {
+          type: 'Point',
+          coordinates: [ap.lon, ap.lat],
+        },
+        properties: {
+          pickId,
+          iconScale: isSelected ? baseScale * 1.25 : baseScale,
+          label: showLabel || isSelected ? ap.iata : '',
+          isSelected: isSelected ? 1 : 0,
+        },
+      };
+    });
 
-      billboards.add({
-        id: entityId,
-        position: pos,
-        image: pinUrl,
-        scale: isSelected ? baseScale * 1.28 : baseScale,
-        verticalOrigin: Cesium.VerticalOrigin.CENTER,
-        horizontalOrigin: Cesium.HorizontalOrigin.CENTER,
-        disableDepthTestDistance: DEPTH_BYPASS_M,
-      });
+    fcRef.current = { type: 'FeatureCollection', features };
+    const src = map.getSource(AIRPORTS_SOURCE_ID) as GeoJSONSource | undefined;
+    if (src) {
+      src.setData(fcRef.current);
+    }
+  }, [map, airports, altitude, selectedAirportCode]);
 
-      if (showLabel || isSelected) {
-        labels.add({
-          id: entityId,
-          position: pos,
-          text: ap.iata,
-          font: '700 11px Inter, system-ui, -apple-system, sans-serif',
-          style: Cesium.LabelStyle.FILL,
-          fillColor: Cesium.Color.fromCssColorString('#9F1239'),
-          showBackground: true,
-          backgroundColor: Cesium.Color.fromCssColorString('rgba(255, 255, 255, 0.95)'),
-          backgroundPadding: new Cesium.Cartesian2(5, 2.5),
-          pixelOffset: new Cesium.Cartesian2(0, 18),
-          verticalOrigin: Cesium.VerticalOrigin.TOP,
-          horizontalOrigin: Cesium.HorizontalOrigin.CENTER,
-          disableDepthTestDistance: DEPTH_BYPASS_M,
+  useEffect(() => {
+    const syncLayers = () => {
+      ensureStaticMapSprites(map);
+      ensureOverlayAnchors(map);
+
+      if (!map.getSource(AIRPORTS_SOURCE_ID)) {
+        map.addSource(AIRPORTS_SOURCE_ID, {
+          type: 'geojson',
+          data: fcRef.current,
         });
       }
+
+      if (!map.getLayer(AIRPORTS_ICONS_LAYER_ID)) {
+        map.addLayer(
+          {
+            id: AIRPORTS_ICONS_LAYER_ID,
+            type: 'symbol',
+            source: AIRPORTS_SOURCE_ID,
+            layout: {
+              'icon-image': 'airport:pin',
+              'icon-size': ['get', 'iconScale'],
+              'icon-allow-overlap': true,
+              'icon-ignore-placement': true,
+            },
+          },
+          OVERLAY_ANCHORS.AIRPORTS,
+        );
+      }
+
+      if (!map.getLayer(AIRPORTS_LABELS_LAYER_ID)) {
+        map.addLayer(
+          {
+            id: AIRPORTS_LABELS_LAYER_ID,
+            type: 'symbol',
+            source: AIRPORTS_SOURCE_ID,
+            filter: ['!=', ['get', 'label'], ''],
+            layout: {
+              'text-field': ['get', 'label'],
+              'text-font': ['Noto Sans Bold'],
+              'text-size': 11,
+              'text-offset': [0, 1.45],
+              'text-anchor': 'top',
+              'text-allow-overlap': false,
+              'text-optional': true,
+            },
+            paint: {
+              'text-color': '#9F1239',
+              'text-halo-color': 'rgba(255,255,255,0.96)',
+              'text-halo-width': 2.2,
+              'text-halo-blur': 0.2,
+            },
+          },
+          OVERLAY_ANCHORS.AIRPORTS,
+        );
+      }
+    };
+
+    if (map.isStyleLoaded()) {
+      syncLayers();
     }
-  }, [viewer, airports, altitude, selectedAirportCode]);
+    map.on('style.load', syncLayers);
+
+    return () => {
+      map.off('style.load', syncLayers);
+      safeRemoveLayer(map, AIRPORTS_LABELS_LAYER_ID);
+      safeRemoveLayer(map, AIRPORTS_ICONS_LAYER_ID);
+      safeRemoveSource(map, AIRPORTS_SOURCE_ID);
+    };
+  }, [map]);
 
   return null;
 }

@@ -394,29 +394,31 @@ export default function App() {
         flyToTarget={flyToTarget}
         fitBoundsTarget={fitBoundsTarget}
       >
-        {(viewer) => (
+        {(map) => (
           <>
             <RouteLayer
-              viewer={viewer}
+              map={map}
               vehicle={selectedVehicle}
               route={selectedRoute}
+              selectedStop={selectedStop}
               highlightedLineShape={highlightedLineShape}
               stationRouteShapes={stationRouteShapes}
+              hasFocusedStopLine={Boolean(selectedStopLine)}
             />
             <AirportLayer
-              viewer={viewer}
+              map={map}
               bbox={cameraBBox}
               altitude={cameraAltitude}
               selectedAirportCode={selectedAirportCode}
             />
             <StopLayer
-              viewer={viewer}
+              map={map}
               bbox={cameraBBox}
               altitude={cameraAltitude}
               selectedStopId={selectedStop?.stopId ?? null}
             />
             <VehicleLayer
-              viewer={viewer}
+              map={map}
               vehicles={vehicles}
               mapStyle={mapStyle}
               selectedId={selectedId}
