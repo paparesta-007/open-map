@@ -429,16 +429,31 @@ export class RouteService {
 
     if (rawStops.length === 0) return [];
 
-    // Sort by proximity to viewport center so central stops are prioritized
+    // Sort by proximity to viewport center, reserving priority slots for rail/metro stations
+    // so dense bus stop grids never evict major train or metro stations at city zoom.
     const centerLat = (bbox.minLat + bbox.maxLat) / 2;
     const centerLon = (bbox.minLon + bbox.maxLon) / 2;
-    rawStops.sort((a, b) => {
+    const byCenterDist = (a: MapStopPin, b: MapStopPin) => {
       const da = (a.lat - centerLat) ** 2 + (a.lon - centerLon) ** 2;
       const db = (b.lat - centerLat) ** 2 + (b.lon - centerLon) ** 2;
       return da - db;
-    });
+    };
 
-    const selected = rawStops.slice(0, maxStops);
+    const railAndMetro: MapStopPin[] = [];
+    const surfaceStops: MapStopPin[] = [];
+    for (const s of rawStops) {
+      if (s.vehicleType === 'train' || s.vehicleType === 'metro') {
+        railAndMetro.push(s);
+      } else {
+        surfaceStops.push(s);
+      }
+    }
+    railAndMetro.sort(byCenterDist);
+    surfaceStops.sort(byCenterDist);
+
+    const priorityRail = railAndMetro.slice(0, Math.min(80, Math.max(25, Math.floor(maxStops * 0.45))));
+    const remainingSlots = Math.max(0, maxStops - priorityRail.length);
+    const selected = [...priorityRail, ...surfaceStops.slice(0, remainingSlots)];
 
     // Annotate twin / opposite-side stops within 65 meters
     for (let i = 0; i < selected.length; i++) {
@@ -460,15 +475,17 @@ export class RouteService {
   }
 
   /**
-   * Finds the closest GTFS stop within radiusMeters of a clicked map coordinate
-   * (enables clicking directly on transit symbols rendered on the base road map).
+   * Finds the best matching GTFS stop within radiusMeters of a clicked map coordinate.
+   * Supports optional base-map POI hints (`name` and `preferType`) so clicking a railway station
+   * icon reliably binds to the rail station even if bus stops sit closer to the POI marker.
    */
   async findNearbyStop(
     lat: number,
     lon: number,
     radiusMeters = 55,
+    options?: { name?: string; preferType?: VehicleType },
   ): Promise<MapStopPin | null> {
-    const delta = 0.002; // ~220m
+    const delta = Math.max(0.0025, (radiusMeters * 1.35) / 111_000);
     const stops = await this.getStopsInBounds(
       {
         minLat: lat - delta,
@@ -476,16 +493,47 @@ export class RouteService {
         minLon: lon - delta,
         maxLon: lon + delta,
       },
-      80,
+      360,
     );
 
+    const rawHint = options?.name ? normalizeStopName(options.name) : '';
+    const hintTokens = rawHint
+      .split(/\s+/)
+      .filter((t) => t.length >= 2 && !['stazione', 'station', 'fermata', 'fs', 'di', 'metro'].includes(t));
+
     let best: MapStopPin | null = null;
-    let bestDist = radiusMeters;
+    let bestScore = Infinity;
 
     for (const s of stops) {
       const d = haversineDistanceMeters(lat, lon, s.lat, s.lon);
-      if (d <= bestDist) {
-        bestDist = d;
+      if (d > radiusMeters) continue;
+
+      let score = d;
+      if (options?.preferType) {
+        if (s.vehicleType === options.preferType) {
+          score -= 420;
+        } else if (options.preferType === 'train') {
+          score += 260;
+        }
+      }
+
+      if (hintTokens.length > 0) {
+        const stopNorm = normalizeStopName(s.stopName);
+        if (stopNorm === rawHint) {
+          score -= 520;
+        } else {
+          let hits = 0;
+          for (const tok of hintTokens) {
+            if (stopNorm.includes(tok)) hits++;
+          }
+          if (hits > 0) {
+            score -= Math.round(380 * (hits / hintTokens.length));
+          }
+        }
+      }
+
+      if (score < bestScore) {
+        bestScore = score;
         best = s;
       }
     }

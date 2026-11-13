@@ -27,7 +27,7 @@ describe('vehicle3dGeometry', () => {
     expect(metroFeatures).toHaveLength(0);
   });
 
-  it('builds a 4-car articulated 3D rectangular train (locomotive + 3 coaches)', () => {
+  it('builds a sculpted multi-tier 4-car 3D train (undercarriage, chamfered loco cab, 3 coaches, roof pods)', () => {
     const features = buildVehicle3dFeatures({
       id: 'trenitalia:REG:3248',
       type: 'train',
@@ -38,18 +38,20 @@ describe('vehicle3dGeometry', () => {
       isHovered: false,
     });
 
-    expect(features).toHaveLength(2);
-    expect(features[0].geometry.type).toBe('Polygon');
-    expect(features[0].properties?.pickId).toBe('trenitalia:REG:3248');
-    expect(features[0].properties?.height).toBeGreaterThan(4);
-
-    expect(features[1].geometry.type).toBe('MultiPolygon');
-    if (features[1].geometry.type === 'MultiPolygon') {
-      expect(features[1].geometry.coordinates).toHaveLength(3);
+    expect(features).toHaveLength(4);
+    for (const f of features) {
+      expect(f.properties?.pickId).toBe('trenitalia:REG:3248');
     }
+    expect(features[1].geometry.type).toBe('Polygon');
+    expect(features[2].geometry.type).toBe('MultiPolygon');
+    if (features[2].geometry.type === 'MultiPolygon') {
+      expect(features[2].geometry.coordinates).toHaveLength(3);
+    }
+    expect(features[3].properties?.baseHeight).toBe(3.6);
+    expect(features[3].properties?.height).toBeGreaterThan(4);
   });
 
-  it('builds 2 coupled cars for trams and 1 coach for buses', () => {
+  it('builds articulated multi-tier 3D tram cars and chamfered bus coach with HVAC roof', () => {
     const tramFeatures = buildVehicle3dFeatures({
       id: 'torino-gtt:4:101',
       type: 'tram',
@@ -59,10 +61,10 @@ describe('vehicle3dGeometry', () => {
       isSelected: false,
       isHovered: false,
     });
-    expect(tramFeatures).toHaveLength(1);
-    expect(tramFeatures[0].geometry.type).toBe('MultiPolygon');
-    if (tramFeatures[0].geometry.type === 'MultiPolygon') {
-      expect(tramFeatures[0].geometry.coordinates).toHaveLength(2);
+    expect(tramFeatures).toHaveLength(3);
+    expect(tramFeatures[1].geometry.type).toBe('MultiPolygon');
+    if (tramFeatures[1].geometry.type === 'MultiPolygon') {
+      expect(tramFeatures[1].geometry.coordinates).toHaveLength(2);
     }
 
     const busFeatures = buildVehicle3dFeatures({
@@ -74,8 +76,9 @@ describe('vehicle3dGeometry', () => {
       isSelected: false,
       isHovered: false,
     });
-    expect(busFeatures).toHaveLength(1);
-    expect(busFeatures[0].geometry.type).toBe('Polygon');
+    expect(busFeatures).toHaveLength(3);
+    expect(busFeatures[1].geometry.type).toBe('Polygon');
+    expect(busFeatures[2].properties?.baseHeight).toBeGreaterThan(2.5);
   });
 
   it('orients rectangular rings accurately along heading and filters viewport bounds', () => {

@@ -6,6 +6,7 @@ import {
   GlobeViewer,
   type CameraTarget,
   type HoverPickEvent,
+  type MapCoordinateClickQuery,
 } from './components/GlobeViewer';
 import { HoverTooltip } from './components/HoverTooltip';
 import { RouteLayer } from './components/RouteLayer';
@@ -179,8 +180,16 @@ export default function App() {
   }, []);
 
   const handleMapCoordinateClick = useCallback(
-    async (lat: number, lon: number) => {
-      const nearby = await lookupNearbyStop(lat, lon, 55);
+    async (query: MapCoordinateClickQuery) => {
+      const nearby = await lookupNearbyStop(
+        query.lat,
+        query.lon,
+        query.radiusMeters ?? 65,
+        {
+          name: query.name,
+          preferType: query.preferType,
+        },
+      );
       if (nearby) {
         handleSelectStop({
           stopId: nearby.stopId,

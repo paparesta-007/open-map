@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import type { MapStopPin, StopArrivalsResponse, StopSelection } from '../types';
+import type { MapStopPin, StopArrivalsResponse, StopSelection, VehicleType } from '../types';
 
 export const API_HTTP_BASE =
   (import.meta.env.VITE_API_URL as string | undefined) ||
@@ -14,6 +14,7 @@ export async function lookupNearbyStop(
   lat: number,
   lon: number,
   radiusMeters = 55,
+  options?: { name?: string; preferType?: VehicleType },
 ): Promise<MapStopPin | null> {
   try {
     const params = new URLSearchParams({
@@ -21,6 +22,8 @@ export async function lookupNearbyStop(
       lon: String(lon),
       radius: String(radiusMeters),
     });
+    if (options?.name) params.set('name', options.name);
+    if (options?.preferType) params.set('preferType', options.preferType);
     const res = await fetch(`${API_HTTP_BASE}/api/stops/nearby?${params.toString()}`);
     if (!res.ok) return null;
     return (await res.json()) as MapStopPin;

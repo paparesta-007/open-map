@@ -1,7 +1,13 @@
 import { useEffect, useRef, useState } from 'react';
 import maplibregl from 'maplibre-gl';
 import 'maplibre-gl/dist/maplibre-gl.css';
-import type { BoundingBox, FitBoundsTarget, MapStyle, StopSelection } from '../types';
+import type {
+  BoundingBox,
+  FitBoundsTarget,
+  MapStyle,
+  StopSelection,
+  VehicleType,
+} from '../types';
 import { altitudeMetersToZoom, computeCameraBounds } from '../utils/cameraBounds';
 import {
   applyLightGlobeAtmosphere,
@@ -23,13 +29,21 @@ export interface HoverPickEvent {
   y: number;
 }
 
+export interface MapCoordinateClickQuery {
+  lat: number;
+  lon: number;
+  name?: string;
+  preferType?: VehicleType;
+  radiusMeters?: number;
+}
+
 interface GlobeViewerProps {
   mapStyle: MapStyle;
   onCameraChange: (bbox: BoundingBox, altitude: number) => void;
   onSelectVehicle: (vehicleId: string | null) => void;
   onSelectStop?: (stop: StopSelection | null) => void;
   onSelectAirport?: (code: string | null) => void;
-  onMapCoordinateClick?: (lat: number, lon: number) => void;
+  onMapCoordinateClick?: (query: MapCoordinateClickQuery) => void;
   onHoverPick: (pick: HoverPickEvent | null) => void;
   onUserPanStart?: () => void;
   flyToTarget: CameraTarget | null;
@@ -53,11 +67,16 @@ const INTERACTIVE_LAYER_IDS = [
 function queryTopInteractivePickId(
   map: maplibregl.Map,
   point: maplibregl.Point,
+  hitRadiusPx = 6,
 ): string | null {
   const activeLayers = INTERACTIVE_LAYER_IDS.filter((id) => Boolean(map.getLayer(id)));
   if (activeLayers.length === 0) return null;
 
-  const features = map.queryRenderedFeatures(point, { layers: activeLayers });
+  const queryArea: [maplibregl.PointLike, maplibregl.PointLike] = [
+    [point.x - hitRadiusPx, point.y - hitRadiusPx],
+    [point.x + hitRadiusPx, point.y + hitRadiusPx],
+  ];
+  const features = map.queryRenderedFeatures(queryArea, { layers: activeLayers });
   for (const feat of features) {
     const pickId = feat.properties?.pickId;
     if (typeof pickId === 'string' && pickId.length > 0) {
@@ -105,6 +124,7 @@ export function GlobeViewer({
     if (!container) return;
 
     const initialZoom = altitudeMetersToZoom(1_550_000, 42.6);
+    const isInitialSatellite = appliedMapStyleRef.current === 'satellite';
     const map = new maplibregl.Map({
       container,
       style: 'https://tiles.openfreemap.org/styles/liberty',
@@ -112,7 +132,7 @@ export function GlobeViewer({
       zoom: initialZoom,
       pitch: appliedMapStyleRef.current === '3d' ? 48 : 0,
       bearing: 0,
-      maxPitch: 75,
+      maxPitch: isInitialSatellite ? 0 : 75,
       pixelRatio: Math.min(window.devicePixelRatio || 1, 2),
       attributionControl: { compact: true },
     });
@@ -124,21 +144,29 @@ export function GlobeViewer({
 
     let destroyed = false;
 
+    const syncBuildingsWithPitch = () => {
+      if (destroyed || !map.getLayer('building-3d')) return;
+      const isSatellite = appliedMapStyleRef.current === 'satellite';
+      const showBuildings =
+        !isSatellite && (appliedMapStyleRef.current === '3d' || map.getPitch() > 8);
+      try {
+        map.setLayoutProperty('building-3d', 'visibility', showBuildings ? 'visible' : 'none');
+      } catch {
+        // Ignore if layer is absent during style swaps
+      }
+    };
+
     const handleStyleLoad = () => {
       if (destroyed) return;
       applyLightGlobeAtmosphere(map);
-      if (appliedMapStyleRef.current === 'normal' && map.getLayer('building-3d')) {
-        try {
-          map.setLayoutProperty('building-3d', 'visibility', 'none');
-        } catch {
-          // Ignore if layer is absent in fallback styles
-        }
-      }
+      map.setMaxPitch(appliedMapStyleRef.current === 'satellite' ? 0 : 75);
+      syncBuildingsWithPitch();
       ensureStaticMapSprites(map);
       ensureOverlayAnchors(map);
     };
 
     map.on('style.load', handleStyleLoad);
+    map.on('pitch', syncBuildingsWithPitch);
 
     let debounceTimer: number | null = null;
     const emitBounds = () => {
@@ -202,30 +230,86 @@ export function GlobeViewer({
       onSelectAirportRef.current?.(null);
 
       const { altitude } = computeCameraBounds(map);
-      if (altitude < 25_000 && onMapCoordinateClickRef.current) {
-        // Also check base-map transit POIs (rail/metro/bus labels on OpenFreeMap vector tiles) for exact coordinates
-        const baseFeatures = map.queryRenderedFeatures(e.point).filter(
-          (f) =>
-            f.source === 'openmaptiles' &&
-            (f.sourceLayer === 'poi' || f.sourceLayer === 'transportation_name') &&
-            (f.properties?.class === 'railway' ||
-              f.properties?.class === 'bus' ||
-              f.properties?.subclass === 'station' ||
-              f.properties?.subclass === 'halt' ||
-              f.properties?.subclass === 'tram_stop' ||
-              f.properties?.subclass === 'bus_stop' ||
-              f.properties?.subclass === 'subway'),
-        );
+      if (altitude < 65_000 && onMapCoordinateClickRef.current) {
+        // Also match base-map transit & railway station POIs on OpenFreeMap vector tiles
+        const hitBox: [maplibregl.PointLike, maplibregl.PointLike] = [
+          [e.point.x - 8, e.point.y - 8],
+          [e.point.x + 8, e.point.y + 8],
+        ];
+        const baseFeatures = map.queryRenderedFeatures(hitBox).filter((f) => {
+          if (f.source !== 'openmaptiles') return false;
+          const layerId = (f.layer?.id || '').toLowerCase();
+          const cls = String(f.properties?.class || '').toLowerCase();
+          const sub = String(f.properties?.subclass || '').toLowerCase();
+          const inPoiLayer =
+            f.sourceLayer === 'poi' ||
+            f.sourceLayer === 'transportation_name' ||
+            layerId.includes('poi') ||
+            layerId.includes('rail') ||
+            layerId.includes('station');
+          if (!inPoiLayer) return false;
+          return (
+            cls === 'railway' ||
+            cls === 'rail' ||
+            cls === 'bus' ||
+            sub === 'station' ||
+            sub === 'halt' ||
+            sub === 'light_rail' ||
+            sub === 'tram_stop' ||
+            sub === 'bus_stop' ||
+            sub === 'bus_station' ||
+            sub === 'subway' ||
+            sub === 'railway'
+          );
+        });
+
         const poiFeat = baseFeatures[0];
-        if (poiFeat?.geometry?.type === 'Point') {
-          const [lng, lat] = poiFeat.geometry.coordinates as [number, number];
-          onMapCoordinateClickRef.current(lat, lng);
+        if (poiFeat) {
+          const props = poiFeat.properties ?? {};
+          const cls = String(props.class || '').toLowerCase();
+          const sub = String(props.subclass || '').toLowerCase();
+          const isRailPoi =
+            cls === 'railway' ||
+            cls === 'rail' ||
+            sub === 'station' ||
+            sub === 'halt' ||
+            sub === 'railway' ||
+            sub === 'light_rail';
+          const isSubwayPoi = sub === 'subway';
+          const preferType: VehicleType | undefined = isRailPoi
+            ? 'train'
+            : isSubwayPoi
+              ? 'metro'
+              : undefined;
+          const poiName = String(
+            props.name || props['name:it'] || props['name:en'] || props['name:latin'] || '',
+          ).trim();
+          const [lng, lat] =
+            poiFeat.geometry?.type === 'Point'
+              ? (poiFeat.geometry.coordinates as [number, number])
+              : [e.lngLat.lng, e.lngLat.lat];
+
+          onMapCoordinateClickRef.current({
+            lat,
+            lon: lng,
+            name: poiName || undefined,
+            preferType,
+            radiusMeters: isRailPoi ? 750 : isSubwayPoi ? 240 : 120,
+          });
           return;
         }
-        onMapCoordinateClickRef.current(e.lngLat.lat, e.lngLat.lng);
-      } else {
-        onSelectStopRef.current?.(null);
+
+        if (altitude < 45_000) {
+          onMapCoordinateClickRef.current({
+            lat: e.lngLat.lat,
+            lon: e.lngLat.lng,
+            preferType: altitude > 10_000 ? 'train' : undefined,
+            radiusMeters: altitude > 10_000 ? 600 : 85,
+          });
+          return;
+        }
       }
+      onSelectStopRef.current?.(null);
     });
 
     let lastHoverMs = 0;
@@ -235,7 +319,7 @@ export function GlobeViewer({
       if (now - lastHoverMs < 40) return;
       lastHoverMs = now;
 
-      const pickId = queryTopInteractivePickId(map, e.point);
+      const pickId = queryTopInteractivePickId(map, e.point, 3);
       if (pickId) {
         map.getCanvas().style.cursor = 'pointer';
         onHoverPickRef.current({
@@ -268,13 +352,15 @@ export function GlobeViewer({
     let cancelled = false;
     void resolveMapLibreStyle(mapStyle).then((spec) => {
       if (cancelled) return;
+      const isSatellite = mapStyle === 'satellite';
+      mapInstance.setMaxPitch(isSatellite ? 0 : 75);
       mapInstance.setStyle(spec);
       const want3d = mapStyle === '3d';
       const currentPitch = mapInstance.getPitch();
       if (want3d && currentPitch < 18) {
         mapInstance.easeTo({ pitch: 48, duration: 700 });
-      } else if (!want3d && currentPitch > 5) {
-        mapInstance.easeTo({ pitch: 0, duration: 550 });
+      } else if (!want3d && currentPitch > 1) {
+        mapInstance.easeTo({ pitch: 0, duration: isSatellite ? 350 : 550 });
       }
     });
 

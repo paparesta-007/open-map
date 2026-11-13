@@ -303,6 +303,120 @@ function drawShipIcon(): HTMLCanvasElement {
   });
 }
 
+/**
+ * Top-down articulated 2D sprites rendered when zoomed close in 2D street view,
+ * rotating smoothly with heading along streets and railway tracks.
+ */
+function draw2dBusSprite(): HTMLCanvasElement {
+  const { hex, strokeHex } = CATEGORY_THEMES.bus;
+  return createHiDpiCanvas((ctx) => {
+    ctx.lineWidth = 4.6;
+    ctx.strokeStyle = '#ffffff';
+    ctx.beginPath();
+    ctx.roundRect(22, 10, 20, 44, 6);
+    ctx.stroke();
+
+    ctx.fillStyle = hex;
+    ctx.beginPath();
+    ctx.roundRect(22, 10, 20, 44, 6);
+    ctx.fill();
+    ctx.lineWidth = 1.4;
+    ctx.strokeStyle = strokeHex;
+    ctx.stroke();
+
+    // Panoramic front windshield facing North (0 deg)
+    ctx.fillStyle = '#292524';
+    ctx.beginPath();
+    ctx.roundRect(24.2, 12.2, 15.6, 7.2, 3.2);
+    ctx.fill();
+
+    // Rooftop HVAC module
+    ctx.fillStyle = 'rgba(255,255,255,0.82)';
+    ctx.beginPath();
+    ctx.roundRect(26, 26, 12, 13, 2.2);
+    ctx.fill();
+  });
+}
+
+function draw2dTramSprite(): HTMLCanvasElement {
+  const { hex, strokeHex } = CATEGORY_THEMES.tram;
+  return createHiDpiCanvas((ctx) => {
+    // 2 coupled tram cars + central articulation joint
+    ctx.lineWidth = 4.4;
+    ctx.strokeStyle = '#ffffff';
+    ctx.beginPath();
+    ctx.roundRect(23.5, 6, 17, 23.5, 5);
+    ctx.roundRect(23.5, 34.5, 17, 23.5, 5);
+    ctx.stroke();
+
+    ctx.fillStyle = '#262626';
+    ctx.fillRect(26, 28, 12, 8);
+
+    ctx.fillStyle = hex;
+    ctx.beginPath();
+    ctx.roundRect(23.5, 6, 17, 23.5, 5);
+    ctx.roundRect(23.5, 34.5, 17, 23.5, 5);
+    ctx.fill();
+    ctx.lineWidth = 1.3;
+    ctx.strokeStyle = strokeHex;
+    ctx.stroke();
+
+    // Front driver cab glass + roof pantograph diamond
+    ctx.fillStyle = '#171717';
+    ctx.beginPath();
+    ctx.roundRect(25.5, 8, 13, 5.2, 2.4);
+    ctx.fill();
+
+    ctx.strokeStyle = '#ffffff';
+    ctx.lineWidth = 1.5;
+    ctx.beginPath();
+    ctx.moveTo(32, 16);
+    ctx.lineTo(36, 20.5);
+    ctx.lineTo(32, 25);
+    ctx.lineTo(28, 20.5);
+    ctx.closePath();
+    ctx.stroke();
+  });
+}
+
+function draw2dTrainSprite(): HTMLCanvasElement {
+  const { hex, strokeHex } = CATEGORY_THEMES.train;
+  return createHiDpiCanvas((ctx) => {
+    // Tapered streamlined lead locomotive + coach body facing North (0 deg)
+    const hull = new Path2D(
+      'M32 5 C37 5 40 9.5 40 15.5 V56 C40 57.5 38.8 58.5 37.2 58.5 H26.8 C25.2 58.5 24 57.5 24 56 V15.5 C24 9.5 27 5 32 5 Z',
+    );
+    ctx.lineWidth = 4.5;
+    ctx.strokeStyle = '#ffffff';
+    ctx.stroke(hull);
+
+    ctx.fillStyle = hex;
+    ctx.fill(hull);
+    ctx.lineWidth = 1.35;
+    ctx.strokeStyle = strokeHex;
+    ctx.stroke(hull);
+
+    // Cab windshield
+    ctx.fillStyle = '#1E1B4B';
+    ctx.beginPath();
+    ctx.moveTo(26.2, 13.5);
+    ctx.quadraticCurveTo(32, 8.5, 37.8, 13.5);
+    ctx.lineTo(36.5, 17.8);
+    ctx.lineTo(27.5, 17.8);
+    ctx.closePath();
+    ctx.fill();
+
+    // Coach divider seam + center roof rib
+    ctx.fillStyle = '#4C1D95';
+    ctx.fillRect(24.5, 33.5, 15, 2.4);
+    ctx.fillStyle = 'rgba(255,255,255,0.68)';
+    ctx.beginPath();
+    ctx.roundRect(29, 21.5, 6, 9, 1.5);
+    ctx.roundRect(29, 39, 6, 13, 1.5);
+    ctx.fill();
+  });
+}
+
 let cachedIconUrls: Record<IconVariant, string> | null = null;
 const numberedCircleCache = new Map<string, string>();
 const MAX_CIRCLE_BADGE_CACHE = 350;
@@ -644,6 +758,9 @@ export function ensureStaticMapSprites(map: MapLibreMap): void {
   registerCanvasSprite(map, 'veh:metro', drawMetroIcon());
   registerCanvasSprite(map, 'veh:bus', drawBusIcon());
   registerCanvasSprite(map, 'veh:ship', drawShipIcon());
+  registerCanvasSprite(map, 'veh2d:train', draw2dTrainSprite());
+  registerCanvasSprite(map, 'veh2d:tram', draw2dTramSprite());
+  registerCanvasSprite(map, 'veh2d:bus', draw2dBusSprite());
 
   for (const t of CONE_TYPES) {
     registerCanvasSprite(map, `cone:${t}`, buildHeadingConeCanvas(t));

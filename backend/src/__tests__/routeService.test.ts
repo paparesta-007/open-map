@@ -387,4 +387,59 @@ describe('RouteService & TransitFeed Classifiers', () => {
     expect(board.arrivals[0].line).toBe('M1');
     expect(board.arrivals[0].destination).toBe('BENGASI');
   });
+
+  it('binds train station POI clicks over closer bus stops using name and preferType hints', async () => {
+    const store = new InMemorySpatialStore(60_000);
+    const routeService = new RouteService(
+      store,
+      [
+        {
+          id: 'torino-gtt',
+          operator: 'GTT',
+          city: 'Torino',
+          url: 'http://localhost/gtt.pb',
+          staticGtfsUrl: 'http://localhost/gtt.zip',
+          defaultType: 'bus',
+        },
+        {
+          id: 'italia-trenitalia',
+          operator: 'Trenitalia',
+          city: 'Rete Nazionale',
+          url: 'http://localhost/fs.pb',
+          staticGtfsUrl: 'http://localhost/fs.zip',
+          defaultType: 'train',
+        },
+      ],
+      {
+        maxStaticFeeds: 4,
+        routeGeometry: new RouteGeometryService({ enabled: false }),
+      },
+    );
+
+    routeService.seedStaticIndex(
+      'torino-gtt',
+      buildCompactGtfsIndex(
+        new Map([
+          ['stops.txt', 'stop_id,stop_name,stop_lat,stop_lon\nBUS_1,C.SO VITTORIO,45.0628,7.6776\n'],
+        ]),
+      ),
+    );
+    routeService.seedStaticIndex(
+      'italia-trenitalia',
+      buildCompactGtfsIndex(
+        new Map([
+          ['stops.txt', 'stop_id,stop_name,stop_lat,stop_lon\nFS_PN,TORINO PORTA NUOVA,45.0616,7.6790\n'],
+        ]),
+      ),
+    );
+
+    // Clicked base-map railway POI near the outer plaza (35m from bus stop, ~175m from rail center)
+    const matched = await routeService.findNearbyStop(45.0629, 7.6778, 700, {
+      name: 'Torino Porta Nuova',
+      preferType: 'train',
+    });
+    expect(matched).not.toBeNull();
+    expect(matched?.feedId).toBe('italia-trenitalia');
+    expect(matched?.stopId).toBe('FS_PN');
+  });
 });

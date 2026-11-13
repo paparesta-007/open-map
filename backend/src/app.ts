@@ -96,18 +96,32 @@ export async function createServerApp(options?: {
   });
 
   fastify.get<{
-    Querystring: { lat?: string; lon?: string; radius?: string };
+    Querystring: { lat?: string; lon?: string; radius?: string; name?: string; preferType?: string };
   }>('/api/stops/nearby', async (req, reply) => {
     const lat = Number(req.query.lat);
     const lon = Number(req.query.lon);
     const radius = req.query.radius !== undefined ? Number(req.query.radius) : 55;
+    const rawPrefer = req.query.preferType?.trim();
+    const preferType =
+      rawPrefer === 'train' ||
+      rawPrefer === 'metro' ||
+      rawPrefer === 'tram' ||
+      rawPrefer === 'bus' ||
+      rawPrefer === 'ship' ||
+      rawPrefer === 'aircraft'
+        ? rawPrefer
+        : undefined;
     if (!Number.isFinite(lat) || !Number.isFinite(lon)) {
       return reply.code(400).send({ error: 'Coordinate non valide' });
     }
     const stop = await routeService.findNearbyStop(
       lat,
       lon,
-      Number.isFinite(radius) ? Math.min(200, Math.max(10, radius)) : 55,
+      Number.isFinite(radius) ? Math.min(850, Math.max(10, radius)) : 55,
+      {
+        name: req.query.name?.trim() || undefined,
+        preferType,
+      },
     );
     if (!stop) {
       return reply.code(404).send({ error: 'Nessuna fermata nelle vicinanze' });

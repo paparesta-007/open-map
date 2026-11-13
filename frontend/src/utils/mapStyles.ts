@@ -140,7 +140,7 @@ export async function resolveMapLibreStyle(mode: MapStyle): Promise<StyleSpecifi
     };
   }
 
-  // 'normal' or '3d': adjust Liberty buildings layer explicitly
+  // 'normal' or '3d': keep building-3d layer styled & toggleable on pitch without reloading style
   const has3dLayer = base.layers.some(
     (l) => l.type === 'fill-extrusion' || l.id === 'building-3d',
   );
@@ -151,27 +151,25 @@ export async function resolveMapLibreStyle(mode: MapStyle): Promise<StyleSpecifi
         ...(layer.layout ?? {}),
         visibility: mode === '3d' ? 'visible' : 'none',
       };
-      if (mode === '3d') {
-        layer.paint = {
-          ...(layer.paint ?? {}),
-          'fill-extrusion-color': [
-            'interpolate',
-            ['linear'],
-            ['coalesce', ['get', 'render_height'], 12],
-            0,
-            '#F5F5F4',
-            35,
-            '#E7E5E4',
-            120,
-            '#D6D3D1',
-          ],
-          'fill-extrusion-opacity': 0.88,
-        };
-      }
+      layer.paint = {
+        ...(layer.paint ?? {}),
+        'fill-extrusion-color': [
+          'interpolate',
+          ['linear'],
+          ['coalesce', ['get', 'render_height'], 12],
+          0,
+          '#F5F5F4',
+          35,
+          '#E7E5E4',
+          120,
+          '#D6D3D1',
+        ],
+        'fill-extrusion-opacity': 0.88,
+      };
     }
   }
 
-  if (mode === '3d' && !has3dLayer && base.sources?.openmaptiles) {
+  if (!has3dLayer && base.sources?.openmaptiles) {
     const firstSymbolIdx = base.layers.findIndex((l) => l.type === 'symbol');
     const extrusionLayer: FillExtrusionLayerSpecification = {
       id: 'building-3d',
@@ -179,6 +177,9 @@ export async function resolveMapLibreStyle(mode: MapStyle): Promise<StyleSpecifi
       source: 'openmaptiles',
       'source-layer': 'building',
       minzoom: 13.5,
+      layout: {
+        visibility: mode === '3d' ? 'visible' : 'none',
+      },
       paint: {
         'fill-extrusion-color': [
           'interpolate',

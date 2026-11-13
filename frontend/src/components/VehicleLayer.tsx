@@ -33,6 +33,7 @@ import {
 const LONG_RANGE_ICON_ALTITUDE_M = 2_400_000;
 const URBAN_ICON_ALTITUDE_M = 120_000;
 const TRAIN_ICON_ALTITUDE_M = 280_000;
+const SURFACE_2D_VEHICLE_ALTITUDE_M = 2_200;
 const LONG_RANGE_LABEL_ALTITUDE_M = 150_000;
 const URBAN_LABEL_ALTITUDE_M = 36_000;
 const MAX_VISIBLE_LABELS = 45;
@@ -353,7 +354,8 @@ export function VehicleLayer({
       const center = map.getCenter();
       const altitude = zoomToAltitudeMeters(map.getZoom(), center.lat);
       const pitchDeg = map.getPitch();
-      const is3dPitch = pitchDeg > 12 || mapStyleRef.current === '3d';
+      const isSatellite = mapStyleRef.current === 'satellite';
+      const is3dPitch = !isSatellite && (pitchDeg > 8 || mapStyleRef.current === '3d');
       const show3dSurfaceModels =
         Boolean(models3dSrc) && is3dPitch && altitude <= SELECTED_3D_ALTITUDE_M;
       const viewportBounds = show3dSurfaceModels ? map.getBounds() : null;
@@ -461,7 +463,13 @@ export function VehicleLayer({
         }
 
         const highlightMult = isSelected ? 1.32 : isHovered ? 1.15 : 1.0;
-        const isCircle = isUprightCircleType(rec.type);
+        const isCircleType = isUprightCircleType(rec.type);
+        const is2dStreetZoom =
+          !is3dPitch &&
+          (altitude <= SURFACE_2D_VEHICLE_ALTITUDE_M || (isSelected && altitude <= 4_500));
+        const has2dSprite = rec.type === 'bus' || rec.type === 'tram' || rec.type === 'train';
+        const use2dTopDownSprite =
+          !wants3dBox && is2dStreetZoom && has2dSprite && rec.type !== 'metro';
 
         // When zoomed far out, aircraft & ships render as crisp lightweight dots unless selected/medium zoom
         const showIcon =
@@ -471,12 +479,20 @@ export function VehicleLayer({
 
         let mode: 'dot' | 'circle' | 'dir' | 'none' = 'dot';
         if (showIcon) {
-          mode = wants3dBox && rec.type === 'train' ? 'none' : isCircle ? 'circle' : 'dir';
+          if (wants3dBox && rec.type === 'train') {
+            mode = 'none';
+          } else if (use2dTopDownSprite) {
+            mode = 'dir';
+          } else {
+            mode = isCircleType ? 'circle' : 'dir';
+          }
         }
 
-        // Lazily register crisp 3x badge sprite if circle mode is needed
+        // Select numbered circle badge, close-up 2D sprite, or default directional icon
         let spriteId = item.spriteId;
-        if (mode === 'circle' && !map.hasImage(spriteId)) {
+        if (use2dTopDownSprite && mode === 'dir') {
+          spriteId = `veh2d:${rec.type}`;
+        } else if (mode === 'circle' && !map.hasImage(spriteId)) {
           spriteId = ensureNumberedCircleSprite(
             map,
             rec.type as 'bus' | 'tram' | 'metro',
@@ -485,28 +501,39 @@ export function VehicleLayer({
           item.spriteId = spriteId;
         }
 
+        const isRotatedSprite = mode === 'dir';
         const baseScale =
-          zoomFactor * getVariantScaleMultiplier(item.variant) * highlightMult * (isCircle ? 0.88 : 0.92);
+          zoomFactor *
+          getVariantScaleMultiplier(item.variant) *
+          highlightMult *
+          (use2dTopDownSprite ? 0.96 : isCircleType ? 0.88 : 0.92);
 
         // Aircraft airborne parallax lift & surface 3D badge clearance
         const isAirborneAircraft = rec.type === 'aircraft' && rec.altitude > 120;
         const pitchRatio = is3dPitch ? Math.min(1, Math.max(0.25, pitchDeg / 55)) : 0.2;
         const liftPx = isAirborneAircraft
           ? -Math.round(Math.min(34, (rec.altitude / 12_000) * 28 * pitchRatio))
-          : wants3dBox && isCircle
+          : wants3dBox && mode === 'circle'
             ? -14
             : 0;
 
         const wantsLabel =
-          !isCircle &&
-          (isSelected ||
-            isHovered ||
-            (wants3dBox && rec.type === 'train') ||
-            ((rec.type === 'aircraft' || rec.type === 'ship'
+          isSelected ||
+          isHovered ||
+          use2dTopDownSprite ||
+          (wants3dBox && rec.type === 'train') ||
+          (!isCircleType &&
+            (rec.type === 'aircraft' || rec.type === 'ship'
               ? isLongRangeLabelZoom
               : isUrbanLabelZoom) &&
-              labelBudget > 0));
-        if (wantsLabel && !isSelected && !isHovered && !(wants3dBox && rec.type === 'train')) {
+            labelBudget > 0);
+        if (
+          wantsLabel &&
+          !isSelected &&
+          !isHovered &&
+          !use2dTopDownSprite &&
+          !(wants3dBox && rec.type === 'train')
+        ) {
           labelBudget--;
         }
 
@@ -520,7 +547,7 @@ export function VehicleLayer({
             pickId: id,
             mode,
             spriteId,
-            heading: isCircle ? 0 : heading,
+            heading: isRotatedSprite ? heading : 0,
             iconScale: baseScale,
             iconOffset: liftPx !== 0 ? [0, liftPx] : [0, 0],
             dotSize: isSelected ? 7.5 : isHovered ? 6 : 4.2,
@@ -590,12 +617,14 @@ export function VehicleLayer({
     };
     map.on('move', wakeLoop);
     map.on('zoom', wakeLoop);
+    map.on('pitch', wakeLoop);
     rafId = window.requestAnimationFrame(tick);
 
     return () => {
       window.cancelAnimationFrame(rafId);
       map.off('move', wakeLoop);
       map.off('zoom', wakeLoop);
+      map.off('pitch', wakeLoop);
       map.off('style.load', setupLayers);
       for (const layerId of ALL_VEHICLE_LAYERS) {
         safeRemoveLayer(map, layerId);
