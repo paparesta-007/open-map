@@ -1,6 +1,6 @@
-import { ArrowLeftRight, ArrowRight, Compass, MapPin, X } from 'lucide-react';
+import { ArrowRight, MapPin, X } from 'lucide-react';
 import { CATEGORY_THEMES } from '../config/theme';
-import type { SiblingStopInfo, StopArrivalsResponse, StopSelection } from '../types';
+import type { StopArrivalsResponse, StopSelection } from '../types';
 import { formatClockTime, formatDelayStatus, formatEtaLabel } from '../utils/routeFormatting';
 import { VehicleGlyph } from '../utils/vehicleIcons';
 
@@ -9,10 +9,7 @@ interface StopArrivalsCardProps {
   data: StopArrivalsResponse | null;
   loading: boolean;
   selectedLine: string | null;
-  includeSiblings: boolean;
-  onToggleIncludeSiblings: () => void;
   onSelectLine: (line: string | null, feedId?: string) => void;
-  onSwitchSiblingStop: (sib: SiblingStopInfo) => void;
   onSelectVehicle: (vehicleId: string) => void;
   onClose: () => void;
 }
@@ -22,10 +19,7 @@ export function StopArrivalsCard({
   data,
   loading,
   selectedLine,
-  includeSiblings,
-  onToggleIncludeSiblings,
   onSelectLine,
-  onSwitchSiblingStop,
   onSelectVehicle,
   onClose,
 }: StopArrivalsCardProps) {
@@ -35,9 +29,9 @@ export function StopArrivalsCard({
     : allArrivals;
 
   const title = data?.stopName || stop.stopName;
-  const code = data?.stopCode || stop.stopCode || stop.stopId;
+  const rawCode = data?.stopCode || stop.stopCode || stop.stopId;
+  const cleanCode = rawCode.replace(/:platform:.*$/i, '').trim() || rawCode;
   const lines = data?.lines ?? [];
-  const siblings = data?.siblingStops ?? [];
 
   return (
     <div className="pointer-events-auto fixed bottom-14 left-4 z-20 w-[372px] max-w-[calc(100vw-2rem)] max-h-[58vh] flex flex-col rounded-2xl border border-neutral-200 bg-[#ffffff] text-neutral-900 shadow-lg shadow-black/5">
@@ -48,14 +42,8 @@ export function StopArrivalsCard({
             <div className="flex flex-wrap items-center gap-1.5">
               <span className="inline-flex items-center gap-1 rounded-full bg-neutral-100 px-2 py-0.5 text-[10px] font-medium text-neutral-700">
                 <MapPin className="h-3 w-3 text-neutral-500" />
-                Fermata #{code}
+                #{cleanCode}
               </span>
-              {data?.directionLabel && (
-                <span className="inline-flex items-center gap-1 rounded-full bg-[#15803D] px-2.5 py-0.5 text-[10px] font-semibold text-white">
-                  <Compass className="h-3 w-3" />
-                  {data.directionLabel}
-                </span>
-              )}
             </div>
             <h3 className="mt-1 truncate text-sm font-semibold text-neutral-900">{title}</h3>
             {data?.desc && (
@@ -72,45 +60,6 @@ export function StopArrivalsCard({
             <X className="h-4 w-4" />
           </button>
         </div>
-
-        {/* Twin / Opposite-direction platform switcher (20m-80m apart) */}
-        {siblings.length > 0 && (
-          <div className="mt-2.5 flex flex-wrap items-center gap-1.5">
-            <button
-              type="button"
-              onClick={onToggleIncludeSiblings}
-              className={`inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-[10px] font-medium transition cursor-pointer ${
-                includeSiblings
-                  ? 'border-neutral-900 bg-neutral-900 text-white'
-                  : 'border-neutral-200 bg-neutral-50 text-neutral-700 hover:bg-neutral-100'
-              }`}
-              title="Mostra insieme i mezzi di entrambe le direzioni"
-            >
-              <ArrowLeftRight className="h-2.5 w-2.5" />
-              {includeSiblings ? 'Tutte le direzioni' : 'Solo questa banchina'}
-            </button>
-
-            {!includeSiblings &&
-              siblings.slice(0, 2).map((sib) => (
-                <button
-                  key={sib.stopId}
-                  type="button"
-                  onClick={() => onSwitchSiblingStop(sib)}
-                  className="inline-flex items-center gap-1 rounded-full border border-neutral-200 bg-white px-2 py-0.5 text-[10px] font-medium text-neutral-700 hover:border-neutral-300 hover:bg-neutral-50 cursor-pointer"
-                  title={
-                    sib.headsigns.length > 0
-                      ? `Direzione: ${sib.headsigns.join(', ')}`
-                      : 'Passa alla fermata sul lato opposto'
-                  }
-                >
-                  <span>
-                    #{sib.stopCode || sib.stopId}
-                    {sib.directionLabel ? ` · ${sib.directionLabel}` : ` (${sib.distanceMeters}m)`}
-                  </span>
-                </button>
-              ))}
-          </div>
-        )}
 
         {/* Google Maps-style Line Filter Chips */}
         {lines.length > 0 && (
@@ -168,6 +117,14 @@ export function StopArrivalsCard({
             const eta = formatClockTime(arr.scheduledTimeMs);
             const countdown = formatEtaLabel(arr.realTimeMs ?? arr.scheduledTimeMs);
             const delay = formatDelayStatus(arr.delaySec, arr.isCancelled);
+            const isDelayedRta =
+              delay.tone === 'late' ||
+              delay.tone === 'cancelled' ||
+              (arr.realTimeMs != null &&
+                arr.scheduledTimeMs != null &&
+                arr.realTimeMs - arr.scheduledTimeMs > 45_000);
+            const isGenericTrain =
+              arr.vehicleType === 'train' && arr.line.trim().toLowerCase() === 'treno';
             const clickable = Boolean(arr.vehicleId);
 
             return (
@@ -186,9 +143,10 @@ export function StopArrivalsCard({
                   <div className="flex min-w-0 items-center gap-2">
                     <span
                       className={`inline-flex shrink-0 items-center gap-1 rounded-md border px-1.5 py-0.5 text-[11px] font-bold ${theme.badgeClass}`}
+                      title={isGenericTrain ? 'Treno' : arr.line}
                     >
-                      <VehicleGlyph type={arr.vehicleType} inverted className="h-3 w-3" />
-                      {arr.line}
+                      <VehicleGlyph type={arr.vehicleType} inverted className="h-3.5 w-4" />
+                      {!isGenericTrain && <span>{arr.line}</span>}
                     </span>
                     <span className="flex min-w-0 items-center gap-1 truncate text-xs font-medium text-neutral-900">
                       <ArrowRight className="h-3 w-3 shrink-0 text-neutral-400" />
@@ -215,24 +173,26 @@ export function StopArrivalsCard({
                   <div className="flex items-center gap-2">
                     <span>ETA {eta ?? '--:--'}</span>
                     <span>
-                      RTA <strong className="text-neutral-900">{rta ?? eta ?? '--:--'}</strong>
-                    </span>
-                    {arr.platformLabel && (
-                      <span className="rounded bg-neutral-200/70 px-1 py-0.2 font-sans text-[9px] text-neutral-700">
-                        {arr.platformLabel}
+                      RTA{' '}
+                      <span
+                        className={
+                          isDelayedRta
+                            ? 'font-bold text-[#DC2626]'
+                            : 'font-normal text-neutral-900'
+                        }
+                      >
+                        {rta ?? eta ?? '--:--'}
                       </span>
-                    )}
+                    </span>
                     {arr.isPassed && <span className="text-neutral-400">Passato</span>}
                   </div>
                   <span
                     className={`font-sans font-semibold ${
-                      delay.tone === 'cancelled'
+                      delay.tone === 'cancelled' || delay.tone === 'late'
                         ? 'text-[#DC2626]'
-                        : delay.tone === 'late'
-                          ? 'text-[#EA580C]'
-                          : delay.tone === 'early'
-                            ? 'text-[#7C3AED]'
-                            : 'text-[#15803D]'
+                        : delay.tone === 'early'
+                          ? 'text-[#7C3AED]'
+                          : 'text-[#15803D]'
                     }`}
                   >
                     {delay.label}

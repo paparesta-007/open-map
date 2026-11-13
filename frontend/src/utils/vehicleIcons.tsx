@@ -719,37 +719,54 @@ export function VehicleGlyph({
         </svg>
       );
     case 'tram':
+      // 2 coupled tram carriages with roof pantograph
       return (
         <svg viewBox="0 0 24 24" className={className} fill="none" shapeRendering="geometricPrecision">
-          <path d="M9 2.8h6M12 2.8v2.4" stroke={color} strokeWidth="1.8" strokeLinecap="round" />
-          <rect x="6.5" y="5.2" width="11" height="14.2" rx="3" fill={color} />
-          <rect x="8.3" y="7.4" width="7.4" height="4.6" rx="1" fill={inner} />
-          <circle cx="9.4" cy="15.4" r="1.15" fill={inner} />
-          <circle cx="14.6" cy="15.4" r="1.15" fill={inner} />
-          <path d="M9 19.6l-1.5 2M15 19.6l1.5 2" stroke={color} strokeWidth="1.7" strokeLinecap="round" />
+          <path d="M5.2 5.2L7.2 7.4M9.2 5.2L7.2 7.4M4.8 5.2h4.8" stroke={color} strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round" />
+          <path d="M2 16.5v-5.8c0-1.7 1.1-3 2.7-3h6.4v8.8H2Z" fill={color} />
+          <rect x="11.1" y="9" width="1.8" height="6.8" fill={color} opacity="0.7" />
+          <path d="M12.9 7.7h6.4c1.6 0 2.7 1.3 2.7 3v5.8h-9.1V7.7Z" fill={color} />
+          <rect x="3.5" y="9.5" width="2.4" height="2.7" rx="0.6" fill={inner} />
+          <rect x="6.9" y="9.5" width="2.9" height="2.7" rx="0.6" fill={inner} />
+          <rect x="14.1" y="9.5" width="2.9" height="2.7" rx="0.6" fill={inner} />
+          <rect x="18" y="9.5" width="2.5" height="2.7" rx="0.6" fill={inner} />
+          <circle cx="5.2" cy="18.1" r="1.3" fill={color} />
+          <circle cx="8.8" cy="18.1" r="1.3" fill={color} />
+          <circle cx="15.2" cy="18.1" r="1.3" fill={color} />
+          <circle cx="18.8" cy="18.1" r="1.3" fill={color} />
         </svg>
       );
     case 'metro':
+      // 3 coupled metro train cars
       return (
         <svg viewBox="0 0 24 24" className={className} fill="none" shapeRendering="geometricPrecision">
-          <circle cx="12" cy="12" r="9.5" fill={color} />
-          <path
-            d="M8.2 16.2V8.2L12 12.8L15.8 8.2V16.2"
-            stroke={inner}
-            strokeWidth="2.1"
-            strokeLinecap="round"
-            strokeLinejoin="round"
-          />
+          <path d="M1 14.4c0-2.9 1-4.8 2.8-5.1h4.1v6.2H1v-1.1Z" fill={color} />
+          <rect x="8.1" y="10.2" width="0.8" height="4.6" fill={color} opacity="0.7" />
+          <rect x="9.1" y="9.3" width="5.8" height="6.2" rx="0.6" fill={color} />
+          <rect x="15.1" y="10.2" width="0.8" height="4.6" fill={color} opacity="0.7" />
+          <path d="M16.1 9.3h4.1c1.8.3 2.8 2.2 2.8 5.1v1.1h-6.9V9.3Z" fill={color} />
+          <rect x="2.5" y="10.7" width="2" height="2.1" rx="0.5" fill={inner} />
+          <rect x="5.3" y="10.7" width="1.8" height="2.1" rx="0.5" fill={inner} />
+          <rect x="10.1" y="10.7" width="1.6" height="2.1" rx="0.5" fill={inner} />
+          <rect x="12.3" y="10.7" width="1.6" height="2.1" rx="0.5" fill={inner} />
+          <rect x="16.9" y="10.7" width="1.8" height="2.1" rx="0.5" fill={inner} />
+          <rect x="19.5" y="10.7" width="2" height="2.1" rx="0.5" fill={inner} />
+          <path d="M1.5 17.5h21" stroke={color} strokeWidth="1.5" strokeLinecap="round" />
         </svg>
       );
     case 'bus':
+      // 1 single bus carriage
       return (
         <svg viewBox="0 0 24 24" className={className} fill="none" shapeRendering="geometricPrecision">
-          <rect x="5.5" y="3.5" width="13" height="15.5" rx="3" fill={color} />
-          <rect x="7.5" y="6" width="9" height="5" rx="1.1" fill={inner} />
-          <circle cx="8.8" cy="14.8" r="1.15" fill={inner} />
-          <circle cx="15.2" cy="14.8" r="1.15" fill={inner} />
-          <path d="M7.5 19.2v1.6M16.5 19.2v1.6" stroke={color} strokeWidth="2.2" strokeLinecap="round" />
+          <path d="M2.5 9c0-1.6 1.2-2.8 2.8-2.8h13.1c1.9 0 3.1 1.4 3.1 3.3v6.8h-19V9Z" fill={color} />
+          <rect x="4.3" y="8.2" width="3.4" height="3.3" rx="0.7" fill={inner} />
+          <rect x="8.7" y="8.2" width="3.4" height="3.3" rx="0.7" fill={inner} />
+          <rect x="13.1" y="8.2" width="3.1" height="3.3" rx="0.7" fill={inner} />
+          <path d="M17.2 8.2h2.2c.6 0 1 .5 1 1.2v2.1h-3.2V8.2Z" fill={inner} />
+          <circle cx="7.2" cy="17.5" r="2" fill={color} />
+          <circle cx="7.2" cy="17.5" r="0.8" fill={inner} />
+          <circle cx="17" cy="17.5" r="2" fill={color} />
+          <circle cx="17" cy="17.5" r="0.8" fill={inner} />
         </svg>
       );
     case 'ship':

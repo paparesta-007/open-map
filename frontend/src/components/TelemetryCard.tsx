@@ -1,5 +1,8 @@
+import { useEffect, useState } from 'react';
 import {
   ArrowRight,
+  ChevronDown,
+  ChevronUp,
   Crosshair,
   ExternalLink,
   Maximize2,
@@ -37,13 +40,26 @@ interface TelemetryCardProps {
 function StopTimesRow({
   stop,
   mode,
+  isCancelled,
+  routeDelaySec,
 }: {
   stop: RouteStopInfo;
   mode: 'passed' | 'upcoming';
+  isCancelled?: boolean;
+  routeDelaySec?: number;
 }) {
   const etaStr = formatClockTime(stop.scheduledTimeMs ?? stop.arrivalTimeMs ?? stop.realTimeMs);
   const rtaStr = formatClockTime(stop.realTimeMs ?? stop.arrivalTimeMs ?? stop.scheduledTimeMs);
   const countdown = mode === 'upcoming' ? formatEtaLabel(stop.realTimeMs ?? stop.arrivalTimeMs) : null;
+  const isDelayedRta =
+    Boolean(isCancelled) ||
+    (stop.delaySec ?? 0) > 45 ||
+    (stop.realTimeMs != null &&
+      stop.scheduledTimeMs != null &&
+      stop.realTimeMs - stop.scheduledTimeMs > 45_000) ||
+    (stop.realTimeMs == null &&
+      stop.scheduledTimeMs == null &&
+      (routeDelaySec ?? 0) > 45);
 
   return (
     <div className="mt-0.5 flex flex-wrap items-center gap-x-2.5 gap-y-0.5 text-[11px] font-mono text-neutral-600">
@@ -52,7 +68,15 @@ function StopTimesRow({
       </span>
       <span>
         RTA{' '}
-        <span className={mode === 'upcoming' ? 'font-bold text-neutral-950' : 'font-medium text-neutral-700'}>
+        <span
+          className={
+            isDelayedRta
+              ? 'font-bold text-[#DC2626]'
+              : mode === 'upcoming'
+                ? 'font-normal text-neutral-900'
+                : 'font-normal text-neutral-700'
+          }
+        >
           {rtaStr ?? '--:--'}
         </span>
       </span>
@@ -108,26 +132,24 @@ export function TelemetryCard({
 
   const previousStops = route?.previousStops ?? [];
   const upcomingPreview = route?.upcomingStops ?? [];
+  const [showAllPrevious, setShowAllPrevious] = useState(false);
+
+  useEffect(() => {
+    setShowAllPrevious(false);
+  }, [vehicle.id]);
+
+  const hiddenPreviousCount = previousStops.length > 1 ? previousStops.length - 1 : 0;
+  const visiblePreviousStops =
+    hiddenPreviousCount > 0 && !showAllPrevious ? previousStops.slice(-1) : previousStops;
+  const nextStopInfo = upcomingPreview[0] ?? null;
 
   const statusBadgeClasses = !delayStatus
     ? ''
-    : delayStatus.tone === 'cancelled'
+    : delayStatus.tone === 'cancelled' || delayStatus.tone === 'late'
       ? 'bg-[#DC2626] text-white'
-      : delayStatus.tone === 'late'
-        ? 'bg-[#EA580C] text-white'
-        : delayStatus.tone === 'early'
-          ? 'bg-[#7C3AED] text-white'
-          : 'bg-[#15803D] text-white';
-
-  const statusValueClasses = !delayStatus
-    ? 'text-neutral-900'
-    : delayStatus.tone === 'cancelled'
-      ? 'text-[#DC2626]'
-      : delayStatus.tone === 'late'
-        ? 'text-[#EA580C]'
-        : delayStatus.tone === 'early'
-          ? 'text-[#7C3AED]'
-          : 'text-[#15803D]';
+      : delayStatus.tone === 'early'
+        ? 'bg-[#7C3AED] text-white'
+        : 'bg-[#15803D] text-white';
 
   const canFitRoute = Boolean(
     route && (route.shape.length >= 2 || route.trail.length >= 2),
@@ -179,44 +201,61 @@ export function TelemetryCard({
         </div>
 
         {/* Minimal Metrics Strip */}
-        <div className="mt-3.5 grid grid-cols-3 gap-2 text-center">
-          <div className="rounded-xl border border-neutral-200 bg-neutral-50 px-2 py-2">
-            <div className="text-[10px] font-medium uppercase tracking-wide text-neutral-500">
-              Velocita
+        {isSurfaceTransit ? (
+          <div className="mt-3.5 grid grid-cols-2 gap-2">
+            <div className="rounded-xl border border-neutral-200 bg-neutral-50 px-3 py-2 text-center">
+              <div className="text-[10px] font-medium uppercase tracking-wide text-neutral-500">
+                Velocità
+              </div>
+              <div className="mt-0.5 font-mono text-xs font-semibold text-neutral-900">
+                {speedPrimary}
+              </div>
             </div>
-            <div className="mt-0.5 font-mono text-xs font-semibold text-neutral-900">
-              {speedPrimary}
-            </div>
-          </div>
 
-          <div className="rounded-xl border border-neutral-200 bg-neutral-50 px-2 py-2">
-            <div className="text-[10px] font-medium uppercase tracking-wide text-neutral-500">
-              {isSurfaceTransit ? 'Status' : 'Rotta'}
-            </div>
-            <div
-              className={`mt-0.5 truncate text-xs font-bold ${
-                isSurfaceTransit ? statusValueClasses : 'font-mono text-neutral-900'
-              }`}
-            >
-              {isSurfaceTransit
-                ? delayStatus?.label ?? 'In orario'
-                : `${Math.round(vehicle.heading)}° ${cardinal}`}
+            <div className="min-w-0 rounded-xl border border-neutral-200 bg-neutral-50 px-3 py-2 text-center">
+              <div className="text-[10px] font-medium uppercase tracking-wide text-neutral-500">
+                {nextStopInfo ? 'Prossima' : 'Servizio'}
+              </div>
+              <div className="mt-0.5 truncate text-xs font-semibold text-neutral-900">
+                {nextStopInfo?.name ||
+                  (typeof route?.nextStop === 'string' ? route.nextStop : route?.nextStop?.name) ||
+                  route?.destination ||
+                  'Attivo'}
+              </div>
             </div>
           </div>
+        ) : (
+          <div className="mt-3.5 grid grid-cols-3 gap-2 text-center">
+            <div className="rounded-xl border border-neutral-200 bg-neutral-50 px-2 py-2">
+              <div className="text-[10px] font-medium uppercase tracking-wide text-neutral-500">
+                Velocità
+              </div>
+              <div className="mt-0.5 font-mono text-xs font-semibold text-neutral-900">
+                {speedPrimary}
+              </div>
+            </div>
 
-          <div className="rounded-xl border border-neutral-200 bg-neutral-50 px-2 py-2">
-            <div className="text-[10px] font-medium uppercase tracking-wide text-neutral-500">
-              {vehicle.type === 'aircraft' ? 'Quota' : 'Linea'}
+            <div className="rounded-xl border border-neutral-200 bg-neutral-50 px-2 py-2">
+              <div className="text-[10px] font-medium uppercase tracking-wide text-neutral-500">
+                Rotta
+              </div>
+              <div className="mt-0.5 truncate font-mono text-xs font-semibold text-neutral-900">
+                {Math.round(vehicle.heading)}° {cardinal}
+              </div>
             </div>
-            <div className="mt-0.5 truncate font-mono text-xs font-semibold text-neutral-900">
-              {vehicle.type === 'aircraft'
-                ? `${Math.round(vehicle.altitude).toLocaleString('it-IT')} m`
-                : vehicle.meta?.routeId ||
-                  vehicle.meta?.mmsi ||
-                  vehicle.id.split(':').pop()}
+
+            <div className="rounded-xl border border-neutral-200 bg-neutral-50 px-2 py-2">
+              <div className="text-[10px] font-medium uppercase tracking-wide text-neutral-500">
+                {vehicle.type === 'aircraft' ? 'Quota' : 'MMSI'}
+              </div>
+              <div className="mt-0.5 truncate font-mono text-xs font-semibold text-neutral-900">
+                {vehicle.type === 'aircraft'
+                  ? `${Math.round(vehicle.altitude).toLocaleString('it-IT')} m`
+                  : vehicle.meta?.mmsi || vehicle.id.split(':').pop()}
+              </div>
             </div>
           </div>
-        </div>
+        )}
       </div>
 
       {/* Scrollable Body */}
@@ -255,13 +294,42 @@ export function TelemetryCard({
                     </div>
 
                     <div className="relative ml-2">
+                      {hiddenPreviousCount > 0 && (
+                        <div className="mb-2 pl-3.5">
+                          <button
+                            type="button"
+                            onClick={() => setShowAllPrevious((v) => !v)}
+                            aria-expanded={showAllPrevious}
+                            className="inline-flex items-center gap-1 rounded-full border border-neutral-200 bg-white px-2.5 py-1 text-[11px] font-medium text-neutral-700 transition hover:border-neutral-300 hover:bg-neutral-50 cursor-pointer"
+                          >
+                            {showAllPrevious ? (
+                              <>
+                                <ChevronUp className="h-3.5 w-3.5 text-neutral-500" />
+                                Nascondi {hiddenPreviousCount}{' '}
+                                {hiddenPreviousCount === 1
+                                  ? 'fermata precedente'
+                                  : 'fermate precedenti'}
+                              </>
+                            ) : (
+                              <>
+                                <ChevronDown className="h-3.5 w-3.5 text-neutral-500" />
+                                Mostra altre {hiddenPreviousCount}{' '}
+                                {hiddenPreviousCount === 1
+                                  ? 'fermata precedente'
+                                  : 'fermate precedenti'}
+                              </>
+                            )}
+                          </button>
+                        </div>
+                      )}
+
                       {/* Passed segment with thick lightened vertical bar */}
-                      {previousStops.length > 0 && (
+                      {visiblePreviousStops.length > 0 && (
                         <ol
                           className="border-l-[3px] space-y-1 pb-2"
                           style={{ borderColor: `${theme.hex}4D` }}
                         >
-                          {previousStops.map((stop, idx) => (
+                          {visiblePreviousStops.map((stop, idx) => (
                             <li key={`prev-${stop.id}-${idx}`} className="pl-3.5 relative">
                               <span
                                 className="absolute -left-[6px] top-2.5 h-2.5 w-2.5 rounded-full border-2 bg-white"
@@ -276,7 +344,12 @@ export function TelemetryCard({
                                 <div className="truncate text-xs font-medium text-neutral-600">
                                   {stop.name}
                                 </div>
-                                <StopTimesRow stop={stop} mode="passed" />
+                                <StopTimesRow
+                                  stop={stop}
+                                  mode="passed"
+                                  isCancelled={route.isCancelled}
+                                  routeDelaySec={route.delaySec}
+                                />
                               </button>
                             </li>
                           ))}
@@ -296,9 +369,7 @@ export function TelemetryCard({
                           className="flex items-center justify-between gap-2 rounded-lg px-2.5 py-1.5 text-[11px] font-semibold text-white shadow-2xs"
                           style={{ backgroundColor: theme.hex }}
                         >
-                          <span className="truncate">
-                            In transito · {vehicle.callsign}
-                          </span>
+                          <span className="truncate">Posizione attuale</span>
                           <span className="shrink-0 font-mono text-[10px]">
                             {Math.round(vehicle.speed * 3.6)} km/h
                           </span>
@@ -339,7 +410,12 @@ export function TelemetryCard({
                                 >
                                   {stop.name}
                                 </div>
-                                <StopTimesRow stop={stop} mode="upcoming" />
+                                <StopTimesRow
+                                  stop={stop}
+                                  mode="upcoming"
+                                  isCancelled={route.isCancelled}
+                                  routeDelaySec={route.delaySec}
+                                />
                               </button>
                             </li>
                           ))}

@@ -1,6 +1,7 @@
 import type { InMemorySpatialStore } from '../store/spatialStore.js';
 import type {
   RouteStopInfo,
+  StopArrivalInfo,
   VehicleRecord,
   VehicleRouteDetails,
   VehicleType,
@@ -45,6 +46,7 @@ interface LoadedScheduleFeed {
   cfg: ScheduleSourceConfig;
   idx: CompactGtfsIndex;
   trips: CompactScheduledTrip[];
+  stopArrivals: Map<string, Array<{ tripIdx: number; sec: number }>>;
 }
 
 interface TflStationMeta {
@@ -206,7 +208,14 @@ function classifyScheduledRoute(
   const upperId = routeId.trim().toUpperCase();
 
   if (sourceId === 'torino-metro') {
-    if (rt === 1 || upperShort === 'M1' || upperId.startsWith('METRO')) return 'metro';
+    if (
+      rt === 1 ||
+      upperShort === 'M1' ||
+      upperShort.startsWith('METRO') ||
+      upperId.includes('METRO')
+    ) {
+      return 'metro';
+    }
     return null;
   }
   if (sourceId === 'roma-metro') {
@@ -254,7 +263,17 @@ export class MetroAndMilanoWorker {
       this.routeService.registerLiveRouteProvider(src.id, (vehicle, trail) =>
         this.getScheduledVehicleRoute(vehicle, trail),
       );
+      this.routeService.registerScheduledStopProvider(src.id, (stopId, _feedId, nowMs) =>
+        this.getScheduledStopArrivals(src.id, stopId, nowMs),
+      );
     }
+    // Map GTT Torino & ATAC Roma stop queries to their Metro schedules too
+    this.routeService.registerScheduledStopProvider('torino-gtt', (stopId, _feedId, nowMs) =>
+      this.getScheduledStopArrivals('torino-metro', stopId, nowMs),
+    );
+    this.routeService.registerScheduledStopProvider('roma-atac', (stopId, _feedId, nowMs) =>
+      this.getScheduledStopArrivals('roma-metro', stopId, nowMs),
+    );
   }
 
   start(): void {
@@ -464,190 +483,298 @@ export class MetroAndMilanoWorker {
   }
 
   private async initScheduleFeeds(): Promise<void> {
-    for (const src of SCHEDULE_SOURCES) {
-      if (this.stopped) return;
-      try {
-        const files = await fetchSelectiveZipEntries(
-          src.staticGtfsUrl,
-          ['routes.txt', 'stops.txt', 'trips.txt', 'calendar.txt', 'calendar_dates.txt', 'shapes.txt'],
-          src.headers ?? {},
-          28_000,
-        );
-        if (files.size === 0) continue;
+    await Promise.all(
+      SCHEDULE_SOURCES.map(async (src) => {
+        if (this.stopped) return;
+        try {
+          const files = await fetchSelectiveZipEntries(
+            src.staticGtfsUrl,
+            ['routes.txt', 'stops.txt', 'trips.txt', 'calendar.txt', 'calendar_dates.txt', 'shapes.txt'],
+            src.headers ?? {},
+            28_000,
+          );
+          if (files.size === 0) return;
 
-        const { yyyymmdd, weekdayIdx } = getRomeDayInfo();
-        const activeServices = computeActiveServices(
-          files.get('calendar.txt'),
-          files.get('calendar_dates.txt'),
-          yyyymmdd,
-          weekdayIdx,
-        );
+          const { yyyymmdd, weekdayIdx } = getRomeDayInfo();
+          const activeServices = computeActiveServices(
+            files.get('calendar.txt'),
+            files.get('calendar_dates.txt'),
+            yyyymmdd,
+            weekdayIdx,
+          );
 
-        const routeTypes = new Map<string, string>();
-        forEachCsvRow(files.get('routes.txt'), (h, row) => {
-          const rid = (row[h.get('route_id') ?? -1] || '').trim();
-          const rtype = (row[h.get('route_type') ?? -1] || '').trim();
-          if (rid) routeTypes.set(rid, rtype);
-        });
+          const routeTypes = new Map<string, string>();
+          forEachCsvRow(files.get('routes.txt'), (h, row) => {
+            const rid = (row[h.get('route_id') ?? -1] || '').trim();
+            const rtype = (row[h.get('route_type') ?? -1] || '').trim();
+            if (rid) routeTypes.set(rid, rtype);
+          });
 
-        const idx = buildCompactGtfsIndex(files);
-        // Share full Milano ATM stops index cleanly for map stop pins & search without re-downloading ZIP!
-        if (src.id === 'milano-atm') {
-          this.routeService.registerFeeds([
-            {
-              id: 'milano-atm',
-              operator: 'ATM Milano',
-              city: 'Milano',
-              url: src.staticGtfsUrl,
-              staticGtfsUrl: src.staticGtfsUrl,
-              defaultType: 'tram',
-            },
-          ]);
-          this.routeService.seedStaticIndex('milano-atm', idx);
-        }
-
-        // Select today's active trips matching desired modes
-        const targetTrips = new Map<
-          string,
-          {
-            routeId: string;
-            shortName: string;
-            vehicleType: VehicleType;
-            headsign: string;
-            shapeId: string;
-            stops: Array<{ stopId: string; seq: number; sec: number }>;
+          const idx = buildCompactGtfsIndex(files);
+          if (src.id === 'milano-atm') {
+            this.routeService.registerFeeds([
+              {
+                id: 'milano-atm',
+                operator: 'ATM Milano',
+                city: 'Milano',
+                url: src.staticGtfsUrl,
+                staticGtfsUrl: src.staticGtfsUrl,
+                defaultType: 'tram',
+              },
+            ]);
+            this.routeService.seedStaticIndex('milano-atm', idx);
+          } else if (src.id === 'torino-metro') {
+            // Seed metro routes onto routeService so GTT shapes & stops always resolve even standalone
+            this.routeService.registerFeeds([
+              {
+                id: 'torino-metro',
+                operator: 'GTT Metro Torino',
+                city: 'Torino',
+                url: src.staticGtfsUrl,
+                staticGtfsUrl: src.staticGtfsUrl,
+                defaultType: 'metro',
+              },
+            ]);
+            this.routeService.seedStaticIndex('torino-metro', idx);
           }
-        >();
 
-        for (const [tripId, tMeta] of idx.trips) {
-          // Check service_id from trips.txt if available? Re-scan lightweightly below via trips.txt so we honor service_id!
-          void tripId;
-          void tMeta;
-        }
-
-        forEachCsvRow(files.get('trips.txt'), (h, row) => {
-          const tid = (row[h.get('trip_id') ?? -1] || '').trim();
-          const rid = (row[h.get('route_id') ?? -1] || '').trim();
-          const sid = (row[h.get('service_id') ?? -1] || '').trim();
-          if (!tid || !rid) return;
-          if (activeServices.size > 0 && sid && !activeServices.has(sid)) return;
-
-          const rMeta = idx.routes.get(rid);
-          const shortName = (rMeta?.shortName || rid).trim();
-          const vType = classifyScheduledRoute(
-            src.id,
-            rid,
-            shortName,
-            routeTypes.get(rid) || '',
-          );
-          if (!vType) return;
-
-          targetTrips.set(tid, {
-            routeId: rid,
-            shortName: shortName.replace(/U$/i, ''),
-            vehicleType: vType,
-            headsign: (row[h.get('trip_headsign') ?? -1] || '').trim(),
-            shapeId: (row[h.get('shape_id') ?? -1] || '').trim(),
-            stops: [],
-          });
-        });
-
-        // Release large raw CSV strings immediately to keep heap lean
-        files.clear();
-
-        if (targetTrips.size === 0) continue;
-
-        let tripCol = -1;
-        let stopCol = -1;
-        let seqCol = -1;
-        let arrCol = -1;
-        let depCol = -1;
-
-        await streamZipEntryLines(
-          src.staticGtfsUrl,
-          'stop_times.txt',
-          (line, lineIdx) => {
-            if (this.stopped) return false;
-            if (lineIdx === 0) {
-              const cleaned = line.charCodeAt(0) === 0xfeff ? line.slice(1) : line;
-              const headers = parseCsvLine(cleaned).map((c) => c.trim());
-              tripCol = headers.indexOf('trip_id');
-              stopCol = headers.indexOf('stop_id');
-              seqCol = headers.indexOf('stop_sequence');
-              arrCol = headers.indexOf('arrival_time');
-              depCol = headers.indexOf('departure_time');
-              return tripCol >= 0 && stopCol >= 0;
+          const targetTrips = new Map<
+            string,
+            {
+              routeId: string;
+              shortName: string;
+              vehicleType: VehicleType;
+              headsign: string;
+              shapeId: string;
+              stops: Array<{ stopId: string; seq: number; sec: number }>;
             }
-            const cols = parseCsvLine(line);
-            const tid = (cols[tripCol] || '').trim();
-            const entry = targetTrips.get(tid);
-            if (!entry) return;
+          >();
 
-            const stopId = (cols[stopCol] || '').trim();
-            const sec = parseClockToSec(cols[depCol] || cols[arrCol] || '');
-            const seq = Number(cols[seqCol] || entry.stops.length + 1);
-            if (stopId && sec >= 0 && idx.stops.has(stopId)) {
-              entry.stops.push({ stopId, seq, sec });
-            }
-          },
-          src.headers ?? {},
-          45_000,
-        );
+          forEachCsvRow(files.get('trips.txt'), (h, row) => {
+            const tid = (row[h.get('trip_id') ?? -1] || '').trim();
+            const rid = (row[h.get('route_id') ?? -1] || '').trim();
+            const sid = (row[h.get('service_id') ?? -1] || '').trim();
+            if (!tid || !rid) return;
+            if (activeServices.size > 0 && sid && !activeServices.has(sid)) return;
 
-        const compactTrips: CompactScheduledTrip[] = [];
-        for (const [tripId, t] of targetTrips) {
-          if (t.stops.length < 2) continue;
-          t.stops.sort((a, b) => a.seq - b.seq);
-          const stopIds = t.stops.map((s) => s.stopId);
-          const stopSecs = new Int32Array(t.stops.map((s) => s.sec));
-          const typeLabel =
-            t.vehicleType === 'metro' ? 'Metro' : t.vehicleType === 'tram' ? 'Tram' : 'Linea';
-          compactTrips.push({
-            tripId,
-            routeId: t.routeId,
-            shortName: t.shortName,
-            vehicleType: t.vehicleType,
-            callsign: `${typeLabel} ${t.shortName}`,
-            headsign: t.headsign,
-            shapeId: t.shapeId,
-            startSec: stopSecs[0],
-            endSec: stopSecs[stopSecs.length - 1],
-            stopIds,
-            stopSecs,
+            const rMeta = idx.routes.get(rid);
+            const shortName = (rMeta?.shortName || rid).trim();
+            const vType = classifyScheduledRoute(
+              src.id,
+              rid,
+              shortName,
+              routeTypes.get(rid) || '',
+            );
+            if (!vType) return;
+
+            targetTrips.set(tid, {
+              routeId: rid,
+              shortName: shortName.replace(/U$/i, ''),
+              vehicleType: vType,
+              headsign: (row[h.get('trip_headsign') ?? -1] || '').trim(),
+              shapeId: (row[h.get('shape_id') ?? -1] || '').trim(),
+              stops: [],
+            });
           });
-        }
 
-        if (compactTrips.length > 0) {
-          this.scheduleFeeds.push({ cfg: src, idx, trips: compactTrips });
-          console.log(
-            `[MetroWorker] Caricato ${src.id}: ${compactTrips.length} corse attive oggi`,
+          files.clear();
+
+          if (targetTrips.size === 0) return;
+
+          let tripCol = -1;
+          let stopCol = -1;
+          let seqCol = -1;
+          let arrCol = -1;
+          let depCol = -1;
+
+          await streamZipEntryLines(
+            src.staticGtfsUrl,
+            'stop_times.txt',
+            (line, lineIdx) => {
+              if (this.stopped) return false;
+              if (lineIdx === 0) {
+                const cleaned = line.charCodeAt(0) === 0xfeff ? line.slice(1) : line;
+                const headers = parseCsvLine(cleaned).map((c) => c.trim());
+                tripCol = headers.indexOf('trip_id');
+                stopCol = headers.indexOf('stop_id');
+                seqCol = headers.indexOf('stop_sequence');
+                arrCol = headers.indexOf('arrival_time');
+                depCol = headers.indexOf('departure_time');
+                return tripCol >= 0 && stopCol >= 0;
+              }
+              const cols = parseCsvLine(line);
+              const tid = (cols[tripCol] || '').trim();
+              const entry = targetTrips.get(tid);
+              if (!entry) return;
+
+              const stopId = (cols[stopCol] || '').trim();
+              const sec = parseClockToSec(cols[depCol] || cols[arrCol] || '');
+              const seq = Number(cols[seqCol] || entry.stops.length + 1);
+              if (stopId && sec >= 0 && idx.stops.has(stopId)) {
+                entry.stops.push({ stopId, seq, sec });
+              }
+            },
+            src.headers ?? {},
+            45_000,
           );
-          this.emitActiveScheduledVehicles();
+
+          const modePriority: Record<VehicleType, number> = {
+            metro: 0,
+            tram: 1,
+            train: 2,
+            bus: 3,
+            ship: 4,
+            aircraft: 5,
+          };
+
+          const compactTrips: CompactScheduledTrip[] = [];
+          for (const [tripId, t] of targetTrips) {
+            if (t.stops.length < 2) continue;
+            t.stops.sort((a, b) => a.seq - b.seq);
+            const stopIds = t.stops.map((s) => s.stopId);
+            const stopSecs = new Int32Array(t.stops.map((s) => s.sec));
+            const typeLabel =
+              t.vehicleType === 'metro' ? 'Metro' : t.vehicleType === 'tram' ? 'Tram' : 'Linea';
+            compactTrips.push({
+              tripId,
+              routeId: t.routeId,
+              shortName: t.shortName,
+              vehicleType: t.vehicleType,
+              callsign: `${typeLabel} ${t.shortName}`,
+              headsign: t.headsign,
+              shapeId: t.shapeId,
+              startSec: stopSecs[0],
+              endSec: stopSecs[stopSecs.length - 1],
+              stopIds,
+              stopSecs,
+            });
+          }
+
+          compactTrips.sort((a, b) => modePriority[a.vehicleType] - modePriority[b.vehicleType]);
+
+          const stopArrivals = new Map<string, Array<{ tripIdx: number; sec: number }>>();
+          for (let ti = 0; ti < compactTrips.length; ti++) {
+            const trip = compactTrips[ti];
+            for (let si = 0; si < trip.stopIds.length; si++) {
+              const sId = trip.stopIds[si];
+              let list = stopArrivals.get(sId);
+              if (!list) {
+                list = [];
+                stopArrivals.set(sId, list);
+              }
+              list.push({ tripIdx: ti, sec: trip.stopSecs[si] });
+            }
+          }
+
+          if (compactTrips.length > 0) {
+            this.scheduleFeeds.push({ cfg: src, idx, trips: compactTrips, stopArrivals });
+            console.log(
+              `[MetroWorker] Caricato ${src.id}: ${compactTrips.length} corse attive oggi`,
+            );
+            this.emitActiveScheduledVehicles();
+          }
+        } catch (err) {
+          const msg = err instanceof Error ? err.message : String(err);
+          console.warn(`[MetroWorker] Impossibile caricare ${src.id}: ${msg}`);
         }
-      } catch (err) {
-        const msg = err instanceof Error ? err.message : String(err);
-        console.warn(`[MetroWorker] Impossibile caricare ${src.id}: ${msg}`);
+      }),
+    );
+  }
+
+  private getScheduledStopArrivals(
+    scheduleFeedId: string,
+    stopId: string,
+    nowMs: number,
+  ): StopArrivalInfo[] {
+    const feed = this.scheduleFeeds.find((f) => f.cfg.id === scheduleFeedId);
+    if (!feed) return [];
+    const entries = feed.stopArrivals.get(stopId);
+    if (!entries || entries.length === 0) return [];
+
+    const { secOfDay } = getRomeDayInfo(new Date(nowMs));
+    const checkAfterMidnight = secOfDay < 12_600 ? secOfDay + 86_400 : secOfDay;
+    const minWindowSec = secOfDay - 90;
+    const maxWindowSec = secOfDay + 45 * 60;
+
+    const results: Array<{ arrival: StopArrivalInfo; sortSec: number }> = [];
+    for (const item of entries) {
+      let matchedSec = item.sec;
+      if (item.sec < minWindowSec || item.sec > maxWindowSec) {
+        if (
+          checkAfterMidnight !== secOfDay &&
+          item.sec >= checkAfterMidnight - 90 &&
+          item.sec <= checkAfterMidnight + 45 * 60
+        ) {
+          matchedSec = item.sec;
+        } else {
+          continue;
+        }
       }
+
+      const trip = feed.trips[item.tripIdx];
+      const deltaSec =
+        matchedSec >= 86_400 && secOfDay < 12_600
+          ? matchedSec - (secOfDay + 86_400)
+          : matchedSec - secOfDay;
+      const arrivalMs = nowMs + deltaSec * 1000;
+      const vid = `${feed.cfg.id}:${trip.tripId}`;
+      const isActive = this.store.get(vid) !== undefined;
+
+      results.push({
+        sortSec: deltaSec,
+        arrival: {
+          tripId: trip.tripId,
+          vehicleId: isActive ? vid : undefined,
+          vehicleType: trip.vehicleType,
+          line: trip.shortName || (trip.vehicleType === 'metro' ? 'M1' : 'Linea'),
+          destination: trip.headsign || undefined,
+          stopId,
+          scheduledTimeMs: arrivalMs,
+          realTimeMs: arrivalMs,
+          delaySec: 0,
+          isLive: isActive,
+          isPassed: deltaSec < -30,
+        },
+      });
     }
+
+    results.sort((a, b) => a.sortSec - b.sortSec);
+    return results.slice(0, 18).map((r) => r.arrival);
   }
 
   private emitActiveScheduledVehicles(): void {
     if (this.stopped || this.scheduleFeeds.length === 0) return;
 
     const { secOfDay } = getRomeDayInfo();
+    const afterMidnightSec = secOfDay < 12_600 ? secOfDay + 86_400 : secOfDay;
     const now = Date.now();
     const batch: VehicleRecord[] = [];
 
     for (const feed of this.scheduleFeeds) {
-      let emittedForFeed = 0;
+      let nonMetroCount = 0;
 
       for (const trip of feed.trips) {
-        if (secOfDay < trip.startSec || secOfDay > trip.endSec) continue;
-        // Cap Milano surface/metro feed softly at 750 concurrent active trips so map & WS remain fast
-        if (emittedForFeed >= 750) break;
+        let activeSec = secOfDay;
+        if (secOfDay < trip.startSec || secOfDay > trip.endSec) {
+          if (
+            afterMidnightSec !== secOfDay &&
+            afterMidnightSec >= trip.startSec &&
+            afterMidnightSec <= trip.endSec
+          ) {
+            activeSec = afterMidnightSec;
+          } else {
+            continue;
+          }
+        }
+
+        // Never drop active metro trains; cap only surface bus/tram fleet smoothly
+        if (trip.vehicleType !== 'metro') {
+          if (nonMetroCount >= 1100) continue;
+          nonMetroCount++;
+        }
 
         let segIdx = 0;
-        while (segIdx + 1 < trip.stopSecs.length && trip.stopSecs[segIdx + 1] < secOfDay) {
+        while (segIdx + 1 < trip.stopSecs.length && trip.stopSecs[segIdx + 1] < activeSec) {
           segIdx++;
         }
         const nextIdx = Math.min(trip.stopIds.length - 1, segIdx + 1);
@@ -658,7 +785,7 @@ export class MetroAndMilanoWorker {
         const tA = trip.stopSecs[segIdx];
         const tB = trip.stopSecs[nextIdx];
         const span = Math.max(1, tB - tA);
-        const frac = Math.min(1, Math.max(0, (secOfDay - tA) / span));
+        const frac = Math.min(1, Math.max(0, (activeSec - tA) / span));
 
         const lat = sA.lat + (sB.lat - sA.lat) * frac;
         const lon = sA.lon + (sB.lon - sA.lon) * frac;
@@ -666,7 +793,6 @@ export class MetroAndMilanoWorker {
         const vid = `${feed.cfg.id}:${trip.tripId}`;
 
         this.scheduledTripsByVehicleId.set(vid, { feed, trip });
-        emittedForFeed++;
 
         batch.push({
           id: vid,

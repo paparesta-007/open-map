@@ -19,6 +19,24 @@ import type {
 } from '../types';
 import { VehicleGlyph } from '../utils/vehicleIcons';
 
+const FEED_CITY_LABELS: Record<string, string> = {
+  'torino-gtt': 'Torino',
+  'torino-metro': 'Torino Metro',
+  'milano-atm': 'Milano',
+  'roma-atac': 'Roma',
+  'roma-metro': 'Roma Metro',
+  trenitalia: 'Treni',
+  rfi: 'Stazione RFI',
+  'helsinki-hsl': 'Helsinki',
+  'boston-mbta': 'Boston',
+  'boston-mbta-bus': 'Boston',
+};
+
+function formatStopCityLabel(feedId?: string): string {
+  if (!feedId) return 'Fermata';
+  return FEED_CITY_LABELS[feedId] ?? feedId;
+}
+
 interface FilterHUDProps {
   status: ConnectionStatus;
   activeFilters: VehicleType[];
@@ -196,7 +214,8 @@ export function FilterHUD({
                   </span>
                 </div>
                 <span className="shrink-0 text-[10px] text-neutral-500">
-                  {s.stopCode ? `#${s.stopCode}` : 'Fermata'}
+                  {formatStopCityLabel(s.feedId)}
+                  {s.stopCode ? ` · #${s.stopCode}` : ''}
                 </span>
               </button>
             ))}

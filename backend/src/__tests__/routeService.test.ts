@@ -325,4 +325,66 @@ describe('RouteService & TransitFeed Classifiers', () => {
       }
     }
   });
+
+  it('matches multi-token city+stop searches like "torino xvii" and merges scheduled metro stop arrivals', async () => {
+    const store = new InMemorySpatialStore(60_000);
+    const routeService = new RouteService(
+      store,
+      [
+        {
+          id: 'torino-gtt',
+          operator: 'GTT Torino',
+          city: 'Torino',
+          url: 'http://localhost/vp.pb',
+          staticGtfsUrl: 'http://localhost/gtfs.zip',
+          defaultType: 'bus',
+        },
+      ],
+      {
+        maxStaticFeeds: 4,
+        routeGeometry: new RouteGeometryService({ enabled: false }),
+      },
+    );
+
+    const staticIdx = buildCompactGtfsIndex(
+      new Map([
+        ['routes.txt', 'route_id,route_short_name,route_long_name\nMETRO,M1,Fermi - Bengasi\n'],
+        [
+          'stops.txt',
+          [
+            'stop_id,stop_code,stop_name,stop_lat,stop_lon',
+            'S18,8212,METRO XVIII DICEMBRE,45.0715,7.6695',
+            'S99,100,PORTA NUOVA,45.0625,7.6788',
+          ].join('\n'),
+        ],
+      ]),
+    );
+    routeService.seedStaticIndex('torino-gtt', staticIdx);
+
+    const searchRes = await routeService.searchStops('torino xvii');
+    expect(searchRes.length).toBeGreaterThanOrEqual(1);
+    expect(searchRes[0].stopName).toBe('METRO XVIII DICEMBRE');
+
+    const now = Date.now();
+    routeService.registerScheduledStopProvider('torino-gtt', () => [
+      {
+        tripId: 'M1_T1',
+        vehicleId: 'torino-metro:M1_T1',
+        vehicleType: 'metro',
+        line: 'M1',
+        destination: 'BENGASI',
+        stopId: 'S18',
+        scheduledTimeMs: now + 180_000,
+        realTimeMs: now + 180_000,
+        delaySec: 0,
+        isLive: true,
+        isPassed: false,
+      },
+    ]);
+
+    const board = await routeService.getStopArrivals('S18', { feedId: 'torino-gtt' });
+    expect(board.arrivals).toHaveLength(1);
+    expect(board.arrivals[0].line).toBe('M1');
+    expect(board.arrivals[0].destination).toBe('BENGASI');
+  });
 });

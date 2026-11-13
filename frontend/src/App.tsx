@@ -30,7 +30,6 @@ import type {
   MapStopPin,
   MapStyle,
   RegionPreset,
-  SiblingStopInfo,
   StopSelection,
   VehicleRecord,
   VehicleType,
@@ -50,7 +49,6 @@ export default function App() {
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [selectedStop, setSelectedStop] = useState<StopSelection | null>(null);
   const [selectedAirportCode, setSelectedAirportCode] = useState<string | null>(null);
-  const [includeSiblings, setIncludeSiblings] = useState(false);
   const [selectedStopLine, setSelectedStopLine] = useState<string | null>(null);
   const [highlightedLineShape, setHighlightedLineShape] = useState<
     Array<[number, number]> | null
@@ -75,10 +73,7 @@ export default function App() {
   });
 
   const { route: selectedRoute, loading: routeLoading } = useVehicleRoute(selectedId);
-  const { data: stopArrivals, loading: stopArrivalsLoading } = useStopArrivals(
-    selectedStop,
-    includeSiblings,
-  );
+  const { data: stopArrivals, loading: stopArrivalsLoading } = useStopArrivals(selectedStop);
   const { board: airportBoard, loading: airportBoardLoading } =
     useAirportBoard(selectedAirportCode);
 
@@ -170,22 +165,7 @@ export default function App() {
     setHighlightedLineShape(null);
     if (stop) {
       setSelectedAirportCode(null);
-    } else {
-      setIncludeSiblings(false);
     }
-  }, []);
-
-  const handleSwitchSiblingStop = useCallback((sib: SiblingStopInfo) => {
-    setSelectedStop({
-      stopId: sib.stopId,
-      stopCode: sib.stopCode,
-      stopName: sib.stopName,
-      feedId: sib.feedId,
-      lat: sib.lat,
-      lon: sib.lon,
-    });
-    setSelectedStopLine(null);
-    setHighlightedLineShape(null);
   }, []);
 
   const handleSelectStopLine = useCallback(async (line: string | null, feedId?: string) => {
@@ -488,10 +468,7 @@ export default function App() {
           data={stopArrivals}
           loading={stopArrivalsLoading}
           selectedLine={selectedStopLine}
-          includeSiblings={includeSiblings}
-          onToggleIncludeSiblings={() => setIncludeSiblings((v) => !v)}
           onSelectLine={handleSelectStopLine}
-          onSwitchSiblingStop={handleSwitchSiblingStop}
           onSelectVehicle={(vehicleId) => {
             handleSelectStop(null);
             handleSelectVehicle(vehicleId);

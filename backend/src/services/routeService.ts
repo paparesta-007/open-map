@@ -79,8 +79,10 @@ function bboxesOverlap(a: BoundingBox, b: BoundingBox): boolean {
 
 function normalizeStopName(name: string): string {
   return name
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
     .toLowerCase()
-    .replace(/[^a-z0-9àèéìòù]+/g, ' ')
+    .replace(/[^a-z0-9]+/g, ' ')
     .trim();
 }
 
@@ -158,6 +160,12 @@ export type LiveRouteProvider = (
   trail: Array<[number, number]>,
 ) => VehicleRouteDetails | null | Promise<VehicleRouteDetails | null>;
 
+export type ScheduledStopProvider = (
+  stopId: string,
+  feedId: string,
+  nowMs: number,
+) => StopArrivalInfo[];
+
 interface StaticStopTimeEntry {
   stopId: string;
   sequence: number;
@@ -179,6 +187,7 @@ export class RouteService {
   private readonly store: InMemorySpatialStore;
   private readonly feedsById = new Map<string, TransitFeedConfig>();
   private readonly liveProviders = new Map<string, LiveRouteProvider>();
+  private readonly scheduledStopProviders = new Map<string, ScheduledStopProvider>();
 
   private readonly staticCache = new Map<string, CompactGtfsIndex>();
   private readonly tripUpdatesCache = new Map<string, CachedTripUpdatesFeed>();
@@ -220,6 +229,10 @@ export class RouteService {
 
   registerLiveRouteProvider(sourceId: string, provider: LiveRouteProvider): void {
     this.liveProviders.set(sourceId, provider);
+  }
+
+  registerScheduledStopProvider(sourceId: string, provider: ScheduledStopProvider): void {
+    this.scheduledStopProviders.set(sourceId, provider);
   }
 
   /** Allows tests to pre-seed a static GTFS index without network calls */
@@ -481,29 +494,54 @@ export class RouteService {
   }
 
   /**
-   * Searches stops by name or pole code across cached and viewport-adjacent GTFS feeds.
+   * Searches stops using multi-token fuzzy matching across stop names, codes, cities, and operators.
+   * Automatically loads matching city feeds if the user includes a city keyword (e.g. "torino xvii").
    */
   async searchStops(
     query: string,
     lat?: number,
     lon?: number,
-    limit = 6,
+    limit = 10,
   ): Promise<MapStopPin[]> {
-    const q = query.trim().toLowerCase();
-    if (q.length < 2) return [];
+    const normQ = normalizeStopName(query);
+    const rawLower = query.trim().toLowerCase();
+    if (normQ.length < 2) return [];
+
+    const tokens = normQ.split(/\s+/).filter(Boolean);
+    if (tokens.length === 0) return [];
+
+    // Lazy-load any city feeds explicitly mentioned in the query (even when viewport is elsewhere)
+    const feedsToEnsure = new Set<string>();
+    for (const [fid, cfg] of this.feedsById) {
+      const cityNorm = normalizeStopName(cfg.city);
+      const opNorm = normalizeStopName(cfg.operator);
+      const feedNorm = normalizeStopName(fid);
+      for (const tok of tokens) {
+        if (tok.length >= 3 && (cityNorm.includes(tok) || opNorm.includes(tok) || feedNorm.includes(tok))) {
+          feedsToEnsure.add(fid);
+        }
+      }
+    }
 
     if (lat !== undefined && lon !== undefined) {
-      const feedIds = this.discoverFeedsForBBox({
+      for (const fid of this.discoverFeedsForBBox({
         minLat: lat - 0.15,
         maxLat: lat + 0.15,
         minLon: lon - 0.2,
         maxLon: lon + 0.2,
-      });
+      }).slice(0, 3)) {
+        feedsToEnsure.add(fid);
+      }
+    }
+
+    if (feedsToEnsure.size > 0) {
       await Promise.all(
-        feedIds.slice(0, 3).map((fid) => {
-          const cfg = this.feedsById.get(fid);
-          return cfg ? this.loadStaticIndex(cfg) : Promise.resolve(null);
-        }),
+        Array.from(feedsToEnsure)
+          .slice(0, 5)
+          .map((fid) => {
+            const cfg = this.feedsById.get(fid);
+            return cfg && !this.staticCache.has(fid) ? this.loadStaticIndex(cfg) : Promise.resolve(null);
+          }),
       );
     }
 
@@ -513,21 +551,80 @@ export class RouteService {
       const cfg = this.feedsById.get(feedId);
       if (!cfg) continue;
 
+      const feedContext = `${normalizeStopName(cfg.city)} ${normalizeStopName(cfg.operator)} ${normalizeStopName(feedId)}`;
+      const feedMatchedTokens = tokens.filter((t) => feedContext.includes(t));
+      const hasExplicitCityMatch = feedMatchedTokens.length > 0;
+
       for (const [stopId, meta] of idx.stops) {
-        const nameLower = meta.name.toLowerCase();
+        const nameNorm = normalizeStopName(meta.name);
         const codeLower = meta.code?.toLowerCase() || '';
         const idLower = stopId.toLowerCase();
+        const descNorm = meta.desc ? normalizeStopName(meta.desc) : '';
 
+        // Exact code/ID shortcut
+        if (codeLower === rawLower || idLower === rawLower) {
+          matches.push({
+            pin: {
+              stopId,
+              stopCode: meta.code,
+              stopName: meta.name,
+              desc: meta.desc,
+              feedId,
+              vehicleType: cfg.defaultType,
+              lat: meta.lat,
+              lon: meta.lon,
+            },
+            score: 140,
+          });
+          continue;
+        }
+
+        const stopWords = nameNorm.split(/\s+/).filter(Boolean);
+        const combinedHaystack = `${nameNorm} ${codeLower} ${descNorm} ${feedContext}`;
+
+        let allTokensMatch = true;
         let score = 0;
-        if (codeLower === q || idLower === q) score = 100;
-        else if (nameLower === q) score = 95;
-        else if (nameLower.startsWith(q)) score = 80;
-        else if (nameLower.includes(q)) score = 60;
-        else continue;
+        let matchedInStopText = 0;
 
-        if (lat !== undefined && lon !== undefined) {
+        for (const tok of tokens) {
+          const wordExact = stopWords.some((w) => w === tok);
+          const wordPrefix = stopWords.some((w) => w.startsWith(tok));
+          const inName = nameNorm.includes(tok);
+          const inCodeOrDesc = codeLower.includes(tok) || descNorm.includes(tok);
+
+          if (wordExact) {
+            score += 42;
+            matchedInStopText++;
+          } else if (wordPrefix) {
+            score += 30;
+            matchedInStopText++;
+          } else if (inName) {
+            score += 18;
+            matchedInStopText++;
+          } else if (inCodeOrDesc) {
+            score += 14;
+            matchedInStopText++;
+          } else if (feedContext.includes(tok)) {
+            score += 16;
+          } else if (!combinedHaystack.includes(tok)) {
+            allTokensMatch = false;
+            break;
+          }
+        }
+
+        if (!allTokensMatch || matchedInStopText === 0) continue;
+
+        if (nameNorm === normQ) score += 45;
+        else if (nameNorm.startsWith(normQ)) score += 25;
+        else if (nameNorm.includes(normQ)) score += 12;
+
+        if (meta.desc && /metro|stazione|fs|rail/i.test(`${meta.name} ${meta.desc}`)) {
+          score += 6;
+        }
+
+        if (lat !== undefined && lon !== undefined && !hasExplicitCityMatch) {
           const distKm = haversineDistanceMeters(lat, lon, meta.lat, meta.lon) / 1000;
-          score -= Math.min(30, distKm * 0.5);
+          score -= Math.min(25, distKm * 0.4);
         }
 
         matches.push({
@@ -872,6 +969,20 @@ export class RouteService {
             isLive: true,
             isPassed: false,
           });
+        }
+
+        // Merge scheduled arrivals (e.g. Metro Torino M1, Milano ATM M1-M5, Roma Metro) when RT times are absent
+        const schedProvider = this.scheduledStopProviders.get(feedId);
+        if (schedProvider) {
+          const scheduled = schedProvider(targetStopId, feedId, now);
+          for (const sa of scheduled) {
+            const key = sa.tripId ? `trip:${sa.tripId}` : `${sa.line}:${sa.scheduledTimeMs}`;
+            if (seenKeys.has(key)) continue;
+            seenKeys.add(key);
+            lineSet.add(sa.line);
+            if (sa.destination) headsignSet.add(sa.destination);
+            poleArrivals.push(sa);
+          }
         }
       }
 
