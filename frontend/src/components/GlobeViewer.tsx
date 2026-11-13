@@ -43,15 +43,15 @@ function createImageryProvider(style: MapStyle): Cesium.UrlTemplateImageryProvid
   }
   if (style === '3d') {
     return new Cesium.UrlTemplateImageryProvider({
-      url: 'https://basemaps.cartocdn.com/light_all/{z}/{x}/{y}@2x.png',
-      maximumLevel: 19,
-      credit: 'CARTO / OpenStreetMap 3D',
+      url: 'https://services.arcgisonline.com/ArcGIS/rest/services/Canvas/World_Light_Gray_Base/MapServer/tile/{z}/{y}/{x}',
+      maximumLevel: 16,
+      credit: 'Esri Light Gray / OSM 3D',
     });
   }
   return new Cesium.UrlTemplateImageryProvider({
-    url: 'https://basemaps.cartocdn.com/rastertiles/voyager/{z}/{x}/{y}@2x.png',
+    url: 'https://services.arcgisonline.com/ArcGIS/rest/services/World_Street_Map/MapServer/tile/{z}/{y}/{x}',
     maximumLevel: 19,
-    credit: 'CARTO Voyager / OpenStreetMap',
+    credit: 'Esri World Street Map',
   });
 }
 

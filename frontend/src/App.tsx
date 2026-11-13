@@ -203,6 +203,7 @@ export default function App() {
             <VehicleLayer
               viewer={viewer}
               vehicles={vehicles}
+              mapStyle={mapStyle}
               selectedId={selectedId}
               hoveredId={hoverPick && !hoverPick.id.startsWith('stop::') ? hoverPick.id : null}
               followSelected={followSelected}

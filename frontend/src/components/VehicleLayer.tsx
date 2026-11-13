@@ -1,14 +1,16 @@
 import { useEffect, useRef } from 'react';
 import * as Cesium from 'cesium';
-import type { VehicleRecord } from '../types';
+import type { MapStyle, VehicleRecord } from '../types';
 import {
   computeSmoothDecay,
   extrapolatePosition,
   lerpHeadingDegrees,
 } from '../utils/interpolation';
+import { getVehicleModelUrlMap } from '../utils/proceduralModels';
 import {
   CESIUM_STROKE_COLORS,
   CESIUM_VEHICLE_COLORS,
+  extractVehicleBadgeLabel,
   getVehicleIconMap,
   resolveIconVariant,
   type IconVariant,
@@ -18,6 +20,14 @@ import {
 const LONG_RANGE_ICON_ALTITUDE_M = 2_600_000;
 /** City/metropolitan threshold for dense urban buses, trams, and metro */
 const URBAN_ICON_ALTITUDE_M = 240_000;
+/** Threshold below which vehicle name/line labels appear */
+const LONG_RANGE_LABEL_ALTITUDE_M = 130_000;
+const URBAN_LABEL_ALTITUDE_M = 36_000;
+const MAX_VISIBLE_LABELS = 90;
+/** Thresholds for 3D procedural vehicle models in '3d' map mode */
+const LONG_RANGE_3D_ALTITUDE_M = 55_000;
+const URBAN_3D_ALTITUDE_M = 14_000;
+const MAX_ACTIVE_3D_MODELS = 45;
 /** Smooth position & heading blend duration in ms after each snapshot */
 const SYNC_BLEND_MS = 850;
 /** Occlude vehicles on the opposite side of Earth (>2,500 km), never clip nearby vehicles */
@@ -26,6 +36,7 @@ const DEPTH_TEST_BYPASS_DISTANCE_M = 2_500_000;
 interface TrackedVehicle {
   record: VehicleRecord;
   variant: IconVariant;
+  badgeLabel: string;
   anchorLat: number;
   anchorLon: number;
   anchorTimeMs: number;
@@ -34,11 +45,17 @@ interface TrackedVehicle {
   prevHeading: number;
   point: Cesium.PointPrimitive;
   billboard: Cesium.Billboard;
+  label: Cesium.Label;
+  model: Cesium.Model | null;
+  modelVariant: IconVariant | null;
+  modelRequested: boolean;
+  disposed: boolean;
 }
 
 interface VehicleLayerProps {
   viewer: Cesium.Viewer;
   vehicles: VehicleRecord[];
+  mapStyle: MapStyle;
   selectedId: string | null;
   hoveredId: string | null;
   followSelected: boolean;
@@ -52,9 +69,29 @@ function shouldShowDetailedIcon(record: VehicleRecord, cameraAltitude: number): 
   return cameraAltitude < URBAN_ICON_ALTITUDE_M;
 }
 
+function shouldShowBadgeLabel(record: VehicleRecord, cameraAltitude: number): boolean {
+  if (record.type === 'aircraft' || record.type === 'ship' || record.type === 'train') {
+    return cameraAltitude < LONG_RANGE_LABEL_ALTITUDE_M;
+  }
+  return cameraAltitude < URBAN_LABEL_ALTITUDE_M;
+}
+
+function shouldShow3DModel(
+  record: VehicleRecord,
+  cameraAltitude: number,
+  mapStyle: MapStyle,
+): boolean {
+  if (mapStyle !== '3d') return false;
+  if (record.type === 'aircraft' || record.type === 'ship' || record.type === 'train') {
+    return cameraAltitude < LONG_RANGE_3D_ALTITUDE_M;
+  }
+  return cameraAltitude < URBAN_3D_ALTITUDE_M;
+}
+
 export function VehicleLayer({
   viewer,
   vehicles,
+  mapStyle,
   selectedId,
   hoveredId,
   followSelected,
@@ -62,13 +99,16 @@ export function VehicleLayer({
 }: VehicleLayerProps) {
   const pointsRef = useRef<Cesium.PointPrimitiveCollection | null>(null);
   const billboardsRef = useRef<Cesium.BillboardCollection | null>(null);
+  const labelsRef = useRef<Cesium.LabelCollection | null>(null);
   const trackedRef = useRef<Map<string, TrackedVehicle>>(new Map());
 
+  const mapStyleRef = useRef(mapStyle);
   const selectedIdRef = useRef(selectedId);
   const hoveredIdRef = useRef(hoveredId);
   const followSelectedRef = useRef(followSelected);
   const onLiveTelemetryRef = useRef(onLiveTelemetry);
 
+  mapStyleRef.current = mapStyle;
   selectedIdRef.current = selectedId;
   hoveredIdRef.current = hoveredId;
   followSelectedRef.current = followSelected;
@@ -79,16 +119,22 @@ export function VehicleLayer({
 
     const points = new Cesium.PointPrimitiveCollection();
     const billboards = new Cesium.BillboardCollection({ scene: viewer.scene });
+    const labels = new Cesium.LabelCollection({ scene: viewer.scene });
 
     viewer.scene.primitives.add(points);
     viewer.scene.primitives.add(billboards);
+    viewer.scene.primitives.add(labels);
 
     pointsRef.current = points;
     billboardsRef.current = billboards;
+    labelsRef.current = labels;
 
     const tracked = trackedRef.current;
+    const modelUrls = getVehicleModelUrlMap();
     const scratchCartesian = new Cesium.Cartesian3();
     const scratchCarto = new Cesium.Cartographic();
+    const scratchHpr = new Cesium.HeadingPitchRoll();
+    const scratchMatrix = new Cesium.Matrix4();
     let lastTelemetryEmit = 0;
 
     const removePreUpdate = viewer.scene.preUpdate.addEventListener(() => {
@@ -96,19 +142,23 @@ export function VehicleLayer({
 
       const camAlt = viewer.camera.positionCartographic.height;
       const camHeading = viewer.camera.heading;
+      const camPos = viewer.camera.positionWC;
       const nowMs = performance.now();
+      const activeMapStyle = mapStyleRef.current;
       const activeSelectedId = selectedIdRef.current;
       const activeHoveredId = hoveredIdRef.current;
 
-      // Subtle zoom-adaptive icon scale so city maps never feel overcrowded
       const baseScale =
         camAlt < 12_000
-          ? 0.56
+          ? 0.42
           : camAlt < 60_000
-            ? 0.48
+            ? 0.36
             : camAlt < 400_000
-              ? 0.44
-              : 0.39;
+              ? 0.32
+              : 0.28;
+
+      let activeLabels = 0;
+      let activeModels = 0;
 
       for (const item of tracked.values()) {
         const elapsedMs = Math.max(0, nowMs - item.anchorTimeMs);
@@ -146,26 +196,116 @@ export function VehicleLayer({
 
         const isSelected = item.record.id === activeSelectedId;
         const isHovered = item.record.id === activeHoveredId;
-        const useBillboard = isSelected || isHovered || shouldShowDetailedIcon(item.record, camAlt);
+        const distToCam = Cesium.Cartesian3.distance(camPos, scratchCartesian);
+        const isNearCamera = distToCam < Math.max(camAlt * 2.4, 22_000);
 
-        if (useBillboard) {
-          item.point.show = false;
-          item.billboard.show = true;
-          item.billboard.position = scratchCartesian;
-          item.billboard.rotation = camHeading - Cesium.Math.toRadians(heading);
-          item.billboard.scale = isSelected
-            ? baseScale * 1.38
-            : isHovered
-              ? baseScale * 1.2
-              : item.record.type === 'aircraft'
-                ? baseScale * 1.08
-                : baseScale;
-        } else {
+        const wants3D =
+          shouldShow3DModel(item.record, camAlt, activeMapStyle) &&
+          (isSelected || isHovered || (isNearCamera && activeModels < MAX_ACTIVE_3D_MODELS));
+
+        if (wants3D) {
+          activeModels += 1;
+
+          // If variant changed (e.g. helicopter flag resolved), drop stale model
+          if (item.model && item.modelVariant !== item.variant) {
+            viewer.scene.primitives.remove(item.model);
+            item.model = null;
+            item.modelVariant = null;
+            item.modelRequested = false;
+          }
+
+          if (!item.model && !item.modelRequested) {
+            item.modelRequested = true;
+            const requestedVariant = item.variant;
+            Cesium.Model.fromGltfAsync({
+              url: modelUrls[requestedVariant],
+              id: item.record.id,
+              minimumPixelSize: 28,
+              maximumScale: 6,
+              scale: isSelected ? 1.35 : 1.0,
+            })
+              .then((loadedModel) => {
+                if (item.disposed || viewer.isDestroyed()) {
+                  loadedModel.destroy();
+                  return;
+                }
+                loadedModel.show = mapStyleRef.current === '3d';
+                viewer.scene.primitives.add(loadedModel);
+                item.model = loadedModel;
+                item.modelVariant = requestedVariant;
+              })
+              .catch(() => {
+                item.modelRequested = false;
+              });
+          }
+        } else if (item.model) {
+          viewer.scene.primitives.remove(item.model);
+          item.model = null;
+          item.modelVariant = null;
+          item.modelRequested = false;
+        }
+
+        const showing3D = Boolean(wants3D && item.model && item.model.ready);
+
+        if (showing3D && item.model) {
+          scratchHpr.heading = Cesium.Math.toRadians(heading) - Cesium.Math.PI_OVER_TWO;
+          scratchHpr.pitch = 0;
+          scratchHpr.roll = 0;
+          Cesium.Transforms.headingPitchRollToFixedFrame(
+            scratchCartesian,
+            scratchHpr,
+            undefined,
+            undefined,
+            scratchMatrix,
+          );
+          Cesium.Matrix4.clone(scratchMatrix, item.model.modelMatrix);
+          item.model.scale = isSelected ? 1.35 : isHovered ? 1.18 : 1.0;
+          item.model.show = true;
+
           item.billboard.show = false;
-          item.point.show = true;
-          item.point.position = scratchCartesian;
-          item.point.pixelSize = item.record.type === 'aircraft' ? 5.5 : 4.2;
-          item.point.outlineWidth = 1.2;
+          item.point.show = false;
+        } else {
+          if (item.model) {
+            item.model.show = false;
+          }
+          const useBillboard =
+            isSelected || isHovered || shouldShowDetailedIcon(item.record, camAlt);
+
+          if (useBillboard) {
+            item.point.show = false;
+            item.billboard.show = true;
+            item.billboard.position = scratchCartesian;
+            item.billboard.rotation = camHeading - Cesium.Math.toRadians(heading);
+            item.billboard.scale = isSelected
+              ? baseScale * 1.38
+              : isHovered
+                ? baseScale * 1.2
+                : item.record.type === 'aircraft'
+                  ? baseScale * 1.08
+                  : baseScale;
+          } else {
+            item.billboard.show = false;
+            item.point.show = true;
+            item.point.position = scratchCartesian;
+            item.point.pixelSize = item.record.type === 'aircraft' ? 5.5 : 4.2;
+            item.point.outlineWidth = 1.2;
+          }
+        }
+
+        const showLabel =
+          Boolean(item.badgeLabel) &&
+          (isSelected ||
+            isHovered ||
+            (shouldShowBadgeLabel(item.record, camAlt) &&
+              isNearCamera &&
+              activeLabels < MAX_VISIBLE_LABELS));
+
+        if (showLabel) {
+          activeLabels += 1;
+          item.label.show = true;
+          item.label.position = scratchCartesian;
+        } else {
+          item.label.show = false;
         }
 
         if (isSelected) {
@@ -201,20 +341,29 @@ export function VehicleLayer({
 
     return () => {
       removePreUpdate();
+      for (const item of tracked.values()) {
+        item.disposed = true;
+        if (item.model && !viewer.isDestroyed()) {
+          viewer.scene.primitives.remove(item.model);
+        }
+      }
       tracked.clear();
       if (!viewer.isDestroyed()) {
         viewer.scene.primitives.remove(points);
         viewer.scene.primitives.remove(billboards);
+        viewer.scene.primitives.remove(labels);
       }
       pointsRef.current = null;
       billboardsRef.current = null;
+      labelsRef.current = null;
     };
   }, [viewer]);
 
   useEffect(() => {
     const points = pointsRef.current;
     const billboards = billboardsRef.current;
-    if (!points || !billboards) return;
+    const labels = labelsRef.current;
+    if (!points || !billboards || !labels) return;
 
     const icons = getVehicleIconMap();
     const tracked = trackedRef.current;
@@ -225,6 +374,7 @@ export function VehicleLayer({
       incomingIds.add(v.id);
       const existing = tracked.get(v.id);
       const nextVariant = resolveIconVariant(v);
+      const nextBadgeLabel = extractVehicleBadgeLabel(v);
 
       if (existing) {
         const elapsedMs = Math.max(0, nowMs - existing.anchorTimeMs);
@@ -253,6 +403,10 @@ export function VehicleLayer({
           existing.variant = nextVariant;
           existing.billboard.image = icons[nextVariant];
         }
+        if (existing.badgeLabel !== nextBadgeLabel) {
+          existing.badgeLabel = nextBadgeLabel;
+          existing.label.text = nextBadgeLabel;
+        }
 
         existing.record = v;
         existing.anchorLat = v.lat;
@@ -280,7 +434,7 @@ export function VehicleLayer({
           id: v.id,
           position,
           image: icons[nextVariant],
-          scale: 0.46,
+          scale: 0.34,
           rotation: viewer.camera.heading - Cesium.Math.toRadians(v.heading),
           verticalOrigin: Cesium.VerticalOrigin.CENTER,
           horizontalOrigin: Cesium.HorizontalOrigin.CENTER,
@@ -288,9 +442,27 @@ export function VehicleLayer({
           show: true,
         });
 
+        const label = labels.add({
+          id: v.id,
+          position,
+          text: nextBadgeLabel,
+          font: '600 11px Inter, system-ui, -apple-system, sans-serif',
+          style: Cesium.LabelStyle.FILL,
+          fillColor: Cesium.Color.fromCssColorString('#0f172a'),
+          showBackground: true,
+          backgroundColor: Cesium.Color.fromCssColorString('rgba(255, 255, 255, 0.92)'),
+          backgroundPadding: new Cesium.Cartesian2(5, 2.5),
+          pixelOffset: new Cesium.Cartesian2(0, 18),
+          verticalOrigin: Cesium.VerticalOrigin.TOP,
+          horizontalOrigin: Cesium.HorizontalOrigin.CENTER,
+          disableDepthTestDistance: DEPTH_TEST_BYPASS_DISTANCE_M,
+          show: false,
+        });
+
         tracked.set(v.id, {
           record: v,
           variant: nextVariant,
+          badgeLabel: nextBadgeLabel,
           anchorLat: v.lat,
           anchorLon: v.lon,
           anchorTimeMs: nowMs,
@@ -299,14 +471,24 @@ export function VehicleLayer({
           prevHeading: v.heading,
           point,
           billboard,
+          label,
+          model: null,
+          modelVariant: null,
+          modelRequested: false,
+          disposed: false,
         });
       }
     }
 
     for (const [id, item] of tracked) {
       if (!incomingIds.has(id)) {
+        item.disposed = true;
+        if (item.model && !viewer.isDestroyed()) {
+          viewer.scene.primitives.remove(item.model);
+        }
         points.remove(item.point);
         billboards.remove(item.billboard);
+        labels.remove(item.label);
         tracked.delete(id);
       }
     }
