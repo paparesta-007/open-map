@@ -5,7 +5,7 @@ import type { VehicleRecord, VehicleType } from '../types';
 
 export type IconVariant = VehicleType | 'helicopter';
 
-const ICON_SIZE = 96;
+const ICON_SIZE = 256;
 
 function createHiDpiCanvas(draw: (ctx: CanvasRenderingContext2D) => void): HTMLCanvasElement {
   const canvas = document.createElement('canvas');
@@ -14,7 +14,9 @@ function createHiDpiCanvas(draw: (ctx: CanvasRenderingContext2D) => void): HTMLC
   const ctx = canvas.getContext('2d');
   if (ctx) {
     ctx.clearRect(0, 0, ICON_SIZE, ICON_SIZE);
-    ctx.scale(1.5, 1.5); // Map 64x64 logical design space cleanly to 96x96 HiDPI pixels
+    ctx.imageSmoothingEnabled = true;
+    ctx.imageSmoothingQuality = 'high';
+    ctx.scale(4, 4); // 4x supersampling over 64x64 logical space for razor-sharp WebGL billboards
     ctx.lineJoin = 'round';
     ctx.lineCap = 'round';
     draw(ctx);
@@ -28,19 +30,15 @@ function strokeWithHalo(
   fillHex: string,
   strokeHex: string,
 ) {
-  ctx.save();
-  ctx.shadowColor = 'rgba(15, 23, 42, 0.24)';
-  ctx.shadowBlur = 4;
-  ctx.shadowOffsetY = 1.5;
-  ctx.lineWidth = 5.4;
+  // Crisp solid white outer halo (no shadowBlur to avoid muddy/scratched edges)
+  ctx.lineWidth = 4.8;
   ctx.strokeStyle = '#ffffff';
   ctx.stroke(path);
-  ctx.restore();
 
   ctx.fillStyle = fillHex;
   ctx.fill(path);
 
-  ctx.lineWidth = 1.65;
+  ctx.lineWidth = 1.4;
   ctx.strokeStyle = strokeHex;
   ctx.stroke(path);
 }

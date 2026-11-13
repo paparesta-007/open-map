@@ -1,12 +1,20 @@
 import GtfsRealtimeBindings from 'gtfs-realtime-bindings';
 import type { TransitFeedConfig } from '../config/transitFeeds.js';
 import type { InMemorySpatialStore } from '../store/spatialStore.js';
-import type { RouteStopInfo, VehicleRecord, VehicleRouteDetails } from '../types.js';
+import type {
+  RouteStopInfo,
+  StopArrivalInfo,
+  StopArrivalsResponse,
+  VehicleRecord,
+  VehicleRouteDetails,
+} from '../types.js';
 import { haversineDistanceMeters } from '../utils/geo.js';
 import { buildCompactGtfsIndex, type CompactGtfsIndex } from '../utils/gtfsParser.js';
 import { fetchSelectiveZipEntries } from '../utils/zipSelectiveExtractor.js';
 
 interface CachedTripUpdateEntry {
+  tripId?: string;
+  routeId?: string;
   stopUpdates: Array<{
     stopId: string;
     sequence?: number;
@@ -161,6 +169,142 @@ export class RouteService {
     return resolved;
   }
 
+  async getStopArrivals(
+    stopId: string,
+    options?: { feedId?: string; lat?: number; lon?: number; name?: string },
+  ): Promise<StopArrivalsResponse> {
+    const now = Date.now();
+    const candidateVehicles =
+      options?.lat !== undefined && options?.lon !== undefined
+        ? this.store.queryBBox(
+            {
+              minLat: options.lat - 0.25,
+              maxLat: options.lat + 0.25,
+              minLon: options.lon - 0.35,
+              maxLon: options.lon + 0.35,
+            },
+            ['bus', 'tram', 'metro', 'train'],
+            2500,
+          )
+        : [];
+
+    const feedIds = new Set<string>();
+    if (options?.feedId && this.feedsById.has(options.feedId)) {
+      feedIds.add(options.feedId);
+    }
+    for (const v of candidateVehicles) {
+      const src = v.meta?.source || v.id.split(':')[0];
+      if (this.feedsById.has(src)) {
+        feedIds.add(src);
+      }
+    }
+
+    const vehiclesByTrip = new Map<string, VehicleRecord>();
+    const vehiclesByRawId = new Map<string, VehicleRecord>();
+    for (const v of candidateVehicles) {
+      if (v.meta?.tripId) vehiclesByTrip.set(v.meta.tripId, v);
+      if (v.meta?.vehicleRawId) vehiclesByRawId.set(v.meta.vehicleRawId, v);
+    }
+
+    let resolvedName = options?.name?.trim() || '';
+    let resolvedLat = options?.lat;
+    let resolvedLon = options?.lon;
+    const arrivals: StopArrivalInfo[] = [];
+    const seenKeys = new Set<string>();
+
+    for (const feedId of feedIds) {
+      const feedCfg = this.feedsById.get(feedId);
+      if (!feedCfg) continue;
+
+      const [staticIdx, tuFeed] = await Promise.all([
+        this.loadStaticIndex(feedCfg),
+        this.loadTripUpdates(feedCfg),
+      ]);
+
+      const staticStop = staticIdx?.stops.get(stopId);
+      if (staticStop) {
+        if (!resolvedName) resolvedName = staticStop.name;
+        if (resolvedLat === undefined) resolvedLat = staticStop.lat;
+        if (resolvedLon === undefined) resolvedLon = staticStop.lon;
+      }
+
+      if (tuFeed) {
+        for (const [tripId, entry] of tuFeed.byTripId) {
+          const match = entry.stopUpdates.find((stu) => stu.stopId === stopId);
+          if (!match) continue;
+
+          const liveVehicle = vehiclesByTrip.get(tripId);
+          const dedupeKey = liveVehicle ? liveVehicle.id : `${feedId}:${tripId}`;
+          if (seenKeys.has(dedupeKey)) continue;
+          seenKeys.add(dedupeKey);
+
+          const tripMeta = staticIdx?.trips.get(tripId);
+          const effectiveRouteId = entry.routeId || tripMeta?.routeId || liveVehicle?.meta?.routeId || '';
+          const routeMeta = effectiveRouteId ? staticIdx?.routes.get(effectiveRouteId) : undefined;
+          const line =
+            routeMeta?.shortName ||
+            liveVehicle?.meta?.routeId ||
+            effectiveRouteId ||
+            liveVehicle?.callsign ||
+            '?';
+
+          const realTimeMs = match.arrivalTimeMs;
+          const effectiveDelay = match.delaySec ?? entry.delaySec;
+          const scheduledTimeMs =
+            realTimeMs !== undefined && typeof effectiveDelay === 'number'
+              ? realTimeMs - effectiveDelay * 1000
+              : undefined;
+
+          arrivals.push({
+            tripId,
+            vehicleId: liveVehicle?.id,
+            vehicleType: liveVehicle?.type ?? feedCfg.defaultType,
+            line,
+            destination: tripMeta?.headsign?.trim() || routeMeta?.longName || undefined,
+            scheduledTimeMs,
+            realTimeMs,
+            delaySec: effectiveDelay,
+            isPassed: realTimeMs !== undefined ? realTimeMs < now - 30_000 : false,
+          });
+        }
+      }
+
+      // Also include live vehicles currently reporting this exact stopId even if TripUpdates missed them
+      for (const v of candidateVehicles) {
+        if (v.meta?.stopId !== stopId) continue;
+        if (seenKeys.has(v.id)) continue;
+        seenKeys.add(v.id);
+        const tripMeta = v.meta?.tripId ? staticIdx?.trips.get(v.meta.tripId) : undefined;
+        const routeMeta = v.meta?.rawRouteId ? staticIdx?.routes.get(v.meta.rawRouteId) : undefined;
+        arrivals.push({
+          tripId: v.meta?.tripId,
+          vehicleId: v.id,
+          vehicleType: v.type,
+          line: routeMeta?.shortName || v.meta?.routeId || v.callsign,
+          destination: tripMeta?.headsign?.trim() || routeMeta?.longName || undefined,
+          isPassed: false,
+        });
+      }
+    }
+
+    arrivals.sort((a, b) => {
+      const aPassed = a.isPassed ? 1 : 0;
+      const bPassed = b.isPassed ? 1 : 0;
+      if (aPassed !== bPassed) return aPassed - bPassed;
+      const at = a.realTimeMs ?? a.scheduledTimeMs ?? Number.MAX_SAFE_INTEGER;
+      const bt = b.realTimeMs ?? b.scheduledTimeMs ?? Number.MAX_SAFE_INTEGER;
+      return at - bt;
+    });
+
+    return {
+      stopId,
+      stopName: resolvedName || stopId,
+      lat: resolvedLat,
+      lon: resolvedLon,
+      arrivals: arrivals.slice(0, 30),
+    };
+  }
+
   private buildTrailRoute(
     vehicle: VehicleRecord,
     trail: Array<[number, number]>,
@@ -234,9 +378,10 @@ export class RouteService {
         const stopMeta = idx.stops.get(stu.stopId);
         if (!stopMeta) continue;
         const realTimeMs = stu.arrivalTimeMs;
+        const effectiveDelay = stu.delaySec ?? tuEntry.delaySec;
         const scheduledTimeMs =
-          realTimeMs !== undefined && typeof stu.delaySec === 'number'
-            ? realTimeMs - stu.delaySec * 1000
+          realTimeMs !== undefined && typeof effectiveDelay === 'number'
+            ? realTimeMs - effectiveDelay * 1000
             : undefined;
         allStops.push({
           id: stu.stopId,
@@ -247,7 +392,7 @@ export class RouteService {
           arrivalTimeMs: realTimeMs,
           scheduledTimeMs,
           realTimeMs,
-          delaySec: stu.delaySec,
+          delaySec: effectiveDelay,
         });
       }
     } else if (vehicle.meta?.stopId) {
@@ -435,6 +580,8 @@ export class RouteService {
           }
 
           const entry: CachedTripUpdateEntry = {
+            tripId: tu.trip?.tripId || undefined,
+            routeId: tu.trip?.routeId || undefined,
             stopUpdates,
             delaySec: typeof tu.delay === 'number' ? tu.delay : undefined,
           };

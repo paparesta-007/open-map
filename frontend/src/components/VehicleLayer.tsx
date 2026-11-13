@@ -35,6 +35,7 @@ const DEPTH_TEST_BYPASS_DISTANCE_M = 2_500_000;
 
 interface TrackedVehicle {
   record: VehicleRecord;
+  hash: number;
   variant: IconVariant;
   badgeLabel: string;
   anchorLat: number;
@@ -60,6 +61,32 @@ interface VehicleLayerProps {
   hoveredId: string | null;
   followSelected: boolean;
   onLiveTelemetry?: (vehicle: VehicleRecord | null) => void;
+}
+
+function hashVehicleId(id: string): number {
+  let h = 2166136261;
+  for (let i = 0; i < id.length; i++) {
+    h ^= id.charCodeAt(i);
+    h = Math.imul(h, 16777619);
+  }
+  return h >>> 0;
+}
+
+/**
+ * Deterministic altitude-based density thinning:
+ * as the camera zooms out, fewer vehicles are shown so the globe stays clean and readable.
+ */
+function shouldKeepAtAltitude(hash: number, type: VehicleRecord['type'], camAlt: number): boolean {
+  if (camAlt < 120_000) return true;
+  if (type === 'bus' || type === 'tram' || type === 'metro') {
+    if (camAlt > 1_200_000) return hash % 14 === 0;
+    if (camAlt > 450_000) return hash % 6 === 0;
+    return hash % 3 === 0;
+  }
+  if (camAlt > 4_000_000) return hash % 5 === 0;
+  if (camAlt > 1_800_000) return hash % 3 === 0;
+  if (camAlt > 700_000) return hash % 2 === 0;
+  return true;
 }
 
 function shouldShowDetailedIcon(record: VehicleRecord, cameraAltitude: number): boolean {
@@ -148,14 +175,15 @@ export function VehicleLayer({
       const activeSelectedId = selectedIdRef.current;
       const activeHoveredId = hoveredIdRef.current;
 
+      // 256x256 supersampled canvas icons scaled down for razor-sharp rendering
       const baseScale =
         camAlt < 12_000
-          ? 0.42
+          ? 0.165
           : camAlt < 60_000
-            ? 0.36
+            ? 0.145
             : camAlt < 400_000
-              ? 0.32
-              : 0.28;
+              ? 0.13
+              : 0.115;
 
       let activeLabels = 0;
       let activeModels = 0;
@@ -196,6 +224,19 @@ export function VehicleLayer({
 
         const isSelected = item.record.id === activeSelectedId;
         const isHovered = item.record.id === activeHoveredId;
+        const visibleByZoom =
+          isSelected ||
+          isHovered ||
+          shouldKeepAtAltitude(item.hash, item.record.type, camAlt);
+
+        if (!visibleByZoom) {
+          if (item.model) item.model.show = false;
+          item.billboard.show = false;
+          item.point.show = false;
+          item.label.show = false;
+          continue;
+        }
+
         const distToCam = Cesium.Cartesian3.distance(camPos, scratchCartesian);
         const isNearCamera = distToCam < Math.max(camAlt * 2.4, 22_000);
 
@@ -434,7 +475,7 @@ export function VehicleLayer({
           id: v.id,
           position,
           image: icons[nextVariant],
-          scale: 0.34,
+          scale: 0.13,
           rotation: viewer.camera.heading - Cesium.Math.toRadians(v.heading),
           verticalOrigin: Cesium.VerticalOrigin.CENTER,
           horizontalOrigin: Cesium.HorizontalOrigin.CENTER,
@@ -461,6 +502,7 @@ export function VehicleLayer({
 
         tracked.set(v.id, {
           record: v,
+          hash: hashVehicleId(v.id),
           variant: nextVariant,
           badgeLabel: nextBadgeLabel,
           anchorLat: v.lat,

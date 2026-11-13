@@ -53,5 +53,20 @@ export async function createServerApp(options?: {
     return details;
   });
 
+  fastify.get<{
+    Params: { stopId: string };
+    Querystring: { feedId?: string; lat?: string; lon?: string; name?: string };
+  }>('/api/stops/:stopId/arrivals', async (req) => {
+    const stopId = decodeURIComponent(req.params.stopId);
+    const lat = req.query.lat !== undefined ? Number(req.query.lat) : undefined;
+    const lon = req.query.lon !== undefined ? Number(req.query.lon) : undefined;
+    return routeService.getStopArrivals(stopId, {
+      feedId: req.query.feedId,
+      lat: Number.isFinite(lat) ? lat : undefined,
+      lon: Number.isFinite(lon) ? lon : undefined,
+      name: req.query.name,
+    });
+  });
+
   return { fastify, store, gateway, routeService };
 }

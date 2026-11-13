@@ -64,7 +64,7 @@ export function TelemetryCard({
   onFitRoute,
   onClose,
 }: TelemetryCardProps) {
-  const [showPrevious, setShowPrevious] = useState(false);
+  const [showPrevious, setShowPrevious] = useState(true);
 
   const theme = CATEGORY_THEMES[vehicle.type];
   const isAviationOrMarine = vehicle.type === 'aircraft' || vehicle.type === 'ship';

@@ -92,3 +92,23 @@ export interface VehicleRouteDetails {
   delaySec?: number;
   source: 'gtfs' | 'trail';
 }
+
+export interface StopArrivalInfo {
+  tripId?: string;
+  vehicleId?: string;
+  vehicleType: VehicleType;
+  line: string;
+  destination?: string;
+  scheduledTimeMs?: number;
+  realTimeMs?: number;
+  delaySec?: number;
+  isPassed?: boolean;
+}
+
+export interface StopArrivalsResponse {
+  stopId: string;
+  stopName: string;
+  lat?: number;
+  lon?: number;
+  arrivals: StopArrivalInfo[];
+}

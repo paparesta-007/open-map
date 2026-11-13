@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import * as Cesium from 'cesium';
 import 'cesium/Build/Cesium/Widgets/widgets.css';
-import type { BoundingBox, FitBoundsTarget, MapStyle } from '../types';
+import type { BoundingBox, FitBoundsTarget, MapStyle, StopSelection } from '../types';
 import { computeCameraBounds } from '../utils/cameraBounds';
 
 const ENV_ION_TOKEN = (import.meta.env.VITE_CESIUM_ION_TOKEN || '').trim();
@@ -26,6 +26,7 @@ interface GlobeViewerProps {
   mapStyle: MapStyle;
   onCameraChange: (bbox: BoundingBox, altitude: number) => void;
   onSelectVehicle: (vehicleId: string | null) => void;
+  onSelectStop?: (stop: StopSelection | null) => void;
   onHoverPick: (pick: HoverPickEvent | null) => void;
   onUserPanStart?: () => void;
   flyToTarget: CameraTarget | null;
@@ -61,6 +62,7 @@ export function GlobeViewer({
   mapStyle,
   onCameraChange,
   onSelectVehicle,
+  onSelectStop,
   onHoverPick,
   onUserPanStart,
   flyToTarget,
@@ -75,11 +77,13 @@ export function GlobeViewer({
 
   const onCameraChangeRef = useRef(onCameraChange);
   const onSelectVehicleRef = useRef(onSelectVehicle);
+  const onSelectStopRef = useRef(onSelectStop);
   const onHoverPickRef = useRef(onHoverPick);
   const onUserPanStartRef = useRef(onUserPanStart);
 
   onCameraChangeRef.current = onCameraChange;
   onSelectVehicleRef.current = onSelectVehicle;
+  onSelectStopRef.current = onSelectStop;
   onHoverPickRef.current = onHoverPick;
   onUserPanStartRef.current = onUserPanStart;
 
@@ -169,11 +173,24 @@ export function GlobeViewer({
     handler.setInputAction((movement: Cesium.ScreenSpaceEventHandler.PositionedEvent) => {
       const picked = cesiumViewer.scene.pick(movement.position);
       if (Cesium.defined(picked) && typeof picked.id === 'string') {
-        if (!picked.id.startsWith('stop::')) {
+        if (picked.id.startsWith('stop::')) {
+          const [, rawStopId = '', rawName = '', , rawFeedId = '', rawLat = '', rawLon = ''] =
+            picked.id.split('::');
+          const lat = Number(rawLat);
+          const lon = Number(rawLon);
+          onSelectStopRef.current?.({
+            stopId: decodeURIComponent(rawStopId),
+            stopName: decodeURIComponent(rawName),
+            feedId: rawFeedId ? decodeURIComponent(rawFeedId) : undefined,
+            lat: Number.isFinite(lat) ? lat : undefined,
+            lon: Number.isFinite(lon) ? lon : undefined,
+          });
+        } else {
           onSelectVehicleRef.current(picked.id);
         }
       } else {
         onSelectVehicleRef.current(null);
+        onSelectStopRef.current?.(null);
       }
     }, Cesium.ScreenSpaceEventType.LEFT_CLICK);
 
@@ -193,9 +210,7 @@ export function GlobeViewer({
 
       const picked = cesiumViewer.scene.pick(movement.endPosition);
       if (Cesium.defined(picked) && typeof picked.id === 'string') {
-        cesiumViewer.scene.canvas.style.cursor = picked.id.startsWith('stop::')
-          ? 'default'
-          : 'pointer';
+        cesiumViewer.scene.canvas.style.cursor = 'pointer';
         onHoverPickRef.current({
           id: picked.id,
           x: movement.endPosition.x,

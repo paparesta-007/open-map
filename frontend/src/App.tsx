@@ -7,10 +7,12 @@ import {
 } from './components/GlobeViewer';
 import { HoverTooltip } from './components/HoverTooltip';
 import { RouteLayer } from './components/RouteLayer';
+import { StopArrivalsCard } from './components/StopArrivalsCard';
 import { TelemetryCard } from './components/TelemetryCard';
 import { VehicleLayer } from './components/VehicleLayer';
 import { ALL_VEHICLE_TYPES } from './config/theme';
 import { useLiveStream } from './hooks/useLiveStream';
+import { useStopArrivals } from './hooks/useStopArrivals';
 import { useVehicleRoute } from './hooks/useVehicleRoute';
 import type {
   BoundingBox,
@@ -18,6 +20,7 @@ import type {
   HoveredItemInfo,
   MapStyle,
   RegionPreset,
+  StopSelection,
   VehicleRecord,
   VehicleType,
 } from './types';
@@ -34,6 +37,7 @@ export default function App() {
   const [search, setSearch] = useState('');
   const [mapStyle, setMapStyle] = useState<MapStyle>('normal');
   const [selectedId, setSelectedId] = useState<string | null>(null);
+  const [selectedStop, setSelectedStop] = useState<StopSelection | null>(null);
   const [liveSelectedVehicle, setLiveSelectedVehicle] = useState<VehicleRecord | null>(null);
   const [hoverPick, setHoverPick] = useState<HoverPickEvent | null>(null);
   const [followSelected, setFollowSelected] = useState(false);
@@ -51,12 +55,15 @@ export default function App() {
   });
 
   const { route: selectedRoute, loading: routeLoading } = useVehicleRoute(selectedId);
+  const { data: stopArrivals, loading: stopArrivalsLoading } = useStopArrivals(selectedStop);
 
   // Escape key closes active selection or clears search
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
-        if (selectedId) {
+        if (selectedStop) {
+          setSelectedStop(null);
+        } else if (selectedId) {
           setSelectedId(null);
           setFollowSelected(false);
           setLiveSelectedVehicle(null);
@@ -67,7 +74,7 @@ export default function App() {
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [selectedId, search]);
+  }, [selectedId, selectedStop, search]);
 
   useEffect(() => {
     const timer = window.setTimeout(() => {
@@ -167,7 +174,9 @@ export default function App() {
   const hoveredInfo: HoveredItemInfo | null = useMemo(() => {
     if (!hoverPick) return null;
     if (hoverPick.id.startsWith('stop::')) {
-      const [, stopName = '', etaLabel = ''] = hoverPick.id.split('::');
+      const [, , rawStopName = '', rawEta = ''] = hoverPick.id.split('::');
+      const stopName = decodeURIComponent(rawStopName);
+      const etaLabel = rawEta ? decodeURIComponent(rawEta) : '';
       return {
         kind: 'stop',
         stopName,
@@ -188,6 +197,7 @@ export default function App() {
         mapStyle={mapStyle}
         onCameraChange={handleCameraChange}
         onSelectVehicle={handleSelectVehicle}
+        onSelectStop={setSelectedStop}
         onHoverPick={setHoverPick}
         onUserPanStart={handleUserPanStart}
         flyToTarget={flyToTarget}
@@ -239,6 +249,19 @@ export default function App() {
           onToggleFollow={() => setFollowSelected((prev) => !prev)}
           onFitRoute={handleFitRoute}
           onClose={() => handleSelectVehicle(null)}
+        />
+      )}
+
+      {selectedStop && (
+        <StopArrivalsCard
+          stop={selectedStop}
+          data={stopArrivals}
+          loading={stopArrivalsLoading}
+          onSelectVehicle={(vehicleId) => {
+            setSelectedStop(null);
+            handleSelectVehicle(vehicleId);
+          }}
+          onClose={() => setSelectedStop(null)}
         />
       )}
     </main>

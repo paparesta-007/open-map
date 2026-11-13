@@ -109,3 +109,31 @@ export interface FitBoundsTarget {
   points: Array<[number, number]>;
   nonce: number;
 }
+
+export interface StopSelection {
+  stopId: string;
+  stopName: string;
+  feedId?: string;
+  lat?: number;
+  lon?: number;
+}
+
+export interface StopArrivalInfo {
+  tripId?: string;
+  vehicleId?: string;
+  vehicleType: VehicleType;
+  line: string;
+  destination?: string;
+  scheduledTimeMs?: number;
+  realTimeMs?: number;
+  delaySec?: number;
+  isPassed?: boolean;
+}
+
+export interface StopArrivalsResponse {
+  stopId: string;
+  stopName: string;
+  lat?: number;
+  lon?: number;
+  arrivals: StopArrivalInfo[];
+}

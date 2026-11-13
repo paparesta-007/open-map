@@ -138,7 +138,15 @@ export class ClientGateway {
     if (session.ws.readyState !== WebSocket.OPEN) return;
 
     const maxResults =
-      session.altitude < 250_000 ? 4500 : session.altitude < 1_500_000 ? 3600 : 2800;
+      session.altitude < 30_000
+        ? 3500
+        : session.altitude < 180_000
+          ? 1800
+          : session.altitude < 700_000
+            ? 900
+            : session.altitude < 2_500_000
+              ? 450
+              : 220;
 
     const vehicles =
       session.filters.length === 0

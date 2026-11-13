@@ -142,6 +142,7 @@ export function RouteLayer({ viewer, vehicle, route }: RouteLayerProps) {
     if (!vType || !route || route.allStops.length === 0) return;
 
     const baseColor = Cesium.Color.fromCssColorString(CATEGORY_THEMES[vType].hex);
+    const feedId = vehicle?.meta?.source || vehicle?.id.split(':')[0] || '';
 
     const renderStops = () => {
       if (viewer.isDestroyed() || !stopPointsRef.current) return;
@@ -158,14 +159,14 @@ export function RouteLayer({ viewer, vehicle, route }: RouteLayerProps) {
         const isTerminus = idx === totalStops - 1;
         const isNext = Boolean(stop.isNext);
         const isPassed = Boolean(stop.isPassed);
-        const eta = formatEtaLabel(stop.arrivalTimeMs) ?? '';
+        const eta = formatEtaLabel(stop.realTimeMs ?? stop.arrivalTimeMs) ?? '';
 
         stopPoints.add({
-          id: `stop::${stop.name}::${eta}`,
+          id: `stop::${encodeURIComponent(stop.id)}::${encodeURIComponent(stop.name)}::${encodeURIComponent(eta)}::${encodeURIComponent(feedId)}::${stop.lat}::${stop.lon}`,
           position: pos,
-          pixelSize: isNext || isTerminus ? 8.5 : 5.5,
+          pixelSize: isNext || isTerminus ? 8.5 : 6.0,
           color: isNext || isTerminus ? baseColor : Cesium.Color.WHITE,
-          outlineColor: isPassed ? baseColor.withAlpha(0.35) : baseColor,
+          outlineColor: isPassed ? baseColor.withAlpha(0.45) : baseColor,
           outlineWidth: isNext || isTerminus ? 2.4 : 1.8,
           disableDepthTestDistance: DEPTH_BYPASS_M,
         });
