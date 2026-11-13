@@ -21,6 +21,14 @@ import {
   resolveIconVariant,
   type IconVariant,
 } from '../utils/vehicleIcons';
+import {
+  buildVehicle3dFeatures,
+  isWithinViewportBounds,
+  MAX_SURFACE_3D_MODELS,
+  SELECTED_3D_ALTITUDE_M,
+  SURFACE_3D_ALTITUDE_M,
+  supports3dExtrusionModel,
+} from '../utils/vehicle3dGeometry';
 
 const LONG_RANGE_ICON_ALTITUDE_M = 2_400_000;
 const URBAN_ICON_ALTITUDE_M = 120_000;
@@ -33,7 +41,9 @@ const FRAME_THROTTLE_MS = 32;
 
 const VEHICLES_SRC = 'vehicles-source';
 const CONES_SRC = 'vehicle-cones-source';
+const MODELS_3D_SRC = 'vehicles-3d-source';
 
+const LAYER_3D_MODELS = 'vehicles-3d-layer';
 const LAYER_DOTS = 'vehicles-dots-layer';
 const LAYER_SHADOWS = 'vehicles-shadows-layer';
 const LAYER_CONES = 'vehicles-cones-layer';
@@ -48,6 +58,7 @@ const ALL_VEHICLE_LAYERS = [
   LAYER_CONES,
   LAYER_SHADOWS,
   LAYER_DOTS,
+  LAYER_3D_MODELS,
 ];
 
 interface TrackedVehicle {
@@ -160,6 +171,29 @@ export function VehicleLayer({
           data: EMPTY_FC,
         });
       }
+      if (!map.getSource(MODELS_3D_SRC)) {
+        map.addSource(MODELS_3D_SRC, {
+          type: 'geojson',
+          data: EMPTY_FC,
+        });
+      }
+
+      if (!map.getLayer(LAYER_3D_MODELS)) {
+        map.addLayer(
+          {
+            id: LAYER_3D_MODELS,
+            type: 'fill-extrusion',
+            source: MODELS_3D_SRC,
+            paint: {
+              'fill-extrusion-color': ['get', 'color'],
+              'fill-extrusion-height': ['get', 'height'],
+              'fill-extrusion-base': ['get', 'baseHeight'],
+              'fill-extrusion-opacity': 0.94,
+            },
+          },
+          OVERLAY_ANCHORS.VEHICLES,
+        );
+      }
 
       if (!map.getLayer(LAYER_DOTS)) {
         map.addLayer(
@@ -226,6 +260,7 @@ export function VehicleLayer({
             layout: {
               'icon-image': ['get', 'spriteId'],
               'icon-size': ['get', 'iconScale'],
+              'icon-offset': ['get', 'iconOffset'],
               'icon-rotation-alignment': 'viewport',
               'icon-allow-overlap': true,
               'icon-ignore-placement': true,
@@ -309,6 +344,7 @@ export function VehicleLayer({
 
       const vehiclesSrc = map.getSource(VEHICLES_SRC) as GeoJSONSource | undefined;
       const conesSrc = map.getSource(CONES_SRC) as GeoJSONSource | undefined;
+      const models3dSrc = map.getSource(MODELS_3D_SRC) as GeoJSONSource | undefined;
       if (!vehiclesSrc || !conesSrc) return;
 
       dirtyRef.current = false;
@@ -318,6 +354,9 @@ export function VehicleLayer({
       const altitude = zoomToAltitudeMeters(map.getZoom(), center.lat);
       const pitchDeg = map.getPitch();
       const is3dPitch = pitchDeg > 12 || mapStyleRef.current === '3d';
+      const show3dSurfaceModels =
+        Boolean(models3dSrc) && is3dPitch && altitude <= SELECTED_3D_ALTITUDE_M;
+      const viewportBounds = show3dSurfaceModels ? map.getBounds() : null;
 
       const activeSelectedId = selectedIdRef.current;
       const activeHoveredId = hoveredIdRef.current;
@@ -341,8 +380,10 @@ export function VehicleLayer({
                 : 0.84;
 
       let labelBudget = MAX_VISIBLE_LABELS;
+      let surface3dBudget = MAX_SURFACE_3D_MODELS;
       const vehicleFeatures: GeoJSON.Feature[] = [];
       const coneFeatures: GeoJSON.Feature[] = [];
+      const models3dFeatures: GeoJSON.Feature[] = [];
       let anyMoving = false;
 
       for (const [id, item] of trackedRef.current) {
@@ -393,6 +434,32 @@ export function VehicleLayer({
         const lon = extrap.lon + item.offsetLon * decay;
         const heading = lerpHeadingDegrees(item.prevHeading, rec.heading, blendFactor);
 
+        let wants3dBox = false;
+        if (show3dSurfaceModels && supports3dExtrusionModel(rec.type)) {
+          const withinZoom = isSelected
+            ? altitude <= SELECTED_3D_ALTITUDE_M
+            : altitude <= SURFACE_3D_ALTITUDE_M && surface3dBudget > 0;
+          if (
+            withinZoom &&
+            viewportBounds &&
+            isWithinViewportBounds(lat, lon, viewportBounds)
+          ) {
+            wants3dBox = true;
+            if (!isSelected) surface3dBudget--;
+            models3dFeatures.push(
+              ...buildVehicle3dFeatures({
+                id,
+                type: rec.type,
+                lat,
+                lon,
+                heading,
+                isSelected,
+                isHovered,
+              }),
+            );
+          }
+        }
+
         const highlightMult = isSelected ? 1.32 : isHovered ? 1.15 : 1.0;
         const isCircle = isUprightCircleType(rec.type);
 
@@ -402,9 +469,9 @@ export function VehicleLayer({
           isHovered ||
           (isUrban ? isUrbanIconZoom : isTrain ? isTrainIconZoom : isLongRangeIconZoom);
 
-        let mode: 'dot' | 'circle' | 'dir' = 'dot';
+        let mode: 'dot' | 'circle' | 'dir' | 'none' = 'dot';
         if (showIcon) {
-          mode = isCircle ? 'circle' : 'dir';
+          mode = wants3dBox && rec.type === 'train' ? 'none' : isCircle ? 'circle' : 'dir';
         }
 
         // Lazily register crisp 3x badge sprite if circle mode is needed
@@ -421,22 +488,27 @@ export function VehicleLayer({
         const baseScale =
           zoomFactor * getVariantScaleMultiplier(item.variant) * highlightMult * (isCircle ? 0.88 : 0.92);
 
-        // Aircraft airborne parallax lift & ground shadow
+        // Aircraft airborne parallax lift & surface 3D badge clearance
         const isAirborneAircraft = rec.type === 'aircraft' && rec.altitude > 120;
         const pitchRatio = is3dPitch ? Math.min(1, Math.max(0.25, pitchDeg / 55)) : 0.2;
         const liftPx = isAirborneAircraft
           ? -Math.round(Math.min(34, (rec.altitude / 12_000) * 28 * pitchRatio))
-          : 0;
+          : wants3dBox && isCircle
+            ? -14
+            : 0;
 
         const wantsLabel =
           !isCircle &&
           (isSelected ||
             isHovered ||
+            (wants3dBox && rec.type === 'train') ||
             ((rec.type === 'aircraft' || rec.type === 'ship'
               ? isLongRangeLabelZoom
               : isUrbanLabelZoom) &&
               labelBudget > 0));
-        if (wantsLabel && !isSelected && !isHovered) labelBudget--;
+        if (wantsLabel && !isSelected && !isHovered && !(wants3dBox && rec.type === 'train')) {
+          labelBudget--;
+        }
 
         vehicleFeatures.push({
           type: 'Feature',
@@ -505,6 +577,7 @@ export function VehicleLayer({
 
       vehiclesSrc.setData({ type: 'FeatureCollection', features: vehicleFeatures });
       conesSrc.setData({ type: 'FeatureCollection', features: coneFeatures });
+      models3dSrc?.setData({ type: 'FeatureCollection', features: models3dFeatures });
 
       // Keep running only when vehicles need smooth animation frames
       if (anyMoving) {
@@ -529,6 +602,7 @@ export function VehicleLayer({
       }
       safeRemoveSource(map, CONES_SRC);
       safeRemoveSource(map, VEHICLES_SRC);
+      safeRemoveSource(map, MODELS_3D_SRC);
     };
   }, [map]);
 

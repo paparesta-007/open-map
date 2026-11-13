@@ -42,6 +42,7 @@ const INTERACTIVE_LAYER_IDS = [
   'vehicles-circles-layer',
   'vehicles-labels-layer',
   'vehicles-dots-layer',
+  'vehicles-3d-layer',
   'airports-icons-layer',
   'airports-labels-layer',
   'stops-icons-layer',
