@@ -123,81 +123,94 @@ export function SelectedPlaceLayer({ map, place }: SelectedPlaceLayerProps) {
     const data = buildSelectedPlaceGeoJson(place);
 
     const ensureLayers = () => {
-      ensureOverlayAnchors(map);
-      ensurePlacePinImage(map);
+      const styleReady =
+        typeof map.isStyleLoaded === 'function' ? map.isStyleLoaded() : Boolean(map.getStyle());
+      if (!styleReady) return;
 
-      if (!map.getSource(PLACE_SOURCE_ID)) {
-        map.addSource(PLACE_SOURCE_ID, {
-          type: 'geojson',
-          data,
-        });
-      } else {
-        (map.getSource(PLACE_SOURCE_ID) as GeoJSONSource).setData(data);
-      }
+      try {
+        ensureOverlayAnchors(map);
+        ensurePlacePinImage(map);
 
-      if (!map.getLayer(PLACE_HALO_LAYER_ID)) {
-        map.addLayer(
-          {
-            id: PLACE_HALO_LAYER_ID,
-            type: 'circle',
-            source: PLACE_SOURCE_ID,
-            paint: {
-              'circle-radius': 18,
-              'circle-color': '#007AFF',
-              'circle-opacity': 0.16,
-              'circle-stroke-width': 1.5,
-              'circle-stroke-color': '#007AFF',
-              'circle-stroke-opacity': 0.35,
+        if (!map.getSource(PLACE_SOURCE_ID)) {
+          if (data.features.length === 0) return;
+          map.addSource(PLACE_SOURCE_ID, {
+            type: 'geojson',
+            data,
+          });
+        } else {
+          (map.getSource(PLACE_SOURCE_ID) as GeoJSONSource).setData(data);
+        }
+
+        if (!map.getLayer(PLACE_HALO_LAYER_ID)) {
+          map.addLayer(
+            {
+              id: PLACE_HALO_LAYER_ID,
+              type: 'circle',
+              source: PLACE_SOURCE_ID,
+              paint: {
+                'circle-radius': 18,
+                'circle-color': '#007AFF',
+                'circle-opacity': 0.16,
+                'circle-stroke-width': 1.5,
+                'circle-stroke-color': '#007AFF',
+                'circle-stroke-opacity': 0.35,
+              },
             },
-          },
-          OVERLAY_ANCHORS.VEHICLES,
-        );
-      }
+            OVERLAY_ANCHORS.VEHICLES,
+          );
+        }
 
-      if (!map.getLayer(PLACE_PIN_LAYER_ID)) {
-        map.addLayer({
-          id: PLACE_PIN_LAYER_ID,
-          type: 'symbol',
-          source: PLACE_SOURCE_ID,
-          layout: {
-            'icon-image': PLACE_PIN_IMAGE_ID,
-            'icon-size': 1,
-            'icon-anchor': 'bottom',
-            'icon-offset': [0, 3],
-            'icon-allow-overlap': true,
-            'icon-ignore-placement': true,
-          },
-        });
-      }
+        if (!map.getLayer(PLACE_PIN_LAYER_ID)) {
+          map.addLayer({
+            id: PLACE_PIN_LAYER_ID,
+            type: 'symbol',
+            source: PLACE_SOURCE_ID,
+            layout: {
+              'icon-image': PLACE_PIN_IMAGE_ID,
+              'icon-size': 1,
+              'icon-anchor': 'bottom',
+              'icon-offset': [0, 3],
+              'icon-allow-overlap': true,
+              'icon-ignore-placement': true,
+            },
+          });
+        }
 
-      if (!map.getLayer(PLACE_LABEL_LAYER_ID)) {
-        map.addLayer({
-          id: PLACE_LABEL_LAYER_ID,
-          type: 'symbol',
-          source: PLACE_SOURCE_ID,
-          layout: {
-            'text-field': ['get', 'name'],
-            'text-font': ['Noto Sans Bold'],
-            'text-size': 12.5,
-            'text-offset': [0, 0.85],
-            'text-anchor': 'top',
-            'text-max-width': 16,
-            'text-allow-overlap': false,
-          },
-          paint: {
-            'text-color': '#1D4ED8',
-            'text-halo-color': 'rgba(255, 255, 255, 0.96)',
-            'text-halo-width': 2.2,
-          },
-        });
+        if (!map.getLayer(PLACE_LABEL_LAYER_ID)) {
+          map.addLayer({
+            id: PLACE_LABEL_LAYER_ID,
+            type: 'symbol',
+            source: PLACE_SOURCE_ID,
+            layout: {
+              'text-field': ['get', 'name'],
+              'text-font': ['Noto Sans Bold'],
+              'text-size': 12.5,
+              'text-offset': [0, 0.85],
+              'text-anchor': 'top',
+              'text-max-width': 16,
+              'text-allow-overlap': false,
+            },
+            paint: {
+              'text-color': '#1D4ED8',
+              'text-halo-color': 'rgba(255, 255, 255, 0.96)',
+              'text-halo-width': 2.2,
+            },
+          });
+        }
+      } catch {
+        // Style may still be initializing; event listeners below will retry.
       }
     };
 
     ensureLayers();
+    map.on('style.load', ensureLayers);
     map.on('styledata', ensureLayers);
+    map.on('load', ensureLayers);
 
     return () => {
+      map.off('style.load', ensureLayers);
       map.off('styledata', ensureLayers);
+      map.off('load', ensureLayers);
       safeRemoveLayer(map, PLACE_LABEL_LAYER_ID);
       safeRemoveLayer(map, PLACE_PIN_LAYER_ID);
       safeRemoveLayer(map, PLACE_HALO_LAYER_ID);

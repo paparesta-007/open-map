@@ -240,21 +240,28 @@ const ORDERED_ANCHORS = [
 ];
 
 export function ensureOverlayAnchors(map: MapLibreMap): void {
-  if (!map.getSource('overlay-anchor-src')) {
-    map.addSource('overlay-anchor-src', {
-      type: 'geojson',
-      data: { type: 'FeatureCollection', features: [] },
-    });
+  if (typeof map.isStyleLoaded === 'function' && !map.isStyleLoaded()) {
+    return;
   }
-  for (const id of ORDERED_ANCHORS) {
-    if (!map.getLayer(id)) {
-      map.addLayer({
-        id,
-        type: 'circle',
-        source: 'overlay-anchor-src',
-        paint: { 'circle-radius': 0, 'circle-opacity': 0 },
+  try {
+    if (!map.getSource('overlay-anchor-src')) {
+      map.addSource('overlay-anchor-src', {
+        type: 'geojson',
+        data: { type: 'FeatureCollection', features: [] },
       });
     }
+    for (const id of ORDERED_ANCHORS) {
+      if (!map.getLayer(id)) {
+        map.addLayer({
+          id,
+          type: 'circle',
+          source: 'overlay-anchor-src',
+          paint: { 'circle-radius': 0, 'circle-opacity': 0 },
+        });
+      }
+    }
+  } catch {
+    // Style may still be initializing or mid-swap; style listeners will retry.
   }
 }
 

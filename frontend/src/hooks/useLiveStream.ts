@@ -61,12 +61,21 @@ export function useLiveStream(initialSub: SubscriptionState) {
 
     const detachSocket = (ws: WebSocket | null) => {
       if (!ws) return;
-      ws.onopen = null;
       ws.onmessage = null;
       ws.onclose = null;
-      ws.onerror = null;
-      if (ws.readyState === WebSocket.OPEN || ws.readyState === WebSocket.CONNECTING) {
+      ws.onerror = () => {
+        // Ignore late errors from a detached socket.
+      };
+      if (ws.readyState === WebSocket.OPEN) {
+        ws.onopen = null;
         ws.close();
+      } else if (ws.readyState === WebSocket.CONNECTING) {
+        // Defer close until open so React StrictMode cleanup doesn't close before handshake completes.
+        ws.onopen = () => {
+          ws.close();
+        };
+      } else {
+        ws.onopen = null;
       }
     };
 
@@ -116,7 +125,9 @@ export function useLiveStream(initialSub: SubscriptionState) {
       };
 
       ws.onerror = () => {
-        ws.close();
+        if (ws.readyState === WebSocket.OPEN) {
+          ws.close();
+        }
       };
     };
 

@@ -1,5 +1,7 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
+import type { Map as MapLibreMap } from 'maplibre-gl';
 import { buildSelectedPlaceGeoJson } from '../components/SelectedPlaceLayer';
+import { ensureOverlayAnchors, OVERLAY_ANCHORS } from '../utils/mapStyles';
 import type { PlaceSearchResult } from '../types';
 
 describe('buildSelectedPlaceGeoJson', () => {
@@ -34,5 +36,47 @@ describe('buildSelectedPlaceGeoJson', () => {
       coordinates: [7.6889, 45.0695],
     });
     expect(fc.features[0]?.properties?.name).toBe('Via Po, 14');
+  });
+});
+
+describe('ensureOverlayAnchors', () => {
+  it('skips adding sources and layers before the MapLibre style has loaded', () => {
+    const addSource = vi.fn();
+    const addLayer = vi.fn();
+    const map = {
+      isStyleLoaded: () => false,
+      getSource: vi.fn(),
+      getLayer: vi.fn(),
+      addSource,
+      addLayer,
+    } as unknown as MapLibreMap;
+
+    expect(() => ensureOverlayAnchors(map)).not.toThrow();
+    expect(addSource).not.toHaveBeenCalled();
+    expect(addLayer).not.toHaveBeenCalled();
+  });
+
+  it('adds anchor source and all ordered anchor layers once style is loaded', () => {
+    const sources = new Set<string>();
+    const layers = new Set<string>();
+    const addSource = vi.fn((id: string) => {
+      sources.add(id);
+    });
+    const addLayer = vi.fn((layer: { id: string }) => {
+      layers.add(layer.id);
+    });
+    const map = {
+      isStyleLoaded: () => true,
+      getSource: (id: string) => (sources.has(id) ? {} : undefined),
+      getLayer: (id: string) => (layers.has(id) ? {} : undefined),
+      addSource,
+      addLayer,
+    } as unknown as MapLibreMap;
+
+    ensureOverlayAnchors(map);
+    expect(sources.has('overlay-anchor-src')).toBe(true);
+    for (const anchorId of Object.values(OVERLAY_ANCHORS)) {
+      expect(layers.has(anchorId)).toBe(true);
+    }
   });
 });
