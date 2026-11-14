@@ -90,21 +90,21 @@ export function StopArrivalsCard({
   );
 
   return (
-    <div className="pointer-events-auto fixed bottom-16 left-4 z-20 w-[356px] max-w-[calc(100vw-2rem)] max-h-[54vh] flex flex-col rounded-xl border border-[#E5E7EB] bg-white text-[#14171C] shadow-lg overflow-hidden">
+    <div className="pointer-events-auto fixed bottom-16 left-4 z-20 w-[392px] max-w-[calc(100vw-2rem)] max-h-[60vh] flex flex-col rounded-2xl border border-neutral-200 bg-white text-[#14171C] shadow-xl overflow-hidden">
       {/* Header */}
-      <div className="border-b border-[#E5E7EB] px-3.5 py-2.5">
+      <div className="border-b border-neutral-200 px-4 py-3.5">
         <div className="flex items-start justify-between gap-2">
           <div className="min-w-0">
-            <div className="flex flex-wrap items-center gap-1.5 text-[10px] text-[#5C6573]">
-              <span className="inline-flex items-center gap-1 font-medium text-[#14171C]">
-                <MapPin className="h-3 w-3 text-[#5C6573]" />
+            <div className="flex flex-wrap items-center gap-1.5 text-xs text-neutral-500">
+              <span className="inline-flex items-center gap-1 font-medium text-neutral-700">
+                <MapPin className="h-3.5 w-3.5 text-neutral-400" />
                 #{cleanCode}
               </span>
               {data?.directionLabel && (
                 <span>· {data.directionLabel.replace(/^Dir\.\s*/i, '')}</span>
               )}
             </div>
-            <h3 className="mt-0.5 truncate text-sm font-semibold text-[#14171C]">{title}</h3>
+            <h3 className="mt-0.5 truncate text-base font-semibold text-neutral-900">{title}</h3>
             <CardActionBar
               isFavorite={isFavorite}
               onToggleFavorite={onToggleFavorite}
@@ -113,7 +113,7 @@ export function StopArrivalsCard({
               onShare={onShare}
             />
             {onSelectStop && visibleSiblings.length > 0 && (
-              <div className="mt-1.5 flex items-center gap-1 overflow-x-auto no-scrollbar">
+              <div className="mt-2 flex items-center gap-1.5 overflow-x-auto no-scrollbar">
                 {visibleSiblings.map((sib) => {
                   const sibCode = (sib.stopCode || sib.stopId).replace(/:platform:.*$/i, '');
                   const label = sib.directionLabel
@@ -134,7 +134,7 @@ export function StopArrivalsCard({
                         })
                       }
                       title={`${sib.stopName}${sib.lines.length ? ` (${sib.lines.slice(0, 4).join(', ')})` : ''}`}
-                      className="shrink-0 rounded-md border border-[#E5E7EB] bg-[#F7F8FA] px-2 py-0.5 text-[10px] font-medium text-[#5C6573] transition hover:text-[#14171C] cursor-pointer"
+                      className="shrink-0 rounded-lg border border-neutral-200 bg-neutral-50 px-2.5 py-1 text-xs font-medium text-neutral-600 transition hover:text-neutral-900 cursor-pointer"
                     >
                       {label}
                     </button>
@@ -147,20 +147,20 @@ export function StopArrivalsCard({
           <button
             type="button"
             onClick={onClose}
-            className="rounded-full p-1 text-neutral-500 transition hover:bg-neutral-100 hover:text-neutral-900 cursor-pointer"
+            className="rounded-full p-1.5 text-neutral-500 transition hover:bg-neutral-100 hover:text-neutral-900 cursor-pointer"
             aria-label="Chiudi fermata"
           >
             <X className="h-4 w-4" />
           </button>
         </div>
 
-        {/* Google Maps-style Line Filter Chips */}
+        {/* Line Filter Chips */}
         {lines.length > 0 && (
-          <div className="mt-2.5 flex items-center gap-1 overflow-x-auto pb-0.5">
+          <div className="mt-3 flex items-center gap-1.5 overflow-x-auto no-scrollbar">
             <button
               type="button"
               onClick={() => onSelectLine(null, data?.feedId || stop.feedId)}
-              className={`shrink-0 rounded-full border px-2 py-0.5 text-[10px] font-semibold transition cursor-pointer ${
+              className={`shrink-0 rounded-full border px-3 py-1 text-xs font-semibold transition cursor-pointer ${
                 selectedLine === null
                   ? 'border-neutral-900 bg-neutral-900 text-white'
                   : 'border-neutral-200 bg-white text-neutral-700 hover:bg-neutral-50'
@@ -177,7 +177,7 @@ export function StopArrivalsCard({
                   onClick={() =>
                     onSelectLine(active ? null : line, data?.feedId || stop.feedId)
                   }
-                  className={`shrink-0 rounded-full border px-2 py-0.5 text-[10px] font-bold transition cursor-pointer ${
+                  className={`shrink-0 rounded-full border px-3 py-1 text-xs font-bold transition cursor-pointer ${
                     active
                       ? 'border-neutral-900 bg-neutral-900 text-white'
                       : 'border-neutral-200 bg-neutral-50 text-neutral-800 hover:border-neutral-300 hover:bg-white'
@@ -196,10 +196,10 @@ export function StopArrivalsCard({
                     selectedLine || lines[0],
                   )
                 }
-                className="ml-auto inline-flex shrink-0 items-center gap-1 rounded-full border border-indigo-200 bg-indigo-50 px-2 py-0.5 text-[10px] font-semibold text-indigo-700 transition hover:bg-indigo-100 cursor-pointer"
+                className="ml-auto inline-flex shrink-0 items-center gap-1 rounded-full border border-indigo-200 bg-indigo-50 px-3 py-1 text-xs font-semibold text-indigo-700 transition hover:bg-indigo-100 cursor-pointer"
                 title="Apri tabella oraria completa della linea"
               >
-                <CalendarClock className="h-3 w-3" />
+                <CalendarClock className="h-3.5 w-3.5" />
                 Orari {selectedLine || lines[0]}
               </button>
             )}
@@ -208,14 +208,14 @@ export function StopArrivalsCard({
 
         {/* Schedule scope pills */}
         {lineFiltered.length > 0 && passedCount > 0 && (
-          <div className="mt-2 flex items-center gap-1 text-[10px]">
+          <div className="mt-2.5 flex items-center gap-1.5 text-xs">
             <button
               type="button"
               onClick={() => setShowFullDay(false)}
-              className={`rounded-full border px-2 py-0.5 font-medium transition cursor-pointer ${
+              className={`rounded-full border px-3 py-1 font-medium transition cursor-pointer ${
                 !showFullDay && upcomingArrivals.length > 0
-                  ? 'border-[#14171C] bg-[#14171C] text-white'
-                  : 'border-[#E5E7EB] bg-white text-[#5C6573] hover:bg-[#F7F8FA]'
+                  ? 'border-neutral-900 bg-neutral-900 text-white'
+                  : 'border-neutral-200 bg-white text-neutral-600 hover:bg-neutral-50'
               }`}
             >
               Adesso ({upcomingArrivals.length})
@@ -223,10 +223,10 @@ export function StopArrivalsCard({
             <button
               type="button"
               onClick={() => setShowFullDay(true)}
-              className={`rounded-full border px-2 py-0.5 font-medium transition cursor-pointer ${
+              className={`rounded-full border px-3 py-1 font-medium transition cursor-pointer ${
                 showFullDay || upcomingArrivals.length === 0
-                  ? 'border-[#14171C] bg-[#14171C] text-white'
-                  : 'border-[#E5E7EB] bg-white text-[#5C6573] hover:bg-[#F7F8FA]'
+                  ? 'border-neutral-900 bg-neutral-900 text-white'
+                  : 'border-neutral-200 bg-white text-neutral-600 hover:bg-neutral-50'
               }`}
             >
               Tutti ({lineFiltered.length})
@@ -236,13 +236,13 @@ export function StopArrivalsCard({
       </div>
 
       {/* Arrivals list */}
-      <div className="overflow-y-auto divide-y divide-[#E5E7EB]">
+      <div className="overflow-y-auto divide-y divide-neutral-100">
         {loading && arrivals.length === 0 ? (
-          <div className="px-3.5 py-4 text-center text-xs text-[#5C6573] animate-pulse">
+          <div className="px-4 py-6 text-center text-sm text-neutral-500 animate-pulse">
             Caricamento mezzi in arrivo...
           </div>
         ) : arrivals.length === 0 ? (
-          <div className="px-3.5 py-4 text-center text-xs text-[#5C6573]">
+          <div className="px-4 py-6 text-center text-sm text-neutral-500">
             {selectedLine
               ? `Nessun passaggio imminente per la linea ${selectedLine}.`
               : 'Nessun passaggio live rilevato per questa fermata al momento.'}
@@ -300,38 +300,38 @@ export function StopArrivalsCard({
                     onSelectVehicle(arr.vehicleId);
                   }
                 }}
-                className={`w-full px-3.5 py-2 text-left transition ${
+                className={`w-full px-4 py-3 text-left transition ${
                   clickable
-                    ? 'bg-white hover:bg-[#F7F8FA] cursor-pointer'
-                    : 'bg-[#F7F8FA]/50 opacity-85 cursor-default'
+                    ? 'bg-white hover:bg-neutral-50 cursor-pointer'
+                    : 'bg-neutral-50/40 opacity-85 cursor-default'
                 }`}
               >
-                <div className="flex items-center justify-between gap-2">
-                  <div className="flex min-w-0 items-center gap-1.5">
+                <div className="flex items-center justify-between gap-2.5">
+                  <div className="flex min-w-0 items-center gap-2">
                     {opLogo && <OperatorBadge info={opLogo} size="xs" />}
                     <span
-                      className={`inline-flex shrink-0 items-center gap-1 rounded px-1.5 py-0.5 text-[11px] font-bold leading-none ${theme.badgeClass}`}
+                      className={`inline-flex shrink-0 items-center gap-1 rounded-lg px-2 py-0.5 text-xs font-bold ${theme.badgeClass}`}
                       title={isGenericTrain ? 'Treno' : arr.line}
                     >
-                      <VehicleGlyph type={arr.vehicleType} inverted className="h-3 w-3.5" />
+                      <VehicleGlyph type={arr.vehicleType} inverted className="h-3.5 w-3.5" />
                       {!isGenericTrain && <span>{arr.line}</span>}
                     </span>
-                    <span className="min-w-0 truncate text-xs font-medium text-[#14171C]">
+                    <span className="min-w-0 truncate text-[14px] font-medium text-neutral-900">
                       {arr.destination || 'In servizio'}
                     </span>
                   </div>
 
-                  <div className="flex shrink-0 items-center gap-1.5">
+                  <div className="flex shrink-0 items-center gap-2">
                     {arr.isLive && (
                       <span
-                        className="h-1.5 w-1.5 rounded-full bg-[#15803D]"
+                        className="h-2 w-2 rounded-full bg-[#15803D]"
                         title="Posizione in tempo reale"
                       />
                     )}
                     {countdown && (
                       <span
-                        className={`tnum text-xs font-semibold ${
-                          isDelayedRta ? 'text-[#DC2626]' : 'text-[#14171C]'
+                        className={`tnum text-[15px] font-semibold ${
+                          isDelayedRta ? 'text-[#DC2626]' : 'text-neutral-900'
                         }`}
                       >
                         {countdown}
@@ -340,11 +340,11 @@ export function StopArrivalsCard({
                   </div>
                 </div>
 
-                <div className="mt-1 flex items-center justify-between gap-2 text-[11px] text-[#5C6573]">
-                  <div className="flex items-center gap-1.5 tnum">
+                <div className="mt-1.5 flex items-center justify-between gap-2 text-[13px] text-neutral-500">
+                  <div className="flex items-center gap-2 tnum">
                     {hasClockShift ? (
                       <>
-                        <span className="line-through text-[#9CA3AF]">{eta}</span>
+                        <span className="line-through text-neutral-400">{eta}</span>
                         <span
                           className={`font-semibold ${
                             isDelayedRta ? 'text-[#DC2626]' : 'text-[#7C3AED]'
@@ -354,21 +354,21 @@ export function StopArrivalsCard({
                         </span>
                       </>
                     ) : (
-                      <span className={isDelayedRta ? 'font-semibold text-[#DC2626]' : 'text-[#14171C]'}>
+                      <span className={isDelayedRta ? 'font-semibold text-[#DC2626]' : 'text-neutral-700'}>
                         {rta ?? eta ?? '--:--'}
                       </span>
                     )}
                     {arr.platformLabel && (
-                      <span className="rounded bg-[#F7F8FA] px-1 py-0.2 text-[10px] font-medium text-[#5C6573] border border-[#E5E7EB]">
+                      <span className="rounded-md border border-neutral-200 bg-neutral-50 px-1.5 py-0.5 text-xs font-medium text-neutral-700">
                         {arr.platformLabel}
                       </span>
                     )}
-                    {arr.isPassed && <span className="text-[#9CA3AF]">Passato</span>}
+                    {arr.isPassed && <span className="text-xs text-neutral-400">Passato</span>}
                   </div>
-                  <div className="flex items-center gap-1.5">
+                  <div className="flex items-center gap-2">
                     {delay.tone !== 'ontime' && (
                       <span
-                        className={`font-medium ${
+                        className={`text-xs font-semibold ${
                           delay.tone === 'cancelled' || delay.tone === 'late'
                             ? 'text-[#DC2626]'
                             : 'text-[#7C3AED]'
@@ -384,10 +384,10 @@ export function StopArrivalsCard({
                           e.stopPropagation();
                           onAddReminder?.(arr.line, title, targetMs);
                         }}
-                        className="inline-flex h-5 w-5 items-center justify-center rounded-full text-[#5C6573] hover:bg-[#F7F8FA] hover:text-[#14171C] cursor-pointer"
+                        className="inline-flex h-6 w-6 items-center justify-center rounded-full text-neutral-500 hover:bg-neutral-100 hover:text-neutral-900 cursor-pointer"
                         title="Avvisami 3 minuti prima della partenza"
                       >
-                        <Bell className="h-3 w-3" />
+                        <Bell className="h-3.5 w-3.5" />
                       </button>
                     )}
                   </div>

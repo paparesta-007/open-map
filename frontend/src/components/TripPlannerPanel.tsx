@@ -101,11 +101,11 @@ function renderChainLegChip(leg: TripLeg, key: string) {
     return (
       <span
         key={key}
-        className="inline-flex shrink-0 items-center gap-0.5 text-[10.5px] font-medium text-[#5C6573]"
+        className="inline-flex shrink-0 items-center gap-0.5 text-xs font-medium text-neutral-600"
         title={`${mins} min a piedi (${formatDistanceCompact(leg.distanceMeters)})`}
       >
-        <Footprints className="h-3 w-3 text-[#6B7280]" />
-        <span className="tnum">{mins}&apos;</span>
+        <Footprints className="h-3.5 w-3.5 text-neutral-500" />
+        <span className="tnum">{mins}</span>
       </span>
     );
   }
@@ -114,9 +114,9 @@ function renderChainLegChip(leg: TripLeg, key: string) {
     return (
       <span
         key={key}
-        className="inline-flex shrink-0 items-center gap-1 rounded bg-[#EFF6FF] px-1.5 py-0.5 text-[10.5px] font-medium text-[#1D4ED8]"
+        className="inline-flex shrink-0 items-center gap-1 rounded-md bg-[#EFF6FF] px-2 py-0.5 text-xs font-semibold text-[#1D4ED8]"
       >
-        <Car className="h-3 w-3" />
+        <Car className="h-3.5 w-3.5" />
         <span>Auto</span>
       </span>
     );
@@ -126,9 +126,9 @@ function renderChainLegChip(leg: TripLeg, key: string) {
     return (
       <span
         key={key}
-        className="inline-flex shrink-0 items-center gap-1 rounded bg-[#ECFDF5] px-1.5 py-0.5 text-[10.5px] font-medium text-[#15803D]"
+        className="inline-flex shrink-0 items-center gap-1 rounded-md bg-[#ECFDF5] px-2 py-0.5 text-xs font-semibold text-[#15803D]"
       >
-        <Bike className="h-3 w-3" />
+        <Bike className="h-3.5 w-3.5" />
         <span>Bici</span>
       </span>
     );
@@ -138,9 +138,9 @@ function renderChainLegChip(leg: TripLeg, key: string) {
     return (
       <span
         key={key}
-        className="inline-flex shrink-0 items-center gap-1 rounded bg-[#FFF1F2] px-1.5 py-0.5 text-[10.5px] font-semibold text-[#BE123C]"
+        className="inline-flex shrink-0 items-center gap-1 rounded-md bg-[#FFF1F2] px-2 py-0.5 text-xs font-semibold text-[#BE123C]"
       >
-        <Plane className="h-3 w-3" />
+        <Plane className="h-3.5 w-3.5" />
         <span>{leg.line || 'Volo'}</span>
       </span>
     );
@@ -152,24 +152,24 @@ function renderChainLegChip(leg: TripLeg, key: string) {
     return (
       <span
         key={key}
-        className="inline-flex shrink-0 items-center gap-1 rounded px-1.5 py-0.5 text-[10.5px] font-semibold"
+        className="inline-flex shrink-0 items-center gap-1 rounded-md px-2 py-0.5 text-xs font-semibold"
         style={{ backgroundColor: vis.lineBg, color: vis.lineFg }}
       >
-        <Zap className="h-3 w-3" />
+        <Zap className="h-3.5 w-3.5" />
         <span>{vis.lineCode}</span>
       </span>
     );
   }
 
   return (
-    <span key={key} className="inline-flex shrink-0 items-center gap-0.5">
+    <span key={key} className="inline-flex shrink-0 items-center gap-1">
       {vis.logo ? (
         <OperatorBadge info={vis.logo} size="xs" />
       ) : leg.vehicleType ? (
-        <VehicleGlyph type={leg.vehicleType} className="h-3 w-3 shrink-0" />
+        <VehicleGlyph type={leg.vehicleType} className="h-3.5 w-3.5 shrink-0" />
       ) : null}
       <span
-        className="inline-flex items-center rounded px-1.5 py-0.5 text-[10.5px] font-semibold leading-none"
+        className="inline-flex items-center rounded-md px-2 py-0.5 text-xs font-bold leading-none"
         style={{ backgroundColor: vis.lineBg, color: vis.lineFg }}
       >
         {vis.lineCode}
@@ -186,10 +186,10 @@ function renderJourneyChain(opt: TripOption) {
   });
 
   return (
-    <div className="flex flex-nowrap items-center gap-1 overflow-x-auto no-scrollbar">
+    <div className="flex flex-wrap items-center gap-1.5">
       {visibleLegs.map((leg, idx) => (
-        <span key={`${opt.id}-chain-${idx}`} className="inline-flex shrink-0 items-center gap-0.5">
-          {idx > 0 && <ChevronRight className="h-2.5 w-2.5 shrink-0 text-[#CBD5E1]" />}
+        <span key={`${opt.id}-chain-${idx}`} className="inline-flex shrink-0 items-center gap-1">
+          {idx > 0 && <ChevronRight className="h-3 w-3 shrink-0 text-neutral-300" />}
           {renderChainLegChip(leg, `${opt.id}-chip-${idx}`)}
         </span>
       ))}
@@ -482,17 +482,17 @@ export function TripPlannerPanel({
   }, [activeOption, filteredAndSortedOptions, selectedOptionId, onSelectOption]);
 
   return (
-    <aside className="pointer-events-auto fixed top-0 right-0 bottom-0 z-30 flex h-screen w-[368px] max-w-[100vw] flex-col border-l border-[#E5E7EB] bg-white text-[#14171C] shadow-[-8px_0_24px_rgba(20,23,28,0.06)]">
-      {/* Compact Header */}
-      <div className="shrink-0 border-b border-[#E5E7EB] px-3.5 pt-2.5 pb-2">
+    <aside className="pointer-events-auto fixed top-0 right-0 bottom-0 z-30 flex h-screen w-[416px] max-w-[100vw] flex-col border-l border-neutral-200 bg-white text-[#14171C] shadow-[-8px_0_28px_rgba(20,23,28,0.08)]">
+      {/* Spacious Apple-style Header */}
+      <div className="shrink-0 border-b border-neutral-200 px-5 pt-4 pb-3">
         <div className="flex items-center justify-between gap-2">
-          <div className="flex items-center gap-2">
-            <h2 className="text-[15px] font-semibold tracking-tight text-[#14171C]">
+          <div className="flex items-center gap-2.5">
+            <h2 className="text-[17px] font-semibold tracking-tight text-neutral-900">
               Percorso
             </h2>
             {from && to && timingMode === 'now' && planData?.computedAtMs && (
               <span
-                className="inline-flex items-center gap-1 text-[11px] text-[#15803D]"
+                className="inline-flex items-center gap-1.5 rounded-full bg-emerald-50 px-2.5 py-0.5 text-xs font-medium text-[#15803D]"
                 title={`Aggiornato alle ${formatClockTime(planData.computedAtMs)}`}
               >
                 <span className="h-1.5 w-1.5 rounded-full bg-[#15803D] animate-pulse" />
@@ -501,16 +501,16 @@ export function TripPlannerPanel({
             )}
           </div>
 
-          <div className="flex items-center gap-0.5">
+          <div className="flex items-center gap-1">
             {from && to && (
               <button
                 type="button"
                 onClick={() => onRunPlan(from, to, { mode: timingMode, targetMs: computeTargetMs() })}
                 title="Ricalcola percorsi"
                 aria-label="Ricalcola percorsi"
-                className="rounded-lg p-1.5 text-[#5C6573] hover:bg-[#F7F8FA] hover:text-[#14171C] cursor-pointer"
+                className="rounded-xl p-2 text-neutral-500 hover:bg-neutral-100 hover:text-neutral-900 cursor-pointer"
               >
-                <RefreshCw className={`h-3.5 w-3.5 ${loading ? 'animate-spin' : ''}`} />
+                <RefreshCw className={`h-4 w-4 ${loading ? 'animate-spin' : ''}`} />
               </button>
             )}
             {from && to && onShareTrip && (
@@ -519,16 +519,16 @@ export function TripPlannerPanel({
                 onClick={onShareTrip}
                 title="Condividi percorso"
                 aria-label="Condividi percorso"
-                className="rounded-lg p-1.5 text-[#5C6573] hover:bg-[#F7F8FA] hover:text-[#14171C] cursor-pointer"
+                className="rounded-xl p-2 text-neutral-500 hover:bg-neutral-100 hover:text-neutral-900 cursor-pointer"
               >
-                <Share2 className="h-3.5 w-3.5" />
+                <Share2 className="h-4 w-4" />
               </button>
             )}
             <button
               type="button"
               onClick={onClose}
               aria-label="Chiudi pianificatore"
-              className="rounded-lg p-1.5 text-[#5C6573] hover:bg-[#F7F8FA] hover:text-[#14171C] cursor-pointer"
+              className="rounded-xl p-2 text-neutral-500 hover:bg-neutral-100 hover:text-neutral-900 cursor-pointer"
             >
               <X className="h-4 w-4" />
             </button>
@@ -536,11 +536,11 @@ export function TripPlannerPanel({
         </div>
 
         {/* Connected A/B Well */}
-        <div className="relative mt-2 flex items-center gap-1.5">
-          <div className="flex-1 overflow-hidden rounded-xl border border-[#E5E7EB] bg-[#F7F8FA] divide-y divide-[#E5E7EB] focus-within:border-[#1D4ED8] focus-within:bg-white transition">
+        <div className="relative mt-3 flex items-center gap-2">
+          <div className="flex-1 overflow-hidden rounded-2xl border border-neutral-200 bg-neutral-50/70 divide-y divide-neutral-200 focus-within:border-[#1D4ED8] focus-within:bg-white transition">
             {/* Origin Row */}
             <div className="flex items-center">
-              <span className="ml-2.5 h-2 w-2 shrink-0 rounded-full border-2 border-[#15803D] bg-white" />
+              <span className="ml-3 h-2.5 w-2.5 shrink-0 rounded-full border-2 border-[#15803D] bg-white" />
               <input
                 type="text"
                 value={fromQuery}
@@ -550,35 +550,35 @@ export function TripPlannerPanel({
                   setActiveField('from');
                 }}
                 placeholder="Origine"
-                className="w-full bg-transparent px-2 py-1.5 text-xs text-[#14171C] placeholder-[#9CA3AF] outline-none"
+                className="w-full bg-transparent px-2.5 py-2 text-[13px] text-neutral-900 placeholder-neutral-400 outline-none"
               />
               <button
                 type="button"
                 onClick={() => handleUseMyLocation('from')}
                 title="Usa la mia posizione"
-                className={`mr-0.5 rounded p-1 text-[#5C6573] hover:text-[#14171C] cursor-pointer ${
+                className={`mr-0.5 rounded-lg p-1.5 text-neutral-500 hover:text-neutral-900 cursor-pointer ${
                   locatingField === 'from' ? 'animate-pulse text-[#1D4ED8]' : ''
                 }`}
               >
-                <LocateFixed className="h-3.5 w-3.5" />
+                <LocateFixed className="h-4 w-4" />
               </button>
               <button
                 type="button"
                 onClick={() => onRequestMapPick(mapPickTarget === 'from' ? null : 'from')}
                 title="Scegli partenza sulla mappa"
-                className={`mr-1.5 rounded p-1 cursor-pointer ${
+                className={`mr-2 rounded-lg p-1.5 cursor-pointer ${
                   mapPickTarget === 'from'
                     ? 'bg-[#15803D] text-white'
-                    : 'text-[#5C6573] hover:text-[#14171C]'
+                    : 'text-neutral-500 hover:text-neutral-900'
                 }`}
               >
-                <Crosshair className="h-3.5 w-3.5" />
+                <Crosshair className="h-4 w-4" />
               </button>
             </div>
 
             {/* Destination Row */}
             <div className="flex items-center">
-              <span className="ml-2.5 h-2 w-2 shrink-0 rounded-full bg-[#DC2626]" />
+              <span className="ml-3 h-2.5 w-2.5 shrink-0 rounded-full bg-[#DC2626]" />
               <input
                 type="text"
                 value={toQuery}
@@ -588,29 +588,29 @@ export function TripPlannerPanel({
                   setActiveField('to');
                 }}
                 placeholder="Destinazione"
-                className="w-full bg-transparent px-2 py-1.5 text-xs text-[#14171C] placeholder-[#9CA3AF] outline-none"
+                className="w-full bg-transparent px-2.5 py-2 text-[13px] text-neutral-900 placeholder-neutral-400 outline-none"
               />
               <button
                 type="button"
                 onClick={() => handleUseMyLocation('to')}
                 title="Usa la mia posizione"
-                className={`mr-0.5 rounded p-1 text-[#5C6573] hover:text-[#14171C] cursor-pointer ${
+                className={`mr-0.5 rounded-lg p-1.5 text-neutral-500 hover:text-neutral-900 cursor-pointer ${
                   locatingField === 'to' ? 'animate-pulse text-[#1D4ED8]' : ''
                 }`}
               >
-                <LocateFixed className="h-3.5 w-3.5" />
+                <LocateFixed className="h-4 w-4" />
               </button>
               <button
                 type="button"
                 onClick={() => onRequestMapPick(mapPickTarget === 'to' ? null : 'to')}
                 title="Scegli destinazione sulla mappa"
-                className={`mr-1.5 rounded p-1 cursor-pointer ${
+                className={`mr-2 rounded-lg p-1.5 cursor-pointer ${
                   mapPickTarget === 'to'
                     ? 'bg-[#DC2626] text-white'
-                    : 'text-[#5C6573] hover:text-[#14171C]'
+                    : 'text-neutral-500 hover:text-neutral-900'
                 }`}
               >
-                <Crosshair className="h-3.5 w-3.5" />
+                <Crosshair className="h-4 w-4" />
               </button>
             </div>
           </div>
@@ -620,14 +620,14 @@ export function TripPlannerPanel({
             onClick={handleSwap}
             title="Inverti origine e destinazione"
             aria-label="Inverti origine e destinazione"
-            className="flex h-8 w-8 shrink-0 items-center justify-center rounded-xl border border-[#E5E7EB] bg-white text-[#5C6573] hover:bg-[#F7F8FA] hover:text-[#14171C] cursor-pointer"
+            className="flex h-9 w-9 shrink-0 items-center justify-center rounded-2xl border border-neutral-200 bg-white text-neutral-500 hover:bg-neutral-50 hover:text-neutral-900 cursor-pointer"
           >
-            <ArrowDownUp className="h-3.5 w-3.5" />
+            <ArrowDownUp className="h-4 w-4" />
           </button>
 
           {/* Autocomplete Dropdown */}
           {activeField && suggestions.length > 0 && (
-            <div className="absolute left-0 right-0 top-full z-40 mt-1 max-h-56 overflow-y-auto drawer-scroll rounded-xl border border-[#E5E7EB] bg-white shadow-lg divide-y divide-[#E5E7EB]">
+            <div className="absolute left-0 right-0 top-full z-40 mt-1.5 max-h-64 overflow-y-auto drawer-scroll rounded-2xl border border-neutral-200 bg-white shadow-xl divide-y divide-neutral-100">
               {suggestions.map((item) => (
                 <button
                   key={item.id}
@@ -643,27 +643,27 @@ export function TripPlannerPanel({
                     setActiveField(null);
                     setSuggestions([]);
                   }}
-                  className="flex w-full items-center justify-between gap-2 px-3 py-2 text-left hover:bg-[#F7F8FA] cursor-pointer"
+                  className="flex w-full items-center justify-between gap-2 px-3.5 py-2.5 text-left hover:bg-neutral-50 cursor-pointer"
                 >
                   <div className="min-w-0">
-                    <div className="truncate text-xs font-medium text-[#14171C]">{item.label}</div>
-                    <div className="truncate text-[11px] text-[#5C6573]">{item.sub}</div>
+                    <div className="truncate text-[13px] font-medium text-neutral-900">{item.label}</div>
+                    <div className="truncate text-xs text-neutral-500">{item.sub}</div>
                   </div>
-                  <span className="shrink-0 text-[11px] text-[#5C6573]">{item.badge}</span>
+                  <span className="shrink-0 text-xs text-neutral-400">{item.badge}</span>
                 </button>
               ))}
             </div>
           )}
         </div>
 
-        {/* Single Compact Timing + Places Row */}
-        <div className="mt-2 flex items-center justify-between gap-2 text-[11px]">
-          <div className="flex items-center gap-1">
+        {/* Timing + Places Row */}
+        <div className="mt-2.5 flex items-center justify-between gap-2 text-xs">
+          <div className="flex items-center gap-1.5">
             <select
               value={timingMode}
               onChange={(e) => setTimingMode(e.target.value as TimingMode)}
               aria-label="Modalità orario"
-              className="rounded-lg border border-[#E5E7EB] bg-white px-2 py-1 text-[11px] font-medium text-[#14171C] outline-none hover:border-[#9CA3AF] cursor-pointer"
+              className="rounded-xl border border-neutral-200 bg-white px-2.5 py-1.5 text-xs font-medium text-neutral-800 outline-none hover:border-neutral-300 cursor-pointer"
             >
               <option value="now">Parti ora</option>
               <option value="depart_at">Parti alle</option>
@@ -674,12 +674,12 @@ export function TripPlannerPanel({
                 type="time"
                 value={customTime}
                 onChange={(e) => setCustomTime(e.target.value)}
-                className="tnum rounded-lg border border-[#14171C] bg-[#14171C] px-2 py-0.5 text-[11px] font-medium text-white outline-none"
+                className="tnum rounded-xl border border-neutral-900 bg-neutral-900 px-2.5 py-1 text-xs font-medium text-white outline-none"
               />
             )}
           </div>
 
-          <div className="flex items-center gap-1">
+          <div className="flex items-center gap-1.5">
             <button
               type="button"
               onClick={() => {
@@ -687,10 +687,10 @@ export function TripPlannerPanel({
                 else if (to) onSetHomePlace(to);
                 else if (from) onSetHomePlace(from);
               }}
-              className="inline-flex items-center gap-1 rounded-lg px-2 py-1 text-[11px] font-medium text-[#5C6573] hover:bg-[#F7F8FA] hover:text-[#14171C] cursor-pointer"
+              className="inline-flex items-center gap-1.5 rounded-xl px-2.5 py-1.5 text-xs font-medium text-neutral-600 hover:bg-neutral-100 hover:text-neutral-900 cursor-pointer"
               title={homePlace ? `Casa (${homePlace.name})` : 'Imposta Casa'}
             >
-              <Home className="h-3 w-3 text-[#15803D]" />
+              <Home className="h-3.5 w-3.5 text-[#15803D]" />
               {homePlace ? 'Casa' : '+ Casa'}
             </button>
             <button
@@ -700,19 +700,19 @@ export function TripPlannerPanel({
                 else if (to) onSetWorkPlace(to);
                 else if (from) onSetWorkPlace(from);
               }}
-              className="inline-flex items-center gap-1 rounded-lg px-2 py-1 text-[11px] font-medium text-[#5C6573] hover:bg-[#F7F8FA] hover:text-[#14171C] cursor-pointer"
+              className="inline-flex items-center gap-1.5 rounded-xl px-2.5 py-1.5 text-xs font-medium text-neutral-600 hover:bg-neutral-100 hover:text-neutral-900 cursor-pointer"
               title={workPlace ? `Lavoro (${workPlace.name})` : 'Imposta Lavoro'}
             >
-              <Briefcase className="h-3 w-3 text-[#1D4ED8]" />
+              <Briefcase className="h-3.5 w-3.5 text-[#1D4ED8]" />
               {workPlace ? 'Lavoro' : '+ Lavoro'}
             </button>
           </div>
         </div>
 
-        {/* Single Combined Mode Filter & Sort Strip */}
+        {/* Mode Filter & Sort Strip */}
         {planData && planData.options.length > 0 && (
-          <div className="mt-1.5 flex items-center justify-between gap-2 border-t border-[#E5E7EB] pt-1.5">
-            <div className="flex items-center gap-0.5 overflow-x-auto no-scrollbar">
+          <div className="mt-2.5 flex items-center justify-between gap-2 border-t border-neutral-100 pt-2.5">
+            <div className="flex items-center gap-1 overflow-x-auto no-scrollbar">
               {availableModes.map((m) => (
                 <button
                   key={m.id}
@@ -721,10 +721,10 @@ export function TripPlannerPanel({
                     setModeFilter(m.id);
                     setDetailOptionId(null);
                   }}
-                  className={`shrink-0 rounded-md px-2 py-1 text-[11px] font-medium cursor-pointer transition ${
+                  className={`shrink-0 rounded-full px-3 py-1 text-xs font-medium cursor-pointer transition ${
                     modeFilter === m.id
-                      ? 'bg-[#14171C] text-white'
-                      : 'text-[#5C6573] hover:bg-[#F7F8FA] hover:text-[#14171C]'
+                      ? 'bg-neutral-900 text-white'
+                      : 'text-neutral-600 hover:bg-neutral-100 hover:text-neutral-900'
                   }`}
                 >
                   {m.label}
@@ -736,7 +736,7 @@ export function TripPlannerPanel({
               value={sortBy}
               onChange={(e) => setSortBy(e.target.value as SortBy)}
               aria-label="Ordina opzioni"
-              className="shrink-0 rounded-md border border-[#E5E7EB] bg-white px-1.5 py-0.5 text-[11px] font-medium text-[#5C6573] outline-none cursor-pointer"
+              className="shrink-0 rounded-xl border border-neutral-200 bg-white px-2 py-1 text-xs font-medium text-neutral-600 outline-none cursor-pointer"
             >
               <option value="fastest">Veloci</option>
               <option value="cheapest">Economici</option>
@@ -747,18 +747,20 @@ export function TripPlannerPanel({
         )}
       </div>
 
-      {/* Hairline-Divided Scrollable Results */}
-      <div className="flex-1 overflow-y-auto drawer-scroll divide-y divide-[#E5E7EB]">
+      {/* Scrollable Apple Cards Body */}
+      <div className="flex-1 overflow-y-auto drawer-scroll bg-neutral-50/50">
         {!from || !to ? (
-          <div className="p-4 space-y-4">
-            <p className="rounded-xl border border-dashed border-[#E5E7EB] bg-[#F7F8FA] p-3.5 text-center text-xs text-[#5C6573]">
+          <div className="p-5 space-y-5">
+            <p className="rounded-2xl border border-dashed border-neutral-200 bg-white p-4 text-center text-[13px] text-neutral-500">
               Inserisci partenza e destinazione, oppure usa l&apos;icona mirino per selezionare un punto sulla mappa.
             </p>
 
             {recentTrips.length > 0 && (
-              <div>
-                <h3 className="mb-1.5 text-xs font-medium text-[#5C6573]">Recenti</h3>
-                <div className="divide-y divide-[#E5E7EB] border-y border-[#E5E7EB]">
+              <div className="rounded-2xl border border-neutral-200 bg-white p-4">
+                <h3 className="mb-2 text-xs font-semibold uppercase tracking-wider text-neutral-500">
+                  Recenti
+                </h3>
+                <div className="divide-y divide-neutral-100">
                   {recentTrips.map((rt, idx) => (
                     <button
                       key={`rt-${idx}-${rt.savedAt}`}
@@ -767,12 +769,12 @@ export function TripPlannerPanel({
                         onChangeFrom(rt.from);
                         onChangeTo(rt.to);
                       }}
-                      className="flex w-full items-center justify-between gap-2 py-2.5 text-left text-xs hover:bg-[#F7F8FA] cursor-pointer"
+                      className="flex w-full items-center justify-between gap-2.5 py-2.5 text-left text-[13px] hover:text-[#1D4ED8] cursor-pointer"
                     >
-                      <span className="truncate font-medium text-[#14171C]">
+                      <span className="truncate font-medium text-neutral-900">
                         {rt.from.name || 'Origine'} - {rt.to.name || 'Destinazione'}
                       </span>
-                      <Navigation className="h-3.5 w-3.5 shrink-0 text-[#9CA3AF]" />
+                      <Navigation className="h-4 w-4 shrink-0 text-neutral-400" />
                     </button>
                   ))}
                 </div>
@@ -780,33 +782,33 @@ export function TripPlannerPanel({
             )}
           </div>
         ) : loading ? (
-          <div className="px-4 py-10 text-center text-xs text-[#5C6573]">
+          <div className="px-5 py-12 text-center text-sm text-neutral-500 animate-pulse">
             Calcolo percorsi multimodali...
           </div>
         ) : filteredAndSortedOptions.length === 0 ? (
-          <div className="m-4 rounded-xl bg-[#F7F8FA] p-4 text-center text-xs text-[#5C6573]">
+          <div className="m-4 rounded-2xl border border-neutral-200 bg-white p-5 text-center text-[13px] text-neutral-600">
             Nessun percorso trovato con questo filtro.{' '}
             <button
               type="button"
               onClick={() => setModeFilter('all')}
-              className="font-medium text-[#1D4ED8] underline cursor-pointer"
+              className="font-semibold text-[#1D4ED8] underline cursor-pointer"
             >
               Mostra tutte le modalità
             </button>
           </div>
         ) : detailOption ? (
-          <div>
+          <div className="pb-5">
             {/* Sticky Comparison Bar + Back */}
-            <div className="sticky top-0 z-10 flex items-center gap-1.5 border-b border-[#E5E7EB] bg-[#F7F8FA] px-3 py-1.5">
+            <div className="sticky top-0 z-10 flex items-center gap-2 border-b border-neutral-200 bg-white/95 backdrop-blur px-4 py-2.5">
               <button
                 type="button"
                 onClick={() => setDetailOptionId(null)}
-                className="inline-flex shrink-0 items-center gap-1 rounded-md border border-[#E5E7EB] bg-white px-2 py-1 text-[11px] font-medium text-[#14171C] hover:bg-[#F7F8FA] cursor-pointer focus:outline-none"
+                className="inline-flex shrink-0 items-center gap-1.5 rounded-xl border border-neutral-200 bg-neutral-50 px-3 py-1.5 text-xs font-semibold text-neutral-800 hover:bg-neutral-100 cursor-pointer focus:outline-none"
               >
-                <ArrowLeft className="h-3 w-3" />
+                <ArrowLeft className="h-3.5 w-3.5" />
                 Opzioni
               </button>
-              <div className="flex flex-1 items-center gap-1 overflow-x-auto no-scrollbar">
+              <div className="flex flex-1 items-center gap-1.5 overflow-x-auto no-scrollbar">
                 {filteredAndSortedOptions.slice(0, 6).map((opt) => {
                   const active = opt.id === detailOption.id;
                   return (
@@ -818,10 +820,10 @@ export function TripPlannerPanel({
                         setDetailOptionId(opt.id);
                         setExpandedStopLeg(null);
                       }}
-                      className={`tnum shrink-0 rounded-md px-2 py-1 text-[11px] font-medium transition cursor-pointer focus:outline-none ${
+                      className={`tnum shrink-0 rounded-xl px-3 py-1.5 text-xs font-semibold transition cursor-pointer focus:outline-none ${
                         active
                           ? 'bg-[#1D4ED8] text-white'
-                          : 'border border-[#E5E7EB] bg-white text-[#5C6573] hover:text-[#14171C]'
+                          : 'border border-neutral-200 bg-white text-neutral-600 hover:text-neutral-900'
                       }`}
                     >
                       {formatDurationCompact(opt.totalDurationSec)}
@@ -831,276 +833,318 @@ export function TripPlannerPanel({
               </div>
             </div>
 
-            {/* Selected Route Summary Header */}
-            <div className="border-b border-[#E5E7EB] px-3.5 py-2 space-y-1.5">
-              <div className="flex items-center justify-between gap-2">
-                <div className="min-w-0 flex-1">{renderJourneyChain(detailOption)}</div>
-                <div className="shrink-0 text-right tnum">
-                  <span className="text-xs font-semibold text-[#14171C]">
+            <div className="px-4 pt-3.5 space-y-3.5">
+              {/* Summary Card */}
+              <div className="rounded-2xl border border-neutral-200 bg-white p-4 space-y-2.5">
+                <div className="flex items-baseline justify-between gap-2">
+                  <span className="tnum text-xl font-semibold tracking-tight text-neutral-900">
                     {formatDurationCompact(detailOption.totalDurationSec)}
                   </span>
-                  <span className="ml-1.5 text-[11px] text-[#5C6573]">
-                    {formatClockTime(detailOption.departureMs)}-{formatClockTime(detailOption.arrivalMs)}
+                  <span className="tnum text-[13px] font-medium text-neutral-600">
+                    {formatClockTime(detailOption.departureMs)} – {formatClockTime(detailOption.arrivalMs)}
                   </span>
                 </div>
+
+                <div>{renderJourneyChain(detailOption)}</div>
+
+                {detailOption.coincidenceSummary && detailOption.coincidenceSummary.status !== 'safe' && (
+                  <div
+                    className={`rounded-xl border px-3 py-2 text-xs font-medium ${
+                      COINCIDENCE_PANEL_CLS[detailOption.coincidenceSummary.status]
+                    }`}
+                  >
+                    {detailOption.coincidenceSummary.headline}
+                  </div>
+                )}
               </div>
 
-              {detailOption.coincidenceSummary && detailOption.coincidenceSummary.status !== 'safe' && (
-                <div
-                  className={`rounded-md border px-2 py-1 text-[11px] font-medium ${
-                    COINCIDENCE_PANEL_CLS[detailOption.coincidenceSummary.status]
-                  }`}
-                >
-                  {detailOption.coincidenceSummary.headline}
+              {/* Apple-Style Vertical Rail Roadmap */}
+              <div className="rounded-2xl border border-neutral-200 bg-white p-4 space-y-3">
+                <div className="text-[11px] font-semibold uppercase tracking-wider text-neutral-500">
+                  Percorso e fermate
                 </div>
-              )}
-            </div>
 
-            {/* Chronological Swiss Vertical Rail Timeline */}
-            <div className="px-3.5 py-2.5 space-y-2">
-              {detailOption.legs.map((leg: TripLeg, idx: number) => {
-                const vis = resolveTripLegVisual(leg);
-                const legKey = `${detailOption.id}-leg-${idx}`;
-                const stopsExpanded = expandedStopLeg === legKey;
-                const delayBadge =
-                  leg.mode === 'transit'
-                    ? formatDelayBadge(leg.boardingDeltaSec ?? leg.delaySec)
-                    : null;
-                const etaStr = formatClockTime(leg.scheduledDepartureMs);
-                const rtaStr = formatClockTime(leg.departureMs);
-                const hasTimeShift = Boolean(etaStr && rtaStr && etaStr !== rtaStr);
-                const liveCountdown =
-                  leg.mode === 'transit' ? formatCompactMinutes(leg.departureMs) : null;
-                const showMinCountdown = Boolean(liveCountdown && !liveCountdown.includes(':'));
-                const arrStr = formatClockTime(leg.arrivalMs);
-                const showExtraNote =
-                  Boolean(leg.liveNote) &&
-                  (!delayBadge ||
-                    !/^(ritardo|anticipo|in orario|soppress|live)/i.test(
-                      leg.liveNote!.trim(),
-                    ));
+                <div className="space-y-3">
+                  {detailOption.legs.map((leg: TripLeg, idx: number) => {
+                    const vis = resolveTripLegVisual(leg);
+                    const legKey = `${detailOption.id}-leg-${idx}`;
+                    const stopsExpanded = expandedStopLeg === legKey;
+                    const delayBadge =
+                      leg.mode === 'transit'
+                        ? formatDelayBadge(leg.boardingDeltaSec ?? leg.delaySec)
+                        : null;
+                    const etaStr = formatClockTime(leg.scheduledDepartureMs);
+                    const rtaStr = formatClockTime(leg.departureMs);
+                    const hasTimeShift = Boolean(etaStr && rtaStr && etaStr !== rtaStr);
+                    const liveCountdown =
+                      leg.mode === 'transit' ? formatCompactMinutes(leg.departureMs) : null;
+                    const showMinCountdown = Boolean(liveCountdown && !liveCountdown.includes(':'));
+                    const arrStr = formatClockTime(leg.arrivalMs);
+                    const showExtraNote =
+                      Boolean(leg.liveNote) &&
+                      (!delayBadge ||
+                        !/^(ritardo|anticipo|in orario|soppress|live)/i.test(
+                          leg.liveNote!.trim(),
+                        ));
 
-                const prevTransitIdx = (() => {
-                  for (let p = idx - 1; p >= 0; p--) {
-                    if (detailOption.legs[p].mode === 'transit') return p;
-                  }
-                  return -1;
-                })();
-                const transferSync =
-                  leg.mode === 'transit' && prevTransitIdx >= 0 && detailOption.coincidenceSummary
-                    ? detailOption.coincidenceSummary.transfers.find(
-                        (t) =>
-                          t.toLine === leg.line &&
-                          t.fromLine === detailOption.legs[prevTransitIdx]?.line,
-                      ) ?? null
-                    : null;
+                    const prevTransitIdx = (() => {
+                      for (let p = idx - 1; p >= 0; p--) {
+                        if (detailOption.legs[p].mode === 'transit') return p;
+                      }
+                      return -1;
+                    })();
+                    const transferSync =
+                      leg.mode === 'transit' && prevTransitIdx >= 0 && detailOption.coincidenceSummary
+                        ? detailOption.coincidenceSummary.transfers.find(
+                            (t) =>
+                              t.toLine === leg.line &&
+                              t.fromLine === detailOption.legs[prevTransitIdx]?.line,
+                          ) ?? null
+                        : null;
 
-                if (leg.mode === 'walk' && !(leg.steps && leg.steps.length > 0)) {
-                  const walkMins = Math.max(1, Math.round(leg.durationSec / 60));
-                  return (
-                    <div key={legKey} className="space-y-1">
-                      {transferSync && transferSync.status !== 'safe' && (
-                        <div className="flex items-center justify-between gap-2 pl-6 text-[11px]">
-                          <span className={`font-medium ${COINCIDENCE_TEXT_CLS[transferSync.status]}`}>
-                            Cambio stretto a {transferSync.stopName}
-                          </span>
-                          <span className={`shrink-0 whitespace-nowrap tnum font-semibold ${COINCIDENCE_TEXT_CLS[transferSync.status]}`}>
-                            {Math.round(transferSync.liveMarginSec / 60)} min
-                          </span>
-                        </div>
-                      )}
-                      <div className="flex items-center gap-2 text-[11px] text-[#5C6573]">
-                        <div className="flex w-5 shrink-0 justify-center">
-                          <Footprints className="h-3 w-3 text-[#9CA3AF]" />
-                        </div>
-                        <div className="min-w-0 flex-1 border-l border-dashed border-[#D1D5DB] pl-2.5 truncate">
-                          Cammina {walkMins}&apos; · {leg.toName}
-                          {leg.distanceMeters && leg.distanceMeters >= 150
-                            ? ` (${formatDistanceCompact(leg.distanceMeters)})`
-                            : ''}
-                        </div>
-                        <span className="shrink-0 tnum text-[11px] text-[#5C6573]">
-                          {idx === detailOption.legs.length - 1 ? arrStr || rtaStr : rtaStr}
-                        </span>
-                      </div>
-                    </div>
-                  );
-                }
+                    if (leg.mode === 'walk') {
+                      const walkMins = Math.max(1, Math.round(leg.durationSec / 60));
+                      return (
+                        <div key={legKey} className="space-y-2">
+                          {transferSync && transferSync.status !== 'safe' && (
+                            <div className="rounded-xl bg-amber-50/80 border border-amber-200 px-3 py-1.5 flex items-center justify-between gap-2 text-xs">
+                              <span className={`font-medium ${COINCIDENCE_TEXT_CLS[transferSync.status]}`}>
+                                Cambio stretto a {transferSync.stopName}
+                              </span>
+                              <span className={`shrink-0 whitespace-nowrap tnum font-semibold ${COINCIDENCE_TEXT_CLS[transferSync.status]}`}>
+                                {Math.round(transferSync.liveMarginSec / 60)} min
+                              </span>
+                            </div>
+                          )}
 
-                const railColor = leg.mode === 'transit' ? vis.lineBg : '#94A3B8';
-
-                return (
-                  <div key={legKey} className="space-y-1">
-                    {transferSync && transferSync.status !== 'safe' && (
-                      <div className="flex items-center justify-between gap-2 pl-7 text-[11px]">
-                        <span className={`font-medium ${COINCIDENCE_TEXT_CLS[transferSync.status]}`}>
-                          Cambio stretto a {transferSync.stopName}
-                        </span>
-                        <span className={`shrink-0 whitespace-nowrap tnum font-semibold ${COINCIDENCE_TEXT_CLS[transferSync.status]}`}>
-                          {Math.round(transferSync.liveMarginSec / 60)} min
-                        </span>
-                      </div>
-                    )}
-
-                    <div className="flex items-stretch gap-2">
-                      {/* Left Icon Node */}
-                      <div className="flex w-5 shrink-0 flex-col items-center pt-0.5">
-                        {vis.logo ? (
-                          <OperatorBadge info={vis.logo} size="xs" />
-                        ) : leg.mode === 'walk' ? (
-                          <Footprints className="h-3.5 w-3.5 text-[#5C6573]" />
-                        ) : leg.mode === 'car' ? (
-                          <Car className="h-3.5 w-3.5 text-[#1D4ED8]" />
-                        ) : leg.mode === 'bike' ? (
-                          <Bike className="h-3.5 w-3.5 text-[#15803D]" />
-                        ) : leg.mode === 'micromobility' ? (
-                          <Zap className="h-3.5 w-3.5 text-[#15803D]" />
-                        ) : leg.mode === 'flight' ? (
-                          <Plane className="h-3.5 w-3.5 text-[#BE123C]" />
-                        ) : leg.vehicleType ? (
-                          <VehicleGlyph type={leg.vehicleType} className="h-3.5 w-3.5" />
-                        ) : (
-                          <MapPin className="h-3.5 w-3.5 text-[#5C6573]" />
-                        )}
-                      </div>
-
-                      {/* Right Chronological Body with 2px Colored Rail */}
-                      <div
-                        className="min-w-0 flex-1 border-l-2 pl-2.5 space-y-0.5"
-                        style={{ borderLeftColor: railColor }}
-                      >
-                        {/* Row 1: Line + Headsign + Departure Clock */}
-                        <div className="flex items-center justify-between gap-2">
-                          <div className="flex min-w-0 items-center gap-1.5">
-                            {leg.mode === 'transit' ? (
-                              <>
-                                <span
-                                  className="inline-flex shrink-0 items-center rounded px-1.5 py-0.5 text-[10.5px] font-semibold leading-none"
-                                  style={{ backgroundColor: vis.lineBg, color: vis.lineFg }}
-                                >
-                                  {vis.lineCode}
+                          <div className="ml-2 border-l-2 border-dashed border-neutral-300 pl-4 py-1 space-y-1.5">
+                            <div className="flex items-center justify-between gap-2 text-[13px]">
+                              <div className="flex min-w-0 items-center gap-2 text-neutral-700">
+                                <Footprints className="h-4 w-4 shrink-0 text-neutral-400" />
+                                <span className="truncate">
+                                  Cammina {walkMins} min · <span className="font-medium text-neutral-900">{leg.toName}</span>
                                 </span>
-                                <span className="truncate text-xs font-medium text-[#14171C]">
+                              </div>
+                              <span className="shrink-0 tnum text-xs font-medium text-neutral-500">
+                                {idx === detailOption.legs.length - 1 ? arrStr || rtaStr : rtaStr}
+                              </span>
+                            </div>
+
+                            {(leg.distanceMeters >= 150 || (leg.steps && leg.steps.length > 0)) && (
+                              <div className="flex items-center gap-2.5 text-xs text-neutral-500">
+                                {leg.distanceMeters >= 150 && (
+                                  <span>{formatDistanceCompact(leg.distanceMeters)}</span>
+                                )}
+                                {leg.steps && leg.steps.length > 0 && (
+                                  <button
+                                    type="button"
+                                    onClick={() => setExpandedStopLeg(stopsExpanded ? null : legKey)}
+                                    className="inline-flex items-center gap-1 rounded-full border border-neutral-200 bg-neutral-50 px-2.5 py-0.5 text-xs font-medium text-neutral-700 hover:bg-neutral-100 cursor-pointer"
+                                  >
+                                    Indicazioni ({leg.steps.length})
+                                    {stopsExpanded ? (
+                                      <ChevronUp className="h-3.5 w-3.5" />
+                                    ) : (
+                                      <ChevronDown className="h-3.5 w-3.5" />
+                                    )}
+                                  </button>
+                                )}
+                              </div>
+                            )}
+
+                            {stopsExpanded && leg.steps && leg.steps.length > 0 && (
+                              <ul className="mt-1 space-y-1.5 rounded-xl bg-neutral-50 p-2.5 text-xs text-neutral-600">
+                                {leg.steps.slice(0, 12).map((step, sIdx) => (
+                                  <li key={`step-${sIdx}`} className="flex justify-between gap-2">
+                                    <span>{step.instruction}</span>
+                                    {step.distanceMeters > 0 && (
+                                      <span className="shrink-0 tnum text-neutral-400">
+                                        {formatDistanceCompact(step.distanceMeters)}
+                                      </span>
+                                    )}
+                                  </li>
+                                ))}
+                              </ul>
+                            )}
+                          </div>
+                        </div>
+                      );
+                    }
+
+                    const railColor = leg.mode === 'transit' ? vis.lineBg : '#2563EB';
+
+                    return (
+                      <div key={legKey} className="space-y-2">
+                        {transferSync && transferSync.status !== 'safe' && (
+                          <div className="rounded-xl bg-amber-50/80 border border-amber-200 px-3 py-1.5 flex items-center justify-between gap-2 text-xs">
+                            <span className={`font-medium ${COINCIDENCE_TEXT_CLS[transferSync.status]}`}>
+                              Cambio stretto a {transferSync.stopName}
+                            </span>
+                            <span className={`shrink-0 whitespace-nowrap tnum font-semibold ${COINCIDENCE_TEXT_CLS[transferSync.status]}`}>
+                              {Math.round(transferSync.liveMarginSec / 60)} min
+                            </span>
+                          </div>
+                        )}
+
+                        <div
+                          className="relative ml-2 border-l-[3px] pl-4 space-y-2 py-0.5"
+                          style={{ borderColor: railColor }}
+                        >
+                          {/* Boarding Stop Dot */}
+                          <span
+                            className="absolute -left-[7px] top-1.5 h-3 w-3 rounded-full border-2 bg-white"
+                            style={{ borderColor: railColor }}
+                          />
+
+                          {/* Boarding Row: Operator + Line + Destination + Departure Clock */}
+                          <div className="flex items-start justify-between gap-2">
+                            <div className="min-w-0 space-y-1">
+                              <div className="flex flex-wrap items-center gap-1.5">
+                                {vis.logo ? (
+                                  <OperatorBadge info={vis.logo} size="xs" />
+                                ) : leg.mode === 'car' ? (
+                                  <Car className="h-4 w-4 text-[#1D4ED8]" />
+                                ) : leg.mode === 'bike' ? (
+                                  <Bike className="h-4 w-4 text-[#15803D]" />
+                                ) : leg.mode === 'micromobility' ? (
+                                  <Zap className="h-4 w-4 text-[#15803D]" />
+                                ) : leg.mode === 'flight' ? (
+                                  <Plane className="h-4 w-4 text-[#BE123C]" />
+                                ) : leg.vehicleType ? (
+                                  <VehicleGlyph type={leg.vehicleType} className="h-4 w-4" />
+                                ) : null}
+
+                                {leg.mode === 'transit' ? (
+                                  <span
+                                    className="inline-flex shrink-0 items-center rounded-md px-2 py-0.5 text-xs font-bold leading-none"
+                                    style={{ backgroundColor: vis.lineBg, color: vis.lineFg }}
+                                  >
+                                    {vis.lineCode}
+                                  </span>
+                                ) : (
+                                  <span className="text-[13px] font-semibold text-neutral-900">
+                                    {leg.mode === 'car'
+                                      ? 'Auto'
+                                      : leg.mode === 'bike'
+                                        ? 'Bici'
+                                        : leg.mode === 'micromobility'
+                                          ? leg.operator || 'Sharing'
+                                          : `Volo ${leg.line || ''}`}
+                                  </span>
+                                )}
+
+                                <span className="truncate text-[14px] font-semibold text-neutral-900">
                                   {leg.headsign || leg.toName}
                                 </span>
-                              </>
-                            ) : (
-                              <span className="truncate text-xs font-medium text-[#14171C]">
-                                {leg.mode === 'walk'
-                                  ? `A piedi fino a ${leg.toName}`
-                                  : leg.mode === 'car'
-                                    ? `Auto verso ${leg.toName}`
-                                    : leg.mode === 'bike'
-                                      ? `Bici verso ${leg.toName}`
-                                      : leg.mode === 'micromobility'
-                                        ? `${leg.operator || 'Sharing'} verso ${leg.toName}`
-                                        : `Volo ${leg.line || ''} verso ${leg.toName}`}
-                              </span>
-                            )}
-                            {leg.platformLabel && (
-                              <span className="shrink-0 tnum rounded bg-[#F7F8FA] px-1 py-0.2 text-[10px] font-medium text-[#14171C] border border-[#E5E7EB]">
-                                {leg.platformLabel}
-                              </span>
-                            )}
-                          </div>
 
-                          <div className="shrink-0 flex items-center gap-1 tnum text-[11px]">
-                            {showMinCountdown && (
-                              <span className="rounded bg-[#EFF6FF] px-1 py-0.2 text-[10px] font-semibold text-[#1D4ED8]">
-                                {liveCountdown}
-                              </span>
-                            )}
-                            {rtaStr && (
-                              <span>
-                                {hasTimeShift && (
-                                  <span className="mr-1 line-through text-[#9CA3AF]">{etaStr}</span>
+                                {leg.platformLabel && (
+                                  <span className="shrink-0 tnum rounded-md border border-neutral-200 bg-neutral-50 px-1.5 py-0.5 text-xs font-medium text-neutral-700">
+                                    {leg.platformLabel}
+                                  </span>
                                 )}
-                                <span
-                                  className={`font-medium ${
-                                    delayBadge?.tone === 'late' || delayBadge?.tone === 'cancelled'
-                                      ? 'font-semibold text-[#DC2626]'
-                                      : delayBadge?.tone === 'early'
-                                        ? 'font-semibold text-[#7E22CE]'
-                                        : 'text-[#14171C]'
+                              </div>
+
+                              <div className="text-[13px] font-medium text-neutral-700">
+                                {leg.fromName}
+                              </div>
+                            </div>
+
+                            <div className="shrink-0 text-right tnum">
+                              <div className="flex items-center justify-end gap-1.5 text-[14px]">
+                                {showMinCountdown && (
+                                  <span className="rounded-md bg-[#EFF6FF] px-1.5 py-0.5 text-xs font-semibold text-[#1D4ED8]">
+                                    {liveCountdown}
+                                  </span>
+                                )}
+                                {hasTimeShift && (
+                                  <span className="line-through text-neutral-400 text-[13px]">{etaStr}</span>
+                                )}
+                                {rtaStr && (
+                                  <span
+                                    className={`font-semibold ${
+                                      delayBadge?.tone === 'late' || delayBadge?.tone === 'cancelled'
+                                        ? 'text-[#DC2626]'
+                                        : delayBadge?.tone === 'early'
+                                          ? 'text-[#7E22CE]'
+                                          : 'text-neutral-900'
+                                    }`}
+                                  >
+                                    {rtaStr}
+                                  </span>
+                                )}
+                              </div>
+                              {delayBadge && delayBadge.tone !== 'ontime' && (
+                                <div
+                                  className={`text-xs font-medium ${
+                                    delayBadge.tone === 'late' || delayBadge.tone === 'cancelled'
+                                      ? 'text-[#DC2626]'
+                                      : 'text-[#7E22CE]'
                                   }`}
                                 >
-                                  {rtaStr}
-                                </span>
-                              </span>
-                            )}
+                                  {delayBadge.label}
+                                </div>
+                              )}
+                            </div>
                           </div>
-                        </div>
 
-                        {/* Row 2: Boarding Stop + Duration + Inline Controls + Arrival Clock */}
-                        <div className="flex items-center justify-between gap-2 text-[11px] text-[#5C6573]">
-                          <div className="flex min-w-0 items-center gap-1.5">
-                            <span className="truncate">
-                              {leg.mode === 'walk'
-                                ? formatDistanceCompact(leg.distanceMeters)
-                                : `${leg.fromName} · ${formatDurationCompact(leg.durationSec)}`}
+                          {/* Ride Duration & Progressive Disclosure Action Pills */}
+                          <div className="flex flex-wrap items-center gap-1.5 text-xs text-neutral-500">
+                            <span className="font-medium text-neutral-600">
+                              {formatDurationCompact(leg.durationSec)}
                             </span>
-                            {delayBadge && delayBadge.tone !== 'ontime' && (
-                              <span
-                                className={`shrink-0 font-medium ${
-                                  delayBadge.tone === 'late' || delayBadge.tone === 'cancelled'
-                                    ? 'text-[#DC2626]'
-                                    : 'text-[#7E22CE]'
-                                }`}
-                              >
-                                {delayBadge.label}
-                              </span>
-                            )}
+
                             {leg.intermediateStops && leg.intermediateStops.length > 2 && (
                               <button
                                 type="button"
                                 onClick={() => setExpandedStopLeg(stopsExpanded ? null : legKey)}
-                                className="inline-flex shrink-0 items-center gap-0.5 text-[#5C6573] hover:text-[#14171C] cursor-pointer"
+                                className="inline-flex items-center gap-1 rounded-full border border-neutral-200 bg-neutral-50 px-2.5 py-0.5 text-xs font-medium text-neutral-700 hover:bg-neutral-100 cursor-pointer"
                               >
-                                · {leg.stopCount ?? leg.intermediateStops.length - 1} fermate
+                                {leg.stopCount ?? leg.intermediateStops.length - 1} fermate
                                 {stopsExpanded ? (
-                                  <ChevronUp className="h-3 w-3" />
+                                  <ChevronUp className="h-3.5 w-3.5" />
                                 ) : (
-                                  <ChevronDown className="h-3 w-3" />
+                                  <ChevronDown className="h-3.5 w-3.5" />
                                 )}
                               </button>
                             )}
+
                             {leg.steps && leg.steps.length > 0 && (
                               <button
                                 type="button"
                                 onClick={() => setExpandedStopLeg(stopsExpanded ? null : legKey)}
-                                className="inline-flex shrink-0 items-center gap-0.5 text-[#5C6573] hover:text-[#14171C] cursor-pointer"
+                                className="inline-flex items-center gap-1 rounded-full border border-neutral-200 bg-neutral-50 px-2.5 py-0.5 text-xs font-medium text-neutral-700 hover:bg-neutral-100 cursor-pointer"
                               >
-                                · {leg.steps.length} svolte
+                                Indicazioni ({leg.steps.length})
                                 {stopsExpanded ? (
-                                  <ChevronUp className="h-3 w-3" />
+                                  <ChevronUp className="h-3.5 w-3.5" />
                                 ) : (
-                                  <ChevronDown className="h-3 w-3" />
+                                  <ChevronDown className="h-3.5 w-3.5" />
                                 )}
                               </button>
                             )}
-                          </div>
 
-                          <div className="flex shrink-0 items-center gap-1">
                             {leg.vehicleId && (
                               <button
                                 type="button"
                                 onClick={() => onSelectVehicle(leg.vehicleId!)}
-                                title="Segui mezzo live sulla mappa"
-                                className="inline-flex h-4 w-4 items-center justify-center rounded-full hover:bg-[#ECFDF5] cursor-pointer"
+                                className="inline-flex items-center gap-1 rounded-full border border-emerald-200 bg-emerald-50 px-2.5 py-0.5 text-xs font-medium text-[#15803D] hover:bg-emerald-100 cursor-pointer"
                               >
-                                <span className="h-2 w-2 rounded-full bg-[#15803D]" />
+                                <span className="h-1.5 w-1.5 rounded-full bg-[#15803D]" />
+                                Segui live
                               </button>
                             )}
+
                             {leg.mode === 'transit' && leg.source && leg.line && onOpenLineTimetable && (
                               <button
                                 type="button"
                                 onClick={() => onOpenLineTimetable(leg.source!, leg.line!)}
-                                title="Orari completi della linea"
-                                className="inline-flex h-4 w-4 items-center justify-center rounded text-[#5C6573] hover:text-[#14171C] cursor-pointer"
+                                className="inline-flex items-center gap-1 rounded-full border border-indigo-200 bg-indigo-50 px-2.5 py-0.5 text-xs font-medium text-indigo-700 hover:bg-indigo-100 cursor-pointer"
                               >
-                                <CalendarClock className="h-3 w-3" />
+                                <CalendarClock className="h-3.5 w-3.5" />
+                                Orari
                               </button>
                             )}
+
                             {leg.mode === 'transit' && leg.departureMs && leg.departureMs > Date.now() && (
                               <button
                                 type="button"
@@ -1114,65 +1158,75 @@ export function TripPlannerPanel({
                                     notifyBeforeMin: 3,
                                   })
                                 }
-                                title="Avvisami 3 minuti prima"
-                                className="inline-flex h-4 w-4 items-center justify-center rounded text-[#5C6573] hover:text-[#14171C] cursor-pointer"
+                                className="inline-flex items-center gap-1 rounded-full border border-neutral-200 bg-white px-2.5 py-0.5 text-xs font-medium text-neutral-700 hover:bg-neutral-50 cursor-pointer"
                               >
-                                <Bell className="h-3 w-3" />
+                                <Bell className="h-3.5 w-3.5" />
+                                Avvisa
                               </button>
                             )}
-                            {arrStr && <span className="tnum text-[#5C6573]">{arrStr}</span>}
+                          </div>
+
+                          {showExtraNote && (
+                            <div className="text-xs text-neutral-500">{leg.liveNote}</div>
+                          )}
+
+                          {stopsExpanded && leg.intermediateStops && (
+                            <ul className="space-y-1.5 py-1 text-[13px] text-neutral-600">
+                              {leg.intermediateStops.map((st, sIdx) => (
+                                <li key={`${st.name}-${sIdx}`} className="flex items-center gap-2 truncate">
+                                  <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-neutral-300" />
+                                  <span className="truncate">{st.name}</span>
+                                </li>
+                              ))}
+                            </ul>
+                          )}
+
+                          {stopsExpanded && leg.steps && leg.steps.length > 0 && (
+                            <ul className="space-y-1.5 rounded-xl bg-neutral-50 p-2.5 text-xs text-neutral-600">
+                              {leg.steps.slice(0, 12).map((step, sIdx) => (
+                                <li key={`step-${sIdx}`} className="flex justify-between gap-2">
+                                  <span>{step.instruction}</span>
+                                  {step.distanceMeters > 0 && (
+                                    <span className="shrink-0 tnum text-neutral-400">
+                                      {formatDistanceCompact(step.distanceMeters)}
+                                    </span>
+                                  )}
+                                </li>
+                              ))}
+                            </ul>
+                          )}
+
+                          {/* Alighting Stop Row + Bottom Ring Dot */}
+                          <div className="relative flex items-center justify-between gap-2 pt-0.5 text-[13px]">
+                            <span
+                              className="absolute -left-[23px] top-1.5 h-3 w-3 rounded-full border-2 bg-white"
+                              style={{ borderColor: railColor }}
+                            />
+                            <span className="truncate font-medium text-neutral-900">{leg.toName}</span>
+                            {arrStr && <span className="shrink-0 tnum text-neutral-600">{arrStr}</span>}
                           </div>
                         </div>
-
-                        {showExtraNote && (
-                          <div className="text-[10.5px] text-[#5C6573]">{leg.liveNote}</div>
-                        )}
-
-                        {stopsExpanded && leg.intermediateStops && (
-                          <ul className="mt-1 space-y-0.5 pl-1 text-[11px] text-[#5C6573]">
-                            {leg.intermediateStops.map((st, sIdx) => (
-                              <li key={`${st.name}-${sIdx}`} className="truncate">
-                                • {st.name}
-                              </li>
-                            ))}
-                          </ul>
-                        )}
-
-                        {stopsExpanded && leg.steps && leg.steps.length > 0 && (
-                          <ul className="mt-1 space-y-1 pl-1 text-[11px] text-[#5C6573]">
-                            {leg.steps.slice(0, 12).map((step, sIdx) => (
-                              <li key={`step-${sIdx}`} className="flex justify-between gap-2">
-                                <span>{step.instruction}</span>
-                                {step.distanceMeters > 0 && (
-                                  <span className="shrink-0 tnum text-[#9CA3AF]">
-                                    {formatDistanceCompact(step.distanceMeters)}
-                                  </span>
-                                )}
-                              </li>
-                            ))}
-                          </ul>
-                        )}
                       </div>
-                    </div>
-                  </div>
-                );
-              })}
+                    );
+                  })}
+                </div>
+              </div>
 
               {detailOption.parkingSuggestions && detailOption.parkingSuggestions.length > 0 && (
-                <div className="border-t border-[#E5E7EB] pt-2">
-                  <div className="mb-1 flex items-center gap-1.5 text-[11px] font-medium text-[#1D4ED8]">
-                    <SquareParking className="h-3.5 w-3.5" />
-                    <span>Parcheggi vicini</span>
+                <div className="rounded-2xl border border-neutral-200 bg-white p-4">
+                  <div className="mb-2 flex items-center gap-1.5 text-xs font-semibold text-[#1D4ED8]">
+                    <SquareParking className="h-4 w-4" />
+                    <span>Parcheggi vicino alla destinazione</span>
                   </div>
-                  <div className="divide-y divide-[#E5E7EB]">
+                  <div className="divide-y divide-neutral-100">
                     {detailOption.parkingSuggestions.map((pk) => (
                       <button
                         key={pk.id}
                         type="button"
                         onClick={() => onSelectParking(pk)}
-                        className="flex w-full items-center justify-between gap-2 py-1 text-left text-[11px] hover:bg-[#F7F8FA] cursor-pointer"
+                        className="flex w-full items-center justify-between gap-2 py-2 text-left text-[13px] hover:text-[#1D4ED8] cursor-pointer"
                       >
-                        <span className="truncate font-medium text-[#14171C]">{pk.name}</span>
+                        <span className="truncate font-medium text-neutral-900">{pk.name}</span>
                         <span className="shrink-0 tnum font-semibold text-[#15803D]">
                           {pk.freeSpots} liberi
                         </span>
@@ -1184,73 +1238,77 @@ export function TripPlannerPanel({
             </div>
           </div>
         ) : (
-          filteredAndSortedOptions.map((opt) => {
-            const isSelected = activeOption?.id === opt.id;
-            const walkMins =
-              opt.walkingDistanceMeters && opt.walkingDistanceMeters >= 120
-                ? Math.max(1, Math.round(opt.walkingDistanceMeters / 72))
-                : 0;
-            const originStopHint = opt.subtitle.split(' → ')[0]?.trim() || opt.subtitle;
-            const showCriticalSync =
-              opt.coincidenceSummary &&
-              (opt.coincidenceSummary.status === 'at_risk' ||
-                opt.coincidenceSummary.status === 'missed' ||
-                opt.coincidenceSummary.status === 'rescued');
+          <div className="p-3.5 space-y-2.5">
+            {filteredAndSortedOptions.map((opt) => {
+              const isSelected = activeOption?.id === opt.id;
+              const walkMins =
+                opt.walkingDistanceMeters && opt.walkingDistanceMeters >= 120
+                  ? Math.max(1, Math.round(opt.walkingDistanceMeters / 72))
+                  : 0;
+              const originStopHint = opt.subtitle.split(' → ')[0]?.trim() || opt.subtitle;
+              const showCriticalSync =
+                opt.coincidenceSummary &&
+                (opt.coincidenceSummary.status === 'at_risk' ||
+                  opt.coincidenceSummary.status === 'missed' ||
+                  opt.coincidenceSummary.status === 'rescued');
 
-            return (
-              <button
-                key={opt.id}
-                type="button"
-                onClick={() => {
-                  onSelectOption(opt);
-                  setDetailOptionId(opt.id);
-                  setExpandedStopLeg(null);
-                }}
-                className={`w-full px-3.5 py-2 text-left transition-colors cursor-pointer focus:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[#1D4ED8] ${
-                  isSelected
-                    ? 'border-l-[3px] border-l-[#1D4ED8] bg-[#EFF6FF]/35'
-                    : 'bg-white hover:bg-[#F7F8FA]'
-                }`}
-              >
-                {/* Row 1: Single-line Macro Chain + Duration */}
-                <div className="flex items-center justify-between gap-2">
-                  <div className="min-w-0 flex-1">{renderJourneyChain(opt)}</div>
-                  <span className="shrink-0 tnum text-[13px] font-semibold text-[#14171C]">
-                    {formatDurationCompact(opt.totalDurationSec)}
-                  </span>
-                </div>
-
-                {/* Row 2: Boarding hint + Walk/Price + Clock range */}
-                <div className="mt-1 flex items-center justify-between gap-2 text-[11px] text-[#5C6573]">
-                  <span className="truncate">
-                    {originStopHint}
-                    {sortBy === 'cheapest' && typeof opt.estimatedCostEur === 'number'
-                      ? opt.estimatedCostEur === 0
-                        ? ' · Gratis'
-                        : ` · ~${opt.estimatedCostEur.toFixed(2)} €`
-                      : walkMins > 0
-                        ? ` · ${walkMins}' a piedi`
-                        : ''}
-                  </span>
-                  <span className="inline-flex shrink-0 items-center gap-0.5 tnum">
-                    {formatClockTime(opt.departureMs)}-{formatClockTime(opt.arrivalMs)}
-                    <ChevronRight className="h-3 w-3 text-[#9CA3AF]" />
-                  </span>
-                </div>
-
-                {showCriticalSync && opt.coincidenceSummary && (
-                  <div
-                    className={`mt-1 flex items-center gap-1 text-[11px] font-medium ${
-                      COINCIDENCE_TEXT_CLS[opt.coincidenceSummary.status]
-                    }`}
-                  >
-                    <AlertTriangle className="h-3 w-3 shrink-0" />
-                    <span className="truncate">{opt.coincidenceSummary.headline}</span>
+              return (
+                <button
+                  key={opt.id}
+                  type="button"
+                  onClick={() => {
+                    onSelectOption(opt);
+                    setDetailOptionId(opt.id);
+                    setExpandedStopLeg(null);
+                  }}
+                  className={`w-full rounded-2xl border p-3.5 text-left transition cursor-pointer focus:outline-none focus-visible:ring-2 focus-visible:ring-[#1D4ED8] ${
+                    isSelected
+                      ? 'border-[#1D4ED8] bg-white shadow-sm ring-1 ring-[#1D4ED8]/20'
+                      : 'border-neutral-200 bg-white hover:border-neutral-300'
+                  }`}
+                >
+                  {/* Top Row: Badges + Large Duration */}
+                  <div className="flex items-start justify-between gap-3">
+                    <div className="min-w-0 flex-1">{renderJourneyChain(opt)}</div>
+                    <div className="shrink-0 text-right tnum">
+                      <div className="text-base font-semibold leading-tight text-neutral-900">
+                        {formatDurationCompact(opt.totalDurationSec)}
+                      </div>
+                      <div className="mt-0.5 text-xs text-neutral-500">
+                        {formatClockTime(opt.departureMs)} – {formatClockTime(opt.arrivalMs)}
+                      </div>
+                    </div>
                   </div>
-                )}
-              </button>
-            );
-          })
+
+                  {/* Secondary Info Row */}
+                  <div className="mt-2 flex items-center justify-between gap-2 text-[13px] text-neutral-500">
+                    <span className="truncate">
+                      {originStopHint}
+                      {sortBy === 'cheapest' && typeof opt.estimatedCostEur === 'number'
+                        ? opt.estimatedCostEur === 0
+                          ? ' · Gratis'
+                          : ` · ~${opt.estimatedCostEur.toFixed(2)} €`
+                        : walkMins > 0
+                          ? ` · ${walkMins} min a piedi`
+                          : ''}
+                    </span>
+                    <ChevronRight className="h-4 w-4 shrink-0 text-neutral-400" />
+                  </div>
+
+                  {showCriticalSync && opt.coincidenceSummary && (
+                    <div
+                      className={`mt-2 flex items-center gap-1.5 rounded-xl border px-2.5 py-1.5 text-xs font-medium ${
+                        COINCIDENCE_PANEL_CLS[opt.coincidenceSummary.status]
+                      }`}
+                    >
+                      <AlertTriangle className="h-3.5 w-3.5 shrink-0" />
+                      <span className="truncate">{opt.coincidenceSummary.headline}</span>
+                    </div>
+                  )}
+                </button>
+              );
+            })}
+          </div>
         )}
       </div>
     </aside>
