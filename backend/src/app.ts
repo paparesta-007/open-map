@@ -5,8 +5,10 @@ import type { FlightEnrichmentService } from './services/flightEnrichmentService
 import { AirportService } from './services/airportService.js';
 import { FuelPriceService } from './services/fuelPriceService.js';
 import { GbfsService } from './services/gbfsService.js';
+import { GeocodingService } from './services/geocodingService.js';
 import { ParkingService } from './services/parkingService.js';
 import { RouteService } from './services/routeService.js';
+import { TripPlannerService } from './services/tripPlannerService.js';
 import { WebcamService } from './services/webcamService.js';
 import { InMemorySpatialStore } from './store/spatialStore.js';
 import { ClientGateway } from './ws/clientGateway.js';
@@ -21,6 +23,8 @@ export interface AppContext {
   gbfsService: GbfsService;
   parkingService: ParkingService;
   webcamService: WebcamService;
+  geocodingService: GeocodingService;
+  tripPlannerService: TripPlannerService;
 }
 
 export async function createServerApp(options?: {
@@ -33,6 +37,8 @@ export async function createServerApp(options?: {
   gbfsService?: GbfsService;
   parkingService?: ParkingService;
   webcamService?: WebcamService;
+  geocodingService?: GeocodingService;
+  tripPlannerService?: TripPlannerService;
 }): Promise<AppContext> {
   const fastify = Fastify({ logger: false, routerOptions: { maxParamLength: 512 } });
   const corsOrigin = options?.corsOrigin ?? process.env.CORS_ORIGIN ?? 'http://localhost:5173';
@@ -55,6 +61,17 @@ export async function createServerApp(options?: {
   const gbfsService = options?.gbfsService ?? new GbfsService();
   const parkingService = options?.parkingService ?? new ParkingService();
   const webcamService = options?.webcamService ?? new WebcamService();
+  const geocodingService = options?.geocodingService ?? new GeocodingService();
+  const tripPlannerService =
+    options?.tripPlannerService ??
+    new TripPlannerService({
+      store,
+      routeService,
+      airportService,
+      fuelPriceService,
+      gbfsService,
+      parkingService,
+    });
 
   fastify.get('/health', async () => {
     const mem = process.memoryUsage();
@@ -467,6 +484,109 @@ export async function createServerApp(options?: {
     return { item };
   });
 
+  fastify.get<{
+    Querystring: { q?: string; lat?: string; lon?: string };
+  }>('/api/routes/search', async (req) => {
+    const q = req.query.q ?? '';
+    const lat = req.query.lat !== undefined ? Number(req.query.lat) : undefined;
+    const lon = req.query.lon !== undefined ? Number(req.query.lon) : undefined;
+    return {
+      routes: await routeService.searchRoutes(
+        q,
+        Number.isFinite(lat) ? lat : undefined,
+        Number.isFinite(lon) ? lon : undefined,
+        8,
+      ),
+    };
+  });
+
+  fastify.get<{
+    Querystring: { q?: string; lat?: string; lon?: string; remotePlaces?: string };
+  }>('/api/search', async (req) => {
+    const q = (req.query.q ?? '').trim();
+    const lat = req.query.lat !== undefined ? Number(req.query.lat) : undefined;
+    const lon = req.query.lon !== undefined ? Number(req.query.lon) : undefined;
+    const refLat = Number.isFinite(lat) ? lat : undefined;
+    const refLon = Number.isFinite(lon) ? lon : undefined;
+    const allowRemote = req.query.remotePlaces !== '0' && req.query.remotePlaces !== 'false';
+
+    if (q.length < 2) {
+      return {
+        query: q,
+        stops: [],
+        routes: [],
+        vehicles: [],
+        airports: [],
+        parkings: [],
+        fuelStations: [],
+        micromobility: [],
+        webcams: [],
+        places: [],
+      };
+    }
+
+    const [stops, routes, places] = await Promise.all([
+      routeService.searchStops(q, refLat, refLon, 8),
+      routeService.searchRoutes(q, refLat, refLon, 6),
+      geocodingService.searchPlaces(q, refLat, refLon, 5, { allowRemote }),
+    ]);
+
+    return {
+      query: q,
+      stops,
+      routes,
+      vehicles: geocodingService.searchLiveVehicles(store, q, refLat, refLon, 8),
+      airports: airportService.searchAirports(q, 5),
+      parkings: parkingService.searchParkings(q, refLat, refLon, 6),
+      fuelStations: fuelPriceService.searchStations(q, refLat, refLon, 6),
+      micromobility: gbfsService.searchItems(q, refLat, refLon, 5),
+      webcams: webcamService.searchWebcams(q, 4),
+      places,
+    };
+  });
+
+  fastify.get<{
+    Querystring: {
+      fromLat?: string;
+      fromLon?: string;
+      fromName?: string;
+      toLat?: string;
+      toLon?: string;
+      toName?: string;
+      departureMs?: string;
+    };
+  }>('/api/plan', async (req, reply) => {
+    const fromLat = Number(req.query.fromLat);
+    const fromLon = Number(req.query.fromLon);
+    const toLat = Number(req.query.toLat);
+    const toLon = Number(req.query.toLon);
+    if (![fromLat, fromLon, toLat, toLon].every(Number.isFinite)) {
+      return reply.code(400).send({ error: 'Coordinate di partenza o destinazione non valide' });
+    }
+    const departureMs = req.query.departureMs !== undefined ? Number(req.query.departureMs) : undefined;
+    return tripPlannerService.planTrip(
+      { lat: fromLat, lon: fromLon, name: req.query.fromName?.trim() || undefined },
+      { lat: toLat, lon: toLon, name: req.query.toName?.trim() || undefined },
+      { departureMs: Number.isFinite(departureMs) ? departureMs : undefined },
+    );
+  });
+
+  fastify.get<{
+    Querystring: { lat?: string; lon?: string; radius?: string };
+  }>('/api/nearby', async (req, reply) => {
+    const lat = Number(req.query.lat);
+    const lon = Number(req.query.lon);
+    const radius = req.query.radius !== undefined ? Number(req.query.radius) : 850;
+    if (!Number.isFinite(lat) || !Number.isFinite(lon)) {
+      return reply.code(400).send({ error: 'Coordinate non valide' });
+    }
+    return tripPlannerService.getNearbyHub(
+      lat,
+      lon,
+      Number.isFinite(radius) ? radius : 850,
+    );
+  });
+
   return {
     fastify,
     store,
@@ -477,5 +597,7 @@ export async function createServerApp(options?: {
     gbfsService,
     parkingService,
     webcamService,
+    geocodingService,
+    tripPlannerService,
   };
 }

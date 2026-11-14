@@ -5,6 +5,7 @@ import type {
   MicromobilityResponse,
   MicromobilityVehicleCategory,
 } from '../types.js';
+import { haversineDistanceMeters } from '../utils/geo.js';
 
 export const GBFS_SYSTEMS: GbfsSystemConfig[] = [
   // ── Italia ────────────────────────────────────────────────────────────────
@@ -512,6 +513,26 @@ export class GbfsService {
 
   getItemById(id: string): MicromobilityRecord | undefined {
     return this.itemById.get(id);
+  }
+
+  searchItems(query: string, lat?: number, lon?: number, limit = 6): MicromobilityRecord[] {
+    const q = query.trim().toLowerCase();
+    if (q.length < 2) return [];
+    const tokens = q.split(/\s+/).filter(Boolean);
+    const hits: Array<{ item: MicromobilityRecord; score: number }> = [];
+    for (const item of this.itemById.values()) {
+      const hay = `${item.operator} ${item.city} ${item.name || ''} ${item.category}`.toLowerCase();
+      if (!tokens.every((t) => hay.includes(t))) continue;
+      let score = item.operator.toLowerCase().includes(tokens[0]) ? 40 : 20;
+      if (item.category === 'station' && (item.freeBikes ?? 0) > 0) score += 10;
+      if (lat !== undefined && lon !== undefined) {
+        const dKm = haversineDistanceMeters(lat, lon, item.lat, item.lon) / 1000;
+        score -= Math.min(20, dKm * 0.5);
+      }
+      hits.push({ item, score });
+    }
+    hits.sort((a, b) => b.score - a.score);
+    return hits.slice(0, limit).map((h) => h.item);
   }
 
   private async fetchJson(url: string): Promise<any> {

@@ -1,3 +1,5 @@
+import type { WebcamRecord } from './services/webcamService.js';
+
 export type VehicleType = 'aircraft' | 'ship' | 'train' | 'metro' | 'tram' | 'bus';
 
 export type AircraftSizeCategory = 'heavy' | 'medium' | 'regional' | 'light' | 'helicopter';
@@ -387,4 +389,159 @@ export interface MicromobilityResponse {
   total: number;
   systems: Array<{ id: string; operator: string; brandKey: GbfsBrandKey; city: string; count: number }>;
   items: MicromobilityRecord[];
+}
+
+export interface LineSearchResult {
+  feedId: string;
+  city: string;
+  operator: string;
+  routeId: string;
+  line: string;
+  longName?: string;
+  vehicleType: VehicleType;
+  liveCount: number;
+  center?: { lat: number; lon: number };
+}
+
+export interface PlaceSearchResult {
+  id: string;
+  name: string;
+  subtitle?: string;
+  kind: 'city' | 'address' | 'poi' | 'station' | 'airport' | 'parking';
+  lat: number;
+  lon: number;
+  feedId?: string;
+  stopId?: string;
+  stopCode?: string;
+  vehicleType?: VehicleType;
+}
+
+export interface UnifiedSearchResponse {
+  query: string;
+  stops: MapStopPin[];
+  routes: LineSearchResult[];
+  vehicles: VehicleRecord[];
+  airports: AirportPin[];
+  parkings: ParkingRecord[];
+  fuelStations: FuelStationRecord[];
+  micromobility: MicromobilityRecord[];
+  webcams: WebcamRecord[];
+  places: PlaceSearchResult[];
+}
+
+export interface TripPlannerPoint {
+  lat: number;
+  lon: number;
+  name?: string;
+  stopId?: string;
+  feedId?: string;
+}
+
+export type RouteLegMode = 'walk' | 'transit' | 'car' | 'bike' | 'micromobility' | 'flight';
+
+export interface RouteStepInstruction {
+  instruction: string;
+  distanceMeters: number;
+  durationSec: number;
+  streetName?: string;
+}
+
+export interface TripLeg {
+  mode: RouteLegMode;
+  vehicleType?: VehicleType;
+  fromName: string;
+  toName: string;
+  fromLat: number;
+  fromLon: number;
+  toLat: number;
+  toLon: number;
+  distanceMeters: number;
+  durationSec: number;
+  departureMs?: number;
+  arrivalMs?: number;
+  line?: string;
+  operator?: string;
+  source?: string;
+  headsign?: string;
+  stopCount?: number;
+  intermediateStops?: Array<{ stopId?: string; name: string; lat: number; lon: number }>;
+  delaySec?: number;
+  isLive?: boolean;
+  vehicleId?: string;
+  platformLabel?: string;
+  shape: Array<[number, number]>;
+  steps?: RouteStepInstruction[];
+}
+
+export type TripOptionCategory = 'fastest' | 'cheapest' | 'greenest' | 'direct' | 'live';
+
+export type TripOptionSummaryMode =
+  | 'transit'
+  | 'train'
+  | 'car'
+  | 'car_park'
+  | 'bike'
+  | 'micromobility'
+  | 'walk'
+  | 'flight'
+  | 'multimodal';
+
+export interface TripOption {
+  id: string;
+  modeSummary: TripOptionSummaryMode;
+  title: string;
+  subtitle: string;
+  totalDurationSec: number;
+  totalDistanceMeters: number;
+  walkingDistanceMeters: number;
+  transfers: number;
+  departureMs: number;
+  arrivalMs: number;
+  estimatedCostEur?: number;
+  co2Grams?: number;
+  hasLiveData?: boolean;
+  tags: TripOptionCategory[];
+  legs: TripLeg[];
+  parkingSuggestions?: ParkingRecord[];
+  sharingSuggestion?: MicromobilityRecord;
+  fuelEstimate?: {
+    fuelType: string;
+    liters: number;
+    estimatedEur: number;
+    avgPricePerLiter: number;
+  };
+  warning?: string;
+}
+
+export interface TripPlanResponse {
+  from: TripPlannerPoint;
+  to: TripPlannerPoint;
+  departureMs: number;
+  straightDistanceMeters: number;
+  options: TripOption[];
+  warnings?: string[];
+}
+
+export interface NearbyHubResponse {
+  lat: number;
+  lon: number;
+  stops: Array<MapStopPin & { distanceMeters: number; nextArrivals?: StopArrivalInfo[] }>;
+  cheapestFuel?: {
+    station: FuelStationRecord;
+    bestPrice: number;
+    fuelType: string;
+    distanceMeters: number;
+  };
+  bestParking?: {
+    parking: ParkingRecord;
+    distanceMeters: number;
+  };
+  nearestSharing?: {
+    item: MicromobilityRecord;
+    distanceMeters: number;
+  };
+  nearestAirport?: {
+    airport: AirportPin;
+    distanceMeters: number;
+  };
 }

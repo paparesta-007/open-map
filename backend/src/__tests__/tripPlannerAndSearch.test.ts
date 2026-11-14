@@ -1,0 +1,239 @@
+import { describe, expect, it } from 'vitest';
+import { createServerApp } from '../app.js';
+import type { TransitFeedConfig } from '../config/transitFeeds.js';
+import { buildCompactGtfsIndex } from '../utils/gtfsParser.js';
+
+describe('Unified Search, Nearby Hub & Multi-Modal Trip Planner A->B', () => {
+  it('resolves fuzzy stops, transit lines, global live vehicles, and multi-modal A->B plans via HTTP API', async () => {
+    const testFeed: TransitFeedConfig = {
+      id: 'torino-gtt',
+      operator: 'GTT',
+      city: 'Torino',
+      url: 'http://localhost/gtt-rt.pb',
+      staticGtfsUrl: 'http://localhost/gtt-static.zip',
+      defaultType: 'tram',
+    };
+
+    const mockFuel = {
+      getStationsInBounds: () => ({
+        extractedAt: '2026-11-14',
+        totalStations: 1,
+        stations: [
+          {
+            id: 'fuel-1',
+            brand: 'Eni',
+            name: 'Eni Corso Vittorio',
+            city: 'Torino',
+            lat: 45.062,
+            lon: 7.676,
+            prices: [{ fuel: 'Benzina', price: 1.789, isSelf: true }],
+          },
+        ],
+      }),
+      findNearestStation: () => ({
+        id: 'fuel-1',
+        brand: 'Eni',
+        name: 'Eni Corso Vittorio',
+        city: 'Torino',
+        lat: 45.062,
+        lon: 7.676,
+        prices: [{ fuel: 'Benzina', price: 1.789, isSelf: true }],
+      }),
+      searchStations: () => [],
+      getStationById: () => undefined,
+      getExtractedAt: () => '2026-11-14',
+    } as any;
+
+    const mockParking = {
+      getParkingsInBounds: () => ({
+        total: 1,
+        sources: {} as any,
+        parkings: [
+          {
+            id: 'pk-1',
+            source: 'torino-5t' as const,
+            name: 'Parcheggio Roma - San Carlo',
+            city: 'Torino',
+            lat: 45.0695,
+            lon: 7.6845,
+            freeSpots: 42,
+            occupiedSpots: 158,
+            totalSpots: 200,
+            occupancyPct: 79,
+            availability: 'ok' as const,
+          },
+        ],
+      }),
+      searchParkings: () => [
+        {
+          id: 'pk-1',
+          source: 'torino-5t' as const,
+          name: 'Parcheggio Roma - San Carlo',
+          city: 'Torino',
+          lat: 45.0695,
+          lon: 7.6845,
+          freeSpots: 42,
+          occupiedSpots: 158,
+          totalSpots: 200,
+          occupancyPct: 79,
+          availability: 'ok' as const,
+        },
+      ],
+      getSummary: () => ({ total: 1, sources: {} as any }),
+      getParkingById: () => undefined,
+    } as any;
+
+    const mockGbfs = {
+      getMicromobilityInBounds: async () => ({
+        total: 1,
+        systems: [],
+        items: [
+          {
+            id: 'lime:123',
+            systemId: 'lime-torino',
+            operator: 'Lime',
+            brandKey: 'lime' as const,
+            city: 'Torino',
+            category: 'scooter' as const,
+            name: 'Lime #123',
+            lat: 45.0615,
+            lon: 7.6785,
+            batteryPct: 88,
+            rangeMeters: 24000,
+            freeBikes: null,
+            freeDocks: null,
+            capacity: null,
+          },
+        ],
+      }),
+      searchItems: () => [],
+      getItemById: () => undefined,
+    } as any;
+
+    const ctx = await createServerApp({
+      feeds: [testFeed],
+      fuelPriceService: mockFuel,
+      parkingService: mockParking,
+      gbfsService: mockGbfs,
+    });
+
+    const staticIdx = buildCompactGtfsIndex(
+      new Map([
+        ['routes.txt', 'route_id,route_short_name,route_long_name,route_type\n4,4,Falchera - Drosso,0\n'],
+        [
+          'stops.txt',
+          'stop_id,stop_name,stop_code,stop_lat,stop_lon\n' +
+            'S1,PORTA NUOVA,1001,45.0622,7.6782\n' +
+            'S2,PIAZZA CASTELLO,1002,45.0706,7.6868\n',
+        ],
+        ['trips.txt', 'trip_id,route_id,service_id,trip_headsign,shape_id,direction_id\nT4,4,S1,Falchera,SH4,0\n'],
+        [
+          'shapes.txt',
+          'shape_id,shape_pt_lat,shape_pt_lon,shape_pt_sequence\nSH4,45.0622,7.6782,1\nSH4,45.0660,7.6820,2\nSH4,45.0706,7.6868,3\n',
+        ],
+      ]),
+    );
+    ctx.routeService.seedStaticIndex('torino-gtt', staticIdx);
+
+    const now = Date.now();
+    ctx.store.upsert({
+      id: 'italia-trenitalia:FR9514',
+      type: 'train',
+      callsign: 'FR 9514',
+      lat: 44.5,
+      lon: 11.3,
+      altitude: 0,
+      speed: 68,
+      heading: 0,
+      updatedAt: now,
+      meta: { operator: 'Trenitalia', routeId: 'FR', city: 'Bologna' },
+    });
+
+    // Scheduled tram departures so direct public transit appears in A->B plan
+    ctx.routeService.registerScheduledStopProvider('torino-gtt', (stopId, _fid, ts) => {
+      if (stopId === 'S1') {
+        return [
+          {
+            tripId: 'T4',
+            vehicleType: 'tram',
+            line: '4',
+            destination: 'Falchera',
+            scheduledTimeMs: ts + 3 * 60_000,
+            realTimeMs: ts + 3 * 60_000,
+            isLive: true,
+          },
+        ];
+      }
+      if (stopId === 'S2') {
+        return [
+          {
+            tripId: 'T4',
+            vehicleType: 'tram',
+            line: '4',
+            destination: 'Falchera',
+            scheduledTimeMs: ts + 10 * 60_000,
+            realTimeMs: ts + 10 * 60_000,
+            isLive: true,
+          },
+        ];
+      }
+      return [];
+    });
+
+    // 1. Unified search (fuzzy stop typo + line search + global vehicle + local city place + parking)
+    const searchRes = await ctx.fastify.inject({
+      method: 'GET',
+      url: '/api/search?q=prta%20nuva&remotePlaces=0&lat=45.065&lon=7.68',
+    });
+    expect(searchRes.statusCode).toBe(200);
+    const searchJson = searchRes.json();
+    expect(searchJson.stops.some((s: any) => s.stopName === 'PORTA NUOVA')).toBe(true);
+
+    const routeSearchRes = await ctx.fastify.inject({
+      method: 'GET',
+      url: '/api/search?q=FR%209514&remotePlaces=0',
+    });
+    expect(routeSearchRes.statusCode).toBe(200);
+    expect(routeSearchRes.json().vehicles[0]?.id).toBe('italia-trenitalia:FR9514');
+
+    const lineSearchRes = await ctx.fastify.inject({
+      method: 'GET',
+      url: '/api/routes/search?q=Falchera',
+    });
+    expect(lineSearchRes.statusCode).toBe(200);
+    expect(lineSearchRes.json().routes[0]?.line).toBe('4');
+
+    // 2. Multi-modal A->B Plan returns ALL options: transit (Linea 4), car + park, bike, micromobility (Lime), walk
+    const planRes = await ctx.fastify.inject({
+      method: 'GET',
+      url: `/api/plan?fromLat=45.0621&fromLon=7.6781&fromName=Porta+Nuova&toLat=45.0708&toLon=7.6870&toName=Piazza+Castello&departureMs=${now}`,
+    });
+    expect(planRes.statusCode).toBe(200);
+    const plan = planRes.json();
+    const modes = plan.options.map((o: any) => o.modeSummary);
+    expect(modes).toContain('transit');
+    expect(modes).toContain('car');
+    expect(modes).toContain('car_park');
+    expect(modes).toContain('bike');
+    expect(modes).toContain('micromobility');
+    expect(modes).toContain('walk');
+
+    const transitOpt = plan.options.find((o: any) => o.modeSummary === 'transit');
+    expect(transitOpt.title).toContain('4');
+    expect(transitOpt.tags).toContain('direct');
+
+    // 3. Nearby hub aggregates stops + next arrivals, cheapest fuel, free parking, and sharing
+    const nearbyRes = await ctx.fastify.inject({
+      method: 'GET',
+      url: '/api/nearby?lat=45.062&lon=7.678&radius=1200',
+    });
+    expect(nearbyRes.statusCode).toBe(200);
+    const nearby = nearbyRes.json();
+    expect(nearby.stops.length).toBeGreaterThanOrEqual(1);
+    expect(nearby.cheapestFuel?.bestPrice).toBe(1.789);
+    expect(nearby.bestParking?.parking.freeSpots).toBe(42);
+    expect(nearby.nearestSharing?.item.operator).toBe('Lime');
+
+    await ctx.fastify.close();
+  });
+});

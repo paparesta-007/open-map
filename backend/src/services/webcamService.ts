@@ -359,6 +359,24 @@ export class WebcamService {
     return Array.from(merged.values()).slice(0, max);
   }
 
+  searchWebcams(query: string, limit = 5): WebcamRecord[] {
+    const q = query.trim().toLowerCase();
+    if (q.length < 2) return [];
+    const tokens = q.split(/\s+/).filter(Boolean);
+    const results: WebcamRecord[] = [];
+    const seen = new Set<string>();
+    const all = [...BASELINE_ITALY_WEBCAMS.map((c) => ({ ...c, updatedAt: Date.now() })), ...this.openGeoJsonItems];
+    for (const cam of all) {
+      if (seen.has(cam.id)) continue;
+      const hay = `${cam.title} ${cam.city || ''} ${cam.region || ''}`.toLowerCase();
+      if (!tokens.every((t) => hay.includes(t))) continue;
+      seen.add(cam.id);
+      results.push(cam);
+      if (results.length >= limit) break;
+    }
+    return results;
+  }
+
   async getWebcamById(id: string): Promise<WebcamRecord | null> {
     if (id.startsWith('windy:') && this.windyKey) {
       const numId = id.slice(6);
