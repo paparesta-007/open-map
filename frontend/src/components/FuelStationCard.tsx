@@ -1,10 +1,16 @@
 import { Fuel, MapPin, X } from 'lucide-react';
 import type { FuelPriceEntry, FuelStationRecord } from '../types';
 import { getFuelBrandBadgeStyle, getFuelBrandLogoPath } from '../utils/vehicleIcons';
+import { CardActionBar } from './CardActionBar';
 
 interface FuelStationCardProps {
   station: FuelStationRecord;
   extractedAt?: string;
+  isFavorite?: boolean;
+  onToggleFavorite?: () => void;
+  onPlanFrom?: () => void;
+  onPlanTo?: () => void;
+  onShare?: () => void;
   onClose: () => void;
 }
 
@@ -35,7 +41,16 @@ function groupFuelPrices(prices: FuelPriceEntry[]): GroupedFuel[] {
   return Array.from(byName.values());
 }
 
-export function FuelStationCard({ station, extractedAt, onClose }: FuelStationCardProps) {
+export function FuelStationCard({
+  station,
+  extractedAt,
+  isFavorite,
+  onToggleFavorite,
+  onPlanFrom,
+  onPlanTo,
+  onShare,
+  onClose,
+}: FuelStationCardProps) {
   const brandBadge = getFuelBrandBadgeStyle(station.brand);
   const grouped = groupFuelPrices(station.prices);
   const benzina = grouped.find((g) => /^benzina$/i.test(g.fuel));
@@ -142,6 +157,13 @@ export function FuelStationCard({ station, extractedAt, onClose }: FuelStationCa
             {station.operator && (
               <p className="truncate text-[10px] text-neutral-400">{station.operator}</p>
             )}
+            <CardActionBar
+              isFavorite={isFavorite}
+              onToggleFavorite={onToggleFavorite}
+              onPlanFrom={onPlanFrom}
+              onPlanTo={onPlanTo}
+              onShare={onShare}
+            />
           </div>
 
           <button

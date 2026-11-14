@@ -2,10 +2,16 @@ import { useState } from 'react';
 import { Clock, ExternalLink, MapPin, RefreshCw, SquareParking, X } from 'lucide-react';
 import { API_HTTP_BASE } from '../hooks/useStopArrivals';
 import type { ParkingRecord } from '../types';
+import { CardActionBar } from './CardActionBar';
 
 interface ParkingCardProps {
   parking: ParkingRecord;
   onUpdateParking?: (updated: ParkingRecord) => void;
+  isFavorite?: boolean;
+  onToggleFavorite?: () => void;
+  onPlanFrom?: () => void;
+  onPlanTo?: () => void;
+  onShare?: () => void;
   onClose: () => void;
 }
 
@@ -23,7 +29,16 @@ function formatUpdatedAt(raw?: string): string | null {
   return raw;
 }
 
-export function ParkingCard({ parking, onUpdateParking, onClose }: ParkingCardProps) {
+export function ParkingCard({
+  parking,
+  onUpdateParking,
+  isFavorite,
+  onToggleFavorite,
+  onPlanFrom,
+  onPlanTo,
+  onShare,
+  onClose,
+}: ParkingCardProps) {
   const [refreshing, setRefreshing] = useState(false);
 
   const handleRefresh = async () => {
@@ -88,6 +103,13 @@ export function ParkingCard({ parking, onUpdateParking, onClose }: ParkingCardPr
                 {[parking.city, parking.address].filter(Boolean).join(' · ')}
               </span>
             </p>
+            <CardActionBar
+              isFavorite={isFavorite}
+              onToggleFavorite={onToggleFavorite}
+              onPlanFrom={onPlanFrom}
+              onPlanTo={onPlanTo}
+              onShare={onShare}
+            />
           </div>
           <button
             type="button"

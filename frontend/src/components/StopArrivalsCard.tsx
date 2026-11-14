@@ -1,10 +1,11 @@
 import { useEffect, useMemo, useState } from 'react';
-import { ArrowRight, MapPin, X } from 'lucide-react';
+import { ArrowRight, Bell, MapPin, X } from 'lucide-react';
 import { CATEGORY_THEMES } from '../config/theme';
 import type { StopArrivalsResponse, StopSelection } from '../types';
 import { formatClockTime, formatDelayStatus, formatEtaLabel } from '../utils/routeFormatting';
 import { OperatorBadge, resolveOperatorLogo } from '../utils/operatorLogos';
 import { VehicleGlyph } from '../utils/vehicleIcons';
+import { CardActionBar } from './CardActionBar';
 
 interface StopArrivalsCardProps {
   stop: StopSelection;
@@ -14,6 +15,12 @@ interface StopArrivalsCardProps {
   onSelectLine: (line: string | null, feedId?: string) => void;
   onSelectStop?: (stop: StopSelection) => void;
   onSelectVehicle: (vehicleId: string) => void;
+  isFavorite?: boolean;
+  onToggleFavorite?: () => void;
+  onPlanFrom?: () => void;
+  onPlanTo?: () => void;
+  onShare?: () => void;
+  onAddReminder?: (line: string, stopName: string, targetTimeMs: number) => void;
   onClose: () => void;
 }
 
@@ -25,6 +32,12 @@ export function StopArrivalsCard({
   onSelectLine,
   onSelectStop,
   onSelectVehicle,
+  isFavorite,
+  onToggleFavorite,
+  onPlanFrom,
+  onPlanTo,
+  onShare,
+  onAddReminder,
   onClose,
 }: StopArrivalsCardProps) {
   const [showFullDay, setShowFullDay] = useState(false);
@@ -87,6 +100,13 @@ export function StopArrivalsCard({
             {data?.desc && (
               <p className="truncate text-[10px] text-neutral-500">{data.desc}</p>
             )}
+            <CardActionBar
+              isFavorite={isFavorite}
+              onToggleFavorite={onToggleFavorite}
+              onPlanFrom={onPlanFrom}
+              onPlanTo={onPlanTo}
+              onShare={onShare}
+            />
             {onSelectStop && (data?.siblingStops?.length ?? 0) > 0 && (
               <div className="mt-1.5 flex items-center gap-1 overflow-x-auto pb-0.5">
                 <span className="shrink-0 text-[10px] text-neutral-400">Vicine:</span>
@@ -236,12 +256,25 @@ export function StopArrivalsCard({
                 : null;
             const clickable = Boolean(arr.vehicleId);
 
+            const targetMs = arr.realTimeMs ?? arr.scheduledTimeMs;
+            const canRemind =
+              Boolean(onAddReminder) &&
+              !arr.isPassed &&
+              typeof targetMs === 'number' &&
+              targetMs > Date.now() + 60_000;
+
             return (
-              <button
+              <div
                 key={`${arr.tripId || arr.line}-${arr.stopId || idx}-${idx}`}
-                type="button"
-                disabled={!clickable}
-                onClick={() => arr.vehicleId && onSelectVehicle(arr.vehicleId)}
+                role={clickable ? 'button' : undefined}
+                tabIndex={clickable ? 0 : undefined}
+                onClick={() => clickable && arr.vehicleId && onSelectVehicle(arr.vehicleId)}
+                onKeyDown={(e) => {
+                  if (clickable && arr.vehicleId && (e.key === 'Enter' || e.key === ' ')) {
+                    e.preventDefault();
+                    onSelectVehicle(arr.vehicleId);
+                  }
+                }}
                 className={`w-full rounded-xl border px-3 py-2 text-left transition ${
                   clickable
                     ? 'border-neutral-200 bg-neutral-50/75 hover:border-neutral-300 hover:bg-white cursor-pointer'
@@ -301,19 +334,35 @@ export function StopArrivalsCard({
                     )}
                     {arr.isPassed && <span className="text-neutral-400">Passato</span>}
                   </div>
-                  <span
-                    className={`font-sans font-semibold ${
-                      delay.tone === 'cancelled' || delay.tone === 'late'
-                        ? 'text-[#DC2626]'
-                        : delay.tone === 'early'
-                          ? 'text-[#7C3AED]'
-                          : 'text-[#15803D]'
-                    }`}
-                  >
-                    {delay.label}
-                  </span>
+                  <div className="flex items-center gap-1.5">
+                    {canRemind && targetMs && (
+                      <button
+                        type="button"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          onAddReminder?.(arr.line, title, targetMs);
+                        }}
+                        className="inline-flex items-center gap-0.5 rounded-full border border-neutral-200 bg-white px-1.5 py-0.5 font-sans text-[9px] font-medium text-neutral-600 hover:border-neutral-400 hover:text-neutral-900 cursor-pointer"
+                        title="Avvisami 3 minuti prima della partenza"
+                      >
+                        <Bell className="h-2.5 w-2.5" />
+                        Avvisa
+                      </button>
+                    )}
+                    <span
+                      className={`font-sans font-semibold ${
+                        delay.tone === 'cancelled' || delay.tone === 'late'
+                          ? 'text-[#DC2626]'
+                          : delay.tone === 'early'
+                            ? 'text-[#7C3AED]'
+                            : 'text-[#15803D]'
+                      }`}
+                    >
+                      {delay.label}
+                    </span>
+                  </div>
                 </div>
-              </button>
+              </div>
             );
           })
         )}

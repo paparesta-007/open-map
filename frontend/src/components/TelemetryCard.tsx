@@ -27,6 +27,7 @@ import {
 } from '../utils/routeFormatting';
 import { OperatorBadge, resolveOperatorLogo, resolveRailServiceLabel } from '../utils/operatorLogos';
 import { VehicleGlyph } from '../utils/vehicleIcons';
+import { CardActionBar } from './CardActionBar';
 
 interface TelemetryCardProps {
   vehicle: VehicleRecord;
@@ -37,6 +38,9 @@ interface TelemetryCardProps {
   onFitRoute: () => void;
   onSelectStop?: (stop: StopSelection) => void;
   onSelectAirport?: (code: string) => void;
+  isFavorite?: boolean;
+  onToggleFavorite?: () => void;
+  onShare?: () => void;
   onClose: () => void;
 }
 
@@ -170,6 +174,9 @@ export function TelemetryCard({
   onFitRoute,
   onSelectStop,
   onSelectAirport,
+  isFavorite,
+  onToggleFavorite,
+  onShare,
   onClose,
 }: TelemetryCardProps) {
   const feedId = vehicle.meta?.source || vehicle.id.split(':')[0] || undefined;
@@ -293,6 +300,12 @@ export function TelemetryCard({
             <X className="h-4 w-4" />
           </button>
         </div>
+
+        <CardActionBar
+          isFavorite={isFavorite}
+          onToggleFavorite={onToggleFavorite}
+          onShare={onShare}
+        />
 
         {/* Minimal Metrics Strip */}
         {isSurfaceTransit ? (

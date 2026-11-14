@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { Bell, Crosshair, X } from 'lucide-react';
 import { AirportBoardCard } from './components/AirportBoardCard';
 import { AirportLayer } from './components/AirportLayer';
 import { FilterHUD } from './components/FilterHUD';
@@ -10,6 +11,9 @@ import { ParkingCard } from './components/ParkingCard';
 import { ParkingLayer } from './components/ParkingLayer';
 import { MicromobilityCard } from './components/MicromobilityCard';
 import { MicromobilityLayer } from './components/MicromobilityLayer';
+import { NearbyHubPanel } from './components/NearbyHubPanel';
+import { PlannedRouteLayer } from './components/PlannedRouteLayer';
+import { TripPlannerPanel } from './components/TripPlannerPanel';
 import {
   GlobeViewer,
   type CameraTarget,
@@ -31,22 +35,29 @@ import {
   lookupNearbyStop,
   useStopArrivals,
 } from './hooks/useStopArrivals';
+import { useUserPreferences } from './hooks/useUserPreferences';
 import { useVehicleRoute } from './hooks/useVehicleRoute';
 import type {
   AirportPin,
   BoundingBox,
+  FavoriteItem,
   FitBoundsTarget,
   FuelStationRecord,
-  WebcamRecord,
   HoveredItemInfo,
+  LineSearchResult,
   MapStopPin,
   MapStyle,
   MicromobilityRecord,
   ParkingRecord,
+  PlaceSearchResult,
   RegionPreset,
   StopSelection,
+  TripOption,
+  TripPlanResponse,
+  TripPlannerPoint,
   VehicleRecord,
   VehicleType,
+  WebcamRecord,
 } from './types';
 
 const INITIAL_ITALY_BBOX: BoundingBox = {
@@ -77,6 +88,15 @@ export default function App() {
   const [show3dModels, setShow3dModels] = useState(true);
   const [showMapLabels, setShowMapLabels] = useState(true);
   const [locatingUser, setLocatingUser] = useState(false);
+  const [plannerOpen, setPlannerOpen] = useState(false);
+  const [nearbyOpen, setNearbyOpen] = useState(false);
+  const [planFrom, setPlanFrom] = useState<TripPlannerPoint | null>(null);
+  const [planTo, setPlanTo] = useState<TripPlannerPoint | null>(null);
+  const [mapPickTarget, setMapPickTarget] = useState<'from' | 'to' | null>(null);
+  const [planData, setPlanData] = useState<TripPlanResponse | null>(null);
+  const [planLoading, setPlanLoading] = useState(false);
+  const [selectedPlanOptionId, setSelectedPlanOptionId] = useState<string | null>(null);
+  const [toastMessage, setToastMessage] = useState<string | null>(null);
   const [selectedStopLine, setSelectedStopLine] = useState<string | null>(null);
   const [highlightedLineShape, setHighlightedLineShape] = useState<
     Array<[number, number]> | null
@@ -90,12 +110,43 @@ export default function App() {
   const [cameraBBox, setCameraBBox] = useState<BoundingBox>(INITIAL_ITALY_BBOX);
   const [cameraAltitude, setCameraAltitude] = useState<number>(1_550_000);
 
+  const searchInputRef = useRef<HTMLInputElement | null>(null);
+  const toastTimerRef = useRef<number | null>(null);
   const bboxRef = useRef<BoundingBox>(INITIAL_ITALY_BBOX);
   const altitudeRef = useRef<number>(1_550_000);
   const fuelCacheRef = useRef<Map<string, FuelStationRecord>>(new Map());
   const parkingCacheRef = useRef<Map<string, ParkingRecord>>(new Map());
   const micromobilityCacheRef = useRef<Map<string, MicromobilityRecord>>(new Map());
   const webcamCacheRef = useRef<Map<string, WebcamRecord>>(new Map());
+
+  const showToast = useCallback((msg: string) => {
+    setToastMessage(msg);
+    if (toastTimerRef.current) window.clearTimeout(toastTimerRef.current);
+    toastTimerRef.current = window.setTimeout(() => {
+      setToastMessage(null);
+    }, 4500);
+  }, []);
+
+  const {
+    favorites,
+    toggleFavorite,
+    isFavorite,
+    homePlace,
+    setHomePlace,
+    workPlace,
+    setWorkPlace,
+    recentSearches,
+    pushRecentSearch,
+    clearRecentSearches,
+    recentTrips,
+    pushRecentTrip,
+    addReminder,
+    resetAllPreferences,
+  } = useUserPreferences({
+    onReminderTriggered: (rem) => {
+      showToast(`In arrivo tra ~${rem.notifyBeforeMin} min: ${rem.line} (${rem.stopName})`);
+    },
+  });
 
   const { status, vehicles, stats, sendSubscription } = useLiveStream({
     bbox: INITIAL_ITALY_BBOX,
@@ -109,10 +160,101 @@ export default function App() {
   const { board: airportBoard, loading: airportBoardLoading } =
     useAirportBoard(selectedAirportCode);
 
-  // Escape key closes active selection or clears search
+  const selectedPlanOption = useMemo<TripOption | null>(() => {
+    if (!planData || !selectedPlanOptionId) return null;
+    return planData.options.find((opt) => opt.id === selectedPlanOptionId) ?? null;
+  }, [planData, selectedPlanOptionId]);
+
+  const executePlan = useCallback(
+    async (
+      fromPt: TripPlannerPoint | null,
+      toPt: TripPlannerPoint | null,
+      options?: { saveHistory?: boolean; departureMs?: number },
+    ) => {
+      if (!fromPt || !toPt) return;
+      setPlanLoading(true);
+      try {
+        const params = new URLSearchParams({
+          fromLat: String(fromPt.lat),
+          fromLon: String(fromPt.lon),
+          toLat: String(toPt.lat),
+          toLon: String(toPt.lon),
+        });
+        if (fromPt.name) params.set('fromName', fromPt.name);
+        if (toPt.name) params.set('toName', toPt.name);
+        if (options?.departureMs) params.set('departureMs', String(options.departureMs));
+
+        const res = await fetch(`${API_HTTP_BASE}/api/plan?${params.toString()}`);
+        if (res.ok) {
+          const json = (await res.json()) as TripPlanResponse;
+          setPlanData(json);
+          const firstOpt = json.options[0] ?? null;
+          setSelectedPlanOptionId(firstOpt?.id ?? null);
+          if (options?.saveHistory !== false) {
+            pushRecentTrip(fromPt, toPt);
+          }
+          const boundsPts: Array<[number, number]> = [[fromPt.lat, fromPt.lon], [toPt.lat, toPt.lon]];
+          if (firstOpt) {
+            for (const leg of firstOpt.legs) {
+              for (const pt of leg.shape) boundsPts.push(pt);
+            }
+          }
+          setFitBoundsTarget({ points: boundsPts, nonce: Date.now() });
+        } else {
+          showToast('Impossibile calcolare il percorso al momento.');
+        }
+      } catch {
+        showToast('Errore di rete nel calcolo del percorso.');
+      } finally {
+        setPlanLoading(false);
+      }
+    },
+    [pushRecentTrip, showToast],
+  );
+
+  // Fit bounds when user clicks a different option inside TripPlannerPanel
+  const handleSelectPlanOption = useCallback(
+    (opt: TripOption | null) => {
+      setSelectedPlanOptionId(opt?.id ?? null);
+      if (!opt) return;
+      const pts: Array<[number, number]> = [];
+      for (const leg of opt.legs) {
+        for (const p of leg.shape) pts.push(p);
+      }
+      if (pts.length >= 2) {
+        setFitBoundsTarget({ points: pts, nonce: Date.now() });
+      }
+    },
+    [],
+  );
+
+  // Global keyboard shortcuts (Escape, Ctrl+K, /, P, N, L, 3)
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
+      const target = e.target as HTMLElement | null;
+      const inInput =
+        target?.tagName === 'INPUT' ||
+        target?.tagName === 'TEXTAREA' ||
+        Boolean(target?.isContentEditable);
+
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') {
+        e.preventDefault();
+        searchInputRef.current?.focus();
+        searchInputRef.current?.select();
+        return;
+      }
+
+      if (e.key === '/' && !inInput) {
+        e.preventDefault();
+        searchInputRef.current?.focus();
+        return;
+      }
+
       if (e.key === 'Escape') {
+        if (mapPickTarget) {
+          setMapPickTarget(null);
+          return;
+        }
         if (selectedStop) {
           setSelectedStop(null);
           setSelectedStopLine(null);
@@ -131,22 +273,53 @@ export default function App() {
           setSelectedId(null);
           setFollowSelected(false);
           setLiveSelectedVehicle(null);
+        } else if (plannerOpen) {
+          setPlannerOpen(false);
+        } else if (nearbyOpen) {
+          setNearbyOpen(false);
         } else if (search) {
           setSearch('');
         }
+        return;
+      }
+
+      if (inInput) return;
+
+      const lower = e.key.toLowerCase();
+      if (lower === 'p') {
+        e.preventDefault();
+        setNearbyOpen(false);
+        setSelectedId(null);
+        setSelectedAirportCode(null);
+        setPlannerOpen((prev) => !prev);
+      } else if (lower === 'n') {
+        e.preventDefault();
+        setPlannerOpen(false);
+        setSelectedId(null);
+        setSelectedAirportCode(null);
+        setNearbyOpen((prev) => !prev);
+      } else if (lower === 'l') {
+        e.preventDefault();
+        locateMeRef.current?.();
+      } else if (lower === '3') {
+        e.preventDefault();
+        setShow3dModels((prev) => !prev);
       }
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
   }, [
-    selectedId,
-    selectedStop,
+    mapPickTarget,
+    nearbyOpen,
+    plannerOpen,
+    search,
     selectedAirportCode,
     selectedFuelStation,
-    selectedParking,
+    selectedId,
     selectedMicromobility,
+    selectedParking,
+    selectedStop,
     selectedWebcam,
-    search,
   ]);
 
   useEffect(() => {
@@ -190,6 +363,8 @@ export default function App() {
   const handleSelectVehicle = useCallback((id: string | null) => {
     setSelectedId(id);
     if (id) {
+      setPlannerOpen(false);
+      setNearbyOpen(false);
       setSelectedAirportCode(null);
       setSelectedStop(null);
       setSelectedFuelStation(null);
@@ -204,6 +379,8 @@ export default function App() {
   const handleSelectAirport = useCallback((code: string | null) => {
     setSelectedAirportCode(code);
     if (code) {
+      setPlannerOpen(false);
+      setNearbyOpen(false);
       setSelectedId(null);
       setSelectedStop(null);
       setSelectedFuelStation(null);
@@ -566,11 +743,175 @@ export default function App() {
     );
   }, []);
 
+  const locateMeRef = useRef(handleLocateMe);
+  locateMeRef.current = handleLocateMe;
+
+  const copyShareLink = useCallback(
+    (params: Record<string, string>, label: string) => {
+      const url = new URL(window.location.href);
+      url.search = '';
+      for (const [k, v] of Object.entries(params)) {
+        if (v) url.searchParams.set(k, v);
+      }
+      navigator.clipboard?.writeText(url.toString()).catch(() => {
+        // ignore clipboard denial in non-HTTPS contexts
+      });
+      window.history.replaceState({}, '', url.toString());
+      showToast(`Link copiato negli appunti: ${label}`);
+    },
+    [showToast],
+  );
+
+  // Restore deep-linked selection or A->B trip on initial mount
+  useEffect(() => {
+    const sp = new URLSearchParams(window.location.search);
+    const fromLat = Number(sp.get('fromLat'));
+    const fromLon = Number(sp.get('fromLon'));
+    const toLat = Number(sp.get('toLat'));
+    const toLon = Number(sp.get('toLon'));
+    if (
+      Number.isFinite(fromLat) &&
+      Number.isFinite(fromLon) &&
+      Number.isFinite(toLat) &&
+      Number.isFinite(toLon) &&
+      (fromLat !== 0 || fromLon !== 0)
+    ) {
+      const fPt: TripPlannerPoint = {
+        lat: fromLat,
+        lon: fromLon,
+        name: sp.get('fromName') || 'Partenza A',
+      };
+      const tPt: TripPlannerPoint = {
+        lat: toLat,
+        lon: toLon,
+        name: sp.get('toName') || 'Destinazione B',
+      };
+      setPlanFrom(fPt);
+      setPlanTo(tPt);
+      setPlannerOpen(true);
+      void executePlan(fPt, tPt, { saveHistory: false });
+      return;
+    }
+
+    const stopId = sp.get('stop');
+    const lat = Number(sp.get('lat'));
+    const lon = Number(sp.get('lon'));
+    if (stopId && Number.isFinite(lat) && Number.isFinite(lon)) {
+      const st: StopSelection = {
+        stopId,
+        stopName: sp.get('name') || stopId,
+        feedId: sp.get('feed') || undefined,
+        lat,
+        lon,
+      };
+      handleSelectStop(st);
+      setFlyToTarget({ lat, lon, altitude: 1_800, nonce: Date.now() });
+      return;
+    }
+
+    const vehicleId = sp.get('vehicle');
+    if (vehicleId) {
+      handleSelectVehicle(vehicleId);
+      if (Number.isFinite(lat) && Number.isFinite(lon) && (lat !== 0 || lon !== 0)) {
+        setFlyToTarget({ lat, lon, altitude: 4_500, nonce: Date.now() });
+      }
+      return;
+    }
+
+    const airportCode = sp.get('airport');
+    if (airportCode) {
+      handleSelectAirport(airportCode);
+      if (Number.isFinite(lat) && Number.isFinite(lon) && (lat !== 0 || lon !== 0)) {
+        setFlyToTarget({ lat, lon, altitude: 42_000, nonce: Date.now() });
+      }
+    }
+    // Run only once on mount
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  const handleOpenPlanner = useCallback(() => {
+    setNearbyOpen(false);
+    setSelectedId(null);
+    setSelectedAirportCode(null);
+    setPlannerOpen((prev) => !prev);
+  }, []);
+
+  const handleOpenNearby = useCallback(() => {
+    setPlannerOpen(false);
+    setSelectedId(null);
+    setSelectedAirportCode(null);
+    setNearbyOpen((prev) => !prev);
+  }, []);
+
+  const handlePlanFromPoint = useCallback(
+    (pt: TripPlannerPoint) => {
+      setNearbyOpen(false);
+      setSelectedId(null);
+      setSelectedAirportCode(null);
+      setPlanFrom(pt);
+      setPlannerOpen(true);
+      if (planTo) {
+        void executePlan(pt, planTo);
+      }
+    },
+    [executePlan, planTo],
+  );
+
+  const handlePlanToPoint = useCallback(
+    (pt: TripPlannerPoint) => {
+      setNearbyOpen(false);
+      setSelectedId(null);
+      setSelectedAirportCode(null);
+      setPlanTo(pt);
+      setPlannerOpen(true);
+      if (planFrom) {
+        void executePlan(planFrom, pt);
+      }
+    },
+    [executePlan, planFrom],
+  );
+
+  const handlePickCoordinate = useCallback(
+    (lat: number, lon: number, label?: string) => {
+      if (!mapPickTarget) return;
+      const picked: TripPlannerPoint = {
+        lat,
+        lon,
+        name: label || `${lat.toFixed(4)}, ${lon.toFixed(4)}`,
+      };
+      const target = mapPickTarget;
+      setMapPickTarget(null);
+      setPlannerOpen(true);
+      setNearbyOpen(false);
+      setSelectedId(null);
+      setSelectedAirportCode(null);
+      if (target === 'from') {
+        setPlanFrom(picked);
+        if (planTo) void executePlan(picked, planTo);
+      } else {
+        setPlanTo(picked);
+        if (planFrom) void executePlan(planFrom, picked);
+      }
+    },
+    [executePlan, mapPickTarget, planFrom, planTo],
+  );
+
   const handleSelectFromSearch = useCallback(
     (vehicle: VehicleRecord) => {
+      setLiveSelectedVehicle(vehicle);
       handleSelectVehicle(vehicle.id);
       setFollowSelected(false);
       setSearch('');
+      pushRecentSearch({
+        id: `vehicle:${vehicle.id}`,
+        kind: 'vehicle',
+        title: vehicle.callsign,
+        subtitle: vehicle.meta?.city || vehicle.meta?.operator || vehicle.type,
+        lat: vehicle.lat,
+        lon: vehicle.lon,
+        vehicleId: vehicle.id,
+        vehicleType: vehicle.type,
+      });
       const targetAlt =
         vehicle.type === 'aircraft' ? Math.max(45_000, vehicle.altitude * 4) : 4_200;
       setFlyToTarget({
@@ -580,13 +921,23 @@ export default function App() {
         nonce: Date.now(),
       });
     },
-    [handleSelectVehicle],
+    [handleSelectVehicle, pushRecentSearch],
   );
 
   const handleSelectAirportFromSearch = useCallback(
     (airport: AirportPin) => {
       setSearch('');
-      handleSelectAirport(airport.iata || airport.icao);
+      const code = airport.iata || airport.icao;
+      handleSelectAirport(code);
+      pushRecentSearch({
+        id: `airport:${code}`,
+        kind: 'airport',
+        title: airport.name,
+        subtitle: airport.city || code,
+        lat: airport.lat,
+        lon: airport.lon,
+        airportCode: code,
+      });
       setFlyToTarget({
         lat: airport.lat,
         lon: airport.lon,
@@ -594,7 +945,7 @@ export default function App() {
         nonce: Date.now(),
       });
     },
-    [handleSelectAirport],
+    [handleSelectAirport, pushRecentSearch],
   );
 
   const handleSelectStopFromSearch = useCallback(
@@ -608,6 +959,17 @@ export default function App() {
         lat: stop.lat,
         lon: stop.lon,
       });
+      pushRecentSearch({
+        id: `stop:${stop.feedId}:${stop.stopId}`,
+        kind: 'stop',
+        title: stop.stopName,
+        subtitle: stop.feedId,
+        lat: stop.lat,
+        lon: stop.lon,
+        feedId: stop.feedId,
+        stopId: stop.stopId,
+        stopCode: stop.stopCode,
+      });
       setFlyToTarget({
         lat: stop.lat,
         lon: stop.lon,
@@ -615,7 +977,165 @@ export default function App() {
         nonce: Date.now(),
       });
     },
-    [handleSelectStop],
+    [handleSelectStop, pushRecentSearch],
+  );
+
+  const handleSelectLineFromSearch = useCallback(
+    async (line: LineSearchResult) => {
+      setSearch('');
+      setActiveFilters((prev) =>
+        prev.includes(line.vehicleType) ? prev : [...prev, line.vehicleType],
+      );
+      pushRecentSearch({
+        id: `line:${line.feedId}:${line.routeId}`,
+        kind: 'line',
+        title: `Linea ${line.line}`,
+        subtitle: `${line.city} · ${line.operator}`,
+        lat: line.center?.lat ?? 45.07,
+        lon: line.center?.lon ?? 7.68,
+        feedId: line.feedId,
+        line: line.line,
+        vehicleType: line.vehicleType,
+      });
+      setSelectedStopLine(line.line);
+      const shape = await fetchLineShape(line.feedId, line.line);
+      if (shape.length >= 2) {
+        setHighlightedLineShape(shape);
+        setFitBoundsTarget({ points: shape, nonce: Date.now() });
+      } else if (line.center) {
+        setFlyToTarget({
+          lat: line.center.lat,
+          lon: line.center.lon,
+          altitude: 6_500,
+          nonce: Date.now(),
+        });
+      }
+      showToast(`Linea ${line.line} (${line.city}) evidenziata sulla mappa`);
+    },
+    [pushRecentSearch, showToast],
+  );
+
+  const handleSelectPlaceFromSearch = useCallback(
+    (place: PlaceSearchResult) => {
+      setSearch('');
+      pushRecentSearch({
+        id: `place:${place.id}`,
+        kind: 'place',
+        title: place.name,
+        subtitle: place.subtitle,
+        lat: place.lat,
+        lon: place.lon,
+      });
+      if (place.stopId && place.feedId) {
+        handleSelectStop({
+          stopId: place.stopId,
+          stopCode: place.stopCode,
+          stopName: place.name,
+          feedId: place.feedId,
+          lat: place.lat,
+          lon: place.lon,
+        });
+      }
+      setFlyToTarget({
+        lat: place.lat,
+        lon: place.lon,
+        altitude: place.kind === 'city' ? 14_000 : 2_000,
+        nonce: Date.now(),
+      });
+    },
+    [handleSelectStop, pushRecentSearch],
+  );
+
+  const handleSelectMicromobilityFromSearch = useCallback(
+    (item: MicromobilityRecord) => {
+      setShowMicromobility(true);
+      micromobilityCacheRef.current.set(item.id, item);
+      setSearch('');
+      handleSelectMicromobility(item.id);
+      setFlyToTarget({
+        lat: item.lat,
+        lon: item.lon,
+        altitude: 1_400,
+        nonce: Date.now(),
+      });
+    },
+    [handleSelectMicromobility],
+  );
+
+  const handleSelectWebcamFromSearch = useCallback(
+    (cam: WebcamRecord) => {
+      setShowWebcams(true);
+      webcamCacheRef.current.set(cam.id, cam);
+      setSearch('');
+      handleSelectWebcam(cam.id);
+      setFlyToTarget({
+        lat: cam.lat,
+        lon: cam.lon,
+        altitude: 2_800,
+        nonce: Date.now(),
+      });
+    },
+    [handleSelectWebcam],
+  );
+
+  const handleSelectFavorite = useCallback(
+    (fav: FavoriteItem) => {
+      setSearch('');
+      if (fav.kind === 'stop' && fav.stopId) {
+        handleSelectStop({
+          stopId: fav.stopId,
+          stopCode: fav.stopCode,
+          stopName: fav.title,
+          feedId: fav.feedId,
+          lat: fav.lat,
+          lon: fav.lon,
+        });
+        setFlyToTarget({ lat: fav.lat, lon: fav.lon, altitude: 1_800, nonce: Date.now() });
+      } else if (fav.kind === 'airport' && fav.airportCode) {
+        handleSelectAirport(fav.airportCode);
+        setFlyToTarget({ lat: fav.lat, lon: fav.lon, altitude: 42_000, nonce: Date.now() });
+      } else if (fav.kind === 'vehicle' && fav.vehicleId) {
+        handleSelectVehicle(fav.vehicleId);
+        setFlyToTarget({ lat: fav.lat, lon: fav.lon, altitude: 4_200, nonce: Date.now() });
+      } else if (fav.kind === 'line' && fav.feedId && fav.line) {
+        void handleSelectLineFromSearch({
+          feedId: fav.feedId,
+          city: fav.subtitle?.split(' · ')[0] ?? '',
+          operator: fav.subtitle?.split(' · ')[1] ?? '',
+          routeId: fav.line,
+          line: fav.line,
+          vehicleType: fav.vehicleType ?? 'bus',
+          liveCount: 0,
+          center: { lat: fav.lat, lon: fav.lon },
+        });
+      } else if (fav.kind === 'parking') {
+        setShowParkings(true);
+        handleSelectParking(fav.id.replace(/^parking:/, ''));
+        setFlyToTarget({ lat: fav.lat, lon: fav.lon, altitude: 1_800, nonce: Date.now() });
+      } else if (fav.kind === 'fuel') {
+        setShowFuel(true);
+        handleSelectFuelStation(fav.id.replace(/^fuel:/, ''));
+        setFlyToTarget({ lat: fav.lat, lon: fav.lon, altitude: 1_600, nonce: Date.now() });
+      } else {
+        setFlyToTarget({ lat: fav.lat, lon: fav.lon, altitude: 2_200, nonce: Date.now() });
+      }
+    },
+    [
+      handleSelectAirport,
+      handleSelectFuelStation,
+      handleSelectLineFromSearch,
+      handleSelectParking,
+      handleSelectStop,
+      handleSelectVehicle,
+    ],
+  );
+
+  const handleSelectSavedPlace = useCallback(
+    (point: TripPlannerPoint) => {
+      setFlyToTarget({ lat: point.lat, lon: point.lon, altitude: 2_200, nonce: Date.now() });
+      handlePlanToPoint(point);
+    },
+    [handlePlanToPoint],
   );
 
   const vehicleMap = useMemo(() => {
@@ -790,9 +1310,17 @@ export default function App() {
         onUserPanStart={handleUserPanStart}
         flyToTarget={flyToTarget}
         fitBoundsTarget={fitBoundsTarget}
+        mapPickActive={Boolean(mapPickTarget)}
+        onPickCoordinate={handlePickCoordinate}
       >
         {(map) => (
           <>
+            <PlannedRouteLayer
+              map={map}
+              from={planFrom}
+              to={planTo}
+              option={selectedPlanOption}
+            />
             <RouteLayer
               map={map}
               vehicle={selectedVehicle}
@@ -882,12 +1410,38 @@ export default function App() {
         onResetFilters={handleResetFilters}
         search={search}
         onSearchChange={setSearch}
+        searchInputRef={searchInputRef}
         vehicles={vehicles}
         onSelectFromSearch={handleSelectFromSearch}
         onSelectStopFromSearch={handleSelectStopFromSearch}
         onSelectAirportFromSearch={handleSelectAirportFromSearch}
-        onSelectFuelFromSearch={handleSelectFuelFromSearch}
-        onSelectParkingFromSearch={handleSelectParkingFromSearch}
+        onSelectFuelFromSearch={(station) => {
+          setShowFuel(true);
+          handleSelectFuelFromSearch(station);
+        }}
+        onSelectParkingFromSearch={(parking) => {
+          setShowParkings(true);
+          handleSelectParkingFromSearch(parking);
+        }}
+        onSelectLineFromSearch={handleSelectLineFromSearch}
+        onSelectPlaceFromSearch={handleSelectPlaceFromSearch}
+        onSelectMicromobilityFromSearch={handleSelectMicromobilityFromSearch}
+        onSelectWebcamFromSearch={handleSelectWebcamFromSearch}
+        onOpenPlanner={handleOpenPlanner}
+        plannerOpen={plannerOpen}
+        onOpenNearby={handleOpenNearby}
+        nearbyOpen={nearbyOpen}
+        favorites={favorites}
+        recentSearches={recentSearches}
+        homePlace={homePlace}
+        workPlace={workPlace}
+        onSelectFavorite={handleSelectFavorite}
+        onSelectSavedPlace={handleSelectSavedPlace}
+        onClearRecentSearches={clearRecentSearches}
+        onResetPreferences={() => {
+          resetAllPreferences();
+          showToast('Preferiti, ricerche recenti e Casa/Lavoro ripristinati');
+        }}
         showFuel={showFuel}
         showParkings={showParkings}
         showMicromobility={showMicromobility}
@@ -905,7 +1459,12 @@ export default function App() {
         stats={stats}
         mapStyle={mapStyle}
         hasRightDrawer={Boolean(
-          selectedVehicle || selectedStop || selectedAirportCode || selectedFuelStation,
+          selectedVehicle ||
+            selectedStop ||
+            selectedAirportCode ||
+            selectedFuelStation ||
+            plannerOpen ||
+            nearbyOpen,
         )}
         onMapStyleChange={setMapStyle}
         onFlyToPreset={handleFlyToPreset}
@@ -919,6 +1478,40 @@ export default function App() {
 
       <HoverTooltip info={hoveredInfo} />
 
+      {/* Map Point Pick Banner for A->B Route Planner */}
+      {mapPickTarget && (
+        <div className="pointer-events-auto fixed top-4 left-1/2 z-40 flex -translate-x-1/2 items-center gap-2 rounded-full border border-neutral-900 bg-neutral-900 px-4 py-1.5 text-xs font-semibold text-white shadow-lg">
+          <Crosshair className="h-3.5 w-3.5 animate-pulse text-emerald-400" />
+          <span>
+            Clicca sulla mappa per scegliere {mapPickTarget === 'from' ? 'Partenza (A)' : 'Arrivo (B)'}
+          </span>
+          <button
+            type="button"
+            onClick={() => setMapPickTarget(null)}
+            className="ml-1 rounded-full bg-white/15 p-0.5 hover:bg-white/25 cursor-pointer"
+            aria-label="Annulla selezione su mappa"
+          >
+            <X className="h-3.5 w-3.5" />
+          </button>
+        </div>
+      )}
+
+      {/* Non-overlapping Notification / Reminder Toast */}
+      {toastMessage && (
+        <div className="pointer-events-auto fixed top-16 left-1/2 z-40 flex max-w-[90vw] -translate-x-1/2 items-center gap-2 rounded-full border border-neutral-200 bg-[#ffffff] px-4 py-1.5 text-xs font-medium text-neutral-900 shadow-lg">
+          <Bell className="h-3.5 w-3.5 shrink-0 text-indigo-600" />
+          <span className="truncate">{toastMessage}</span>
+          <button
+            type="button"
+            onClick={() => setToastMessage(null)}
+            className="ml-1 rounded-full p-0.5 text-neutral-400 hover:bg-neutral-100 hover:text-neutral-800 cursor-pointer"
+            aria-label="Chiudi avviso"
+          >
+            <X className="h-3.5 w-3.5" />
+          </button>
+        </div>
+      )}
+
       {selectedVehicle && (
         <TelemetryCard
           vehicle={selectedVehicle}
@@ -929,6 +1522,32 @@ export default function App() {
           onFitRoute={handleFitRoute}
           onSelectStop={(stop) => handleSelectStop(stop)}
           onSelectAirport={(code) => handleSelectAirport(code)}
+          isFavorite={isFavorite(`vehicle:${selectedVehicle.id}`)}
+          onToggleFavorite={() =>
+            toggleFavorite({
+              id: `vehicle:${selectedVehicle.id}`,
+              kind: 'vehicle',
+              title: selectedVehicle.callsign,
+              subtitle:
+                selectedVehicle.meta?.city ||
+                selectedVehicle.meta?.operator ||
+                selectedVehicle.type,
+              lat: selectedVehicle.lat,
+              lon: selectedVehicle.lon,
+              vehicleId: selectedVehicle.id,
+              vehicleType: selectedVehicle.type,
+            })
+          }
+          onShare={() =>
+            copyShareLink(
+              {
+                vehicle: selectedVehicle.id,
+                lat: selectedVehicle.lat.toFixed(5),
+                lon: selectedVehicle.lon.toFixed(5),
+              },
+              selectedVehicle.callsign,
+            )
+          }
           onClose={() => handleSelectVehicle(null)}
         />
       )}
@@ -939,7 +1558,138 @@ export default function App() {
           board={airportBoard}
           loading={airportBoardLoading}
           onSelectFlight={(vehicleId) => handleSelectVehicle(vehicleId)}
+          isFavorite={isFavorite(`airport:${selectedAirportCode}`)}
+          onToggleFavorite={() => {
+            const ap = airportBoard?.airport;
+            toggleFavorite({
+              id: `airport:${selectedAirportCode}`,
+              kind: 'airport',
+              title: ap?.name || `Aeroporto ${selectedAirportCode}`,
+              subtitle: ap?.city || selectedAirportCode,
+              lat: ap?.lat ?? viewportCenter.lat,
+              lon: ap?.lon ?? viewportCenter.lon,
+              airportCode: selectedAirportCode,
+            });
+          }}
+          onPlanFrom={() => {
+            const ap = airportBoard?.airport;
+            handlePlanFromPoint({
+              lat: ap?.lat ?? viewportCenter.lat,
+              lon: ap?.lon ?? viewportCenter.lon,
+              name: ap?.name || `Aeroporto ${selectedAirportCode}`,
+            });
+          }}
+          onPlanTo={() => {
+            const ap = airportBoard?.airport;
+            handlePlanToPoint({
+              lat: ap?.lat ?? viewportCenter.lat,
+              lon: ap?.lon ?? viewportCenter.lon,
+              name: ap?.name || `Aeroporto ${selectedAirportCode}`,
+            });
+          }}
+          onShare={() => {
+            const ap = airportBoard?.airport;
+            copyShareLink(
+              {
+                airport: selectedAirportCode,
+                ...(ap ? { lat: ap.lat.toFixed(5), lon: ap.lon.toFixed(5) } : {}),
+              },
+              ap?.name || selectedAirportCode,
+            );
+          }}
           onClose={() => handleSelectAirport(null)}
+        />
+      )}
+
+      {plannerOpen && !selectedVehicle && !selectedAirportCode && (
+        <TripPlannerPanel
+          from={planFrom}
+          to={planTo}
+          onChangeFrom={(pt) => {
+            setPlanFrom(pt);
+            if (!pt) {
+              setPlanData(null);
+              setSelectedPlanOptionId(null);
+            }
+          }}
+          onChangeTo={(pt) => {
+            setPlanTo(pt);
+            if (!pt) {
+              setPlanData(null);
+              setSelectedPlanOptionId(null);
+            }
+          }}
+          mapPickTarget={mapPickTarget}
+          onRequestMapPick={(target) => {
+            setMapPickTarget((prev) => (prev === target ? null : target));
+          }}
+          planData={planData}
+          loading={planLoading}
+          selectedOptionId={selectedPlanOptionId}
+          onSelectOption={handleSelectPlanOption}
+          onRunPlan={(f, t, depMs) => {
+            setPlanFrom(f);
+            setPlanTo(t);
+            void executePlan(f, t, { departureMs: depMs });
+          }}
+          homePlace={homePlace}
+          workPlace={workPlace}
+          onSetHomePlace={(pt) => {
+            setHomePlace(pt);
+            if (pt) showToast(`Casa impostata su: ${pt.name || 'posizione'}`);
+          }}
+          onSetWorkPlace={(pt) => {
+            setWorkPlace(pt);
+            if (pt) showToast(`Lavoro impostato su: ${pt.name || 'posizione'}`);
+          }}
+          recentTrips={recentTrips}
+          onAddReminder={(rem) => {
+            addReminder(rem);
+            showToast(`Promemoria attivo: ${rem.line} da ${rem.stopName} (${rem.notifyBeforeMin} min prima)`);
+          }}
+          onSelectVehicle={(vehicleId) => handleSelectVehicle(vehicleId)}
+          onSelectParking={(parking) => {
+            setShowParkings(true);
+            handleSelectParkingFromSearch(parking);
+          }}
+          onShareTrip={() => {
+            if (!planFrom || !planTo) return;
+            copyShareLink(
+              {
+                fromLat: planFrom.lat.toFixed(5),
+                fromLon: planFrom.lon.toFixed(5),
+                fromName: planFrom.name || 'Partenza',
+                toLat: planTo.lat.toFixed(5),
+                toLon: planTo.lon.toFixed(5),
+                toName: planTo.name || 'Arrivo',
+              },
+              `${planFrom.name || 'A'} → ${planTo.name || 'B'}`,
+            );
+          }}
+          viewportCenter={viewportCenter}
+          onClose={() => {
+            setMapPickTarget(null);
+            setPlannerOpen(false);
+          }}
+        />
+      )}
+
+      {nearbyOpen && !plannerOpen && !selectedVehicle && !selectedAirportCode && (
+        <NearbyHubPanel
+          center={viewportCenter}
+          onSelectStop={(st) => handleSelectStopFromSearch(st)}
+          onSelectFuel={(station) => {
+            setShowFuel(true);
+            handleSelectFuelFromSearch(station);
+          }}
+          onSelectParking={(parking) => {
+            setShowParkings(true);
+            handleSelectParkingFromSearch(parking);
+          }}
+          onSelectMicromobility={(item) => handleSelectMicromobilityFromSearch(item)}
+          onSelectAirport={(ap) => handleSelectAirportFromSearch(ap)}
+          onPlanTo={handlePlanToPoint}
+          onClose={() => setNearbyOpen(false)}
         />
       )}
 
@@ -955,6 +1705,63 @@ export default function App() {
             handleSelectStop(null);
             handleSelectVehicle(vehicleId);
           }}
+          isFavorite={isFavorite(`stop:${selectedStop.feedId ?? ''}:${selectedStop.stopId}`)}
+          onToggleFavorite={() =>
+            toggleFavorite({
+              id: `stop:${selectedStop.feedId ?? ''}:${selectedStop.stopId}`,
+              kind: 'stop',
+              title: stopArrivals?.stopName || selectedStop.stopName,
+              subtitle: selectedStop.feedId,
+              lat: stopArrivals?.lat ?? selectedStop.lat ?? viewportCenter.lat,
+              lon: stopArrivals?.lon ?? selectedStop.lon ?? viewportCenter.lon,
+              feedId: selectedStop.feedId,
+              stopId: selectedStop.stopId,
+              stopCode: selectedStop.stopCode,
+            })
+          }
+          onPlanFrom={() =>
+            handlePlanFromPoint({
+              lat: stopArrivals?.lat ?? selectedStop.lat ?? viewportCenter.lat,
+              lon: stopArrivals?.lon ?? selectedStop.lon ?? viewportCenter.lon,
+              name: stopArrivals?.stopName || selectedStop.stopName,
+              stopId: selectedStop.stopId,
+              feedId: selectedStop.feedId,
+            })
+          }
+          onPlanTo={() =>
+            handlePlanToPoint({
+              lat: stopArrivals?.lat ?? selectedStop.lat ?? viewportCenter.lat,
+              lon: stopArrivals?.lon ?? selectedStop.lon ?? viewportCenter.lon,
+              name: stopArrivals?.stopName || selectedStop.stopName,
+              stopId: selectedStop.stopId,
+              feedId: selectedStop.feedId,
+            })
+          }
+          onShare={() => {
+            const latVal = stopArrivals?.lat ?? selectedStop.lat;
+            const lonVal = stopArrivals?.lon ?? selectedStop.lon;
+            copyShareLink(
+              {
+                stop: selectedStop.stopId,
+                name: stopArrivals?.stopName || selectedStop.stopName,
+                ...(selectedStop.feedId ? { feed: selectedStop.feedId } : {}),
+                ...(latVal !== undefined ? { lat: latVal.toFixed(5) } : {}),
+                ...(lonVal !== undefined ? { lon: lonVal.toFixed(5) } : {}),
+              },
+              stopArrivals?.stopName || selectedStop.stopName,
+            );
+          }}
+          onAddReminder={(line, stopName, targetTimeMs) => {
+            addReminder({
+              id: `stop-rem-${line}-${stopName}-${targetTimeMs}`,
+              line,
+              destination: stopName,
+              stopName,
+              targetMs: targetTimeMs,
+              notifyBeforeMin: 3,
+            });
+            showToast(`Avviso impostato: ${line} a ${stopName} (3 min prima)`);
+          }}
           onClose={() => handleSelectStop(null)}
         />
       )}
@@ -963,6 +1770,31 @@ export default function App() {
         <FuelStationCard
           station={selectedFuelStation}
           extractedAt={fuelExtractedAt}
+          isFavorite={isFavorite(`fuel:${selectedFuelStation.id}`)}
+          onToggleFavorite={() =>
+            toggleFavorite({
+              id: `fuel:${selectedFuelStation.id}`,
+              kind: 'fuel',
+              title: `${selectedFuelStation.brand} · ${selectedFuelStation.name || selectedFuelStation.city}`,
+              subtitle: selectedFuelStation.city || selectedFuelStation.address,
+              lat: selectedFuelStation.lat,
+              lon: selectedFuelStation.lon,
+            })
+          }
+          onPlanFrom={() =>
+            handlePlanFromPoint({
+              lat: selectedFuelStation.lat,
+              lon: selectedFuelStation.lon,
+              name: `${selectedFuelStation.brand} ${selectedFuelStation.city}`,
+            })
+          }
+          onPlanTo={() =>
+            handlePlanToPoint({
+              lat: selectedFuelStation.lat,
+              lon: selectedFuelStation.lon,
+              name: `${selectedFuelStation.brand} ${selectedFuelStation.city}`,
+            })
+          }
           onClose={() => setSelectedFuelStation(null)}
         />
       )}
@@ -979,6 +1811,31 @@ export default function App() {
         <ParkingCard
           parking={selectedParking}
           onUpdateParking={handleUpdateParking}
+          isFavorite={isFavorite(`parking:${selectedParking.id}`)}
+          onToggleFavorite={() =>
+            toggleFavorite({
+              id: `parking:${selectedParking.id}`,
+              kind: 'parking',
+              title: selectedParking.name,
+              subtitle: selectedParking.city,
+              lat: selectedParking.lat,
+              lon: selectedParking.lon,
+            })
+          }
+          onPlanFrom={() =>
+            handlePlanFromPoint({
+              lat: selectedParking.lat,
+              lon: selectedParking.lon,
+              name: `${selectedParking.name} (${selectedParking.city})`,
+            })
+          }
+          onPlanTo={() =>
+            handlePlanToPoint({
+              lat: selectedParking.lat,
+              lon: selectedParking.lon,
+              name: `${selectedParking.name} (${selectedParking.city})`,
+            })
+          }
           onClose={() => setSelectedParking(null)}
         />
       )}
@@ -986,6 +1843,20 @@ export default function App() {
       {selectedMicromobility && (
         <MicromobilityCard
           item={selectedMicromobility}
+          onPlanFrom={() =>
+            handlePlanFromPoint({
+              lat: selectedMicromobility.lat,
+              lon: selectedMicromobility.lon,
+              name: `${selectedMicromobility.operator} (${selectedMicromobility.city})`,
+            })
+          }
+          onPlanTo={() =>
+            handlePlanToPoint({
+              lat: selectedMicromobility.lat,
+              lon: selectedMicromobility.lon,
+              name: `${selectedMicromobility.operator} (${selectedMicromobility.city})`,
+            })
+          }
           onClose={() => setSelectedMicromobility(null)}
         />
       )}

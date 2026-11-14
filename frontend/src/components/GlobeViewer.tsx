@@ -49,6 +49,8 @@ interface GlobeViewerProps {
   onSelectWebcam?: (webcamId: string | null) => void;
   onFuelCoordinateClick?: (lat: number, lon: number) => void;
   onMapCoordinateClick?: (query: MapCoordinateClickQuery) => void;
+  mapPickActive?: boolean;
+  onPickCoordinate?: (lat: number, lon: number, label?: string) => void;
   onHoverPick: (pick: HoverPickEvent | null) => void;
   onUserPanStart?: () => void;
   flyToTarget: CameraTarget | null;
@@ -108,6 +110,8 @@ export function GlobeViewer({
   onSelectWebcam,
   onFuelCoordinateClick,
   onMapCoordinateClick,
+  mapPickActive = false,
+  onPickCoordinate,
   onHoverPick,
   onUserPanStart,
   flyToTarget,
@@ -128,6 +132,8 @@ export function GlobeViewer({
   const onSelectWebcamRef = useRef(onSelectWebcam);
   const onFuelCoordinateClickRef = useRef(onFuelCoordinateClick);
   const onMapCoordinateClickRef = useRef(onMapCoordinateClick);
+  const mapPickActiveRef = useRef(mapPickActive);
+  const onPickCoordinateRef = useRef(onPickCoordinate);
   const onHoverPickRef = useRef(onHoverPick);
   const onUserPanStartRef = useRef(onUserPanStart);
 
@@ -141,8 +147,15 @@ export function GlobeViewer({
   onSelectWebcamRef.current = onSelectWebcam;
   onFuelCoordinateClickRef.current = onFuelCoordinateClick;
   onMapCoordinateClickRef.current = onMapCoordinateClick;
+  mapPickActiveRef.current = mapPickActive;
+  onPickCoordinateRef.current = onPickCoordinate;
   onHoverPickRef.current = onHoverPick;
   onUserPanStartRef.current = onUserPanStart;
+
+  useEffect(() => {
+    if (!mapInstance) return;
+    mapInstance.getCanvas().style.cursor = mapPickActive ? 'crosshair' : '';
+  }, [mapInstance, mapPickActive]);
 
   useEffect(() => {
     const container = containerRef.current;
@@ -221,6 +234,10 @@ export function GlobeViewer({
 
     map.on('click', (e) => {
       if (destroyed) return;
+      if (mapPickActiveRef.current && onPickCoordinateRef.current) {
+        onPickCoordinateRef.current(e.lngLat.lat, e.lngLat.lng);
+        return;
+      }
       const pickId = queryTopInteractivePickId(map, e.point);
 
       if (pickId) {

@@ -1,9 +1,15 @@
 import { BatteryCharging, Bike, ExternalLink, MapPin, Navigation, X, Zap } from 'lucide-react';
 import type { MicromobilityRecord } from '../types';
 import { getMicromobilityBrandAccent } from '../utils/vehicleIcons';
+import { CardActionBar } from './CardActionBar';
 
 interface MicromobilityCardProps {
   item: MicromobilityRecord;
+  isFavorite?: boolean;
+  onToggleFavorite?: () => void;
+  onPlanFrom?: () => void;
+  onPlanTo?: () => void;
+  onShare?: () => void;
   onClose: () => void;
 }
 
@@ -22,7 +28,15 @@ function batteryColorClass(pct: number | null): string {
   return 'bg-red-500';
 }
 
-export function MicromobilityCard({ item, onClose }: MicromobilityCardProps) {
+export function MicromobilityCard({
+  item,
+  isFavorite,
+  onToggleFavorite,
+  onPlanFrom,
+  onPlanTo,
+  onShare,
+  onClose,
+}: MicromobilityCardProps) {
   const accent = getMicromobilityBrandAccent(item.brandKey);
   const updatedStr = item.updatedAt
     ? new Date(item.updatedAt).toLocaleTimeString('it-IT', {
@@ -66,6 +80,13 @@ export function MicromobilityCard({ item, onClose }: MicromobilityCardProps) {
             <p className="mt-0.5 text-[11px] text-neutral-500">
               {CATEGORY_LABELS[item.category]}
             </p>
+            <CardActionBar
+              isFavorite={isFavorite}
+              onToggleFavorite={onToggleFavorite}
+              onPlanFrom={onPlanFrom}
+              onPlanTo={onPlanTo}
+              onShare={onShare}
+            />
           </div>
           <button
             onClick={onClose}

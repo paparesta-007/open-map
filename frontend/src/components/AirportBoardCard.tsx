@@ -2,12 +2,18 @@ import { useState } from 'react';
 import { Plane, PlaneLanding, PlaneTakeoff, X } from 'lucide-react';
 import type { AirportBoardFlight, AirportBoardResponse } from '../types';
 import { formatClockTime } from '../utils/routeFormatting';
+import { CardActionBar } from './CardActionBar';
 
 interface AirportBoardCardProps {
   airportCode: string;
   board: AirportBoardResponse | null;
   loading: boolean;
   onSelectFlight: (vehicleId: string) => void;
+  isFavorite?: boolean;
+  onToggleFavorite?: () => void;
+  onPlanFrom?: () => void;
+  onPlanTo?: () => void;
+  onShare?: () => void;
   onClose: () => void;
 }
 
@@ -23,6 +29,11 @@ export function AirportBoardCard({
   board,
   loading,
   onSelectFlight,
+  isFavorite,
+  onToggleFavorite,
+  onPlanFrom,
+  onPlanTo,
+  onShare,
   onClose,
 }: AirportBoardCardProps) {
   const [tab, setTab] = useState<'arrivals' | 'departures'>('arrivals');
@@ -54,6 +65,13 @@ export function AirportBoardCard({
                 {[ap.city, ap.country].filter(Boolean).join(' · ')}
               </p>
             )}
+            <CardActionBar
+              isFavorite={isFavorite}
+              onToggleFavorite={onToggleFavorite}
+              onPlanFrom={onPlanFrom}
+              onPlanTo={onPlanTo}
+              onShare={onShare}
+            />
           </div>
 
           <button
