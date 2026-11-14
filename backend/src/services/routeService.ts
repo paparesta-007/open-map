@@ -2383,12 +2383,12 @@ export class RouteService {
                 outNode.oHit.vehicleType === 'train' || dHit.vehicleType === 'train';
               const headline =
                 status === 'rescued'
-                  ? `Coincidenza ${outNode.oHit.line} → ${dHit.line} sbloccata dal live (+${Math.round(liveMarginSec / 60)}m)`
+                  ? `Cambio possibile grazie al live (+${Math.round(liveMarginSec / 60)} min): ${outNode.oHit.line} → ${dHit.line} a ${sm.name}`
                   : status === 'at_risk'
-                    ? `Coincidenza ${isRailTransfer ? 'treno ' : ''}a rischio: ${Math.max(1, Math.round(liveMarginSec / 60))} min a ${sm.name}`
+                    ? `Cambio stretto (${Math.max(1, Math.round(liveMarginSec / 60))} min) a ${sm.name}`
                     : status === 'tight'
-                      ? `Coincidenza stretta (${Math.round(liveMarginSec / 60)} min) a ${sm.name}`
-                      : `Coincidenza ${isRailTransfer ? 'treno ' : ''}sicura (${Math.round(liveMarginSec / 60)} min) a ${sm.name}`;
+                      ? `Cambio rapido (${Math.round(liveMarginSec / 60)} min) a ${sm.name}`
+                      : `${Math.round(liveMarginSec / 60)} min di cambio a ${sm.name}`;
 
               bestTransferByCombo.set(comboKey, {
                 key: comboKey,
@@ -2610,7 +2610,7 @@ export class RouteService {
             dHit: bestE.dHit,
             coincidenceSummary: {
               status: syncStatus,
-              headline: `Sincronizzato con treno ${trainO.line} (${Math.round(m1LiveSec / 60)}m cambio A · ${Math.round(m2LiveSec / 60)}m cambio B)`,
+              headline: `Treno ${trainO.line}: ${Math.round(m1LiveSec / 60)} min e ${Math.round(m2LiveSec / 60)} min per cambiare`,
               transfers: [
                 {
                   fromLine: bestF.oHit.line,

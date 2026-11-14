@@ -144,16 +144,16 @@ export class ClientGateway {
 
     const maxResults =
       session.altitude < 6_000
-        ? 750
+        ? 380
         : session.altitude < 14_000
-          ? 520
+          ? 320
           : session.altitude < 22_000
-            ? 380
+            ? 280
             : session.altitude < 180_000
-              ? 320
+              ? 220
               : session.altitude < 700_000
-                ? 220
-                : 140;
+                ? 180
+                : 120;
 
     // Medium/wide view declutter: show only trains & aircraft above 22km unless user isolated urban/ship filters;
     // zoom in <= 22km to reveal all buses, pullman, trams, metros and ships without bloating snapshots/memory.
