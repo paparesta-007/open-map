@@ -459,6 +459,12 @@ export interface TripLeg {
   durationSec: number;
   departureMs?: number;
   arrivalMs?: number;
+  scheduledDepartureMs?: number;
+  scheduledArrivalMs?: number;
+  boardingDeltaSec?: number;
+  alightingDeltaSec?: number;
+  liveTimingStatus?: 'on_time' | 'delayed' | 'early' | 'cancelled';
+  liveNote?: string;
   line?: string;
   operator?: string;
   source?: string;
@@ -471,6 +477,27 @@ export interface TripLeg {
   platformLabel?: string;
   shape: Array<[number, number]>;
   steps?: RouteStepInstruction[];
+}
+
+export type TransferSyncStatus = 'safe' | 'tight' | 'at_risk' | 'missed' | 'rescued';
+
+export interface TransferSyncInfo {
+  fromLine: string;
+  toLine: string;
+  stopName: string;
+  scheduledMarginSec: number;
+  liveMarginSec: number;
+  walkSec: number;
+  status: TransferSyncStatus;
+  missedConnectionTimeMs?: number;
+  recoveredDepartureMs?: number;
+  note?: string;
+}
+
+export interface CoincidenceSummary {
+  status: TransferSyncStatus;
+  headline: string;
+  transfers: TransferSyncInfo[];
 }
 
 export type TripOptionCategory = 'fastest' | 'cheapest' | 'greenest' | 'direct' | 'live';
@@ -502,6 +529,7 @@ export interface TripOption {
   hasLiveData?: boolean;
   tags: TripOptionCategory[];
   legs: TripLeg[];
+  coincidenceSummary?: CoincidenceSummary;
   parkingSuggestions?: ParkingRecord[];
   sharingSuggestion?: MicromobilityRecord;
   fuelEstimate?: {
@@ -517,9 +545,57 @@ export interface TripPlanResponse {
   from: TripPlannerPoint;
   to: TripPlannerPoint;
   departureMs: number;
+  arriveByMs?: number;
+  computedAtMs?: number;
   straightDistanceMeters: number;
   options: TripOption[];
   warnings?: string[];
+}
+
+export interface LineTimetableStop {
+  stopId: string;
+  stopCode?: string;
+  stopName: string;
+  lat: number;
+  lon: number;
+  offsetMin: number;
+}
+
+export interface LineTimetableTrip {
+  tripId: string;
+  vehicleId?: string;
+  headsign: string;
+  departureSec: number;
+  departureMs: number;
+  realTimeDepartureMs: number;
+  arrivalMs?: number;
+  delaySec?: number;
+  isLive: boolean;
+  isCancelled?: boolean;
+  isPassed: boolean;
+  platformLabel?: string;
+  /** Scheduled epoch ms for each stop matching `stops[]` (when stop_times known; null if skipped) */
+  stopEpochMs: Array<number | null>;
+}
+
+export interface LineTimetableDirection {
+  directionId: number;
+  headsign: string;
+  shape: Array<[number, number]>;
+  stops: LineTimetableStop[];
+  trips: LineTimetableTrip[];
+}
+
+export interface LineTimetableResponse {
+  feedId: string;
+  line: string;
+  longName?: string;
+  operator: string;
+  city: string;
+  vehicleType: VehicleType;
+  liveVehiclesCount: number;
+  scheduleSource: 'gtfs_static_rt' | 'scheduled_overlay' | 'live_only';
+  directions: LineTimetableDirection[];
 }
 
 export interface NearbyHubResponse {

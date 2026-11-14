@@ -166,9 +166,15 @@ export class TripPlannerService {
   async planTrip(
     from: TripPlannerPoint,
     to: TripPlannerPoint,
-    options?: { departureMs?: number },
+    options?: { departureMs?: number; arriveByMs?: number },
   ): Promise<TripPlanResponse> {
-    const departureMs = options?.departureMs ?? Date.now();
+    const arriveByMs =
+      typeof options?.arriveByMs === 'number' && Number.isFinite(options.arriveByMs)
+        ? options.arriveByMs
+        : undefined;
+    const departureMs =
+      options?.departureMs ??
+      (arriveByMs !== undefined ? Math.max(Date.now(), arriveByMs - 90 * 60_000) : Date.now());
     const straightDistanceMeters = Math.round(
       haversineDistanceMeters(from.lat, from.lon, to.lat, to.lon),
     );
@@ -179,6 +185,8 @@ export class TripPlannerService {
         from,
         to,
         departureMs,
+        arriveByMs,
+        computedAtMs: Date.now(),
         straightDistanceMeters,
         options: [],
         warnings: ['Origine e destinazione coincidono quasi sullo stesso punto.'],
@@ -200,7 +208,10 @@ export class TripPlannerService {
       originSharingRes,
       nearestFuelRes,
     ] = await Promise.allSettled([
-      this.routeService.queryTransitItineraries(from, to, departureMs, { maxOptions: 6 }),
+      this.routeService.queryTransitItineraries(from, to, departureMs, {
+        maxOptions: 8,
+        arriveByMs,
+      }),
       this.fetchOsrmRoute('driving', from, to),
       distKm <= 30 ? this.fetchOsrmRoute('cycling', from, to) : Promise.resolve(null),
       distKm <= 15 ? this.fetchOsrmRoute('foot', from, to) : Promise.resolve(null),
@@ -726,6 +737,8 @@ export class TripPlannerService {
       from,
       to,
       departureMs,
+      arriveByMs,
+      computedAtMs: Date.now(),
       straightDistanceMeters,
       options: allOptions,
       warnings: warnings.length > 0 ? warnings : undefined,

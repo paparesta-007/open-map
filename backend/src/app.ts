@@ -188,6 +188,39 @@ export async function createServerApp(options?: {
   });
 
   fastify.get<{
+    Querystring: { minLat?: string; maxLat?: string; minLon?: string; maxLon?: string; limit?: string };
+  }>('/api/lines/area', async (req) => {
+    const minLat = Number(req.query.minLat);
+    const maxLat = Number(req.query.maxLat);
+    const minLon = Number(req.query.minLon);
+    const maxLon = Number(req.query.maxLon);
+    const limit = Number(req.query.limit ?? 90);
+    if (![minLat, maxLat, minLon, maxLon].every(Number.isFinite)) {
+      return { lines: [] };
+    }
+    const lines = await routeService.getLinesInBounds(
+      { minLat, maxLat, minLon, maxLon },
+      Number.isFinite(limit) ? Math.min(180, Math.max(10, limit)) : 90,
+    );
+    return { lines };
+  });
+
+  fastify.get<{
+    Querystring: { feedId?: string; line?: string };
+  }>('/api/lines/timetable', async (req, reply) => {
+    const feedId = req.query.feedId?.trim() ?? '';
+    const line = req.query.line?.trim() ?? '';
+    if (!feedId || !line) {
+      return reply.code(400).send({ error: 'feedId e line richiesti' });
+    }
+    const timetable = await routeService.getLineTimetable(feedId, line);
+    if (!timetable) {
+      return reply.code(404).send({ error: 'Tabella oraria non trovata per questa linea' });
+    }
+    return timetable;
+  });
+
+  fastify.get<{
     Params: { stopId: string };
     Querystring: {
       feedId?: string;
@@ -554,6 +587,7 @@ export async function createServerApp(options?: {
       toLon?: string;
       toName?: string;
       departureMs?: string;
+      arriveByMs?: string;
     };
   }>('/api/plan', async (req, reply) => {
     const fromLat = Number(req.query.fromLat);
@@ -564,10 +598,14 @@ export async function createServerApp(options?: {
       return reply.code(400).send({ error: 'Coordinate di partenza o destinazione non valide' });
     }
     const departureMs = req.query.departureMs !== undefined ? Number(req.query.departureMs) : undefined;
+    const arriveByMs = req.query.arriveByMs !== undefined ? Number(req.query.arriveByMs) : undefined;
     return tripPlannerService.planTrip(
       { lat: fromLat, lon: fromLon, name: req.query.fromName?.trim() || undefined },
       { lat: toLat, lon: toLon, name: req.query.toName?.trim() || undefined },
-      { departureMs: Number.isFinite(departureMs) ? departureMs : undefined },
+      {
+        departureMs: Number.isFinite(departureMs) ? departureMs : undefined,
+        arriveByMs: Number.isFinite(arriveByMs) ? arriveByMs : undefined,
+      },
     );
   });
 

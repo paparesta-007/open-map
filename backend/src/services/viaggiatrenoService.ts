@@ -8,6 +8,13 @@ export interface ViaggiatrenoTrainHint {
   trainNumber: string;
   category?: string;
   platform?: string;
+  delayMin?: number;
+  delaySec?: number;
+  scheduledTimeMs?: number;
+  realTimeMs?: number;
+  cancelled?: boolean;
+  origin?: string;
+  destination?: string;
 }
 
 interface CachedBoard {
@@ -137,11 +144,42 @@ export class ViaggiatrenoService {
             ? effArr || progArr || effDep || progDep || undefined
             : effDep || progDep || effArr || progArr || undefined;
 
+          const rawRitardo = typeof row.ritardo === 'number' && Number.isFinite(row.ritardo)
+            ? Math.round(row.ritardo)
+            : undefined;
+          const rawSched = isArrival
+            ? Number(row.orarioArrivo ?? row.orarioPartenza ?? NaN)
+            : Number(row.orarioPartenza ?? row.orarioArrivo ?? NaN);
+          const scheduledTimeMs = Number.isFinite(rawSched) && rawSched > 1_000_000_000_000
+            ? rawSched
+            : undefined;
+          const delaySec = rawRitardo !== undefined ? rawRitardo * 60 : undefined;
+          const realTimeMs =
+            scheduledTimeMs !== undefined && delaySec !== undefined
+              ? scheduledTimeMs + delaySec * 1000
+              : scheduledTimeMs;
+          const cancelled = row.provvedimento === 1 || row.provvedimento === '1';
+          const destination =
+            typeof row.destinazione === 'string' && row.destinazione.trim()
+              ? row.destinazione.trim()
+              : undefined;
+          const origin =
+            typeof row.origine === 'string' && row.origine.trim()
+              ? row.origine.trim()
+              : undefined;
+
           const prev = byTrainNum.get(trainNumber);
           byTrainNum.set(trainNumber, {
             trainNumber,
             category: category || prev?.category,
             platform: platform || prev?.platform,
+            delayMin: rawRitardo ?? prev?.delayMin,
+            delaySec: delaySec ?? prev?.delaySec,
+            scheduledTimeMs: scheduledTimeMs ?? prev?.scheduledTimeMs,
+            realTimeMs: realTimeMs ?? prev?.realTimeMs,
+            cancelled: cancelled || prev?.cancelled,
+            origin: origin || prev?.origin,
+            destination: destination || prev?.destination,
           });
         }
       };

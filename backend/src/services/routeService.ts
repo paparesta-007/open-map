@@ -7,7 +7,12 @@ import {
 import type { InMemorySpatialStore } from '../store/spatialStore.js';
 import type {
   BoundingBox,
+  CoincidenceSummary,
   LineSearchResult,
+  LineTimetableDirection,
+  LineTimetableResponse,
+  LineTimetableStop,
+  LineTimetableTrip,
   MapStopPin,
   RouteStopInfo,
   SiblingStopInfo,
@@ -15,6 +20,8 @@ import type {
   StopArrivalsResponse,
   StopLineBranchStop,
   StopLineShape,
+  TransferSyncInfo,
+  TransferSyncStatus,
   TripLeg,
   TripOption,
   TripPlannerPoint,
@@ -39,7 +46,7 @@ import { FlightEnrichmentService } from './flightEnrichmentService.js';
 import { GtfsDiskCache } from './gtfsDiskCache.js';
 import { RouteGeometryService } from './routeGeometryService.js';
 import { ShipEnrichmentService } from './shipEnrichmentService.js';
-import { ViaggiatrenoService } from './viaggiatrenoService.js';
+import { ViaggiatrenoService, type ViaggiatrenoTrainHint } from './viaggiatrenoService.js';
 
 interface CachedTripUpdateEntry {
   tripId?: string;
@@ -182,6 +189,42 @@ function normalizeMetroBaseName(name: string): string {
     .replace(/^(metro|stazione|fermata\s+\d+|m\d+)\s+/g, '')
     .replace(/\s+(metro|m\d+|fs|rf|cap)$/g, '')
     .trim();
+}
+
+function matchViaggiatrenoHint(
+  hints: Map<string, ViaggiatrenoTrainHint>,
+  ...candidates: Array<string | undefined>
+): ViaggiatrenoTrainHint | undefined {
+  for (const raw of candidates) {
+    if (!raw) continue;
+    const matches = raw.match(/\d{3,6}/g);
+    if (!matches) continue;
+    for (const num of matches) {
+      const found = hints.get(num);
+      if (found) return found;
+    }
+  }
+  return undefined;
+}
+
+function formatRomeClock(epochMs: number): string {
+  return new Date(epochMs).toLocaleTimeString('it-IT', {
+    timeZone: 'Europe/Rome',
+    hour: '2-digit',
+    minute: '2-digit',
+  });
+}
+
+function classifyLiveTimingStatus(
+  delaySec?: number,
+  isCancelled?: boolean,
+): 'on_time' | 'delayed' | 'early' | 'cancelled' {
+  if (isCancelled) return 'cancelled';
+  if (typeof delaySec === 'number') {
+    if (delaySec >= 45) return 'delayed';
+    if (delaySec <= -45) return 'early';
+  }
+  return 'on_time';
 }
 
 function bearingToItalianLabel(deg: number): string {
@@ -1341,46 +1384,90 @@ export class RouteService {
 
     rawList.sort((a, b) => a.distanceMeters - b.distanceMeters);
 
-    const picked: Array<MapStopPin & { distanceMeters: number }> = [];
-    for (const item of rawList) {
-      const dup = picked.some(
+    const dedupPush = (
+      target: Array<MapStopPin & { distanceMeters: number }>,
+      item: MapStopPin & { distanceMeters: number },
+    ): boolean => {
+      const dup = target.some(
         (p) =>
           p.feedId === item.feedId &&
           p.vehicleType === item.vehicleType &&
           normalizeStopName(p.stopName) === normalizeStopName(item.stopName) &&
           haversineDistanceMeters(p.lat, p.lon, item.lat, item.lon) < 70,
       );
-      if (dup) continue;
-      picked.push(item);
-      if (picked.length >= limit) break;
+      if (dup) return false;
+      target.push(item);
+      return true;
+    };
+
+    const picked: Array<MapStopPin & { distanceMeters: number }> = [];
+    // Reserve dedicated hub slots for railway stations and metro stops so dense bus grids
+    // never crowd out national rail or metro connections during A->B planning.
+    if (options?.includeNationalRail || limit >= 10) {
+      let railAdded = 0;
+      const railQuota = options?.includeNationalRail ? Math.min(4, Math.ceil(limit / 3)) : 2;
+      for (const item of rawList) {
+        if (item.vehicleType !== 'train') continue;
+        if (dedupPush(picked, item)) {
+          railAdded++;
+          if (railAdded >= railQuota) break;
+        }
+      }
+      let metroAdded = 0;
+      const metroQuota = Math.min(3, Math.ceil(limit / 4));
+      for (const item of rawList) {
+        if (item.vehicleType !== 'metro') continue;
+        if (dedupPush(picked, item)) {
+          metroAdded++;
+          if (metroAdded >= metroQuota) break;
+        }
+      }
     }
 
+    for (const item of rawList) {
+      if (picked.length >= limit) break;
+      dedupPush(picked, item);
+    }
+
+    picked.sort((a, b) => a.distanceMeters - b.distanceMeters);
     return picked;
   }
 
   /**
    * Computes direct and 1-transfer GTFS + RT public transit itineraries between two coordinates.
    */
+  /**
+   * Computes direct, 1-transfer, and urban<->rail synchronized GTFS + RT itineraries
+   * with live delay/early coincidence checks and automatic backup recovery.
+   */
   async queryTransitItineraries(
     from: TripPlannerPoint,
     to: TripPlannerPoint,
     departureMs: number,
-    options?: { railOnly?: boolean; maxOptions?: number },
+    options?: { railOnly?: boolean; maxOptions?: number; arriveByMs?: number },
   ): Promise<TripOption[]> {
     const straightDistM = haversineDistanceMeters(from.lat, from.lon, to.lat, to.lon);
     if (straightDistM < 80) return [];
+    const arriveByMs = options?.arriveByMs;
     const isLongTrip = straightDistM >= 12_000;
-    const originRadius = isLongTrip ? 4_500 : 1_150;
-    const destRadius = isLongTrip ? 4_500 : 1_150;
-    const urbanCap = isLongTrip ? 1_250 : 1_150;
+    const includeRail = isLongTrip || straightDistM >= 4_500;
+    const originRadius = isLongTrip ? 4_800 : includeRail ? 3_600 : 1_250;
+    const destRadius = isLongTrip ? 4_800 : includeRail ? 3_600 : 1_250;
+    const urbanCap = isLongTrip ? 1_450 : 1_250;
+
+    // When planning by target arrival time ("Arriva entro le..."), anchor search earlier
+    const effectiveDepMs =
+      arriveByMs !== undefined
+        ? arriveByMs - (isLongTrip ? 240 : 120) * 60_000
+        : departureMs;
 
     const [nearOriginRaw, nearDestRaw] = await Promise.all([
-      this.findStopsNear(from.lat, from.lon, originRadius, 18, {
-        includeNationalRail: isLongTrip,
+      this.findStopsNear(from.lat, from.lon, originRadius, 22, {
+        includeNationalRail: includeRail,
         urbanRadiusMeters: urbanCap,
       }),
-      this.findStopsNear(to.lat, to.lon, destRadius, 18, {
-        includeNationalRail: isLongTrip,
+      this.findStopsNear(to.lat, to.lon, destRadius, 22, {
+        includeNationalRail: includeRail,
         urbanRadiusMeters: urbanCap,
       }),
     ]);
@@ -1394,7 +1481,33 @@ export class RouteService {
 
     if (nearOrigin.length === 0 || nearDest.length === 0) return [];
 
-    const windowEndMs = departureMs + (isLongTrip ? 240 : 150) * 60_000;
+    // Fetch live Viaggiatreno station hints (delays, binary, cancellations) for Italian train hubs
+    const railHintsByStopName = new Map<string, Map<string, ViaggiatrenoTrainHint>>();
+    if (
+      this.allowViaggiatreno &&
+      from.lat >= 35 &&
+      from.lat <= 48 &&
+      from.lon >= 6 &&
+      from.lon <= 19
+    ) {
+      const railNames = new Set<string>();
+      for (const st of [...nearOrigin, ...nearDest]) {
+        if (st.vehicleType === 'train' && railNames.size < 4) {
+          railNames.add(st.stopName);
+        }
+      }
+      await Promise.all(
+        Array.from(railNames).map(async (stName) => {
+          const hints = await this.viaggiatreno.getStationTrainHints(stName).catch(() => new Map());
+          if (hints.size > 0) railHintsByStopName.set(stName, hints);
+        }),
+      );
+    }
+
+    const windowEndMs =
+      arriveByMs !== undefined
+        ? arriveByMs
+        : effectiveDepMs + (isLongTrip ? 240 : 150) * 60_000;
 
     interface SchedStopHit {
       stop: MapStopPin & { distanceMeters: number };
@@ -1413,7 +1526,33 @@ export class RouteService {
       isLive: boolean;
       vehicleId?: string;
       shapeId?: string;
+      platformLabel?: string;
     }
+
+    const applyRailLiveHint = (hit: SchedStopHit): boolean => {
+      if (hit.vehicleType !== 'train') return true;
+      const hints = railHintsByStopName.get(hit.stop.stopName);
+      if (!hints || hints.size === 0) return true;
+      const hint = matchViaggiatrenoHint(hints, hit.line, hit.tripId, hit.vehicleId);
+      if (!hint) return true;
+      if (hint.cancelled) return false;
+      if (!hit.platformLabel && hint.platform) {
+        hit.platformLabel = /^bin/i.test(hint.platform) ? hint.platform : `Bin. ${hint.platform}`;
+      }
+      if (hint.category && /^(?:TRAIN|REG|R|TRENO)$/i.test(hit.line.trim())) {
+        hit.line = hint.category;
+      }
+      if (typeof hint.delaySec === 'number' && typeof hit.delaySec !== 'number') {
+        hit.delaySec = hint.delaySec;
+        hit.timeMs = hit.scheduledMs + hint.delaySec * 1000;
+        hit.isLive = true;
+      } else if (typeof hint.delaySec === 'number' && hint.delaySec !== 0 && !hit.isLive) {
+        hit.delaySec = hint.delaySec;
+        hit.timeMs = hit.scheduledMs + hint.delaySec * 1000;
+        hit.isLive = true;
+      }
+      return true;
+    };
 
     const collectWindowHits = async (
       stops: Array<MapStopPin & { distanceMeters: number }>,
@@ -1445,7 +1584,7 @@ export class RouteService {
         const schedProviderCovered = new Set<string>();
         if (schedProvider) {
           for (const st of stopList) {
-            const rows = schedProvider(st.stopId, feedId, departureMs);
+            const rows = schedProvider(st.stopId, feedId, effectiveDepMs);
             if (rows.length > 0) {
               schedProviderCovered.add(st.stopId);
             }
@@ -1458,7 +1597,7 @@ export class RouteService {
               if (seenFeedTripStop.has(k)) continue;
               seenFeedTripStop.add(k);
               const tMeta = idx?.trips.get(tid);
-              hits.push({
+              const candidate: SchedStopHit = {
                 stop: st,
                 feedId,
                 cfg,
@@ -1474,7 +1613,9 @@ export class RouteService {
                 isLive: Boolean(row.isLive),
                 vehicleId: row.vehicleId,
                 shapeId: tMeta?.shapeId,
-              });
+                platformLabel: row.platformLabel,
+              };
+              if (applyRailLiveHint(candidate)) hits.push(candidate);
             }
           }
         }
@@ -1482,7 +1623,7 @@ export class RouteService {
         const vehiclesByTrip = new Map<string, VehicleRecord>();
         for (const v of this.store.queryBBox(
           { minLat: -90, maxLat: 90, minLon: -180, maxLon: 180 },
-          ['train', 'metro', 'tram', 'bus'],
+          ['train', 'metro', 'tram', 'bus', 'ship'],
           60_000,
         )) {
           if (v.meta?.tripId && (v.meta.source || v.id.split(':')[0]) === feedId) {
@@ -1496,7 +1637,7 @@ export class RouteService {
         );
         if (stopSet.size > 0 && cfg.staticGtfsUrl && !cfg.staticGtfsUrl.startsWith('http://localhost')) {
           const schedByStop = await this.loadStaticStopTimesForStops(cfg, stopSet);
-          const dayInfo = getZonedDayInfo(idx?.agencyTimezone, departureMs);
+          const dayInfo = getZonedDayInfo(idx?.agencyTimezone, effectiveDepMs);
           const activeToday = idx
             ? getActiveServiceIdsForDate(idx, dayInfo.today, dayInfo.weekdayIdx)
             : null;
@@ -1517,7 +1658,9 @@ export class RouteService {
               const rtMs =
                 tuMatch?.arrivalTimeMs ??
                 (typeof delaySec === 'number' ? schedMs + delaySec * 1000 : schedMs);
-              if (rtMs < minMs || rtMs > maxMs) continue;
+              // Keep window slightly generous on scheduledMs too so we detect missed-because-early runs
+              if (rtMs < minMs && schedMs < minMs) continue;
+              if (rtMs > maxMs && schedMs > maxMs) continue;
 
               const rMeta = tMeta?.routeId ? idx?.routes.get(tMeta.routeId) : undefined;
               const rawShort = rMeta?.shortName || tMeta?.routeId || '?';
@@ -1528,7 +1671,7 @@ export class RouteService {
               const k = `${sid}|${tid}`;
               seenFeedTripStop.add(k);
 
-              hits.push({
+              const candidate: SchedStopHit = {
                 stop: st,
                 feedId,
                 cfg,
@@ -1545,7 +1688,8 @@ export class RouteService {
                 isLive: Boolean(liveV || tuEntry),
                 vehicleId: liveV?.id,
                 shapeId: tMeta?.shapeId,
-              });
+              };
+              if (applyRailLiveHint(candidate)) hits.push(candidate);
             }
           }
         }
@@ -1558,7 +1702,13 @@ export class RouteService {
               if (!entry.tripId || entry.isCancelled) continue;
               const stu = entry.stopUpdates[stopIdx];
               if (stu.isSkipped || !stu.arrivalTimeMs) continue;
-              if (stu.arrivalTimeMs < minMs || stu.arrivalTimeMs > maxMs) continue;
+              const delaySec = stu.delaySec ?? entry.delaySec;
+              const scheduledMs =
+                typeof delaySec === 'number'
+                  ? stu.arrivalTimeMs - delaySec * 1000
+                  : stu.arrivalTimeMs;
+              if (stu.arrivalTimeMs < minMs && scheduledMs < minMs) continue;
+              if (stu.arrivalTimeMs > maxMs && scheduledMs > maxMs) continue;
               const k = `${st.stopId}|${entry.tripId}`;
               if (seenFeedTripStop.has(k)) continue;
               seenFeedTripStop.add(k);
@@ -1570,9 +1720,8 @@ export class RouteService {
               const classified = cfg.classify ? cfg.classify(rawShort, rMeta?.longName || '', rMeta?.routeType) : undefined;
               const line = classified?.cleanRoute || rawShort;
               const liveV = vehiclesByTrip.get(entry.tripId);
-              const delaySec = stu.delaySec ?? entry.delaySec;
 
-              hits.push({
+              const candidate: SchedStopHit = {
                 stop: st,
                 feedId,
                 cfg,
@@ -1583,16 +1732,14 @@ export class RouteService {
                 vehicleType: liveV?.type ?? classified?.type ?? st.vehicleType ?? cfg.defaultType,
                 headsign: tMeta?.headsign || rMeta?.longName || '',
                 timeMs: stu.arrivalTimeMs,
-                scheduledMs:
-                  typeof delaySec === 'number'
-                    ? stu.arrivalTimeMs - delaySec * 1000
-                    : stu.arrivalTimeMs,
+                scheduledMs,
                 delaySec,
                 seq: stu.sequence ?? stopIdx + 1,
                 isLive: true,
                 vehicleId: liveV?.id,
                 shapeId: tMeta?.shapeId,
-              });
+              };
+              if (applyRailLiveHint(candidate)) hits.push(candidate);
             }
           }
         }
@@ -1603,11 +1750,29 @@ export class RouteService {
     };
 
     const [originHits, destHits] = await Promise.all([
-      collectWindowHits(nearOrigin, departureMs - 2 * 60_000, windowEndMs),
-      collectWindowHits(nearDest, departureMs + 2 * 60_000, windowEndMs + 180 * 60_000),
+      collectWindowHits(nearOrigin, effectiveDepMs - 3 * 60_000, windowEndMs),
+      collectWindowHits(nearDest, effectiveDepMs + 2 * 60_000, windowEndMs + 180 * 60_000),
     ]);
 
     if (originHits.length === 0 || destHits.length === 0) return [];
+
+    // Resolve live delay & expected timestamp for an intermediate stop along a trip
+    const resolveStopLiveTiming = (
+      feedId: string,
+      tripId: string,
+      stopId: string,
+      schedMs: number,
+      fallbackDelaySec?: number,
+    ): { liveMs: number; delaySec?: number; isLive: boolean } => {
+      const tuFeed = this.tripUpdatesCache.get(feedId);
+      const tuEntry = tuFeed?.byTripId.get(tripId);
+      const stu = tuEntry?.stopUpdates.find((u) => u.stopId === stopId);
+      const delaySec = stu?.delaySec ?? tuEntry?.delaySec ?? fallbackDelaySec;
+      const liveMs =
+        stu?.arrivalTimeMs ??
+        (typeof delaySec === 'number' ? schedMs + delaySec * 1000 : schedMs);
+      return { liveMs, delaySec, isLive: Boolean(tuEntry || stu) };
+    };
 
     // Helper: fetch exact stop sequence & shape for a transit leg
     const buildTransitLeg = async (
@@ -1617,6 +1782,9 @@ export class RouteService {
       alightName: string,
       alightStopId: string,
       alightTimeMs: number,
+      alightScheduledMs?: number,
+      alightDelaySec?: number,
+      boardLiveNote?: string,
     ): Promise<TripLeg> => {
       const idx = this.staticCache.get(board.feedId);
       const batchMap = await this.loadBatchTripStopTimes(board.cfg, new Set([board.tripId]));
@@ -1676,6 +1844,16 @@ export class RouteService {
       }
       if (distM < 1) distM = haversineDistanceMeters(board.stop.lat, board.stop.lon, alightLat, alightLon);
 
+      const boardDelta = board.delaySec;
+      const alightDelta = alightDelaySec ?? board.delaySec;
+      const liveTimingStatus = classifyLiveTimingStatus(boardDelta);
+      let liveNote = boardLiveNote;
+      if (!liveNote && typeof boardDelta === 'number') {
+        const mins = Math.round(boardDelta / 60);
+        if (mins >= 1) liveNote = `Ritardo live +${mins} min`;
+        else if (mins <= -1) liveNote = `In anticipo ${mins} min`;
+      }
+
       return {
         mode: 'transit',
         vehicleType: board.vehicleType,
@@ -1689,15 +1867,22 @@ export class RouteService {
         durationSec: Math.max(60, Math.round((alightTimeMs - board.timeMs) / 1000)),
         departureMs: board.timeMs,
         arrivalMs: alightTimeMs,
+        scheduledDepartureMs: board.scheduledMs,
+        scheduledArrivalMs: alightScheduledMs ?? alightTimeMs,
+        boardingDeltaSec: boardDelta,
+        alightingDeltaSec: alightDelta,
+        liveTimingStatus,
+        liveNote,
         line: board.line,
         operator: board.operator,
         source: board.feedId,
         headsign: board.headsign || undefined,
         stopCount: intermediateStops.length >= 2 ? intermediateStops.length - 1 : undefined,
         intermediateStops: intermediateStops.length >= 2 ? intermediateStops : undefined,
-        delaySec: board.delaySec,
+        delaySec: boardDelta,
         isLive: board.isLive,
         vehicleId: board.vehicleId,
+        platformLabel: board.platformLabel,
         shape,
       };
     };
@@ -1747,28 +1932,79 @@ export class RouteService {
       isDirect: boolean;
       oHit: SchedStopHit;
       dHit: SchedStopHit;
+      boardingNote?: string;
+      coincidenceSummary?: CoincidenceSummary;
       midBridge?: {
         firstAlightLat: number;
         firstAlightLon: number;
         firstAlightName: string;
         firstAlightStopId: string;
         firstAlightMs: number;
+        firstAlightScheduledMs: number;
+        firstAlightDelaySec?: number;
         secondBoardHit: SchedStopHit;
+        thirdRailBridge?: {
+          railBoardHit: SchedStopHit;
+          railAlightLat: number;
+          railAlightLon: number;
+          railAlightName: string;
+          railAlightStopId: string;
+          railAlightMs: number;
+          railAlightScheduledMs: number;
+          railAlightDelaySec?: number;
+        };
       };
     }
 
-    // 1. Direct rides (keep earliest candidate per unique feedId + line)
+    // Track lines where the very next scheduled departure was missed ONLY because the vehicle ran early
+    const missedEarlyByLine = new Map<string, number>();
+
+    // 1. Direct rides (checking both live catchability AND early departures that already slipped away)
     const directCandidates: CandidatePlan[] = [];
     for (const o of originHits) {
       const walkStartSec = Math.round(o.stop.distanceMeters / 1.28);
-      if (o.timeMs < departureMs + Math.max(0, walkStartSec - 120) * 1000) continue;
+      const minCatchMs = effectiveDepMs + walkStartSec * 1000;
+      const slackBoardMs = effectiveDepMs + Math.max(0, walkStartSec - 90) * 1000;
+
+      if (o.timeMs < slackBoardMs) {
+        if (o.scheduledMs >= minCatchMs - 30_000 && (o.delaySec ?? 0) <= -45) {
+          const lineK = `dir|${o.feedId}|${o.line}`;
+          const prev = missedEarlyByLine.get(lineK);
+          if (!prev || o.scheduledMs < prev) missedEarlyByLine.set(lineK, o.scheduledMs);
+        }
+        continue;
+      }
+
       const dList = destByTrip.get(`${o.feedId}|${o.tripId}`);
       if (!dList) continue;
       for (const d of dList) {
         if (d.timeMs <= o.timeMs + 45_000) continue;
         if (o.seq !== undefined && d.seq !== undefined && d.seq <= o.seq) continue;
+        if (arriveByMs !== undefined && d.timeMs + Math.round(d.stop.distanceMeters / 1.28) * 1000 > arriveByMs + 60_000) {
+          continue;
+        }
         const walkEndSec = Math.round(d.stop.distanceMeters / 1.28);
         const totalArrMs = d.timeMs + walkEndSec * 1000;
+
+        let boardingNote: string | undefined;
+        let coincidenceSummary: CoincidenceSummary | undefined;
+        if (o.scheduledMs < minCatchMs && o.timeMs >= minCatchMs - 30_000 && (o.delaySec ?? 0) >= 60) {
+          const dMin = Math.round((o.delaySec ?? 0) / 60);
+          boardingNote = `In ritardo +${dMin} min → riesci a prenderlo!`;
+          coincidenceSummary = {
+            status: 'rescued',
+            headline: `${o.line} in ritardo (+${dMin}m) → lo prendi in tempo alle ${formatRomeClock(o.timeMs)}`,
+            transfers: [],
+          };
+        } else if ((o.delaySec ?? 0) <= -45) {
+          const eMin = Math.abs(Math.round((o.delaySec ?? 0) / 60));
+          const slackSec = Math.round((o.timeMs - minCatchMs) / 1000);
+          boardingNote =
+            slackSec <= 120
+              ? `In anticipo -${eMin} min · affrettati!`
+              : `In anticipo -${eMin} min · arrivo anticipato`;
+        }
+
         directCandidates.push({
           key: `dir|${o.feedId}|${o.line}`,
           totalArrMs,
@@ -1776,59 +2012,103 @@ export class RouteService {
           isDirect: true,
           oHit: o,
           dHit: d,
+          boardingNote,
+          coincidenceSummary,
         });
       }
     }
 
-    directCandidates.sort((a, b) => a.totalArrMs - b.totalArrMs);
+    if (arriveByMs !== undefined) {
+      directCandidates.sort((a, b) => b.oHit.timeMs - a.oHit.timeMs || a.totalArrMs - b.totalArrMs);
+    } else {
+      directCandidates.sort((a, b) => a.totalArrMs - b.totalArrMs);
+    }
+
     const bestDirectByLine = new Map<string, CandidatePlan>();
     for (const cand of directCandidates) {
       if (!bestDirectByLine.has(cand.key)) {
+        const earlierMissedMs = missedEarlyByLine.get(cand.key);
+        if (earlierMissedMs && !cand.coincidenceSummary) {
+          cand.coincidenceSummary = {
+            status: 'missed',
+            headline: `${cand.oHit.line} delle ${formatRomeClock(earlierMissedMs)} partito in anticipo → presa corsa delle ${formatRomeClock(cand.oHit.timeMs)}`,
+            transfers: [],
+          };
+        }
         bestDirectByLine.set(cand.key, cand);
       }
       if (bestDirectByLine.size >= 5) break;
     }
 
-    // 2. 1-Transfer rides (find fast multimodal urban<->rail or bus<->metro connections)
-    const transferPlans: CandidatePlan[] = [];
-    if (bestDirectByLine.size < 4 || isLongTrip) {
-      // Pick up to 24 diverse early outbound hits and 24 inbound hits
-      const sortedOrigin = [...originHits]
-        .filter((o) => o.timeMs >= departureMs + Math.max(0, Math.round(o.stop.distanceMeters / 1.28) - 90) * 1000)
-        .sort((a, b) => a.timeMs - b.timeMs);
-      const pickedOut: SchedStopHit[] = [];
-      const seenOutKey = new Set<string>();
-      for (const o of sortedOrigin) {
-        const k = `${o.feedId}|${o.line}|${Math.floor(o.timeMs / 900_000)}`;
-        if (seenOutKey.has(k)) continue;
-        seenOutKey.add(k);
-        pickedOut.push(o);
-        if (pickedOut.length >= 24) break;
+    // Helper: pick mode-balanced hits so dense bus frequencies never push out trains or metro
+    const pickBalancedHits = (pool: SchedStopHit[], isOut: boolean): SchedStopHit[] => {
+      const filtered = isOut
+        ? pool.filter(
+            (o) =>
+              o.timeMs >=
+              effectiveDepMs + Math.max(0, Math.round(o.stop.distanceMeters / 1.28) - 90) * 1000,
+          )
+        : pool;
+
+      // When a single trip passes multiple stops inside the search circle, keep the stop
+      // closest to the endpoint (origin/dest) so transfer graphs traverse the full segment.
+      const closestStopPerTrip = new Map<string, SchedStopHit>();
+      for (const h of filtered) {
+        const tk = `${h.feedId}|${h.tripId}`;
+        const prev = closestStopPerTrip.get(tk);
+        if (!prev || h.stop.distanceMeters < prev.stop.distanceMeters) {
+          closestStopPerTrip.set(tk, h);
+        }
       }
 
-      const sortedDest = [...destHits].sort((a, b) => a.timeMs - b.timeMs);
-      const pickedIn: SchedStopHit[] = [];
-      const seenInKey = new Set<string>();
-      for (const d of sortedDest) {
-        const k = `${d.feedId}|${d.line}|${Math.floor(d.timeMs / 900_000)}`;
-        if (seenInKey.has(k)) continue;
-        seenInKey.add(k);
-        pickedIn.push(d);
-        if (pickedIn.length >= 24) break;
+      const sorted = Array.from(closestStopPerTrip.values()).sort((a, b) =>
+        arriveByMs !== undefined && !isOut ? b.timeMs - a.timeMs : a.timeMs - b.timeMs,
+      );
+
+      const railHits: SchedStopHit[] = [];
+      const metroHits: SchedStopHit[] = [];
+      const surfaceHits: SchedStopHit[] = [];
+      const seen = new Set<string>();
+
+      for (const h of sorted) {
+        // Keep multiple distinct trips per line so backup runs exist if a transfer breaks
+        const k = `${h.feedId}|${h.line}|${h.tripId}`;
+        if (seen.has(k)) continue;
+        seen.add(k);
+        if (h.vehicleType === 'train') {
+          if (railHits.length < 10) railHits.push(h);
+        } else if (h.vehicleType === 'metro') {
+          if (metroHits.length < 8) metroHits.push(h);
+        } else if (surfaceHits.length < 16) {
+          surfaceHits.push(h);
+        }
+        if (railHits.length >= 10 && metroHits.length >= 8 && surfaceHits.length >= 16) break;
       }
+
+      return [...railHits, ...metroHits, ...surfaceHits];
+    };
+
+    // 2. 1-Transfer & Urban<->Rail Synchronization
+    const transferPlans: CandidatePlan[] = [];
+    const hasRailCandidate =
+      nearOrigin.some((s) => s.vehicleType === 'train') ||
+      nearDest.some((s) => s.vehicleType === 'train');
+    if (bestDirectByLine.size < 5 || isLongTrip || hasRailCandidate) {
+      const pickedOut = pickBalancedHits(originHits, true);
+      const pickedIn = pickBalancedHits(destHits, false);
 
       // Preload batch stop_times grouped by feed
-      const byFeedOutTrips = new Map<TransitFeedConfig, Set<string>>();
+      const byFeedTrips = new Map<TransitFeedConfig, Set<string>>();
       for (const h of [...pickedOut, ...pickedIn]) {
-        let set = byFeedOutTrips.get(h.cfg);
+        let set = byFeedTrips.get(h.cfg);
         if (!set) {
           set = new Set<string>();
-          byFeedOutTrips.set(h.cfg, set);
+          byFeedTrips.set(h.cfg, set);
         }
         set.add(h.tripId);
       }
       await Promise.all(
-        Array.from(byFeedOutTrips.entries()).map(([cfg, tids]) =>
+        Array.from(byFeedTrips.entries()).map(([cfg, tids]) =>
           this.loadBatchTripStopTimes(cfg, tids),
         ),
       );
@@ -1840,6 +2120,8 @@ export class RouteService {
         lat: number;
         lon: number;
         arrMs: number;
+        schedArrMs: number;
+        delaySec?: number;
       }
       const gridBuckets = new Map<string, OutReachNode[]>();
       const outByStopId = new Map<string, OutReachNode[]>();
@@ -1860,14 +2142,23 @@ export class RouteService {
             boardSec !== undefined && row.arrivalSec !== undefined
               ? Math.max(60, row.arrivalSec - boardSec)
               : (i - boardIdx) * 90;
-          const arrMs = oHit.timeMs + deltaSec * 1000;
+          const schedArrMs = oHit.scheduledMs + deltaSec * 1000;
+          const rtAlight = resolveStopLiveTiming(
+            oHit.feedId,
+            oHit.tripId,
+            row.stopId,
+            schedArrMs,
+            oHit.delaySec,
+          );
           const node: OutReachNode = {
             oHit,
             stopId: row.stopId,
             name: sm.name,
             lat: sm.lat,
             lon: sm.lon,
-            arrMs,
+            arrMs: rtAlight.liveMs,
+            schedArrMs,
+            delaySec: rtAlight.delaySec,
           };
           const cell = `${Math.round(sm.lat * 220)}:${Math.round(sm.lon * 220)}`;
           let list = gridBuckets.get(cell);
@@ -1887,6 +2178,11 @@ export class RouteService {
       }
 
       const bestTransferByCombo = new Map<string, CandidatePlan>();
+      const missedTransfersByCombo = new Map<
+        string,
+        { missedBoardMs: number; scheduledMarginSec: number; liveMarginSec: number; stopName: string; reason: string }
+      >();
+
       for (const dHit of pickedIn) {
         const idx = this.staticCache.get(dHit.feedId);
         const rows = this.tripStopTimesCache.get(`${dHit.feedId}:${dHit.tripId}`);
@@ -1903,8 +2199,16 @@ export class RouteService {
             alightSec !== undefined && row.arrivalSec !== undefined
               ? Math.max(60, alightSec - row.arrivalSec)
               : (alightIdx - j) * 90;
-          const leg2BoardMs = dHit.timeMs - deltaSec * 1000;
-          if (leg2BoardMs <= departureMs) continue;
+          const leg2SchedBoardMs = dHit.scheduledMs - deltaSec * 1000;
+          const rtBoard2 = resolveStopLiveTiming(
+            dHit.feedId,
+            dHit.tripId,
+            row.stopId,
+            leg2SchedBoardMs,
+            dHit.delaySec,
+          );
+          const leg2LiveBoardMs = rtBoard2.liveMs;
+          if (leg2LiveBoardMs <= effectiveDepMs) continue;
 
           const baseLatC = Math.round(sm.lat * 220);
           const baseLonC = Math.round(sm.lon * 220);
@@ -1919,20 +2223,100 @@ export class RouteService {
           for (const outNode of nearbyOut) {
             if (outNode.oHit.feedId === dHit.feedId && outNode.oHit.tripId === dHit.tripId) continue;
             if (outNode.oHit.line === dHit.line && outNode.oHit.feedId === dHit.feedId) continue;
+
             const transferDistM =
               outNode.stopId === row.stopId && outNode.oHit.feedId === dHit.feedId
                 ? 0
                 : haversineDistanceMeters(outNode.lat, outNode.lon, sm.lat, sm.lon);
-            if (transferDistM > 380) continue;
-            const transferWalkMs = Math.round(transferDistM / 1.25) * 1000;
-            const waitMs = leg2BoardMs - (outNode.arrMs + transferWalkMs);
-            if (waitMs < 150_000 || waitMs > 45 * 60_000) continue;
+            if (transferDistM > 420) continue;
+
+            const transferWalkSec = transferDistM > 0 ? Math.round(transferDistM / 1.25) + 20 : 30;
+            const transferWalkMs = transferWalkSec * 1000;
+
+            const scheduledMarginSec = Math.round(
+              (leg2SchedBoardMs - (outNode.schedArrMs + transferWalkMs)) / 1000,
+            );
+            const liveMarginSec = Math.round(
+              (leg2LiveBoardMs - (outNode.arrMs + transferWalkMs)) / 1000,
+            );
+
+            const comboKey = `x1|${outNode.oHit.line}->${dHit.line}`;
+
+            // Detect scheduled coincidences broken by live delay (Leg 1 late) or live early (Leg 2 early)
+            if (liveMarginSec < 90) {
+              if (scheduledMarginSec >= 90 && liveMarginSec < 90 && leg2SchedBoardMs > effectiveDepMs) {
+                const leg1LateMin =
+                  typeof outNode.delaySec === 'number' && outNode.delaySec >= 45
+                    ? Math.round(outNode.delaySec / 60)
+                    : 0;
+                const leg2EarlyMin =
+                  typeof rtBoard2.delaySec === 'number' && rtBoard2.delaySec <= -45
+                    ? Math.abs(Math.round(rtBoard2.delaySec / 60))
+                    : 0;
+                const reason =
+                  leg1LateMin > 0 && leg2EarlyMin > 0
+                    ? `${outNode.oHit.line} +${leg1LateMin}m & ${dHit.line} -${leg2EarlyMin}m`
+                    : leg1LateMin > 0
+                      ? `${outNode.oHit.line} in ritardo +${leg1LateMin} min`
+                      : leg2EarlyMin > 0
+                        ? `${dHit.line} in anticipo -${leg2EarlyMin} min`
+                        : 'margine live insufficiente';
+                const prevMissed = missedTransfersByCombo.get(comboKey);
+                if (!prevMissed || leg2SchedBoardMs < prevMissed.missedBoardMs) {
+                  missedTransfersByCombo.set(comboKey, {
+                    missedBoardMs: leg2SchedBoardMs,
+                    scheduledMarginSec,
+                    liveMarginSec,
+                    stopName: sm.name,
+                    reason,
+                  });
+                }
+              }
+              continue;
+            }
+
+            if (liveMarginSec > 55 * 60) continue;
 
             const walkEndSec = Math.round(dHit.stop.distanceMeters / 1.28);
             const totalArrMs = dHit.timeMs + walkEndSec * 1000;
-            const comboKey = `x1|${outNode.oHit.line}->${dHit.line}`;
+            if (arriveByMs !== undefined && totalArrMs > arriveByMs + 60_000) continue;
+
+            let status: TransferSyncStatus = 'safe';
+            let note: string | undefined;
+            if (scheduledMarginSec < 90 && liveMarginSec >= 90) {
+              status = 'rescued';
+              note = `Coincidenza presa grazie al timing live (${Math.round(liveMarginSec / 60)} min margine)!`;
+            } else if (liveMarginSec < 180) {
+              status = 'at_risk';
+              note = `Coincidenza stretta: ${Math.max(1, Math.round(liveMarginSec / 60))} min utili dopo il cambio`;
+            } else if (liveMarginSec < 300) {
+              status = 'tight';
+              note = `Cambio veloce (${Math.round(liveMarginSec / 60)} min di margine)`;
+            }
+
             const curBest = bestTransferByCombo.get(comboKey);
             if (!curBest || totalArrMs < curBest.totalArrMs) {
+              const syncItem: TransferSyncInfo = {
+                fromLine: outNode.oHit.line,
+                toLine: dHit.line,
+                stopName: sm.name,
+                scheduledMarginSec,
+                liveMarginSec,
+                walkSec: transferWalkSec,
+                status,
+                note,
+              };
+              const isRailTransfer =
+                outNode.oHit.vehicleType === 'train' || dHit.vehicleType === 'train';
+              const headline =
+                status === 'rescued'
+                  ? `Coincidenza ${outNode.oHit.line} → ${dHit.line} sbloccata dal live (+${Math.round(liveMarginSec / 60)}m)`
+                  : status === 'at_risk'
+                    ? `Coincidenza ${isRailTransfer ? 'treno ' : ''}a rischio: ${Math.max(1, Math.round(liveMarginSec / 60))} min a ${sm.name}`
+                    : status === 'tight'
+                      ? `Coincidenza stretta (${Math.round(liveMarginSec / 60)} min) a ${sm.name}`
+                      : `Coincidenza ${isRailTransfer ? 'treno ' : ''}sicura (${Math.round(liveMarginSec / 60)} min) a ${sm.name}`;
+
               bestTransferByCombo.set(comboKey, {
                 key: comboKey,
                 totalArrMs,
@@ -1940,12 +2324,19 @@ export class RouteService {
                 isDirect: false,
                 oHit: outNode.oHit,
                 dHit,
+                coincidenceSummary: {
+                  status,
+                  headline,
+                  transfers: [syncItem],
+                },
                 midBridge: {
                   firstAlightLat: outNode.lat,
                   firstAlightLon: outNode.lon,
                   firstAlightName: outNode.name,
                   firstAlightStopId: outNode.stopId,
                   firstAlightMs: outNode.arrMs,
+                  firstAlightScheduledMs: outNode.schedArrMs,
+                  firstAlightDelaySec: outNode.delaySec,
                   secondBoardHit: {
                     ...dHit,
                     stop: {
@@ -1958,8 +2349,9 @@ export class RouteService {
                       lon: sm.lon,
                       distanceMeters: 0,
                     },
-                    timeMs: leg2BoardMs,
-                    scheduledMs: leg2BoardMs,
+                    timeMs: leg2LiveBoardMs,
+                    scheduledMs: leg2SchedBoardMs,
+                    delaySec: rtBoard2.delaySec,
                     seq: row.sequence,
                   },
                 },
@@ -1969,15 +2361,255 @@ export class RouteService {
         }
       }
 
-      transferPlans.push(...Array.from(bestTransferByCombo.values()).sort((a, b) => a.totalArrMs - b.totalArrMs).slice(0, 4));
+      // Annotate repaired connections where an earlier coincidence was lost due to live delay/early
+      for (const [comboKey, cand] of bestTransferByCombo) {
+        const missed = missedTransfersByCombo.get(comboKey);
+        const recBoardMs = cand.midBridge?.secondBoardHit.timeMs;
+        if (missed && recBoardMs && missed.missedBoardMs < recBoardMs && cand.coincidenceSummary) {
+          cand.coincidenceSummary.status = 'missed';
+          cand.coincidenceSummary.headline = `Coincidenza delle ${formatRomeClock(missed.missedBoardMs)} persa (${missed.reason}) → agganciata delle ${formatRomeClock(recBoardMs)}`;
+          if (cand.coincidenceSummary.transfers[0]) {
+            cand.coincidenceSummary.transfers[0].status = 'missed';
+            cand.coincidenceSummary.transfers[0].scheduledMarginSec = missed.scheduledMarginSec;
+            cand.coincidenceSummary.transfers[0].missedConnectionTimeMs = missed.missedBoardMs;
+            cand.coincidenceSummary.transfers[0].recoveredDepartureMs = recBoardMs;
+            cand.coincidenceSummary.transfers[0].note = `${missed.reason}: recupero automatico sulla corsa delle ${formatRomeClock(recBoardMs)}`;
+          }
+        }
+      }
+
+      transferPlans.push(
+        ...Array.from(bestTransferByCombo.values())
+          .sort((a, b) => a.totalArrMs - b.totalArrMs)
+          .slice(0, 6),
+      );
+
+      // 2b. Urban <-> Train <-> Urban 2-transfer synchronization (for rail corridors across cities)
+      if (hasRailCandidate && straightDistM >= 5_500) {
+        const railCorridorPairs: Array<{ trainO: SchedStopHit; trainD: SchedStopHit }> = [];
+        for (const tO of originHits) {
+          if (tO.vehicleType !== 'train') continue;
+          const dMatches = destByTrip.get(`${tO.feedId}|${tO.tripId}`) ?? [];
+          for (const tD of dMatches) {
+            if (tD.timeMs <= tO.timeMs + 180_000) continue;
+            if (tO.seq !== undefined && tD.seq !== undefined && tD.seq <= tO.seq) continue;
+            railCorridorPairs.push({ trainO: tO, trainD: tD });
+          }
+        }
+        railCorridorPairs.sort((a, b) => a.trainD.timeMs - b.trainD.timeMs);
+
+        // Index inbound urban nodes starting near destination rail hubs
+        interface InReachNode {
+          dHit: SchedStopHit;
+          stopId: string;
+          name: string;
+          lat: number;
+          lon: number;
+          boardMs: number;
+          schedBoardMs: number;
+          delaySec?: number;
+          seq?: number;
+        }
+        const inGridBuckets = new Map<string, InReachNode[]>();
+        for (const dHit of pickedIn) {
+          if (dHit.vehicleType === 'train') continue;
+          const idxIn = this.staticCache.get(dHit.feedId);
+          const rowsIn = this.tripStopTimesCache.get(`${dHit.feedId}:${dHit.tripId}`);
+          if (!idxIn || !rowsIn || rowsIn.length < 2) continue;
+          const alightIdxIn = rowsIn.findIndex((r) => r.stopId === dHit.stop.stopId);
+          if (alightIdxIn <= 0) continue;
+          const alightSecIn = rowsIn[alightIdxIn].arrivalSec;
+          for (let j = 0; j < alightIdxIn; j++) {
+            const r = rowsIn[j];
+            const smIn = idxIn.stops.get(r.stopId);
+            if (!smIn) continue;
+            const dSec =
+              alightSecIn !== undefined && r.arrivalSec !== undefined
+                ? Math.max(60, alightSecIn - r.arrivalSec)
+                : (alightIdxIn - j) * 90;
+            const sBoardMs = dHit.scheduledMs - dSec * 1000;
+            const rt = resolveStopLiveTiming(dHit.feedId, dHit.tripId, r.stopId, sBoardMs, dHit.delaySec);
+            const node: InReachNode = {
+              dHit,
+              stopId: r.stopId,
+              name: smIn.name,
+              lat: smIn.lat,
+              lon: smIn.lon,
+              boardMs: rt.liveMs,
+              schedBoardMs: sBoardMs,
+              delaySec: rt.delaySec,
+              seq: r.sequence,
+            };
+            const cKey = `${Math.round(smIn.lat * 220)}:${Math.round(smIn.lon * 220)}`;
+            let list = inGridBuckets.get(cKey);
+            if (!list) {
+              list = [];
+              inGridBuckets.set(cKey, list);
+            }
+            list.push(node);
+          }
+        }
+
+        const seenRailBridge = new Set<string>();
+        let railBridgeAdded = 0;
+        for (const { trainO, trainD } of railCorridorPairs.slice(0, 14)) {
+          if (railBridgeAdded >= 3) break;
+          const bLat = Math.round(trainO.stop.lat * 220);
+          const bLon = Math.round(trainO.stop.lon * 220);
+          const feeders: OutReachNode[] = [];
+          for (let dl = -1; dl <= 1; dl++) {
+            for (let dn = -1; dn <= 1; dn++) {
+              const bucket = gridBuckets.get(`${bLat + dl}:${bLon + dn}`);
+              if (bucket) feeders.push(...bucket);
+            }
+          }
+          const validFeeders = feeders
+            .filter((f) => {
+              if (f.oHit.vehicleType === 'train') return false;
+              const dM = haversineDistanceMeters(f.lat, f.lon, trainO.stop.lat, trainO.stop.lon);
+              if (dM > 480) return false;
+              const wMs = (dM > 0 ? Math.round(dM / 1.25) + 30 : 60) * 1000;
+              const mSec = Math.round((trainO.timeMs - (f.arrMs + wMs)) / 1000);
+              return mSec >= 120 && mSec <= 40 * 60;
+            })
+            .sort((a, b) => b.arrMs - a.arrMs);
+
+          const eLat = Math.round(trainD.stop.lat * 220);
+          const eLon = Math.round(trainD.stop.lon * 220);
+          const egresses: InReachNode[] = [];
+          for (let dl = -1; dl <= 1; dl++) {
+            for (let dn = -1; dn <= 1; dn++) {
+              const bucket = inGridBuckets.get(`${eLat + dl}:${eLon + dn}`);
+              if (bucket) egresses.push(...bucket);
+            }
+          }
+          const validEgresses = egresses
+            .filter((eg) => {
+              const dM = haversineDistanceMeters(trainD.stop.lat, trainD.stop.lon, eg.lat, eg.lon);
+              if (dM > 480) return false;
+              const wMs = (dM > 0 ? Math.round(dM / 1.25) + 30 : 60) * 1000;
+              const mSec = Math.round((eg.boardMs - (trainD.timeMs + wMs)) / 1000);
+              return mSec >= 120 && mSec <= 45 * 60;
+            })
+            .sort((a, b) => a.dHit.timeMs - b.dHit.timeMs);
+
+          const bestF = validFeeders[0];
+          const bestE = validEgresses[0];
+          if (!bestF || !bestE) continue;
+
+          const bridgeKey = `r2|${bestF.oHit.line}->${trainO.line}->${bestE.dHit.line}`;
+          if (seenRailBridge.has(bridgeKey)) continue;
+          seenRailBridge.add(bridgeKey);
+
+          const w1Dist = haversineDistanceMeters(bestF.lat, bestF.lon, trainO.stop.lat, trainO.stop.lon);
+          const w1Sec = w1Dist > 0 ? Math.round(w1Dist / 1.25) + 30 : 60;
+          const m1LiveSec = Math.round((trainO.timeMs - (bestF.arrMs + w1Sec * 1000)) / 1000);
+          const m1SchedSec = Math.round((trainO.scheduledMs - (bestF.schedArrMs + w1Sec * 1000)) / 1000);
+
+          const w2Dist = haversineDistanceMeters(trainD.stop.lat, trainD.stop.lon, bestE.lat, bestE.lon);
+          const w2Sec = w2Dist > 0 ? Math.round(w2Dist / 1.25) + 30 : 60;
+          const m2LiveSec = Math.round((bestE.boardMs - (trainD.timeMs + w2Sec * 1000)) / 1000);
+          const m2SchedSec = Math.round((bestE.schedBoardMs - (trainD.scheduledMs + w2Sec * 1000)) / 1000);
+
+          const minMargin = Math.min(m1LiveSec, m2LiveSec);
+          const syncStatus: TransferSyncStatus =
+            m1SchedSec < 120 && m1LiveSec >= 120
+              ? 'rescued'
+              : minMargin < 180
+                ? 'at_risk'
+                : minMargin < 300
+                  ? 'tight'
+                  : 'safe';
+
+          const endWalkSec = Math.round(bestE.dHit.stop.distanceMeters / 1.28);
+          const totArrMs = bestE.dHit.timeMs + endWalkSec * 1000;
+          if (arriveByMs !== undefined && totArrMs > arriveByMs + 60_000) continue;
+
+          transferPlans.push({
+            key: bridgeKey,
+            totalArrMs: totArrMs,
+            transfers: 2,
+            isDirect: false,
+            oHit: bestF.oHit,
+            dHit: bestE.dHit,
+            coincidenceSummary: {
+              status: syncStatus,
+              headline: `Sincronizzato con treno ${trainO.line} (${Math.round(m1LiveSec / 60)}m cambio A · ${Math.round(m2LiveSec / 60)}m cambio B)`,
+              transfers: [
+                {
+                  fromLine: bestF.oHit.line,
+                  toLine: trainO.line,
+                  stopName: trainO.stop.stopName,
+                  scheduledMarginSec: m1SchedSec,
+                  liveMarginSec: m1LiveSec,
+                  walkSec: w1Sec,
+                  status: m1SchedSec < 120 && m1LiveSec >= 120 ? 'rescued' : m1LiveSec < 180 ? 'at_risk' : m1LiveSec < 300 ? 'tight' : 'safe',
+                },
+                {
+                  fromLine: trainD.line,
+                  toLine: bestE.dHit.line,
+                  stopName: trainD.stop.stopName,
+                  scheduledMarginSec: m2SchedSec,
+                  liveMarginSec: m2LiveSec,
+                  walkSec: w2Sec,
+                  status: m2SchedSec < 120 && m2LiveSec >= 120 ? 'rescued' : m2LiveSec < 180 ? 'at_risk' : m2LiveSec < 300 ? 'tight' : 'safe',
+                },
+              ],
+            },
+            midBridge: {
+              firstAlightLat: bestF.lat,
+              firstAlightLon: bestF.lon,
+              firstAlightName: bestF.name,
+              firstAlightStopId: bestF.stopId,
+              firstAlightMs: bestF.arrMs,
+              firstAlightScheduledMs: bestF.schedArrMs,
+              firstAlightDelaySec: bestF.delaySec,
+              secondBoardHit: {
+                ...bestE.dHit,
+                stop: {
+                  stopId: bestE.stopId,
+                  stopName: bestE.name,
+                  feedId: bestE.dHit.feedId,
+                  vehicleType: bestE.dHit.vehicleType,
+                  lat: bestE.lat,
+                  lon: bestE.lon,
+                  distanceMeters: 0,
+                },
+                timeMs: bestE.boardMs,
+                scheduledMs: bestE.schedBoardMs,
+                delaySec: bestE.delaySec,
+                seq: bestE.seq,
+              },
+              thirdRailBridge: {
+                railBoardHit: trainO,
+                railAlightLat: trainD.stop.lat,
+                railAlightLon: trainD.stop.lon,
+                railAlightName: trainD.stop.stopName,
+                railAlightStopId: trainD.stop.stopId,
+                railAlightMs: trainD.timeMs,
+                railAlightScheduledMs: trainD.scheduledMs,
+                railAlightDelaySec: trainD.delaySec,
+              },
+            },
+          });
+          railBridgeAdded++;
+        }
+      }
     }
 
     const chosen = [
       ...Array.from(bestDirectByLine.values()),
       ...transferPlans,
     ]
-      .sort((a, b) => a.totalArrMs + a.transfers * 180_000 - (b.totalArrMs + b.transfers * 180_000))
-      .slice(0, options?.maxOptions ?? 6);
+      .sort((a, b) => {
+        if (arriveByMs !== undefined) {
+          const aScore = (arriveByMs - a.totalArrMs) + a.transfers * 180_000;
+          const bScore = (arriveByMs - b.totalArrMs) + b.transfers * 180_000;
+          return aScore - bScore;
+        }
+        return a.totalArrMs + a.transfers * 180_000 - (b.totalArrMs + b.transfers * 180_000);
+      })
+      .slice(0, options?.maxOptions ?? 8);
 
     const results: TripOption[] = [];
     for (let i = 0; i < chosen.length; i++) {
@@ -1993,7 +2625,7 @@ export class RouteService {
       );
       const startWalkMs = (firstWalk?.durationSec ?? 0) * 1000;
       if (firstWalk) {
-        firstWalk.departureMs = Math.max(departureMs, c.oHit.timeMs - startWalkMs);
+        firstWalk.departureMs = Math.max(effectiveDepMs, c.oHit.timeMs - startWalkMs);
         firstWalk.arrivalMs = c.oHit.timeMs;
         legs.push(firstWalk);
       }
@@ -2006,8 +2638,77 @@ export class RouteService {
           c.dHit.stop.stopName,
           c.dHit.stop.stopId,
           c.dHit.timeMs,
+          c.dHit.scheduledMs,
+          c.dHit.delaySec,
+          c.boardingNote,
         );
         legs.push(transitLeg);
+      } else if (c.midBridge?.thirdRailBridge) {
+        const rb = c.midBridge.thirdRailBridge;
+        const leg1 = await buildTransitLeg(
+          c.oHit,
+          c.midBridge.firstAlightLat,
+          c.midBridge.firstAlightLon,
+          c.midBridge.firstAlightName,
+          c.midBridge.firstAlightStopId,
+          c.midBridge.firstAlightMs,
+          c.midBridge.firstAlightScheduledMs,
+          c.midBridge.firstAlightDelaySec,
+          c.boardingNote,
+        );
+        legs.push(leg1);
+
+        const walkToRail = makeWalkLeg(
+          c.midBridge.firstAlightLat,
+          c.midBridge.firstAlightLon,
+          c.midBridge.firstAlightName,
+          rb.railBoardHit.stop.lat,
+          rb.railBoardHit.stop.lon,
+          rb.railBoardHit.stop.stopName,
+        );
+        if (walkToRail) {
+          walkToRail.departureMs = c.midBridge.firstAlightMs;
+          walkToRail.arrivalMs = c.midBridge.firstAlightMs + walkToRail.durationSec * 1000;
+          legs.push(walkToRail);
+        }
+
+        const railLeg = await buildTransitLeg(
+          rb.railBoardHit,
+          rb.railAlightLat,
+          rb.railAlightLon,
+          rb.railAlightName,
+          rb.railAlightStopId,
+          rb.railAlightMs,
+          rb.railAlightScheduledMs,
+          rb.railAlightDelaySec,
+        );
+        legs.push(railLeg);
+
+        const walkFromRail = makeWalkLeg(
+          rb.railAlightLat,
+          rb.railAlightLon,
+          rb.railAlightName,
+          c.midBridge.secondBoardHit.stop.lat,
+          c.midBridge.secondBoardHit.stop.lon,
+          c.midBridge.secondBoardHit.stop.stopName,
+        );
+        if (walkFromRail) {
+          walkFromRail.departureMs = rb.railAlightMs;
+          walkFromRail.arrivalMs = rb.railAlightMs + walkFromRail.durationSec * 1000;
+          legs.push(walkFromRail);
+        }
+
+        const leg3 = await buildTransitLeg(
+          c.midBridge.secondBoardHit,
+          c.dHit.stop.lat,
+          c.dHit.stop.lon,
+          c.dHit.stop.stopName,
+          c.dHit.stop.stopId,
+          c.dHit.timeMs,
+          c.dHit.scheduledMs,
+          c.dHit.delaySec,
+        );
+        legs.push(leg3);
       } else if (c.midBridge) {
         const leg1 = await buildTransitLeg(
           c.oHit,
@@ -2016,6 +2717,9 @@ export class RouteService {
           c.midBridge.firstAlightName,
           c.midBridge.firstAlightStopId,
           c.midBridge.firstAlightMs,
+          c.midBridge.firstAlightScheduledMs,
+          c.midBridge.firstAlightDelaySec,
+          c.boardingNote,
         );
         legs.push(leg1);
 
@@ -2040,6 +2744,8 @@ export class RouteService {
           c.dHit.stop.stopName,
           c.dHit.stop.stopId,
           c.dHit.timeMs,
+          c.dHit.scheduledMs,
+          c.dHit.delaySec,
         );
         legs.push(leg2);
       }
@@ -2078,8 +2784,10 @@ export class RouteService {
 
       results.push({
         id: `transit-${i}-${transitLegs.map((l) => l.line).join('-')}`,
-        modeSummary: hasRail ? 'train' : 'transit',
-        title: c.isDirect ? `${lineSummary} (Diretto)` : `${lineSummary} (1 cambio)`,
+        modeSummary: hasRail && c.transfers > 0 ? 'multimodal' : hasRail ? 'train' : 'transit',
+        title: c.isDirect
+          ? `${lineSummary} (Diretto)`
+          : `${lineSummary} (${c.transfers} ${c.transfers === 1 ? 'cambio' : 'cambi'})`,
         subtitle: `${c.oHit.stop.stopName} → ${c.dHit.stop.stopName}`,
         totalDurationSec: Math.max(60, Math.round((arrActualMs - depActualMs) / 1000)),
         totalDistanceMeters: totalDistM,
@@ -2095,6 +2803,14 @@ export class RouteService {
           ...(hasLive ? (['live'] as const) : []),
         ],
         legs,
+        coincidenceSummary: c.coincidenceSummary,
+        warning:
+          c.coincidenceSummary &&
+          (c.coincidenceSummary.status === 'missed' ||
+            c.coincidenceSummary.status === 'at_risk' ||
+            c.coincidenceSummary.status === 'rescued')
+            ? c.coincidenceSummary.headline
+            : undefined,
       });
     }
 
@@ -2173,6 +2889,473 @@ export class RouteService {
     }
 
     return [];
+  }
+
+  /**
+   * Lists transit lines operating inside a geographic bounding box across all active feeds
+   * (bus, tram, metro, rail, ferry/ship) for the unified All-Modes Timetable directory.
+   */
+  async getLinesInBounds(
+    bbox: BoundingBox,
+    limit = 90,
+  ): Promise<LineSearchResult[]> {
+    const feedIds = this.discoverFeedsForBBox(bbox);
+    await Promise.all(
+      feedIds.slice(0, 8).map((fid) => {
+        const cfg = this.feedsById.get(fid);
+        return cfg ? this.loadStaticIndex(cfg) : Promise.resolve(null);
+      }),
+    );
+
+    const liveCounts = new Map<string, { count: number; lat: number; lon: number }>();
+    for (const v of this.store.queryBBox(
+      {
+        minLat: bbox.minLat - 0.15,
+        maxLat: bbox.maxLat + 0.15,
+        minLon: bbox.minLon - 0.2,
+        maxLon: bbox.maxLon + 0.2,
+      },
+      ['train', 'metro', 'tram', 'bus', 'ship'],
+      60_000,
+    )) {
+      if (v.type === 'aircraft') continue;
+      const src = v.meta?.source || v.id.split(':')[0];
+      const lk = (v.meta?.routeId || v.callsign || '').trim().toUpperCase();
+      if (!src || !lk) continue;
+      const k = `${src}|${lk}`;
+      const cur = liveCounts.get(k);
+      if (cur) cur.count++;
+      else liveCounts.set(k, { count: 1, lat: v.lat, lon: v.lon });
+    }
+
+    const items: LineSearchResult[] = [];
+    const seen = new Set<string>();
+    const padLat = 0.08;
+    const padLon = 0.12;
+
+    for (const feedId of feedIds) {
+      const cfg = this.feedsById.get(feedId);
+      const idx = this.staticCache.get(feedId);
+      if (!cfg || !idx) continue;
+
+      for (const [routeId, rMeta] of idx.routes) {
+        const rawLine = rMeta.shortName?.trim() || routeId;
+        const classified = cfg.classify
+          ? cfg.classify(rawLine, rMeta.longName || '', rMeta.routeType)
+          : undefined;
+        const lineLabel = classified?.cleanRoute || rawLine;
+        const vType =
+          classified?.type ??
+          (rMeta.routeType === 1 || rMeta.routeType === 401 || rMeta.routeType === 402
+            ? 'metro'
+            : rMeta.routeType === 0
+              ? 'tram'
+              : rMeta.routeType === 2 ||
+                  (rMeta.routeType !== undefined && rMeta.routeType >= 100 && rMeta.routeType < 200)
+                ? 'train'
+                : rMeta.routeType === 4
+                  ? 'ship'
+                  : cfg.defaultType);
+        const dedupKey = `${feedId}|${lineLabel.toUpperCase()}`;
+        if (seen.has(dedupKey)) continue;
+
+        const liveInfo = liveCounts.get(dedupKey);
+        let center: { lat: number; lon: number } | undefined = liveInfo
+          ? { lat: liveInfo.lat, lon: liveInfo.lon }
+          : undefined;
+
+        if (!center) {
+          const trip =
+            idx.routeFallbackTrips.get(`${routeId}:0`) ||
+            idx.routeFallbackTrips.get(`${routeId}:1`) ||
+            idx.routeFallbackTrips.get(routeId);
+          if (trip?.shapeId) {
+            const flat = idx.shapes.get(trip.shapeId);
+            if (flat && flat.length >= 2) {
+              const midIdx = Math.floor(flat.length / 4) * 2;
+              center = { lat: flat[midIdx], lon: flat[midIdx + 1] };
+            }
+          }
+        }
+
+        if (
+          center &&
+          (center.lat < bbox.minLat - padLat ||
+            center.lat > bbox.maxLat + padLat ||
+            center.lon < bbox.minLon - padLon ||
+            center.lon > bbox.maxLon + padLon)
+        ) {
+          continue;
+        }
+
+        seen.add(dedupKey);
+        items.push({
+          feedId,
+          city: cfg.city,
+          operator: cfg.operator,
+          routeId,
+          line: lineLabel,
+          longName: rMeta.longName || undefined,
+          vehicleType: vType,
+          liveCount: liveInfo?.count ?? 0,
+          center,
+        });
+      }
+    }
+
+    // Include live-only overlay lines (e.g., synthetic metro feeds) if active
+    for (const [k, info] of liveCounts) {
+      if (seen.has(k)) continue;
+      const [feedId, lineLabel] = k.split('|');
+      const cfg = this.feedsById.get(feedId);
+      if (!cfg) continue;
+      seen.add(k);
+      items.push({
+        feedId,
+        city: cfg.city,
+        operator: cfg.operator,
+        routeId: lineLabel,
+        line: lineLabel,
+        vehicleType: cfg.defaultType,
+        liveCount: info.count,
+        center: { lat: info.lat, lon: info.lon },
+      });
+    }
+
+    items.sort((a, b) => b.liveCount - a.liveCount || a.line.localeCompare(b.line, 'it', { numeric: true }));
+    return items.slice(0, limit);
+  }
+
+  /**
+   * Builds a complete daily + real-time timetable for a given transit line across both directions,
+   * supporting bus, tram, metro, train, and ferry/ship feeds.
+   */
+  async getLineTimetable(
+    feedId: string,
+    line: string,
+    options?: { nowMs?: number },
+  ): Promise<LineTimetableResponse | null> {
+    const cfg = this.feedsById.get(feedId);
+    if (!cfg) return null;
+
+    const now = options?.nowMs ?? Date.now();
+    const [idx, tuFeed] = await Promise.all([
+      this.loadStaticIndex(cfg),
+      this.loadTripUpdates(cfg),
+    ]);
+
+    const targetUpper = line.trim().toUpperCase();
+    const strippedUpper =
+      targetUpper.endsWith('U') && targetUpper.length > 1
+        ? targetUpper.slice(0, -1)
+        : targetUpper;
+
+    const matchingRouteIds = new Set<string>();
+    let resolvedVehicleType: VehicleType = cfg.defaultType;
+    let longName: string | undefined;
+
+    if (idx) {
+      for (const [rId, rMeta] of idx.routes) {
+        const rawShort = rMeta.shortName?.trim() || rId;
+        const classified = cfg.classify
+          ? cfg.classify(rawShort, rMeta.longName || '', rMeta.routeType)
+          : undefined;
+        const cleanUpper = (classified?.cleanRoute || rawShort).trim().toUpperCase();
+        const rIdUpper = rId.trim().toUpperCase();
+        if (
+          cleanUpper === targetUpper ||
+          rawShort.trim().toUpperCase() === targetUpper ||
+          rIdUpper === targetUpper ||
+          cleanUpper === strippedUpper ||
+          rIdUpper === strippedUpper
+        ) {
+          matchingRouteIds.add(rId);
+          if (!longName && rMeta.longName) longName = rMeta.longName;
+          resolvedVehicleType =
+            classified?.type ??
+            (rMeta.routeType === 1 || rMeta.routeType === 401 || rMeta.routeType === 402
+              ? 'metro'
+              : rMeta.routeType === 0
+                ? 'tram'
+                : rMeta.routeType === 2 ||
+                    (rMeta.routeType !== undefined && rMeta.routeType >= 100 && rMeta.routeType < 200)
+                  ? 'train'
+                  : rMeta.routeType === 4
+                    ? 'ship'
+                    : cfg.defaultType);
+        }
+      }
+    }
+
+    // Collect live vehicles operating this line
+    const liveVehiclesByTrip = new Map<string, VehicleRecord>();
+    const liveVehiclesForLine: VehicleRecord[] = [];
+    for (const v of this.store.queryBBox(
+      { minLat: -90, maxLat: 90, minLon: -180, maxLon: 180 },
+      ['train', 'metro', 'tram', 'bus', 'ship'],
+      90_000,
+    )) {
+      const src = v.meta?.source || v.id.split(':')[0];
+      if (src !== feedId) continue;
+      const vLine = (v.meta?.routeId || v.callsign || '').trim().toUpperCase();
+      const rawR = v.meta?.rawRouteId?.trim().toUpperCase();
+      if (
+        vLine === targetUpper ||
+        vLine === strippedUpper ||
+        (rawR && (matchingRouteIds.has(rawR) || rawR === targetUpper))
+      ) {
+        liveVehiclesForLine.push(v);
+        if (v.meta?.tripId) liveVehiclesByTrip.set(v.meta.tripId, v);
+        resolvedVehicleType = v.type;
+      }
+    }
+
+    const dayInfo = getZonedDayInfo(idx?.agencyTimezone, now);
+    const activeToday = idx
+      ? getActiveServiceIdsForDate(idx, dayInfo.today, dayInfo.weekdayIdx)
+      : null;
+
+    // Group active trips by direction_id
+    const tripsByDir = new Map<number, Array<{ tripId: string; headsign: string; shapeId: string }>>();
+    if (idx && matchingRouteIds.size > 0) {
+      for (const [tripId, tMeta] of idx.trips) {
+        if (!matchingRouteIds.has(tMeta.routeId)) continue;
+        if (activeToday && tMeta.serviceId && !activeToday.has(tMeta.serviceId)) continue;
+        const dir = Number.isFinite(tMeta.directionId) ? tMeta.directionId : 0;
+        let list = tripsByDir.get(dir);
+        if (!list) {
+          list = [];
+          tripsByDir.set(dir, list);
+        }
+        list.push({ tripId, headsign: tMeta.headsign || '', shapeId: tMeta.shapeId || '' });
+      }
+    }
+
+    // Batch-load stop times for up to 160 trips across directions (uses disk cache when ready)
+    const batchTripIds = new Set<string>();
+    for (const list of tripsByDir.values()) {
+      for (const item of list.slice(0, 90)) {
+        batchTripIds.add(item.tripId);
+      }
+    }
+    const batchStopTimes =
+      batchTripIds.size > 0
+        ? await this.loadBatchTripStopTimes(cfg, batchTripIds)
+        : new Map<string, StaticStopTimeEntry[]>();
+
+    const directions: LineTimetableDirection[] = [];
+    let scheduleSource: LineTimetableResponse['scheduleSource'] = 'live_only';
+
+    for (const [dirId, dirTrips] of Array.from(tripsByDir.entries()).sort((a, b) => a[0] - b[0])) {
+      let templateRows: StaticStopTimeEntry[] = [];
+      let bestShapeId = '';
+      let bestHeadsign = '';
+
+      for (const t of dirTrips) {
+        const rows = batchStopTimes.get(t.tripId);
+        if (rows && rows.length > templateRows.length) {
+          templateRows = rows;
+          bestShapeId = t.shapeId || bestShapeId;
+          bestHeadsign = t.headsign || bestHeadsign;
+        }
+        if (!bestHeadsign && t.headsign) bestHeadsign = t.headsign;
+        if (!bestShapeId && t.shapeId) bestShapeId = t.shapeId;
+      }
+
+      if (templateRows.length === 0) continue;
+      scheduleSource = 'gtfs_static_rt';
+
+      const firstSec = templateRows[0]?.arrivalSec ?? 0;
+      const stops: LineTimetableStop[] = [];
+      const templateStopIdx = new Map<string, number>();
+
+      for (const row of templateRows) {
+        const sm = idx?.stops.get(row.stopId);
+        if (!sm) continue;
+        templateStopIdx.set(row.stopId, stops.length);
+        const rawDelta =
+          row.arrivalSec !== undefined && firstSec > 0
+            ? Math.max(0, Math.round((row.arrivalSec - firstSec) / 60))
+            : Math.round(stops.length * 1.5);
+        stops.push({
+          stopId: row.stopId,
+          stopCode: sm.code,
+          stopName: sm.name,
+          lat: sm.lat,
+          lon: sm.lon,
+          offsetMin: rawDelta,
+        });
+      }
+
+      if (stops.length === 0) continue;
+
+      let shape: Array<[number, number]> = [];
+      if (bestShapeId && idx) {
+        const flat = idx.shapes.get(bestShapeId);
+        if (flat && flat.length >= 4) {
+          for (let i = 0; i < flat.length; i += 2) shape.push([flat[i], flat[i + 1]]);
+        }
+      }
+      if (shape.length < 2) {
+        shape = stops.map((s) => [s.lat, s.lon] as [number, number]);
+      }
+
+      const trips: LineTimetableTrip[] = [];
+      for (const t of dirTrips) {
+        const rows = batchStopTimes.get(t.tripId);
+        if (!rows || rows.length === 0) continue;
+        const firstDepSec = rows[0]?.arrivalSec;
+        if (firstDepSec === undefined) continue;
+
+        const depMs = dayInfo.midnightEpochMs + firstDepSec * 1000;
+        const lastRow = rows[rows.length - 1];
+        const schedArrMs =
+          lastRow?.arrivalSec !== undefined
+            ? dayInfo.midnightEpochMs + lastRow.arrivalSec * 1000
+            : undefined;
+
+        const tuEntry = tuFeed?.byTripId.get(t.tripId);
+        const liveV = liveVehiclesByTrip.get(t.tripId);
+        const firstStu = tuEntry?.stopUpdates.find((u) => u.stopId === rows[0].stopId);
+        const delaySec = firstStu?.delaySec ?? tuEntry?.delaySec;
+        const rtDepMs =
+          firstStu?.arrivalTimeMs ??
+          (typeof delaySec === 'number' ? depMs + delaySec * 1000 : depMs);
+        const rtArrMs =
+          schedArrMs !== undefined && typeof delaySec === 'number'
+            ? schedArrMs + delaySec * 1000
+            : schedArrMs;
+
+        const stopEpochMs: Array<number | null> = new Array(stops.length).fill(null);
+        for (const r of rows) {
+          const sPos = templateStopIdx.get(r.stopId);
+          if (sPos !== undefined && r.arrivalSec !== undefined) {
+            const stuMatch = tuEntry?.stopUpdates.find((u) => u.stopId === r.stopId);
+            const sBaseMs = dayInfo.midnightEpochMs + r.arrivalSec * 1000;
+            const sDelay = stuMatch?.delaySec ?? delaySec;
+            stopEpochMs[sPos] =
+              stuMatch?.arrivalTimeMs ??
+              (typeof sDelay === 'number' ? sBaseMs + sDelay * 1000 : sBaseMs);
+          }
+        }
+
+        const isCancelled = Boolean(tuEntry?.isCancelled);
+        const compareEndMs = rtArrMs ?? rtDepMs + 10 * 60_000;
+
+        trips.push({
+          tripId: t.tripId,
+          vehicleId: liveV?.id,
+          headsign: t.headsign || bestHeadsign || stops[stops.length - 1]?.stopName || line,
+          departureSec: firstDepSec,
+          departureMs: depMs,
+          realTimeDepartureMs: rtDepMs,
+          arrivalMs: rtArrMs,
+          delaySec,
+          isLive: Boolean(liveV || tuEntry),
+          isCancelled,
+          isPassed: compareEndMs < now - 60_000,
+          stopEpochMs,
+        });
+      }
+
+      trips.sort((a, b) => a.realTimeDepartureMs - b.realTimeDepartureMs);
+      const displayHeadsign =
+        bestHeadsign || stops[stops.length - 1]?.stopName || (dirId === 0 ? 'Andata' : 'Ritorno');
+
+      directions.push({
+        directionId: dirId,
+        headsign: displayHeadsign,
+        shape,
+        stops,
+        trips,
+      });
+    }
+
+    // Overlay fallback for metro scheduledStopProviders or pure live trips when static stop_times has no trips
+    if (directions.length === 0 && (this.scheduledStopProviders.has(feedId) || tuFeed || liveVehiclesForLine.length > 0)) {
+      const schedProvider = this.scheduledStopProviders.get(feedId);
+      const fallbackStops: LineTimetableStop[] = [];
+      const fallbackTrips: LineTimetableTrip[] = [];
+
+      if (schedProvider && idx) {
+        const candidateStopIds = idx.metroStopIds ? Array.from(idx.metroStopIds) : Array.from(idx.stops.keys()).slice(0, 30);
+        const firstStopId = candidateStopIds[0];
+        if (firstStopId) {
+          for (const sid of candidateStopIds.slice(0, 28)) {
+            const sm = idx.stops.get(sid);
+            if (!sm) continue;
+            fallbackStops.push({
+              stopId: sid,
+              stopCode: sm.code,
+              stopName: sm.name,
+              lat: sm.lat,
+              lon: sm.lon,
+              offsetMin: fallbackStops.length * 2,
+            });
+          }
+          const rows = schedProvider(firstStopId, feedId, now).filter(
+            (a) => a.line.trim().toUpperCase() === targetUpper,
+          );
+          for (const a of rows.slice(0, 40)) {
+            const tMs = a.realTimeMs ?? a.scheduledTimeMs ?? now;
+            fallbackTrips.push({
+              tripId: a.tripId || `${feedId}:${targetUpper}:${tMs}`,
+              vehicleId: a.vehicleId,
+              headsign: a.destination || line,
+              departureSec: Math.round((tMs - dayInfo.midnightEpochMs) / 1000),
+              departureMs: a.scheduledTimeMs ?? tMs,
+              realTimeDepartureMs: tMs,
+              delaySec: a.delaySec,
+              isLive: Boolean(a.isLive),
+              isCancelled: a.isCancelled,
+              isPassed: Boolean(a.isPassed),
+              platformLabel: a.platformLabel,
+              stopEpochMs: fallbackStops.map((_, idxS) => tMs + idxS * 120_000),
+            });
+          }
+          if (fallbackTrips.length > 0) scheduleSource = 'scheduled_overlay';
+        }
+      }
+
+      if (fallbackTrips.length > 0 || liveVehiclesForLine.length > 0) {
+        if (fallbackTrips.length === 0) {
+          for (const v of liveVehiclesForLine) {
+            fallbackTrips.push({
+              tripId: v.meta?.tripId || v.id,
+              vehicleId: v.id,
+              headsign: v.meta?.destination || v.callsign || line,
+              departureSec: Math.round((v.updatedAt - dayInfo.midnightEpochMs) / 1000),
+              departureMs: v.updatedAt,
+              realTimeDepartureMs: v.updatedAt,
+              isLive: true,
+              isPassed: false,
+              stopEpochMs: [],
+            });
+          }
+        }
+        directions.push({
+          directionId: 0,
+          headsign: fallbackTrips[0]?.headsign || line,
+          shape: await this.getLineShape(feedId, line),
+          stops: fallbackStops,
+          trips: fallbackTrips.sort((a, b) => a.realTimeDepartureMs - b.realTimeDepartureMs),
+        });
+      }
+    }
+
+    if (directions.length === 0) return null;
+
+    return {
+      feedId,
+      line,
+      longName,
+      operator: cfg.operator,
+      city: cfg.city,
+      vehicleType: resolvedVehicleType,
+      liveVehiclesCount: liveVehiclesForLine.length,
+      scheduleSource,
+      directions,
+    };
   }
 
   async getStopArrivals(
@@ -2950,25 +4133,18 @@ export class RouteService {
       resolvedLat <= 48 &&
       resolvedLon >= 6 &&
       resolvedLon <= 19 &&
-      slicedArrivals.some((a) => !a.platformLabel || /^(?:TRAIN|REG|R|TRENO)$/i.test(a.line.trim()))
+      slicedArrivals.some(
+        (a) =>
+          !a.platformLabel ||
+          /^(?:TRAIN|REG|R|TRENO)$/i.test(a.line.trim()) ||
+          typeof a.delaySec !== 'number',
+      )
     ) {
       const hints = await this.viaggiatreno.getStationTrainHints(resolvedName);
       if (hints.size > 0) {
+        let updatedTiming = false;
         for (const a of slicedArrivals) {
-          const candidates = [a.line, a.tripId, a.vehicleId].filter(Boolean) as string[];
-          let hint;
-          for (const raw of candidates) {
-            const matches = raw.match(/\d{3,6}/g);
-            if (!matches) continue;
-            for (const num of matches) {
-              const found = hints.get(num);
-              if (found) {
-                hint = found;
-                break;
-              }
-            }
-            if (hint) break;
-          }
+          const hint = matchViaggiatrenoHint(hints, a.line, a.tripId, a.vehicleId);
           if (!hint) continue;
           if (!a.platformLabel && hint.platform) {
             a.platformLabel = /^bin/i.test(hint.platform) ? hint.platform : `Bin. ${hint.platform}`;
@@ -2977,6 +4153,32 @@ export class RouteService {
             a.line = hint.category;
             allLinesSet.add(a.line);
           }
+          if (hint.cancelled) {
+            a.isCancelled = true;
+            a.isLive = true;
+            updatedTiming = true;
+          }
+          if (typeof hint.delaySec === 'number' && (typeof a.delaySec !== 'number' || (!a.isLive && hint.delaySec !== 0))) {
+            a.delaySec = hint.delaySec;
+            const baseSched = a.scheduledTimeMs ?? hint.scheduledTimeMs ?? a.realTimeMs;
+            if (baseSched !== undefined) {
+              a.scheduledTimeMs = baseSched;
+              a.realTimeMs = baseSched + hint.delaySec * 1000;
+              a.isPassed = a.realTimeMs < now - 45_000;
+            }
+            a.isLive = true;
+            updatedTiming = true;
+          }
+        }
+        if (updatedTiming) {
+          slicedArrivals.sort((a, b) => {
+            const aPassed = a.isPassed ? 1 : 0;
+            const bPassed = b.isPassed ? 1 : 0;
+            if (aPassed !== bPassed) return aPassed - bPassed;
+            const at = a.realTimeMs ?? a.scheduledTimeMs ?? Number.MAX_SAFE_INTEGER;
+            const bt = b.realTimeMs ?? b.scheduledTimeMs ?? Number.MAX_SAFE_INTEGER;
+            return at - bt;
+          });
         }
       }
     }
