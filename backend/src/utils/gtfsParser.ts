@@ -14,6 +14,30 @@ export interface GtfsStopMeta {
   locationType?: number;
   parentStation?: string;
   platformCode?: string;
+  levelId?: string;
+}
+
+export interface GtfsLevelMeta {
+  index: number;
+  name?: string;
+}
+
+export interface GtfsPathwayEdge {
+  toStopId: string;
+  mode: number; // GTFS pathway_mode 1..7
+  traversalTimeSec: number;
+  lengthM?: number;
+  stairCount?: number;
+  isBidirectional: boolean;
+}
+
+export interface PathwayRouteResult {
+  durationSec: number;
+  distanceMeters: number;
+  modes: number[];
+  fromNodeId: string;
+  toNodeId: string;
+  source: 'gtfs_pathways';
 }
 
 export interface GtfsTripMeta {
@@ -51,6 +75,12 @@ export interface CompactGtfsIndex {
   metroStopIds?: Set<string>;
   /** Whether routes.txt contains at least one metro route_type */
   hasMetroRoutes?: boolean;
+  /** Optional GTFS levels.txt keyed by level_id */
+  levels?: Map<string, GtfsLevelMeta>;
+  /** Optional GTFS pathways.txt adjacency list keyed by from_stop_id */
+  pathways?: Map<string, GtfsPathwayEdge[]>;
+  /** Entrances (location_type=2) grouped by parent station_id */
+  stationEntrances?: Map<string, string[]>;
   createdAt: number;
 }
 
@@ -165,6 +195,7 @@ export function buildCompactGtfsIndex(files: Map<string, string>): CompactGtfsIn
     const locationType = Number.isFinite(parsedLocType) ? parsedLocType : undefined;
     const parentStation = getCol(h, row, 'parent_station') || undefined;
     const platformCode = getCol(h, row, 'platform_code') || undefined;
+    const levelId = getCol(h, row, 'level_id') || undefined;
     stops.set(id, {
       name: getCol(h, row, 'stop_name') || id,
       code,
@@ -174,6 +205,7 @@ export function buildCompactGtfsIndex(files: Map<string, string>): CompactGtfsIn
       locationType,
       parentStation,
       platformCode,
+      levelId,
     });
   });
 
@@ -282,6 +314,111 @@ export function buildCompactGtfsIndex(files: Map<string, string>): CompactGtfsIn
     calendarDates.set(sid, arr);
   });
 
+  // Optional GTFS levels.txt & pathways.txt for exact indoor platform/interchange traversal timing
+  const levels = new Map<string, GtfsLevelMeta>();
+  forEachCsvRow(files.get('levels.txt'), (h, row) => {
+    const levelId = getCol(h, row, 'level_id');
+    const rawIdx = getCol(h, row, 'level_index');
+    const levelIndex = Number(rawIdx);
+    if (!levelId || !Number.isFinite(levelIndex)) return;
+    const name = getCol(h, row, 'level_name') || undefined;
+    levels.set(levelId, { index: levelIndex, name });
+  });
+
+  const pathways = new Map<string, GtfsPathwayEdge[]>();
+  const addPathwayEdge = (fromId: string, edge: GtfsPathwayEdge) => {
+    let list = pathways.get(fromId);
+    if (!list) {
+      list = [];
+      pathways.set(fromId, list);
+    }
+    list.push(edge);
+  };
+
+  forEachCsvRow(files.get('pathways.txt'), (h, row) => {
+    const fromStopId = getCol(h, row, 'from_stop_id');
+    const toStopId = getCol(h, row, 'to_stop_id');
+    if (!fromStopId || !toStopId || fromStopId === toStopId) return;
+
+    const rawMode = Number(getCol(h, row, 'pathway_mode') || 1);
+    const mode = Number.isFinite(rawMode) && rawMode >= 1 && rawMode <= 7 ? rawMode : 1;
+    const isBidirectional = getCol(h, row, 'is_bidirectional') === '1';
+
+    const rawLength = Number(getCol(h, row, 'length'));
+    const lengthM = Number.isFinite(rawLength) && rawLength > 0 ? rawLength : undefined;
+
+    const rawStairs = Number(getCol(h, row, 'stair_count'));
+    const stairCount = Number.isFinite(rawStairs) && rawStairs > 0 ? rawStairs : undefined;
+
+    const rawTime = Number(getCol(h, row, 'traversal_time'));
+    let traversalTimeSec: number;
+    if (Number.isFinite(rawTime) && rawTime > 0) {
+      traversalTimeSec = Math.round(rawTime);
+    } else if (lengthM !== undefined) {
+      const speedMps =
+        mode === 2
+          ? 0.65
+          : mode === 3
+            ? 1.55
+            : mode === 4
+              ? 0.75
+              : 1.25;
+      traversalTimeSec = Math.max(
+        5,
+        Math.round(lengthM / speedMps) + (stairCount ? Math.round(stairCount * 0.9) : 0),
+      );
+    } else {
+      const fromLvl = stops.get(fromStopId)?.levelId
+        ? levels.get(stops.get(fromStopId)!.levelId!)?.index
+        : undefined;
+      const toLvl = stops.get(toStopId)?.levelId
+        ? levels.get(stops.get(toStopId)!.levelId!)?.index
+        : undefined;
+      const levelDelta =
+        fromLvl !== undefined && toLvl !== undefined ? Math.max(1, Math.abs(fromLvl - toLvl)) : 1;
+
+      if (mode === 5) traversalTimeSec = 25 + levelDelta * 12; // Elevator wait + vertical travel
+      else if (mode === 4) traversalTimeSec = 18 * levelDelta; // Escalator
+      else if (mode === 2) traversalTimeSec = stairCount ? Math.max(10, Math.round(stairCount * 1.1)) : 22 * levelDelta;
+      else if (mode === 6) traversalTimeSec = 10; // Fare gate
+      else if (mode === 7) traversalTimeSec = 6; // Exit gate
+      else traversalTimeSec = 18; // Default corridor / walkway
+    }
+
+    addPathwayEdge(fromStopId, {
+      toStopId,
+      mode,
+      traversalTimeSec,
+      lengthM,
+      stairCount,
+      isBidirectional,
+    });
+    if (isBidirectional) {
+      addPathwayEdge(toStopId, {
+        toStopId: fromStopId,
+        mode,
+        traversalTimeSec,
+        lengthM,
+        stairCount,
+        isBidirectional,
+      });
+    }
+  });
+
+  const stationEntrances = new Map<string, string[]>();
+  if (pathways.size > 0) {
+    for (const [stopId, sm] of stops) {
+      if (sm.locationType === 2 && sm.parentStation && pathways.has(stopId)) {
+        let list = stationEntrances.get(sm.parentStation);
+        if (!list) {
+          list = [];
+          stationEntrances.set(sm.parentStation, list);
+        }
+        list.push(stopId);
+      }
+    }
+  }
+
   return {
     routes,
     stops,
@@ -292,6 +429,9 @@ export function buildCompactGtfsIndex(files: Map<string, string>): CompactGtfsIn
     calendar: calendar.size > 0 ? calendar : undefined,
     calendarDates: calendarDates.size > 0 ? calendarDates : undefined,
     hasMetroRoutes,
+    levels: levels.size > 0 ? levels : undefined,
+    pathways: pathways.size > 0 ? pathways : undefined,
+    stationEntrances: stationEntrances.size > 0 ? stationEntrances : undefined,
     createdAt: Date.now(),
   };
 }
@@ -389,4 +529,108 @@ export function getActiveServiceIdsForDate(
     }
   }
   return active;
+}
+
+/**
+ * Finds the fastest indoor pathway between two GTFS stop/node/entrance IDs using Dijkstra.
+ * Returns null if the feed contains no pathways graph or the two nodes are disconnected.
+ */
+export function computeGtfsPathwayTime(
+  index: CompactGtfsIndex | undefined,
+  fromStopId: string,
+  toStopId: string,
+): PathwayRouteResult | null {
+  if (!index?.pathways || index.pathways.size === 0) return null;
+  if (!fromStopId || !toStopId || fromStopId === toStopId) return null;
+
+  const dist = new Map<string, number>([[fromStopId, 0]]);
+  const distM = new Map<string, number>([[fromStopId, 0]]);
+  const prevEdge = new Map<string, { from: string; mode: number }>();
+  const visited = new Set<string>();
+  const queue: Array<{ id: string; cost: number }> = [{ id: fromStopId, cost: 0 }];
+
+  while (queue.length > 0 && visited.size < 400) {
+    let minIdx = 0;
+    for (let i = 1; i < queue.length; i++) {
+      if (queue[i].cost < queue[minIdx].cost) minIdx = i;
+    }
+    const cur = queue.splice(minIdx, 1)[0];
+    if (visited.has(cur.id)) continue;
+    visited.add(cur.id);
+
+    if (cur.id === toStopId) {
+      const modes: number[] = [];
+      let trace = toStopId;
+      while (trace !== fromStopId) {
+        const pe = prevEdge.get(trace);
+        if (!pe) break;
+        modes.push(pe.mode);
+        trace = pe.from;
+      }
+      modes.reverse();
+      return {
+        durationSec: Math.round(cur.cost),
+        distanceMeters: Math.round(distM.get(toStopId) ?? 0),
+        modes,
+        fromNodeId: fromStopId,
+        toNodeId: toStopId,
+        source: 'gtfs_pathways',
+      };
+    }
+
+    const edges = index.pathways.get(cur.id);
+    if (!edges) continue;
+    for (const edge of edges) {
+      if (visited.has(edge.toStopId)) continue;
+      const nextCost = cur.cost + edge.traversalTimeSec;
+      if (nextCost < (dist.get(edge.toStopId) ?? Infinity)) {
+        dist.set(edge.toStopId, nextCost);
+        distM.set(edge.toStopId, (distM.get(cur.id) ?? 0) + (edge.lengthM ?? 0));
+        prevEdge.set(edge.toStopId, { from: cur.id, mode: edge.mode });
+        queue.push({ id: edge.toStopId, cost: nextCost });
+      }
+    }
+  }
+  return null;
+}
+
+/**
+ * Estimates indoor platform entry/exit time using GTFS Pathways between a platform stop
+ * and the station entrance (location_type=2) nearest to the outdoor origin/destination.
+ */
+export function computeStationAccessPathway(
+  index: CompactGtfsIndex | undefined,
+  platformStopId: string,
+  externalLat: number,
+  externalLon: number,
+  direction: 'entry' | 'exit',
+): PathwayRouteResult | null {
+  if (!index?.pathways || !index.stationEntrances) return null;
+  const plat = index.stops.get(platformStopId);
+  if (!plat) return null;
+  const stationKey = plat.parentStation || platformStopId;
+  const entrances = index.stationEntrances.get(stationKey);
+  if (!entrances || entrances.length === 0) return null;
+
+  // Pick the entrance closest in ground coordinates to the approaching/departing street point
+  const cosLat = Math.cos((externalLat * Math.PI) / 180);
+  const ranked = [...entrances]
+    .map((eid) => {
+      const em = index.stops.get(eid);
+      if (!em) return { eid, d2: Infinity };
+      const dy = (em.lat - externalLat) * 111_320;
+      const dx = (em.lon - externalLon) * 111_320 * cosLat;
+      return { eid, d2: dx * dx + dy * dy };
+    })
+    .sort((a, b) => a.d2 - b.d2);
+
+  for (let i = 0; i < Math.min(3, ranked.length); i++) {
+    const eid = ranked[i].eid;
+    const res =
+      direction === 'entry'
+        ? computeGtfsPathwayTime(index, eid, platformStopId)
+        : computeGtfsPathwayTime(index, platformStopId, eid);
+    if (res) return res;
+  }
+  return null;
 }

@@ -32,6 +32,8 @@ import type {
 import { computeBearingDegrees, haversineDistanceMeters } from '../utils/geo.js';
 import {
   buildCompactGtfsIndex,
+  computeGtfsPathwayTime,
+  computeStationAccessPathway,
   getActiveServiceIdsForDate,
   getZonedDayInfo,
   parseCsvLine,
@@ -81,6 +83,8 @@ const STATIC_GTFS_FILES = [
   'stops.txt',
   'trips.txt',
   'shapes.txt',
+  'levels.txt',
+  'pathways.txt',
 ];
 const PRIORITY_PREWARM_FEED_IDS = [
   'torino-gtt',
@@ -309,6 +313,217 @@ function estimateWalkMetrics(
   const distanceMeters = Math.round(airM * 1.24);
   const durationSec = Math.max(45, Math.round(distanceMeters / 1.22) + 15);
   return { airMeters: Math.round(airM), distanceMeters, durationSec };
+}
+
+export interface PlatformAccessEstimate {
+  extraDurationSec: number;
+  extraDistanceM: number;
+  source: 'gtfs_pathways' | 'platform_offset' | 'station_heuristic' | 'none';
+  note?: string;
+}
+
+const MAJOR_RAIL_HUB_RE =
+  /\b(PORTA\s*NUOVA|PORTA\s*SUSA|CENTRALE|TERMINI|TIBURTINA|PORTA\s*GARIBALDI|CADORNA|SANTA\s*MARIA\s*NOVELLA|S\.?\s*M\.?\s*N\.?|SANTA\s*LUCIA|S\.?\s*LUCIA|MESTRE|BRIGNOLE|PIAZZA\s*PRINCIPE|P\.?\s*PRINCIPE|CAMPO\s*DI\s*MARTE|ROGOREDO|LAMBRATE|BOVISA|OERLIKON|HAUPTBAHNHOF|HBF|GARE\s+DU\s+NORD|GARE\s+DE\s+LYON|MONTPARNASSE|SAINT-LAZARE)\b/i;
+
+function parseTrackNumber(platformLabel?: string): number | null {
+  if (!platformLabel) return null;
+  const m = /(\d{1,2})/.exec(platformLabel);
+  if (!m) return null;
+  const n = Number(m[1]);
+  return Number.isFinite(n) && n >= 1 && n <= 40 ? n : null;
+}
+
+export function isMajorRailStation(stopName: string, index?: CompactGtfsIndex, stopId?: string): boolean {
+  if (MAJOR_RAIL_HUB_RE.test(stopName)) return true;
+  if (index && stopId) {
+    const sm = index.stops.get(stopId);
+    const parent = sm?.parentStation || stopId;
+    const entrances = index.stationEntrances?.get(parent);
+    if (entrances && entrances.length >= 3) return true;
+  }
+  return false;
+}
+
+/**
+ * Estimates realistic indoor access time to reach a platform/track from street entrance
+ * or transfer concourse. Uses real GTFS Pathways graph whenever available, falling back
+ * strictly to metro/major railway station calibration (never adding fake delays to street stops).
+ */
+export function estimateStationEndpointAccess(params: {
+  index?: CompactGtfsIndex;
+  stopId: string;
+  stopName: string;
+  vehicleType?: VehicleType;
+  externalLat: number;
+  externalLon: number;
+  direction: 'entry' | 'exit';
+  platformLabel?: string;
+}): PlatformAccessEstimate {
+  const { index, stopId, stopName, vehicleType, externalLat, externalLon, direction, platformLabel } = params;
+  const pw = computeStationAccessPathway(index, stopId, externalLat, externalLon, direction);
+  if (pw && pw.durationSec > 0) {
+    const mins = Math.max(1, Math.round(pw.durationSec / 60));
+    return {
+      extraDurationSec: pw.durationSec,
+      extraDistanceM: pw.distanceMeters,
+      source: 'gtfs_pathways',
+      note: `Accesso banchina ~${mins} min (GTFS Pathways)`,
+    };
+  }
+
+  if (vehicleType === 'metro') {
+    return {
+      extraDurationSec: 75,
+      extraDistanceM: 45,
+      source: 'station_heuristic',
+      note: 'Incluso ~1 min ingresso banchina metro',
+    };
+  }
+
+  if (vehicleType === 'train') {
+    const sm = index?.stops.get(stopId);
+    const track = parseTrackNumber(platformLabel ?? sm?.platformCode);
+    const major = isMajorRailStation(stopName, index, stopId);
+    if (major) {
+      const sec = track !== null ? 80 + Math.min(130, Math.max(0, track - 1) * 7) : 95;
+      const mins = Math.max(1, Math.round(sec / 60));
+      return {
+        extraDurationSec: sec,
+        extraDistanceM: Math.round(sec * 1.1),
+        source: 'station_heuristic',
+        note:
+          track !== null
+            ? `Inclusi ~${mins} min accesso Bin. ${track}`
+            : `Inclusi ~${mins} min atrio-binario`,
+      };
+    }
+    // Minor regional station: conservative 30s forecourt-to-platform buffer
+    return {
+      extraDurationSec: 30,
+      extraDistanceM: 25,
+      source: 'station_heuristic',
+    };
+  }
+
+  return { extraDurationSec: 0, extraDistanceM: 0, source: 'none' };
+}
+
+/**
+ * Estimates indoor transfer walk time between two stops/platforms (e.g. rail->rail tracks
+ * or metro/bus->rail station concourse), preferring GTFS Pathways when both stops share a feed graph.
+ */
+export function estimateTransferPlatformAccess(params: {
+  fromIndex?: CompactGtfsIndex;
+  toIndex?: CompactGtfsIndex;
+  fromStopId: string;
+  toStopId: string;
+  fromName: string;
+  toName: string;
+  fromLat: number;
+  fromLon: number;
+  toLat: number;
+  toLon: number;
+  fromType?: VehicleType;
+  toType?: VehicleType;
+  sameFeed: boolean;
+  fromPlatformLabel?: string;
+  toPlatformLabel?: string;
+}): PlatformAccessEstimate {
+  const {
+    fromIndex,
+    toIndex,
+    fromStopId,
+    toStopId,
+    fromName,
+    toName,
+    fromLat,
+    fromLon,
+    toLat,
+    toLon,
+    fromType,
+    toType,
+    sameFeed,
+    fromPlatformLabel,
+    toPlatformLabel,
+  } = params;
+
+  if (sameFeed && fromIndex?.pathways && fromStopId !== toStopId) {
+    const pw = computeGtfsPathwayTime(fromIndex, fromStopId, toStopId);
+    if (pw && pw.durationSec > 0) {
+      const mins = Math.max(1, Math.round(pw.durationSec / 60));
+      return {
+        extraDurationSec: pw.durationSec,
+        extraDistanceM: pw.distanceMeters,
+        source: 'gtfs_pathways',
+        note: `Cambio interno ~${mins} min (GTFS Pathways)`,
+      };
+    }
+  }
+
+  // Rail -> Rail inside the same station or complex
+  if (fromType === 'train' && toType === 'train') {
+    const trackA = parseTrackNumber(fromPlatformLabel ?? fromIndex?.stops.get(fromStopId)?.platformCode);
+    const trackB = parseTrackNumber(toPlatformLabel ?? toIndex?.stops.get(toStopId)?.platformCode);
+    if (trackA !== null && trackB !== null) {
+      const sec = trackA === trackB ? 20 : 65 + Math.min(175, Math.abs(trackA - trackB) * 10);
+      const mins = Math.max(1, Math.round(sec / 60));
+      return {
+        extraDurationSec: sec,
+        extraDistanceM: Math.round(sec * 1.15),
+        source: 'station_heuristic',
+        note: trackA === trackB ? 'Stesso binario' : `Sottopasso Bin. ${trackA} → ${trackB} (~${mins} min)`,
+      };
+    }
+    const major =
+      isMajorRailStation(fromName, fromIndex, fromStopId) ||
+      isMajorRailStation(toName, toIndex, toStopId);
+    const sec = major ? 120 : 75;
+    return {
+      extraDurationSec: sec,
+      extraDistanceM: Math.round(sec * 1.1),
+      source: 'station_heuristic',
+      note: major ? `Cambio binario in stazione (~${Math.round(sec / 60)} min)` : 'Cambio binario',
+    };
+  }
+
+  // Surface / Metro <-> Rail or Surface <-> Metro: combine exit + entry access
+  const exitAcc = estimateStationEndpointAccess({
+    index: fromIndex,
+    stopId: fromStopId,
+    stopName: fromName,
+    vehicleType: fromType,
+    externalLat: toLat,
+    externalLon: toLon,
+    direction: 'exit',
+    platformLabel: fromPlatformLabel,
+  });
+  const entryAcc = estimateStationEndpointAccess({
+    index: toIndex,
+    stopId: toStopId,
+    stopName: toName,
+    vehicleType: toType,
+    externalLat: fromLat,
+    externalLon: fromLon,
+    direction: 'entry',
+    platformLabel: toPlatformLabel,
+  });
+
+  const extraDurationSec = exitAcc.extraDurationSec + entryAcc.extraDurationSec;
+  const extraDistanceM = exitAcc.extraDistanceM + entryAcc.extraDistanceM;
+  if (extraDurationSec <= 0) {
+    return { extraDurationSec: 0, extraDistanceM: 0, source: 'none' };
+  }
+  const source =
+    exitAcc.source === 'gtfs_pathways' || entryAcc.source === 'gtfs_pathways'
+      ? 'gtfs_pathways'
+      : 'station_heuristic';
+  const notes = [exitAcc.note, entryAcc.note].filter(Boolean);
+  return {
+    extraDurationSec,
+    extraDistanceM,
+    source,
+    note: notes.length > 0 ? notes.join(' · ') : undefined,
+  };
 }
 
 export type LiveRouteProvider = (
@@ -1963,9 +2178,15 @@ export class RouteService {
       toLat: number,
       toLon: number,
       toName: string,
+      access?: PlatformAccessEstimate,
     ): TripLeg | null => {
       const walk = estimateWalkMetrics(fromLat, fromLon, toLat, toLon);
-      if (walk.distanceMeters <= 0 || walk.durationSec <= 0) return null;
+      const extraSec = access?.extraDurationSec ?? 0;
+      const extraDistM = access?.extraDistanceM ?? 0;
+      const totalDurationSec = walk.durationSec + extraSec;
+      const totalDistanceMeters = walk.distanceMeters + extraDistM;
+      if (walk.distanceMeters <= 0 && extraSec < 45) return null;
+      if (totalDurationSec <= 0) return null;
       return {
         mode: 'walk',
         fromName,
@@ -1974,8 +2195,9 @@ export class RouteService {
         fromLon,
         toLat,
         toLon,
-        distanceMeters: walk.distanceMeters,
-        durationSec: walk.durationSec,
+        distanceMeters: Math.max(totalDistanceMeters, extraSec >= 45 ? 40 : 0),
+        durationSec: totalDurationSec,
+        liveNote: extraSec >= 45 ? access?.note : undefined,
         shape: [
           [fromLat, fromLon],
           [toLat, toLon],
@@ -2004,6 +2226,8 @@ export class RouteService {
       dHit: SchedStopHit;
       boardingNote?: string;
       coincidenceSummary?: CoincidenceSummary;
+      walkStartAcc?: PlatformAccessEstimate;
+      walkEndAcc?: PlatformAccessEstimate;
       midBridge?: {
         firstAlightLat: number;
         firstAlightLon: number;
@@ -2013,6 +2237,7 @@ export class RouteService {
         firstAlightScheduledMs: number;
         firstAlightDelaySec?: number;
         secondBoardHit: SchedStopHit;
+        transferAcc?: PlatformAccessEstimate;
         thirdRailBridge?: {
           railBoardHit: SchedStopHit;
           railAlightLat: number;
@@ -2022,6 +2247,8 @@ export class RouteService {
           railAlightMs: number;
           railAlightScheduledMs: number;
           railAlightDelaySec?: number;
+          railEntryAcc?: PlatformAccessEstimate;
+          railExitAcc?: PlatformAccessEstimate;
         };
       };
     }
@@ -2033,7 +2260,17 @@ export class RouteService {
     const directCandidates: CandidatePlan[] = [];
     for (const o of originHits) {
       const walkStart = estimateWalkMetrics(from.lat, from.lon, o.stop.lat, o.stop.lon);
-      const walkStartSec = walkStart.durationSec;
+      const walkStartAcc = estimateStationEndpointAccess({
+        index: this.staticCache.get(o.feedId),
+        stopId: o.stop.stopId,
+        stopName: o.stop.stopName,
+        vehicleType: o.vehicleType,
+        externalLat: from.lat,
+        externalLon: from.lon,
+        direction: 'entry',
+        platformLabel: o.platformLabel,
+      });
+      const walkStartSec = walkStart.durationSec + walkStartAcc.extraDurationSec;
       const minCatchMs = effectiveDepMs + walkStartSec * 1000;
       const slackBoardMs =
         effectiveDepMs + Math.max(0, walkStartSec - (walkStartSec >= 90 ? 15 : 0)) * 1000;
@@ -2053,7 +2290,16 @@ export class RouteService {
         if (d.timeMs <= o.timeMs + 45_000) continue;
         if (o.seq !== undefined && d.seq !== undefined && d.seq <= o.seq) continue;
         const walkEnd = estimateWalkMetrics(d.stop.lat, d.stop.lon, to.lat, to.lon);
-        const walkEndSec = walkEnd.durationSec;
+        const walkEndAcc = estimateStationEndpointAccess({
+          index: this.staticCache.get(d.feedId),
+          stopId: d.stop.stopId,
+          stopName: d.stop.stopName,
+          vehicleType: d.vehicleType,
+          externalLat: to.lat,
+          externalLon: to.lon,
+          direction: 'exit',
+        });
+        const walkEndSec = walkEnd.durationSec + walkEndAcc.extraDurationSec;
         if (arriveByMs !== undefined && d.timeMs + walkEndSec * 1000 > arriveByMs + 60_000) {
           continue;
         }
@@ -2088,6 +2334,8 @@ export class RouteService {
           dHit: d,
           boardingNote,
           coincidenceSummary,
+          walkStartAcc,
+          walkEndAcc,
         });
       }
     }
@@ -2331,7 +2579,31 @@ export class RouteService {
             const isRailConn = outNode.oHit.vehicleType === 'train' || dHit.vehicleType === 'train';
             if (transferDistM > (isRailConn ? 580 : 420)) continue;
 
-            const transferWalkSec = transferDistM > 0 ? Math.round(transferDistM / 1.25) + 20 : 30;
+            const transferAcc = estimateTransferPlatformAccess({
+              fromIndex: this.staticCache.get(outNode.oHit.feedId),
+              toIndex: this.staticCache.get(dHit.feedId),
+              fromStopId: outNode.stopId,
+              toStopId: row.stopId,
+              fromName: outNode.name,
+              toName: sm.name,
+              fromLat: outNode.lat,
+              fromLon: outNode.lon,
+              toLat: sm.lat,
+              toLon: sm.lon,
+              fromType: outNode.oHit.vehicleType,
+              toType: dHit.vehicleType,
+              sameFeed: outNode.oHit.feedId === dHit.feedId,
+              toPlatformLabel: dHit.platformLabel,
+            });
+            const groundWalkSec = transferDistM > 0 ? Math.round(transferDistM / 1.25) + 20 : 0;
+            const transferWalkSec =
+              transferDistM === 0
+                ? transferAcc.extraDurationSec > 0
+                  ? transferAcc.extraDurationSec
+                  : 30
+                : transferAcc.source === 'gtfs_pathways' && outNode.oHit.feedId === dHit.feedId
+                  ? Math.max(groundWalkSec, transferAcc.extraDurationSec)
+                  : groundWalkSec + transferAcc.extraDurationSec;
             const transferWalkMs = transferWalkSec * 1000;
 
             const scheduledMarginSec = Math.round(
@@ -2379,15 +2651,35 @@ export class RouteService {
             if (liveMarginSec > 55 * 60) continue;
 
             const walkEnd = estimateWalkMetrics(dHit.stop.lat, dHit.stop.lon, to.lat, to.lon);
-            const walkEndSec = walkEnd.durationSec;
+            const walkEndAcc = estimateStationEndpointAccess({
+              index: this.staticCache.get(dHit.feedId),
+              stopId: dHit.stop.stopId,
+              stopName: dHit.stop.stopName,
+              vehicleType: dHit.vehicleType,
+              externalLat: to.lat,
+              externalLon: to.lon,
+              direction: 'exit',
+            });
+            const walkEndSec = walkEnd.durationSec + walkEndAcc.extraDurationSec;
             const totalArrMs = dHit.timeMs + walkEndSec * 1000;
             if (arriveByMs !== undefined && totalArrMs > arriveByMs + 60_000) continue;
-            const walkStartSec = estimateWalkMetrics(
-              from.lat,
-              from.lon,
-              outNode.oHit.stop.lat,
-              outNode.oHit.stop.lon,
-            ).durationSec;
+            const walkStartAcc = estimateStationEndpointAccess({
+              index: this.staticCache.get(outNode.oHit.feedId),
+              stopId: outNode.oHit.stop.stopId,
+              stopName: outNode.oHit.stop.stopName,
+              vehicleType: outNode.oHit.vehicleType,
+              externalLat: from.lat,
+              externalLon: from.lon,
+              direction: 'entry',
+              platformLabel: outNode.oHit.platformLabel,
+            });
+            const walkStartSec =
+              estimateWalkMetrics(
+                from.lat,
+                from.lon,
+                outNode.oHit.stop.lat,
+                outNode.oHit.stop.lon,
+              ).durationSec + walkStartAcc.extraDurationSec;
 
             let status: TransferSyncStatus = 'safe';
             let note: string | undefined;
@@ -2433,6 +2725,8 @@ export class RouteService {
                 isDirect: false,
                 oHit: outNode.oHit,
                 dHit,
+                walkStartAcc,
+                walkEndAcc,
                 coincidenceSummary: {
                   status,
                   headline,
@@ -2446,6 +2740,7 @@ export class RouteService {
                   firstAlightMs: outNode.arrMs,
                   firstAlightScheduledMs: outNode.schedArrMs,
                   firstAlightDelaySec: outNode.delaySec,
+                  transferAcc,
                   secondBoardHit: {
                     ...dHit,
                     stop: {
@@ -2611,12 +2906,45 @@ export class RouteService {
           seenRailBridge.add(bridgeKey);
 
           const w1Dist = haversineDistanceMeters(bestF.lat, bestF.lon, trainO.stop.lat, trainO.stop.lon);
-          const w1Sec = w1Dist > 0 ? Math.round(w1Dist / 1.25) + 30 : 60;
+          const railEntryAcc = estimateTransferPlatformAccess({
+            fromIndex: this.staticCache.get(bestF.oHit.feedId),
+            toIndex: this.staticCache.get(trainO.feedId),
+            fromStopId: bestF.stopId,
+            toStopId: trainO.stop.stopId,
+            fromName: bestF.name,
+            toName: trainO.stop.stopName,
+            fromLat: bestF.lat,
+            fromLon: bestF.lon,
+            toLat: trainO.stop.lat,
+            toLon: trainO.stop.lon,
+            fromType: bestF.oHit.vehicleType,
+            toType: trainO.vehicleType,
+            sameFeed: bestF.oHit.feedId === trainO.feedId,
+            toPlatformLabel: trainO.platformLabel,
+          });
+          const w1Sec =
+            (w1Dist > 0 ? Math.round(w1Dist / 1.25) + 20 : 30) + railEntryAcc.extraDurationSec;
           const m1LiveSec = Math.round((trainO.timeMs - (bestF.arrMs + w1Sec * 1000)) / 1000);
           const m1SchedSec = Math.round((trainO.scheduledMs - (bestF.schedArrMs + w1Sec * 1000)) / 1000);
 
           const w2Dist = haversineDistanceMeters(trainD.stop.lat, trainD.stop.lon, bestE.lat, bestE.lon);
-          const w2Sec = w2Dist > 0 ? Math.round(w2Dist / 1.25) + 30 : 60;
+          const railExitAcc = estimateTransferPlatformAccess({
+            fromIndex: this.staticCache.get(trainD.feedId),
+            toIndex: this.staticCache.get(bestE.dHit.feedId),
+            fromStopId: trainD.stop.stopId,
+            toStopId: bestE.stopId,
+            fromName: trainD.stop.stopName,
+            toName: bestE.name,
+            fromLat: trainD.stop.lat,
+            fromLon: trainD.stop.lon,
+            toLat: bestE.lat,
+            toLon: bestE.lon,
+            fromType: trainD.vehicleType,
+            toType: bestE.dHit.vehicleType,
+            sameFeed: trainD.feedId === bestE.dHit.feedId,
+          });
+          const w2Sec =
+            (w2Dist > 0 ? Math.round(w2Dist / 1.25) + 20 : 30) + railExitAcc.extraDurationSec;
           const m2LiveSec = Math.round((bestE.boardMs - (trainD.timeMs + w2Sec * 1000)) / 1000);
           const m2SchedSec = Math.round((bestE.schedBoardMs - (trainD.scheduledMs + w2Sec * 1000)) / 1000);
 
@@ -2630,8 +2958,31 @@ export class RouteService {
                   ? 'tight'
                   : 'safe';
 
-          const endWalkSec = estimateWalkMetrics(bestE.dHit.stop.lat, bestE.dHit.stop.lon, to.lat, to.lon).durationSec;
-          const startWalkSec = estimateWalkMetrics(from.lat, from.lon, bestF.oHit.stop.lat, bestF.oHit.stop.lon).durationSec;
+          const endWalkAcc = estimateStationEndpointAccess({
+            index: this.staticCache.get(bestE.dHit.feedId),
+            stopId: bestE.dHit.stop.stopId,
+            stopName: bestE.dHit.stop.stopName,
+            vehicleType: bestE.dHit.vehicleType,
+            externalLat: to.lat,
+            externalLon: to.lon,
+            direction: 'exit',
+          });
+          const startWalkAcc = estimateStationEndpointAccess({
+            index: this.staticCache.get(bestF.oHit.feedId),
+            stopId: bestF.oHit.stop.stopId,
+            stopName: bestF.oHit.stop.stopName,
+            vehicleType: bestF.oHit.vehicleType,
+            externalLat: from.lat,
+            externalLon: from.lon,
+            direction: 'entry',
+            platformLabel: bestF.oHit.platformLabel,
+          });
+          const endWalkSec =
+            estimateWalkMetrics(bestE.dHit.stop.lat, bestE.dHit.stop.lon, to.lat, to.lon).durationSec +
+            endWalkAcc.extraDurationSec;
+          const startWalkSec =
+            estimateWalkMetrics(from.lat, from.lon, bestF.oHit.stop.lat, bestF.oHit.stop.lon).durationSec +
+            startWalkAcc.extraDurationSec;
           const totArrMs = bestE.dHit.timeMs + endWalkSec * 1000;
           if (arriveByMs !== undefined && totArrMs > arriveByMs + 60_000) continue;
 
@@ -2643,6 +2994,8 @@ export class RouteService {
             isDirect: false,
             oHit: bestF.oHit,
             dHit: bestE.dHit,
+            walkStartAcc: startWalkAcc,
+            walkEndAcc: endWalkAcc,
             coincidenceSummary: {
               status: syncStatus,
               headline: `Treno ${trainO.line}: ${Math.round(m1LiveSec / 60)} min e ${Math.round(m2LiveSec / 60)} min per cambiare`,
@@ -2700,6 +3053,8 @@ export class RouteService {
                 railAlightMs: trainD.timeMs,
                 railAlightScheduledMs: trainD.scheduledMs,
                 railAlightDelaySec: trainD.delaySec,
+                railEntryAcc,
+                railExitAcc,
               },
             },
           });
@@ -2746,6 +3101,7 @@ export class RouteService {
         c.oHit.stop.lat,
         c.oHit.stop.lon,
         c.oHit.stop.stopName,
+        c.walkStartAcc,
       );
       const startWalkMs = (firstWalk?.durationSec ?? 0) * 1000;
       if (firstWalk) {
@@ -2789,6 +3145,7 @@ export class RouteService {
           rb.railBoardHit.stop.lat,
           rb.railBoardHit.stop.lon,
           rb.railBoardHit.stop.stopName,
+          rb.railEntryAcc,
         );
         if (walkToRail) {
           walkToRail.departureMs = c.midBridge.firstAlightMs;
@@ -2815,6 +3172,7 @@ export class RouteService {
           c.midBridge.secondBoardHit.stop.lat,
           c.midBridge.secondBoardHit.stop.lon,
           c.midBridge.secondBoardHit.stop.stopName,
+          rb.railExitAcc,
         );
         if (walkFromRail) {
           walkFromRail.departureMs = rb.railAlightMs;
@@ -2854,6 +3212,7 @@ export class RouteService {
           c.midBridge.secondBoardHit.stop.lat,
           c.midBridge.secondBoardHit.stop.lon,
           c.midBridge.secondBoardHit.stop.stopName,
+          c.midBridge.transferAcc,
         );
         if (midWalk) {
           midWalk.departureMs = c.midBridge.firstAlightMs;
@@ -2881,6 +3240,7 @@ export class RouteService {
         to.lat,
         to.lon,
         to.name || 'Destinazione',
+        c.walkEndAcc,
       );
       if (lastWalk) {
         lastWalk.departureMs = c.dHit.timeMs;

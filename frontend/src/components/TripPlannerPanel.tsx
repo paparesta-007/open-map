@@ -937,36 +937,61 @@ export function TripPlannerPanel({
 
                     if (leg.mode === 'walk') {
                       const walkMins = Math.max(1, Math.round(leg.durationSec / 60));
+                      const isFirstLeg = idx === 0;
+                      const isLastLeg = idx === detailOption.legs.length - 1;
+                      const nextLeg = !isLastLeg ? detailOption.legs[idx + 1] : null;
+                      const prevLeg = idx > 0 ? detailOption.legs[idx - 1] : null;
+                      const walkRangeStr =
+                        rtaStr && arrStr && rtaStr !== arrStr
+                          ? `${rtaStr} – ${arrStr}`
+                          : rtaStr || arrStr || `${walkMins} min`;
+                      const nextTransitSync =
+                        nextLeg?.mode === 'transit' && prevLeg?.mode === 'transit' && detailOption.coincidenceSummary
+                          ? detailOption.coincidenceSummary.transfers.find(
+                              (t) => t.toLine === nextLeg.line && t.fromLine === prevLeg.line,
+                            ) ?? null
+                          : null;
+                      const waitSecBeforeNext =
+                        nextLeg?.mode === 'transit' && nextLeg.departureMs && leg.arrivalMs
+                          ? Math.max(0, Math.round((nextLeg.departureMs - leg.arrivalMs) / 1000))
+                          : nextTransitSync
+                            ? Math.max(0, Math.round(nextTransitSync.liveMarginSec))
+                            : null;
+                      const waitMinsBeforeNext =
+                        waitSecBeforeNext !== null ? Math.round(waitSecBeforeNext / 60) : null;
+                      const nextDepStr = nextLeg?.departureMs ? formatClockTime(nextLeg.departureMs) : null;
+                      const showWaitBanner =
+                        nextLeg?.mode === 'transit' &&
+                        ((nextTransitSync && nextTransitSync.status !== 'safe') ||
+                          (waitMinsBeforeNext !== null && (waitMinsBeforeNext >= 1 || prevLeg?.mode === 'transit')));
+
                       return (
                         <div key={legKey} className="space-y-2">
-                          {transferSync && transferSync.status !== 'safe' && (
-                            <div className="rounded-xl bg-amber-50/80 border border-amber-200 px-3 py-1.5 flex items-center justify-between gap-2 text-xs">
-                              <span className={`font-medium ${COINCIDENCE_TEXT_CLS[transferSync.status]}`}>
-                                Cambio stretto a {transferSync.stopName}
-                              </span>
-                              <span className={`shrink-0 whitespace-nowrap tnum font-semibold ${COINCIDENCE_TEXT_CLS[transferSync.status]}`}>
-                                {Math.round(transferSync.liveMarginSec / 60)} min
-                              </span>
-                            </div>
-                          )}
-
                           <div className="ml-2 border-l-2 border-dashed border-neutral-300 pl-4 py-1 space-y-1.5">
                             <div className="flex items-center justify-between gap-2 text-[13px]">
                               <div className="flex min-w-0 items-center gap-2 text-neutral-700">
                                 <Footprints className="h-4 w-4 shrink-0 text-neutral-400" />
                                 <span className="truncate">
-                                  Cammina {walkMins} min · <span className="font-medium text-neutral-900">{leg.toName}</span>
+                                  Cammina {walkMins} min ·{' '}
+                                  <span className="font-medium text-neutral-900">
+                                    {isLastLeg && leg.toName === 'Destinazione'
+                                      ? 'fino a destinazione'
+                                      : leg.toName}
+                                  </span>
                                 </span>
                               </div>
-                              <span className="shrink-0 tnum text-xs font-medium text-neutral-500">
-                                {idx === detailOption.legs.length - 1 ? arrStr || rtaStr : rtaStr}
+                              <span className="shrink-0 tnum text-xs font-medium text-neutral-600">
+                                {walkRangeStr}
                               </span>
                             </div>
 
-                            {(leg.distanceMeters >= 150 || (leg.steps && leg.steps.length > 0)) && (
-                              <div className="flex items-center gap-2.5 text-xs text-neutral-500">
-                                {leg.distanceMeters >= 150 && (
+                            {(leg.distanceMeters >= 80 || leg.liveNote || (leg.steps && leg.steps.length > 0)) && (
+                              <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1 text-xs text-neutral-500">
+                                {leg.distanceMeters >= 80 && (
                                   <span>{formatDistanceCompact(leg.distanceMeters)}</span>
+                                )}
+                                {leg.liveNote && (
+                                  <span className="text-neutral-600">{leg.liveNote}</span>
                                 )}
                                 {leg.steps && leg.steps.length > 0 && (
                                   <button
@@ -981,6 +1006,47 @@ export function TripPlannerPanel({
                                       <ChevronDown className="h-3.5 w-3.5" />
                                     )}
                                   </button>
+                                )}
+                              </div>
+                            )}
+
+                            {showWaitBanner && nextLeg && (
+                              <div
+                                className={`mt-1 rounded-xl border px-3 py-1.5 flex items-center justify-between gap-2 text-xs ${
+                                  nextTransitSync && nextTransitSync.status !== 'safe'
+                                    ? 'bg-amber-50/85 border-amber-200'
+                                    : 'bg-neutral-50 border-neutral-200/90'
+                                }`}
+                              >
+                                <span
+                                  className={`truncate font-medium ${
+                                    nextTransitSync && nextTransitSync.status !== 'safe'
+                                      ? COINCIDENCE_TEXT_CLS[nextTransitSync.status]
+                                      : 'text-neutral-700'
+                                  }`}
+                                >
+                                  {nextTransitSync?.status === 'missed'
+                                    ? `Coincidenza persa · ${nextDepStr ? `parte alle ${nextDepStr}` : ''}`
+                                    : nextTransitSync && nextTransitSync.status !== 'safe'
+                                      ? `Cambio stretto · Attesa ${waitMinsBeforeNext ?? 0} min${nextDepStr ? ` · parte alle ${nextDepStr}` : ''}`
+                                      : `${isFirstLeg ? 'In fermata' : 'Cambio'} · ${
+                                          waitMinsBeforeNext !== null && waitMinsBeforeNext > 0
+                                            ? `attesa ${waitMinsBeforeNext} min`
+                                            : 'pronto al via'
+                                        }${nextDepStr ? ` · parte alle ${nextDepStr}` : ''}${
+                                          nextLeg.platformLabel ? ` (${nextLeg.platformLabel})` : ''
+                                        }`}
+                                </span>
+                                {waitMinsBeforeNext !== null && (
+                                  <span
+                                    className={`shrink-0 whitespace-nowrap tnum font-semibold ${
+                                      nextTransitSync && nextTransitSync.status !== 'safe'
+                                        ? COINCIDENCE_TEXT_CLS[nextTransitSync.status]
+                                        : 'text-neutral-600'
+                                    }`}
+                                  >
+                                    {waitMinsBeforeNext} min
+                                  </span>
                                 )}
                               </div>
                             )}
@@ -1005,16 +1071,45 @@ export function TripPlannerPanel({
                     }
 
                     const railColor = leg.mode === 'transit' ? vis.lineBg : '#2563EB';
+                    const prevDirectLeg = idx > 0 ? detailOption.legs[idx - 1] : null;
+                    const directWaitMin =
+                      prevDirectLeg?.mode === 'transit' && leg.mode === 'transit' && leg.departureMs && prevDirectLeg.arrivalMs
+                        ? Math.max(0, Math.round((leg.departureMs - prevDirectLeg.arrivalMs) / 60_000))
+                        : null;
+                    const middleStops =
+                      leg.intermediateStops && leg.intermediateStops.length > 2
+                        ? leg.intermediateStops.slice(1, -1)
+                        : [];
 
                     return (
                       <div key={legKey} className="space-y-2">
-                        {transferSync && transferSync.status !== 'safe' && (
-                          <div className="rounded-xl bg-amber-50/80 border border-amber-200 px-3 py-1.5 flex items-center justify-between gap-2 text-xs">
-                            <span className={`font-medium ${COINCIDENCE_TEXT_CLS[transferSync.status]}`}>
-                              Cambio stretto a {transferSync.stopName}
+                        {prevDirectLeg?.mode === 'transit' && leg.mode === 'transit' && (transferSync || directWaitMin !== null) && (
+                          <div
+                            className={`rounded-xl border px-3 py-1.5 flex items-center justify-between gap-2 text-xs ${
+                              transferSync && transferSync.status !== 'safe'
+                                ? 'bg-amber-50/80 border-amber-200'
+                                : 'bg-neutral-50 border-neutral-200/90'
+                            }`}
+                          >
+                            <span
+                              className={`font-medium truncate ${
+                                transferSync && transferSync.status !== 'safe'
+                                  ? COINCIDENCE_TEXT_CLS[transferSync.status]
+                                  : 'text-neutral-700'
+                              }`}
+                            >
+                              {transferSync && transferSync.status !== 'safe'
+                                ? `Cambio stretto a ${transferSync.stopName}${rtaStr ? ` · parte alle ${rtaStr}` : ''}`
+                                : `Cambio a ${leg.fromName} · attesa ${directWaitMin ?? Math.round((transferSync?.liveMarginSec ?? 0) / 60)} min${rtaStr ? ` · parte alle ${rtaStr}` : ''}`}
                             </span>
-                            <span className={`shrink-0 whitespace-nowrap tnum font-semibold ${COINCIDENCE_TEXT_CLS[transferSync.status]}`}>
-                              {Math.round(transferSync.liveMarginSec / 60)} min
+                            <span
+                              className={`shrink-0 whitespace-nowrap tnum font-semibold ${
+                                transferSync && transferSync.status !== 'safe'
+                                  ? COINCIDENCE_TEXT_CLS[transferSync.status]
+                                  : 'text-neutral-600'
+                              }`}
+                            >
+                              {directWaitMin ?? Math.round((transferSync?.liveMarginSec ?? 0) / 60)} min
                             </span>
                           </div>
                         )}
@@ -1126,13 +1221,13 @@ export function TripPlannerPanel({
                               {formatDurationCompact(leg.durationSec)}
                             </span>
 
-                            {leg.intermediateStops && leg.intermediateStops.length > 2 && (
+                            {middleStops.length > 0 && (
                               <button
                                 type="button"
                                 onClick={() => setExpandedStopLeg(stopsExpanded ? null : legKey)}
                                 className="inline-flex items-center gap-1 rounded-full border border-neutral-200 bg-neutral-50 px-2.5 py-0.5 text-xs font-medium text-neutral-700 hover:bg-neutral-100 cursor-pointer"
                               >
-                                {leg.stopCount ?? leg.intermediateStops.length - 1} fermate
+                                {middleStops.length} {middleStops.length === 1 ? 'fermata' : 'fermate'}
                                 {stopsExpanded ? (
                                   <ChevronUp className="h-3.5 w-3.5" />
                                 ) : (
@@ -1203,9 +1298,9 @@ export function TripPlannerPanel({
                             <div className="text-xs text-neutral-500">{leg.liveNote}</div>
                           )}
 
-                          {stopsExpanded && leg.intermediateStops && (
+                          {stopsExpanded && middleStops.length > 0 && (
                             <ul className="space-y-1.5 py-1 text-[13px] text-neutral-600">
-                              {leg.intermediateStops.map((st, sIdx) => (
+                              {middleStops.map((st, sIdx) => (
                                 <li key={`${st.name}-${sIdx}`} className="flex items-center gap-2 truncate">
                                   <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-neutral-300" />
                                   <span className="truncate">{st.name}</span>

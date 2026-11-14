@@ -941,7 +941,7 @@ const FUEL_BRAND_PNG_PATHS: Partial<Record<FuelBrandKey, string>> = {
   tamoil: '/fuel-brands/tamoil.png',
 };
 
-const FUEL_BRAND_PNG_PIXEL_RATIO = 5.2;
+const FUEL_BRAND_SPRITE_PIXEL_RATIO = 3;
 
 const FUEL_BRAND_STYLES: Record<
   FuelBrandKey,
@@ -1006,7 +1006,6 @@ function loadFuelBrandImageData(key: FuelBrandKey): Promise<ImageData | null> {
 
   const promise = new Promise<ImageData | null>((resolve) => {
     const img = new Image();
-    img.crossOrigin = 'anonymous';
     img.onload = () => {
       try {
         const w = img.naturalWidth || img.width;
@@ -1015,16 +1014,30 @@ function loadFuelBrandImageData(key: FuelBrandKey): Promise<ImageData | null> {
           resolve(null);
           return;
         }
-        const canvas = document.createElement('canvas');
-        canvas.width = w;
-        canvas.height = h;
-        const ctx = canvas.getContext('2d', { willReadFrequently: true });
+        const badgeCanvas = createHiDpiCanvas((ctx) => {
+          ctx.fillStyle = '#ffffff';
+          ctx.strokeStyle = '#E5E7EB';
+          ctx.lineWidth = 2;
+          ctx.beginPath();
+          ctx.roundRect(10, 10, 44, 44, 12);
+          ctx.fill();
+          ctx.stroke();
+
+          // Fit brand PNG cleanly inside 36x36 inner padded area of 64x64 logical badge
+          const maxDim = 36;
+          const scale = Math.min(maxDim / w, maxDim / h);
+          const dw = w * scale;
+          const dh = h * scale;
+          const dx = 32 - dw / 2;
+          const dy = 32 - dh / 2;
+          ctx.drawImage(img, dx, dy, dw, dh);
+        });
+        const ctx = badgeCanvas.getContext('2d', { willReadFrequently: true });
         if (!ctx) {
           resolve(null);
           return;
         }
-        ctx.drawImage(img, 0, 0, w, h);
-        const imageData = ctx.getImageData(0, 0, w, h);
+        const imageData = ctx.getImageData(0, 0, badgeCanvas.width, badgeCanvas.height);
         fuelBrandImageDataCache.set(key, imageData);
         resolve(imageData);
       } catch {
@@ -1054,9 +1067,16 @@ function swapFuelBrandPngOnMap(
   if (activeFuelSwapMaps.has(map)) return;
   activeFuelSwapMaps.add(map);
   try {
-    if (map.hasImage(spriteId)) map.removeImage(spriteId);
-    // Preserves natural non-square dimensions (e.g. Esso 160x115, Tamoil 160x100)
-    map.addImage(spriteId, imageData, { pixelRatio: FUEL_BRAND_PNG_PIXEL_RATIO });
+    if (map.hasImage(spriteId)) {
+      try {
+        map.updateImage(spriteId, imageData);
+      } catch {
+        map.removeImage(spriteId);
+        map.addImage(spriteId, imageData, { pixelRatio: FUEL_BRAND_SPRITE_PIXEL_RATIO });
+      }
+    } else {
+      map.addImage(spriteId, imageData, { pixelRatio: FUEL_BRAND_SPRITE_PIXEL_RATIO });
+    }
     map.triggerRepaint();
   } catch {
     // Ignore while style is mid-reload or map is destroyed

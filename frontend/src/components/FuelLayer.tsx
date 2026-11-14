@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import type { GeoJSONSource, Map as MapLibreMap } from 'maplibre-gl';
+import type { GeoJSONSource, Map as MapLibreMap, SymbolLayerSpecification } from 'maplibre-gl';
 import { API_HTTP_BASE } from '../hooks/useStopArrivals';
 import type { BoundingBox, FuelStationRecord, FuelStationsResponse } from '../types';
 import {
@@ -8,9 +8,9 @@ import {
   safeRemoveLayer,
   safeRemoveSource,
 } from '../utils/mapStyles';
-import { ensureStaticMapSprites, resolveFuelBrandSpriteId } from '../utils/vehicleIcons';
+import { ensureFuelBrandSprite, ensureStaticMapSprites } from '../utils/vehicleIcons';
 
-const FUEL_VISIBLE_ALTITUDE_M = 6_000;
+const FUEL_VISIBLE_ALTITUDE_M = 24_000;
 
 const FUEL_SOURCE_ID = 'fuel-stations-source';
 const FUEL_PINS_LAYER_ID = 'fuel-pins-layer';
@@ -155,8 +155,9 @@ export function FuelLayer({
 
     const centerLat = (bbox.minLat + bbox.maxLat) / 2;
     const centerLon = (bbox.minLon + bbox.maxLon) / 2;
-    const halfLat = Math.min(0.28, latSpan / 2);
-    const halfLon = Math.min(0.38, lonSpan / 2);
+    // cameraBounds adds >=0.45° lat padding; scale query half-span from camera altitude so stations in viewport aren't starved
+    const halfLat = Math.min(latSpan / 2, Math.min(0.22, Math.max(0.025, (altitude / 111_000) * 1.45)));
+    const halfLon = Math.min(lonSpan / 2, Math.min(0.30, Math.max(0.035, (altitude / 78_000) * 1.45)));
     const queryMinLat = centerLat - halfLat;
     const queryMaxLat = centerLat + halfLat;
     const queryMinLon = centerLon - halfLon;
@@ -170,7 +171,7 @@ export function FuelLayer({
           maxLat: queryMaxLat.toFixed(4),
           minLon: queryMinLon.toFixed(4),
           maxLon: queryMaxLon.toFixed(4),
-          max: '80',
+          max: '120',
         });
         if (fuelType) params.set('fuelType', fuelType);
         if (selfOnly) params.set('selfOnly', 'true');
@@ -197,127 +198,161 @@ export function FuelLayer({
     };
   }, [visible, bbox.minLat, bbox.maxLat, bbox.minLon, bbox.maxLon, altitude, fuelType, selfOnly]);
 
+  function buildFuelLayerSpec(): SymbolLayerSpecification {
+    return {
+      id: FUEL_PINS_LAYER_ID,
+      type: 'symbol',
+      source: FUEL_SOURCE_ID,
+      minzoom: 11.2,
+      layout: {
+        'icon-image': ['get', 'iconImage'],
+        'icon-size': ['get', 'iconScale'],
+        'icon-allow-overlap': true,
+        'icon-ignore-placement': true,
+        'text-field': [
+          'case',
+          ['==', ['get', 'hasLabel'], 1],
+          [
+            'format',
+            ['get', 'brandLabel'],
+            { 'text-color': '#111827', 'font-scale': 0.96 },
+            '\n',
+            {},
+            ['get', 'dieselText'],
+            { 'text-color': '#CA8A04', 'font-scale': 1.04 },
+            ['get', 'sepText'],
+            { 'text-color': '#6B7280', 'font-scale': 0.95 },
+            ['get', 'petrolText'],
+            { 'text-color': '#15803D', 'font-scale': 1.04 },
+            ['get', 'gplText'],
+            { 'text-color': '#0369A1', 'font-scale': 0.92 },
+          ],
+          '',
+        ],
+        'text-size': 10,
+        'text-font': ['Noto Sans Bold'],
+        'text-anchor': 'top',
+        'text-offset': [0, 1.48],
+        'text-padding': 7,
+        'text-allow-overlap': ['step', ['zoom'], false, 16.0, true],
+        'text-optional': true,
+        'symbol-sort-key': ['*', -1, ['get', 'isSelected']],
+      },
+      paint: {
+        'text-color': '#111827',
+        'text-halo-color': '#FFFFFF',
+        'text-halo-width': 2.2,
+      },
+    };
+  }
+
   useEffect(() => {
     const features: GeoJSON.Feature[] = [];
 
-    for (let i = 0; i < stations.length; i++) {
-      const s = stations[i];
-      const isSelected = s.id === selectedStationId;
-      const parts = formatFuelLabelParts(s, fuelType, selfOnly);
-      const hasAnyPrice = Boolean(parts.dieselText || parts.petrolText || parts.gplText);
-      const pickId = `fuel::${encodeURIComponent(s.id)}::${encodeURIComponent(s.brand)}::${encodeURIComponent(s.name)}::${encodeURIComponent(parts.hoverSummary)}`;
-      const iconImage = resolveFuelBrandSpriteId(s.brand);
+    if (visible) {
+      for (let i = 0; i < stations.length; i++) {
+        const s = stations[i];
+        const isSelected = s.id === selectedStationId;
+        const parts = formatFuelLabelParts(s, fuelType, selfOnly);
+        const hasAnyPrice = Boolean(parts.dieselText || parts.petrolText || parts.gplText);
+        const pickId = `fuel::${encodeURIComponent(s.id)}::${encodeURIComponent(s.brand)}::${encodeURIComponent(s.name)}::${encodeURIComponent(parts.hoverSummary)}`;
+        const iconImage = ensureFuelBrandSprite(map, s.brand);
 
-      const wantsLabel = isSelected || (hasAnyPrice && altitude <= 5_200);
+        const wantsLabel = isSelected || (hasAnyPrice && altitude <= 5_200);
 
-      features.push({
-        type: 'Feature',
-        geometry: {
-          type: 'Point',
-          coordinates: [s.lon, s.lat],
-        },
-        properties: {
-          pickId,
-          iconImage,
-          iconScale: isSelected ? 0.92 : 0.76,
-          hasLabel: wantsLabel ? 1 : 0,
-          brandLabel: wantsLabel ? parts.brandLabel : '',
-          dieselText: wantsLabel ? parts.dieselText : '',
-          sepText: wantsLabel ? parts.sepText : '',
-          petrolText: wantsLabel ? parts.petrolText : '',
-          gplText: wantsLabel ? parts.gplText : '',
-          isSelected: isSelected ? 1 : 0,
-        },
-      });
+        features.push({
+          type: 'Feature',
+          geometry: {
+            type: 'Point',
+            coordinates: [s.lon, s.lat],
+          },
+          properties: {
+            pickId,
+            iconImage,
+            iconScale: isSelected ? 0.94 : 0.78,
+            hasLabel: wantsLabel ? 1 : 0,
+            brandLabel: wantsLabel ? parts.brandLabel : '',
+            dieselText: wantsLabel ? parts.dieselText : '',
+            sepText: wantsLabel ? parts.sepText : '',
+            petrolText: wantsLabel ? parts.petrolText : '',
+            gplText: wantsLabel ? parts.gplText : '',
+            isSelected: isSelected ? 1 : 0,
+          },
+        });
+      }
     }
 
     fcRef.current = { type: 'FeatureCollection', features };
-    if (!map.isStyleLoaded()) return;
-    const src = map.getSource(FUEL_SOURCE_ID) as GeoJSONSource | undefined;
-    if (src) {
-      src.setData(fcRef.current);
-    }
-  }, [map, stations, altitude, fuelType, selfOnly, selectedStationId]);
-
-  useEffect(() => {
-    const syncLayers = () => {
-      if (!map.isStyleLoaded()) return;
+    try {
+      if (!map.getStyle()) return;
       ensureStaticMapSprites(map);
       ensureOverlayAnchors(map);
-
       if (!map.getSource(FUEL_SOURCE_ID)) {
         map.addSource(FUEL_SOURCE_ID, {
           type: 'geojson',
           data: fcRef.current,
         });
       }
-
       if (!map.getLayer(FUEL_PINS_LAYER_ID)) {
-        map.addLayer(
-          {
-            id: FUEL_PINS_LAYER_ID,
-            type: 'symbol',
-            source: FUEL_SOURCE_ID,
-            minzoom: 12.6,
-            layout: {
-              'icon-image': ['get', 'iconImage'],
-              'icon-size': ['get', 'iconScale'],
-              'icon-allow-overlap': ['step', ['zoom'], false, 15.2, true],
-              'icon-ignore-placement': false,
-              'text-field': [
-                'case',
-                ['==', ['get', 'hasLabel'], 1],
-                [
-                  'format',
-                  ['get', 'brandLabel'],
-                  { 'text-color': '#111827', 'font-scale': 0.96 },
-                  '\n',
-                  {},
-                  ['get', 'dieselText'],
-                  { 'text-color': '#CA8A04', 'font-scale': 1.04 },
-                  ['get', 'sepText'],
-                  { 'text-color': '#6B7280', 'font-scale': 0.95 },
-                  ['get', 'petrolText'],
-                  { 'text-color': '#15803D', 'font-scale': 1.04 },
-                  ['get', 'gplText'],
-                  { 'text-color': '#0369A1', 'font-scale': 0.92 },
-                ],
-                '',
-              ],
-              'text-size': 10,
-              'text-font': ['Noto Sans Bold'],
-              'text-anchor': 'top',
-              'text-offset': [0, 1.48],
-              'text-padding': 7,
-              'text-allow-overlap': ['step', ['zoom'], false, 16.0, true],
-              'text-optional': true,
-              'symbol-sort-key': ['*', -1, ['get', 'isSelected']],
-            },
-            paint: {
-              'text-color': '#111827',
-              'text-halo-color': '#FFFFFF',
-              'text-halo-width': 2.2,
-            },
-          },
-          OVERLAY_ANCHORS.AIRPORTS,
-        );
+        map.addLayer(buildFuelLayerSpec(), OVERLAY_ANCHORS.AIRPORTS);
       }
-
+      if (map.getLayer(FUEL_PINS_LAYER_ID)) {
+        map.setLayoutProperty(FUEL_PINS_LAYER_ID, 'visibility', visible ? 'visible' : 'none');
+      }
       const src = map.getSource(FUEL_SOURCE_ID) as GeoJSONSource | undefined;
       if (src) {
         src.setData(fcRef.current);
       }
+    } catch {
+      // Style may still be initializing; listener below handles it
+    }
+  }, [map, visible, stations, altitude, fuelType, selfOnly, selectedStationId]);
+
+  useEffect(() => {
+    const syncLayers = () => {
+      try {
+        if (!map.getStyle()) return;
+        ensureStaticMapSprites(map);
+        ensureOverlayAnchors(map);
+
+        if (!map.getSource(FUEL_SOURCE_ID)) {
+          map.addSource(FUEL_SOURCE_ID, {
+            type: 'geojson',
+            data: fcRef.current,
+          });
+        }
+
+        if (!map.getLayer(FUEL_PINS_LAYER_ID)) {
+          map.addLayer(buildFuelLayerSpec(), OVERLAY_ANCHORS.AIRPORTS);
+        }
+
+        const src = map.getSource(FUEL_SOURCE_ID) as GeoJSONSource | undefined;
+        if (src) {
+          src.setData(fcRef.current);
+        }
+      } catch {
+        // Ignore transient style errors during map init/reload
+      }
     };
 
-    if (map.isStyleLoaded()) {
-      syncLayers();
-    }
+    const handleStyleData = () => {
+      try {
+        if (!map.getStyle()) return;
+        if (!map.getSource(FUEL_SOURCE_ID) || !map.getLayer(FUEL_PINS_LAYER_ID)) {
+          syncLayers();
+        }
+      } catch {
+        // Ignore mid-destroy style calls
+      }
+    };
+
+    syncLayers();
     map.on('style.load', syncLayers);
-    map.on('styledata', syncLayers);
+    map.on('styledata', handleStyleData);
     map.on('load', syncLayers);
     return () => {
       map.off('style.load', syncLayers);
-      map.off('styledata', syncLayers);
+      map.off('styledata', handleStyleData);
       map.off('load', syncLayers);
       safeRemoveLayer(map, FUEL_PINS_LAYER_ID);
       safeRemoveSource(map, FUEL_SOURCE_ID);

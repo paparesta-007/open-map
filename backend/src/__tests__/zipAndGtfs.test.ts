@@ -1,6 +1,11 @@
 import zlib from 'node:zlib';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { buildCompactGtfsIndex, parseCsvLine } from '../utils/gtfsParser.js';
+import {
+  buildCompactGtfsIndex,
+  computeGtfsPathwayTime,
+  computeStationAccessPathway,
+  parseCsvLine,
+} from '../utils/gtfsParser.js';
 import {
   extractFromZipBuffer,
   fetchSelectiveZipEntries,
@@ -185,5 +190,60 @@ describe('ZIP selective extraction & GTFS CSV parser', () => {
     const streamIdx = buildCompactGtfsIndex(streamExtracted);
     expect(streamIdx.stops.get('CIRIE')?.name).toBe('Ciriè');
     expect(streamIdx.stops.get('SANTHIA')?.name).toBe('Santhià');
+  });
+
+  it('parses GTFS levels.txt and pathways.txt and computes Dijkstra shortest indoor traversal', () => {
+    const files = new Map<string, string>([
+      [
+        'stops.txt',
+        [
+          'stop_id,stop_name,stop_lat,stop_lon,location_type,parent_station,level_id,platform_code',
+          'ST_HUB,Torino Porta Susa,45.0718,7.6656,1,,,',
+          'ENT_NORTH,Ingresso Corso Bolzano,45.0725,7.6660,2,ST_HUB,L0,',
+          'ENT_SOUTH,Ingresso Corso Inghilterra,45.0709,7.6648,2,ST_HUB,L0,',
+          'MEZZ,Atrio Biglietteria,45.0718,7.6656,3,ST_HUB,L_1,',
+          'PLAT_M1,Banchina Metro M1,45.0719,7.6657,0,ST_HUB,L_2,M1',
+          'PLAT_FS2,Binario 2,45.0717,7.6654,0,ST_HUB,L_1,2',
+        ].join('\n'),
+      ],
+      [
+        'levels.txt',
+        ['level_id,level_index,level_name', 'L0,0,Strada', 'L_1,-1,Mezzanino / Binari', 'L_2,-2,Banchina M1'].join('\n'),
+      ],
+      [
+        'pathways.txt',
+        [
+          'pathway_id,from_stop_id,to_stop_id,pathway_mode,is_bidirectional,length,traversal_time',
+          'p1,ENT_NORTH,MEZZ,4,1,24,32',
+          'p2,ENT_SOUTH,MEZZ,2,1,30,48',
+          'p3,MEZZ,PLAT_M1,6,1,6,10',
+          'p4,MEZZ,PLAT_FS2,1,1,75,62',
+          // Direct one-way exit gate from PLAT_M1 directly to MEZZ (faster exit only)
+          'p5,PLAT_M1,ENT_NORTH,7,0,40,28',
+        ].join('\n'),
+      ],
+      ['routes.txt', 'route_id,route_short_name,route_long_name,route_type\nM1,M1,Fermi-Bengasi,1\n'],
+      ['trips.txt', 'trip_id,route_id,direction_id\nt1,M1,0\n'],
+    ]);
+
+    const idx = buildCompactGtfsIndex(files);
+    expect(idx.levels?.get('L_2')?.index).toBe(-2);
+    expect(idx.stationEntrances?.get('ST_HUB')).toEqual(['ENT_NORTH', 'ENT_SOUTH']);
+
+    // Closest to north street point should choose ENT_NORTH -> MEZZ (32s) + MEZZ -> PLAT_M1 (10s) = 42s
+    const northEntry = computeStationAccessPathway(idx, 'PLAT_M1', 45.0726, 7.6661, 'entry');
+    expect(northEntry).not.toBeNull();
+    expect(northEntry!.durationSec).toBe(42);
+    expect(northEntry!.fromNodeId).toBe('ENT_NORTH');
+    expect(northEntry!.source).toBe('gtfs_pathways');
+
+    // Exiting PLAT_M1 to ENT_NORTH uses the faster directional exit gate (28s)
+    const northExit = computeStationAccessPathway(idx, 'PLAT_M1', 45.0726, 7.6661, 'exit');
+    expect(northExit?.durationSec).toBe(28);
+
+    // Interchange between Metro M1 platform and Rail track 2 via Mezzanino = 10 + 62 = 72s
+    const transfer = computeGtfsPathwayTime(idx, 'PLAT_M1', 'PLAT_FS2');
+    expect(transfer?.durationSec).toBe(72);
+    expect(transfer?.distanceMeters).toBe(81);
   });
 });

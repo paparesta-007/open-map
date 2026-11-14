@@ -2,7 +2,11 @@ import { describe, expect, it } from 'vitest';
 import { DEFAULT_TRANSIT_FEEDS } from '../config/transitFeeds.js';
 import { FlightEnrichmentService } from '../services/flightEnrichmentService.js';
 import { RouteGeometryService } from '../services/routeGeometryService.js';
-import { RouteService } from '../services/routeService.js';
+import {
+  estimateStationEndpointAccess,
+  estimateTransferPlatformAccess,
+  RouteService,
+} from '../services/routeService.js';
 import type { ViaggiatrenoService, ViaggiatrenoTrainHint } from '../services/viaggiatrenoService.js';
 import { InMemorySpatialStore } from '../store/spatialStore.js';
 import { buildCompactGtfsIndex, getActiveServiceIdsForDate } from '../utils/gtfsParser.js';
@@ -1229,5 +1233,106 @@ describe('RouteService & TransitFeed Classifiers', () => {
       now,
     );
     expect(itineraries.some((opt) => opt.legs.some((leg) => leg.line === '58'))).toBe(true);
+  });
+
+  it('estimates accurate platform/station access times without penalizing street bus stops', () => {
+    // 1. Plain street bus/tram stop adds 0 artificial indoor penalty
+    const streetBus = estimateStationEndpointAccess({
+      stopId: '2534',
+      stopName: 'Fermata 2534 - FILADELFIA',
+      vehicleType: 'tram',
+      externalLat: 45.039,
+      externalLon: 7.651,
+      direction: 'entry',
+    });
+    expect(streetBus.extraDurationSec).toBe(0);
+    expect(streetBus.source).toBe('none');
+
+    // 2. Metro stop adds realistic mezzanine/escalator access (~75s)
+    const metroStop = estimateStationEndpointAccess({
+      stopId: 'M_PN',
+      stopName: 'METRO PORTA NUOVA',
+      vehicleType: 'metro',
+      externalLat: 45.061,
+      externalLon: 7.678,
+      direction: 'entry',
+    });
+    expect(metroStop.extraDurationSec).toBe(75);
+    expect(metroStop.note).toContain('metro');
+
+    // 3. Major railway hub scales accurately by platform track number when known
+    const pnBin2 = estimateStationEndpointAccess({
+      stopId: 'FS_PN',
+      stopName: 'TORINO PORTA NUOVA',
+      vehicleType: 'train',
+      externalLat: 45.063,
+      externalLon: 7.678,
+      direction: 'entry',
+      platformLabel: 'Bin. 2',
+    });
+    const pnBin14 = estimateStationEndpointAccess({
+      stopId: 'FS_PN',
+      stopName: 'TORINO PORTA NUOVA',
+      vehicleType: 'train',
+      externalLat: 45.063,
+      externalLon: 7.678,
+      direction: 'entry',
+      platformLabel: 'Bin. 14',
+    });
+    expect(pnBin2.extraDurationSec).toBeGreaterThan(60);
+    expect(pnBin14.extraDurationSec).toBeGreaterThan(pnBin2.extraDurationSec);
+    expect(pnBin14.note).toContain('Bin. 14');
+
+    // 4. Rail->Rail track subpass scales with track delta
+    const subpass = estimateTransferPlatformAccess({
+      fromStopId: 'FS_PN',
+      toStopId: 'FS_PN',
+      fromName: 'TORINO PORTA NUOVA',
+      toName: 'TORINO PORTA NUOVA',
+      fromLat: 45.0617,
+      fromLon: 7.6791,
+      toLat: 45.0617,
+      toLon: 7.6791,
+      fromType: 'train',
+      toType: 'train',
+      sameFeed: true,
+      fromPlatformLabel: 'Bin. 2',
+      toPlatformLabel: 'Bin. 12',
+    });
+    expect(subpass.extraDurationSec).toBe(165);
+    expect(subpass.note).toContain('Bin. 2 → 12');
+
+    // 5. GTFS Pathways overrides heuristics when present
+    const idxWithPathways = buildCompactGtfsIndex(
+      new Map([
+        [
+          'stops.txt',
+          [
+            'stop_id,stop_name,stop_lat,stop_lon,location_type,parent_station',
+            'ST_HUB,Torino Porta Nuova,45.0617,7.6791,1,',
+            'E1,Atrio Piazza Carlo Felice,45.0622,7.6789,2,ST_HUB',
+            'P2,Binario 2,45.0615,7.6792,0,ST_HUB',
+          ].join('\n'),
+        ],
+        [
+          'pathways.txt',
+          'pathway_id,from_stop_id,to_stop_id,pathway_mode,is_bidirectional,length,traversal_time\nw1,E1,P2,1,1,120,105\n',
+        ],
+        ['routes.txt', 'route_id,route_short_name,route_type\nREG,REG,2\n'],
+        ['trips.txt', 'trip_id,route_id\nt1,REG\n'],
+      ]),
+    );
+    const pwEntry = estimateStationEndpointAccess({
+      index: idxWithPathways,
+      stopId: 'P2',
+      stopName: 'TORINO PORTA NUOVA',
+      vehicleType: 'train',
+      externalLat: 45.0625,
+      externalLon: 7.679,
+      direction: 'entry',
+      platformLabel: 'Bin. 2',
+    });
+    expect(pwEntry.source).toBe('gtfs_pathways');
+    expect(pwEntry.extraDurationSec).toBe(105);
   });
 });
