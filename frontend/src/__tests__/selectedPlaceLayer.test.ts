@@ -40,23 +40,32 @@ describe('buildSelectedPlaceGeoJson', () => {
 });
 
 describe('ensureOverlayAnchors', () => {
-  it('skips adding sources and layers before the MapLibre style has loaded', () => {
-    const addSource = vi.fn();
-    const addLayer = vi.fn();
-    const map = {
-      isStyleLoaded: () => false,
+  it('returns false without throwing when style JSON is not ready yet', () => {
+    const mapWithoutStyle = {
+      getStyle: () => undefined,
       getSource: vi.fn(),
       getLayer: vi.fn(),
-      addSource,
-      addLayer,
+      addSource: vi.fn(),
+      addLayer: vi.fn(),
     } as unknown as MapLibreMap;
 
-    expect(() => ensureOverlayAnchors(map)).not.toThrow();
-    expect(addSource).not.toHaveBeenCalled();
-    expect(addLayer).not.toHaveBeenCalled();
+    expect(ensureOverlayAnchors(mapWithoutStyle)).toBe(false);
+
+    const throwingMap = {
+      getStyle: () => ({ layers: [] }),
+      getSource: () => undefined,
+      getLayer: () => undefined,
+      addSource: () => {
+        throw new Error('Style is not done loading.');
+      },
+      addLayer: vi.fn(),
+    } as unknown as MapLibreMap;
+
+    expect(() => ensureOverlayAnchors(throwingMap)).not.toThrow();
+    expect(ensureOverlayAnchors(throwingMap)).toBe(false);
   });
 
-  it('adds anchor source and all ordered anchor layers once style is loaded', () => {
+  it('adds anchor source and all ordered anchor layers on style.load even while tiles still stream (isStyleLoaded() === false)', () => {
     const sources = new Set<string>();
     const layers = new Set<string>();
     const addSource = vi.fn((id: string) => {
@@ -66,14 +75,15 @@ describe('ensureOverlayAnchors', () => {
       layers.add(layer.id);
     });
     const map = {
-      isStyleLoaded: () => true,
+      isStyleLoaded: () => false,
+      getStyle: () => ({ layers: [] }),
       getSource: (id: string) => (sources.has(id) ? {} : undefined),
       getLayer: (id: string) => (layers.has(id) ? {} : undefined),
       addSource,
       addLayer,
     } as unknown as MapLibreMap;
 
-    ensureOverlayAnchors(map);
+    expect(ensureOverlayAnchors(map)).toBe(true);
     expect(sources.has('overlay-anchor-src')).toBe(true);
     for (const anchorId of Object.values(OVERLAY_ANCHORS)) {
       expect(layers.has(anchorId)).toBe(true);

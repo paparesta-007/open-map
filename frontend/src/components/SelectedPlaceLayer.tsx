@@ -123,12 +123,8 @@ export function SelectedPlaceLayer({ map, place }: SelectedPlaceLayerProps) {
     const data = buildSelectedPlaceGeoJson(place);
 
     const ensureLayers = () => {
-      const styleReady =
-        typeof map.isStyleLoaded === 'function' ? map.isStyleLoaded() : Boolean(map.getStyle());
-      if (!styleReady) return;
-
       try {
-        ensureOverlayAnchors(map);
+        if (!ensureOverlayAnchors(map)) return;
         ensurePlacePinImage(map);
 
         if (!map.getSource(PLACE_SOURCE_ID)) {

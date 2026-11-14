@@ -204,8 +204,17 @@ export function VehicleLayer({
   // Attach GeoJSON sources, crisp 3x sprites & MapLibre GPU layers (resilient across style swaps)
   useEffect(() => {
     const setupLayers = () => {
-      ensureStaticMapSprites(map);
-      ensureOverlayAnchors(map);
+      try {
+        if (
+          map.getSource(VEHICLES_SRC) &&
+          map.getSource(CONES_SRC) &&
+          map.getSource(MODELS_3D_SRC) &&
+          map.getLayer(LAYER_LABELS)
+        ) {
+          return;
+        }
+        ensureStaticMapSprites(map);
+        if (!ensureOverlayAnchors(map)) return;
 
       if (!map.getSource(VEHICLES_SRC)) {
         map.addSource(VEHICLES_SRC, {
@@ -370,13 +379,15 @@ export function VehicleLayer({
         );
       }
 
-      dirtyRef.current = true;
+        dirtyRef.current = true;
+      } catch {
+        // Style JSON may still be initializing; style.load / styledata below will retry.
+      }
     };
 
-    if (map.isStyleLoaded()) {
-      setupLayers();
-    }
+    setupLayers();
     map.on('style.load', setupLayers);
+    map.on('styledata', setupLayers);
 
     // Real-time GPU interpolation & GeoJSON push loop
     let rafId = 0;
@@ -987,6 +998,7 @@ export function VehicleLayer({
       map.off('zoomend', endInteraction);
       map.off('pitchend', endInteraction);
       map.off('style.load', setupLayers);
+      map.off('styledata', setupLayers);
       for (const layerId of ALL_VEHICLE_LAYERS) {
         safeRemoveLayer(map, layerId);
       }

@@ -239,11 +239,14 @@ const ORDERED_ANCHORS = [
   OVERLAY_ANCHORS.VEHICLES,
 ];
 
-export function ensureOverlayAnchors(map: MapLibreMap): void {
-  if (typeof map.isStyleLoaded === 'function' && !map.isStyleLoaded()) {
-    return;
-  }
+export function ensureOverlayAnchors(map: MapLibreMap): boolean {
+  // Note: do NOT gate on map.isStyleLoaded() — in MapLibre GL JS, isStyleLoaded() returns false
+  // whenever vector tiles or GeoJSON updates are still streaming, even after `style.load` has fired
+  // (when style._loaded is already true and addSource/addLayer are valid).
   try {
+    if (typeof map.getStyle === 'function' && !map.getStyle()) {
+      return false;
+    }
     if (!map.getSource('overlay-anchor-src')) {
       map.addSource('overlay-anchor-src', {
         type: 'geojson',
@@ -260,8 +263,10 @@ export function ensureOverlayAnchors(map: MapLibreMap): void {
         });
       }
     }
+    return true;
   } catch {
-    // Style may still be initializing or mid-swap; style listeners will retry.
+    // Style JSON may still be initializing (Style is not done loading); callers retry on style.load/styledata.
+    return false;
   }
 }
 
