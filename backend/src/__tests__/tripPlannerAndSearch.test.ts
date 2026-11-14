@@ -1,7 +1,9 @@
 import { describe, expect, it, vi } from 'vitest';
 import { createServerApp } from '../app.js';
 import type { TransitFeedConfig } from '../config/transitFeeds.js';
+import { AirportService } from '../services/airportService.js';
 import { RouteService } from '../services/routeService.js';
+import { TripPlannerService, estimateParkingSearchSec } from '../services/tripPlannerService.js';
 import { InMemorySpatialStore } from '../store/spatialStore.js';
 import { buildCompactGtfsIndex } from '../utils/gtfsParser.js';
 
@@ -350,5 +352,120 @@ describe('Unified Search, Nearby Hub & Multi-Modal Trip Planner A->B', () => {
     expect(snapSpy).toHaveBeenCalled();
     const trainLeg = trainOpt!.legs.find((l) => l.mode === 'transit' && l.vehicleType === 'train');
     expect(trainLeg?.shape).toEqual(snappedCoords);
+  });
+
+  it('scales parking search by free spots, omits car_park without live spots, enforces realistic bike/walk speed, and puts bike/sharing last', async () => {
+    expect(estimateParkingSearchSec(4)).toBeGreaterThan(estimateParkingSearchSec(10));
+    expect(estimateParkingSearchSec(10)).toBeGreaterThan(estimateParkingSearchSec(45));
+    expect(estimateParkingSearchSec(45)).toBeGreaterThanOrEqual(estimateParkingSearchSec(150));
+
+    const store = new InMemorySpatialStore();
+    const routeService = new RouteService(store, []);
+    const airportService = new AirportService(store);
+
+    let liveSpots: number | null = 8;
+    const planner = new TripPlannerService({
+      store,
+      routeService,
+      airportService,
+      fuelPriceService: { findNearestStation: () => null } as any,
+      gbfsService: {
+        getMicromobilityInBounds: async () => ({
+          total: 1,
+          systems: [],
+          items: [
+            {
+              id: 'lime:999',
+              systemId: 'lime-torino',
+              operator: 'Lime',
+              brandKey: 'lime',
+              city: 'Torino',
+              category: 'scooter',
+              name: 'Lime #999',
+              lat: 45.0622,
+              lon: 7.6782,
+              batteryPct: 90,
+              rangeMeters: 22000,
+              freeBikes: null,
+              freeDocks: null,
+              capacity: null,
+            },
+          ],
+        }),
+      } as any,
+      parkingService: {
+        getParkingsInBounds: () => ({
+          total: liveSpots !== null ? 1 : 0,
+          sources: {} as any,
+          parkings:
+            liveSpots !== null
+              ? [
+                  {
+                    id: 'pk-live',
+                    source: 'torino-5t' as const,
+                    name: 'Porta Nuova Garage',
+                    city: 'Torino',
+                    lat: 45.1065,
+                    lon: 7.724,
+                    freeSpots: liveSpots,
+                    occupiedSpots: 200 - liveSpots,
+                    totalSpots: 200,
+                    occupancyPct: Math.round(((200 - liveSpots) / 200) * 100),
+                    availability: liveSpots <= 10 ? ('low' as const) : ('ok' as const),
+                  },
+                ]
+              : [],
+        }),
+      } as any,
+      allowRemoteOsrm: false,
+    });
+
+    // ~6.2 km straight / ~7.7 km road/bike distance
+    const planFew = await planner.planTrip(
+      { lat: 45.0621, lon: 7.6781, name: 'Origine' },
+      { lat: 45.106, lon: 7.7235, name: 'Destinazione' },
+    );
+
+    const carDirect = planFew.options.find((o) => o.modeSummary === 'car');
+    const carParkFew = planFew.options.find((o) => o.modeSummary === 'car_park');
+    const bikeOpt = planFew.options.find((o) => o.modeSummary === 'bike');
+    const sharingOpt = planFew.options.find((o) => o.modeSummary === 'micromobility');
+
+    expect(carDirect?.parkingSearchSec).toBeUndefined();
+    expect(carParkFew).toBeDefined();
+    expect(carParkFew?.parkingSearchSec).toBe(300);
+    expect(carParkFew?.selectedParking?.freeSpots).toBe(8);
+    expect(bikeOpt).toBeDefined();
+    expect(sharingOpt).toBeDefined();
+
+    // Realistic urban bike speed (~14.5 km/h): ~7.7 km must be >= 25 min, never ~12 min
+    expect(bikeOpt!.totalDurationSec).toBeGreaterThanOrEqual(25 * 60);
+
+    // Bike & sharing must be placed at the bottom of options
+    const n = planFew.options.length;
+    const bottomTwo = planFew.options.slice(n - 2).map((o) => o.modeSummary);
+    expect(bottomTwo).toContain('bike');
+    expect(bottomTwo).toContain('micromobility');
+    expect(planFew.options[n - 2].totalDurationSec).toBeLessThanOrEqual(
+      planFew.options[n - 1].totalDurationSec,
+    );
+
+    // Plenty of free spots -> shorter search penalty than 8 free spots
+    liveSpots = 85;
+    const planMany = await planner.planTrip(
+      { lat: 45.0621, lon: 7.6781, name: 'Origine' },
+      { lat: 45.106, lon: 7.7235, name: 'Destinazione' },
+    );
+    const carParkMany = planMany.options.find((o) => o.modeSummary === 'car_park');
+    expect(carParkMany?.parkingSearchSec).toBeLessThan(carParkFew!.parkingSearchSec!);
+
+    // No live parking spots -> omit car_park option completely
+    liveSpots = null;
+    const planNoLive = await planner.planTrip(
+      { lat: 45.0621, lon: 7.6781, name: 'Origine' },
+      { lat: 45.106, lon: 7.7235, name: 'Destinazione' },
+    );
+    expect(planNoLive.options.some((o) => o.modeSummary === 'car_park')).toBe(false);
+    expect(planNoLive.options.some((o) => o.modeSummary === 'car')).toBe(true);
   });
 });

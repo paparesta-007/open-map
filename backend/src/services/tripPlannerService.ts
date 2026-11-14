@@ -8,6 +8,7 @@ import type {
   RouteStepInstruction,
   TripLeg,
   TripOption,
+  TripOptionSummaryMode,
   TripPlanResponse,
   TripPlannerPoint,
 } from '../types.js';
@@ -23,6 +24,19 @@ interface OsrmRouteResult {
   durationSec: number;
   shape: Array<[number, number]>;
   steps: RouteStepInstruction[];
+}
+
+/**
+ * Estimates extra circling/maneuvering time inside a live public car park
+ * based on remaining free spots (fewer free spots = noticeably longer search).
+ */
+export function estimateParkingSearchSec(freeSpots: number): number {
+  if (freeSpots <= 5) return 420; // ~7 min
+  if (freeSpots <= 10) return 300; // 5 min
+  if (freeSpots <= 25) return 180; // 3 min
+  if (freeSpots <= 60) return 120; // 2 min
+  if (freeSpots <= 120) return 60; // 1 min
+  return 45;
 }
 
 function buildCurvedOrDirectLine(
@@ -152,9 +166,20 @@ export class TripPlannerService {
         .map(translateOsrmStep)
         .filter((s: RouteStepInstruction) => s.distanceMeters > 0 || s.instruction.includes('Arrivo'));
 
+      const distanceMeters = Math.round(Number(route.distance || 0));
+      let durationSec = Math.round(Number(route.duration || 0));
+      // Public OSRM demo serves car speeds on /cycling and /foot; enforce realistic human pace.
+      if (profile === 'cycling') {
+        const realisticBikeSec = Math.max(120, Math.round(distanceMeters / 4.03) + 60);
+        durationSec = Math.max(durationSec, realisticBikeSec);
+      } else if (profile === 'foot') {
+        const realisticWalkSec = Math.max(60, Math.round(distanceMeters / 1.32));
+        durationSec = Math.max(durationSec, realisticWalkSec);
+      }
+
       return {
-        distanceMeters: Math.round(Number(route.distance || 0)),
-        durationSec: Math.round(Number(route.duration || 0)),
+        distanceMeters,
+        durationSec,
         shape,
         steps,
       };
@@ -279,7 +304,7 @@ export class TripPlannerService {
     const nearbyParkings: ParkingRecord[] =
       destParkingsRes.status === 'fulfilled'
         ? destParkingsRes.value.parkings
-            .filter((p) => (p.freeSpots ?? 0) > 0)
+            .filter((p) => p.freeSpots !== null && p.freeSpots > 0)
             .sort(
               (a, b) =>
                 haversineDistanceMeters(to.lat, to.lon, a.lat, a.lon) -
@@ -301,7 +326,7 @@ export class TripPlannerService {
       arrivalMs: departureMs + driveData.durationSec * 1000,
       estimatedCostEur: fuelCostEur,
       co2Grams: Math.round(driveKm * 138),
-      hasLiveData: nearbyParkings.length > 0 || Boolean(fuelStation),
+      hasLiveData: Boolean(fuelStation),
       tags: ['direct'],
       parkingSuggestions: nearbyParkings.length > 0 ? nearbyParkings : undefined,
       fuelEstimate: {
@@ -329,11 +354,12 @@ export class TripPlannerService {
       ],
     });
 
-    // Dedicated Car + Live Public Parking option when a live parking lot has free spots near destination
+    // Dedicated Car + Live Public Parking option ONLY when live real-time spots are available near destination
     if (nearbyParkings.length > 0) {
       const bestP = nearbyParkings[0];
+      const freeSpots = bestP.freeSpots ?? 0;
       const walkFromP = Math.round(haversineDistanceMeters(bestP.lat, bestP.lon, to.lat, to.lon));
-      if (walkFromP >= 40 && walkFromP <= 1400) {
+      if (freeSpots > 0 && walkFromP <= 1400) {
         const parkDrive =
           (await this.fetchOsrmRoute('driving', from, {
             lat: bestP.lat,
@@ -345,13 +371,51 @@ export class TripPlannerService {
             shape: buildCurvedOrDirectLine(from.lat, from.lon, bestP.lat, bestP.lon),
             steps: driveData.steps,
           };
-        const finalWalkSec = Math.max(60, Math.round(walkFromP / 1.28));
-        const totalParkDur = parkDrive.durationSec + finalWalkSec;
+        const parkingSearchSec = estimateParkingSearchSec(freeSpots);
+        const searchMin = Math.max(1, Math.round(parkingSearchSec / 60));
+        const finalWalkSec = walkFromP >= 25 ? Math.max(30, Math.round(walkFromP / 1.32)) : 0;
+        const totalParkDur = parkDrive.durationSec + parkingSearchSec + finalWalkSec;
+        const parkLegs: TripLeg[] = [
+          {
+            mode: 'car',
+            fromName: fromLabel,
+            toName: bestP.name,
+            fromLat: from.lat,
+            fromLon: from.lon,
+            toLat: bestP.lat,
+            toLon: bestP.lon,
+            distanceMeters: parkDrive.distanceMeters,
+            durationSec: parkDrive.durationSec,
+            departureMs,
+            arrivalMs: departureMs + parkDrive.durationSec * 1000,
+            shape: parkDrive.shape,
+            steps: parkDrive.steps,
+          },
+        ];
+        if (finalWalkSec > 0) {
+          parkLegs.push({
+            mode: 'walk',
+            fromName: bestP.name,
+            toName: toLabel,
+            fromLat: bestP.lat,
+            fromLon: bestP.lon,
+            toLat: to.lat,
+            toLon: to.lon,
+            distanceMeters: walkFromP,
+            durationSec: finalWalkSec,
+            departureMs: departureMs + (parkDrive.durationSec + parkingSearchSec) * 1000,
+            arrivalMs: departureMs + totalParkDur * 1000,
+            shape: [
+              [bestP.lat, bestP.lon],
+              [to.lat, to.lon],
+            ],
+          });
+        }
         allOptions.push({
           id: `car-park-${bestP.id}`,
           modeSummary: 'car_park',
           title: `Auto + Parcheggio ${bestP.name}`,
-          subtitle: `${bestP.freeSpots} posti liberi ora · ${walkFromP}m a piedi finali`,
+          subtitle: `${freeSpots} posti liberi · +${searchMin} min ricerca posto${walkFromP >= 25 ? ` · ${walkFromP}m a piedi` : ''}`,
           totalDurationSec: totalParkDur,
           totalDistanceMeters: parkDrive.distanceMeters + walkFromP,
           walkingDistanceMeters: walkFromP,
@@ -362,6 +426,8 @@ export class TripPlannerService {
           co2Grams: Math.round((parkDrive.distanceMeters / 1000) * 138),
           hasLiveData: true,
           tags: ['live'],
+          parkingSearchSec,
+          selectedParking: bestP,
           parkingSuggestions: nearbyParkings,
           fuelEstimate: {
             fuelType: 'Benzina',
@@ -369,53 +435,20 @@ export class TripPlannerService {
             estimatedEur: fuelCostEur,
             avgPricePerLiter,
           },
-          legs: [
-            {
-              mode: 'car',
-              fromName: fromLabel,
-              toName: bestP.name,
-              fromLat: from.lat,
-              fromLon: from.lon,
-              toLat: bestP.lat,
-              toLon: bestP.lon,
-              distanceMeters: parkDrive.distanceMeters,
-              durationSec: parkDrive.durationSec,
-              departureMs,
-              arrivalMs: departureMs + parkDrive.durationSec * 1000,
-              shape: parkDrive.shape,
-              steps: parkDrive.steps,
-            },
-            {
-              mode: 'walk',
-              fromName: bestP.name,
-              toName: toLabel,
-              fromLat: bestP.lat,
-              fromLon: bestP.lon,
-              toLat: to.lat,
-              toLon: to.lon,
-              distanceMeters: walkFromP,
-              durationSec: finalWalkSec,
-              departureMs: departureMs + parkDrive.durationSec * 1000,
-              arrivalMs: departureMs + totalParkDur * 1000,
-              shape: [
-                [bestP.lat, bestP.lon],
-                [to.lat, to.lon],
-              ],
-            },
-          ],
+          legs: parkLegs,
         });
       }
     }
 
     // 3. Bike & Live GBFS Sharing (Lime / Dott / Bird / Cooltra / BikeMi)
     if (distKm <= 25) {
-      const bikeFallbackDist = Math.round(straightDistanceMeters * 1.22);
+      const bikeFallbackDist = Math.round(straightDistanceMeters * 1.24);
       const bikeData: OsrmRouteResult =
         bikeRes.status === 'fulfilled' && bikeRes.value
           ? bikeRes.value
           : {
               distanceMeters: bikeFallbackDist,
-              durationSec: Math.max(120, Math.round(bikeFallbackDist / 4.3)), // ~15.5 km/h
+              durationSec: Math.max(120, Math.round(bikeFallbackDist / 4.03) + 60), // ~14.5 km/h urban bike pace
               shape: buildCurvedOrDirectLine(from.lat, from.lon, to.lat, to.lon),
               steps: [],
             };
@@ -473,11 +506,11 @@ export class TripPlannerService {
         const walkToVehicleM = Math.round(
           haversineDistanceMeters(from.lat, from.lon, sItem.lat, sItem.lon),
         );
-        const walkSec = walkToVehicleM > 25 ? Math.round(walkToVehicleM / 1.28) : 0;
+        const walkSec = walkToVehicleM > 25 ? Math.round(walkToVehicleM / 1.32) : 0;
         const rideDistM = Math.round(
-          haversineDistanceMeters(sItem.lat, sItem.lon, to.lat, to.lon) * 1.18,
+          haversineDistanceMeters(sItem.lat, sItem.lon, to.lat, to.lon) * 1.24,
         );
-        const rideSec = Math.max(120, Math.round(rideDistM / 4.8)); // ~17.3 km/h e-scooter/ebike
+        const rideSec = Math.max(120, Math.round(rideDistM / 4.45) + 60); // ~16.0 km/h + unlock overhead
         const totalSharingSec = walkSec + rideSec;
         const estCost = Number((1.0 + (rideSec / 60) * 0.25).toFixed(2));
         const batLabel = sItem.batteryPct !== null ? ` · batteria ${sItem.batteryPct}%` : '';
@@ -725,7 +758,13 @@ export class TripPlannerService {
       }
     }
 
-    allOptions.sort((a, b) => a.totalDurationSec - b.totalDurationSec);
+    const tierRank = (mode: TripOptionSummaryMode): number =>
+      mode === 'bike' || mode === 'micromobility' ? 1 : 0;
+    allOptions.sort(
+      (a, b) =>
+        tierRank(a.modeSummary) - tierRank(b.modeSummary) ||
+        a.totalDurationSec - b.totalDurationSec,
+    );
 
     if (transitRes.status === 'fulfilled' && transitRes.value.length === 0) {
       warnings.push(

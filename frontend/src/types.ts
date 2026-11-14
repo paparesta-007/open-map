@@ -607,6 +607,8 @@ export interface TripOption {
   tags: TripOptionCategory[];
   legs: TripLeg[];
   coincidenceSummary?: CoincidenceSummary;
+  parkingSearchSec?: number;
+  selectedParking?: ParkingRecord;
   parkingSuggestions?: ParkingRecord[];
   sharingSuggestion?: MicromobilityRecord;
   fuelEstimate?: {

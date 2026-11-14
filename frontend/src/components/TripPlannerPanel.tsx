@@ -185,6 +185,30 @@ function renderJourneyChain(opt: TripOption) {
     return leg.durationSec >= 90;
   });
 
+  if (opt.modeSummary === 'car_park' && opt.selectedParking) {
+    const walkLeg = opt.legs.find((l) => l.mode === 'walk');
+    const walkMins = walkLeg ? Math.max(1, Math.round(walkLeg.durationSec / 60)) : 0;
+    return (
+      <div className="flex flex-wrap items-center gap-1.5">
+        {renderChainLegChip(opt.legs[0], `${opt.id}-car`)}
+        <ChevronRight className="h-3 w-3 shrink-0 text-neutral-300" />
+        <span className="inline-flex shrink-0 items-center gap-1 rounded-md border border-emerald-200 bg-emerald-50 px-2 py-0.5 text-xs font-semibold text-[#15803D]">
+          <SquareParking className="h-3.5 w-3.5" />
+          <span className="tnum">{opt.selectedParking.freeSpots} liberi</span>
+        </span>
+        {walkMins > 0 && (
+          <>
+            <ChevronRight className="h-3 w-3 shrink-0 text-neutral-300" />
+            <span className="inline-flex shrink-0 items-center gap-0.5 text-xs font-medium text-neutral-600">
+              <Footprints className="h-3.5 w-3.5 text-neutral-500" />
+              <span className="tnum">{walkMins}</span>
+            </span>
+          </>
+        )}
+      </div>
+    );
+  }
+
   return (
     <div className="flex flex-wrap items-center gap-1.5">
       {visibleLegs.map((leg, idx) => (
@@ -411,7 +435,16 @@ export function TripPlannerPanel({
       return true;
     });
 
+    const bikeTier = (opt: TripOption): number =>
+      modeFilter === 'all' &&
+      sortBy !== 'greenest' &&
+      (opt.modeSummary === 'bike' || opt.modeSummary === 'micromobility')
+        ? 1
+        : 0;
+
     return [...filtered].sort((a, b) => {
+      const tierDiff = bikeTier(a) - bikeTier(b);
+      if (tierDiff !== 0) return tierDiff;
       if (sortBy === 'cheapest') {
         return (a.estimatedCostEur ?? 999) - (b.estimatedCostEur ?? 999) || a.totalDurationSec - b.totalDurationSec;
       }
@@ -1212,6 +1245,45 @@ export function TripPlannerPanel({
                 </div>
               </div>
 
+              {detailOption.modeSummary === 'car_park' && detailOption.selectedParking && (
+                <div className="rounded-2xl border border-emerald-200 bg-emerald-50/75 p-4">
+                  <div className="flex items-start justify-between gap-3">
+                    <div className="min-w-0">
+                      <div className="inline-flex items-center gap-1.5 text-xs font-semibold text-[#15803D]">
+                        <span className="h-1.5 w-1.5 rounded-full bg-[#15803D] animate-pulse" />
+                        <span>Parcheggio Real-Time</span>
+                      </div>
+                      <div className="mt-1 truncate text-[15px] font-semibold text-neutral-900">
+                        {detailOption.selectedParking.name}
+                      </div>
+                      <div className="mt-0.5 text-[13px] text-neutral-600">
+                        +{Math.max(1, Math.round((detailOption.parkingSearchSec ?? 0) / 60))} min ricerca posto stimata
+                        {(detailOption.selectedParking.freeSpots ?? 0) <= 10
+                          ? ' (posti limitati)'
+                          : ' (buona disponibilità)'}
+                      </div>
+                    </div>
+                    <div className="shrink-0 text-right tnum">
+                      <div className="text-lg font-bold text-[#15803D]">
+                        {detailOption.selectedParking.freeSpots}
+                      </div>
+                      <div className="text-xs text-neutral-500">
+                        {detailOption.selectedParking.totalSpots
+                          ? `su ${detailOption.selectedParking.totalSpots} posti`
+                          : 'posti liberi'}
+                      </div>
+                    </div>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => onSelectParking(detailOption.selectedParking!)}
+                    className="mt-3 w-full rounded-xl border border-emerald-200 bg-white px-3 py-2 text-[13px] font-medium text-[#15803D] hover:bg-emerald-50 transition cursor-pointer"
+                  >
+                    Apri dettagli e tariffe parcheggio
+                  </button>
+                </div>
+              )}
+
               {detailOption.parkingSuggestions && detailOption.parkingSuggestions.length > 0 && (
                 <div className="rounded-2xl border border-neutral-200 bg-white p-4">
                   <div className="mb-2 flex items-center gap-1.5 text-xs font-semibold text-[#1D4ED8]">
@@ -1294,6 +1366,18 @@ export function TripPlannerPanel({
                     </span>
                     <ChevronRight className="h-4 w-4 shrink-0 text-neutral-400" />
                   </div>
+
+                  {opt.modeSummary === 'car_park' && opt.selectedParking && (
+                    <div className="mt-2 flex items-center justify-between gap-2 rounded-xl border border-emerald-200/80 bg-emerald-50/75 px-3 py-1.5 text-xs">
+                      <span className="inline-flex min-w-0 items-center gap-1.5 font-medium text-emerald-950">
+                        <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-[#15803D] animate-pulse" />
+                        <span className="truncate">{opt.selectedParking.name}</span>
+                      </span>
+                      <span className="shrink-0 tnum font-semibold text-[#15803D]">
+                        {opt.selectedParking.freeSpots} posti · +{Math.max(1, Math.round((opt.parkingSearchSec ?? 0) / 60))}m ricerca
+                      </span>
+                    </div>
+                  )}
 
                   {showCriticalSync && opt.coincidenceSummary && (
                     <div
