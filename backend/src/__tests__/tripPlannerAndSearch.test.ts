@@ -207,6 +207,23 @@ describe('Unified Search, Nearby Hub & Multi-Modal Trip Planner A->B', () => {
     expect(lineSearchRes.statusCode).toBe(200);
     expect(lineSearchRes.json().routes[0]?.line).toBe('4');
 
+    const coordSearchRes = await ctx.fastify.inject({
+      method: 'GET',
+      url: '/api/search?q=45.0703,%207.6869&remotePlaces=0',
+    });
+    expect(coordSearchRes.statusCode).toBe(200);
+    const coordPlaces = coordSearchRes.json().places;
+    expect(coordPlaces[0]?.kind).toBe('coordinate');
+    expect(coordPlaces[0]?.lat).toBeCloseTo(45.0703, 4);
+    expect(coordPlaces[0]?.lon).toBeCloseTo(7.6869, 4);
+
+    const reverseRes = await ctx.fastify.inject({
+      method: 'GET',
+      url: '/api/reverse?lat=45.0703&lon=7.6869&name=Punto%20Test',
+    });
+    expect(reverseRes.statusCode).toBe(200);
+    expect(reverseRes.json().place?.name).toBe('Punto Test');
+
     // 2. Multi-modal A->B Plan returns ALL options: transit (Linea 4), car + park, bike, micromobility (Lime), walk
     const planRes = await ctx.fastify.inject({
       method: 'GET',

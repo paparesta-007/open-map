@@ -470,9 +470,48 @@ export function FilterHUD({
                   } else if (e.key === 'ArrowUp' && visibleItems.length > 0) {
                     e.preventDefault();
                     setActiveResultIdx((idx) => (idx - 1 + visibleItems.length) % visibleItems.length);
-                  } else if (e.key === 'Enter' && visibleItems[activeResultIdx]) {
+                  } else if (e.key === 'Enter') {
                     e.preventDefault();
-                    triggerItem(visibleItems[activeResultIdx]);
+                    if (visibleItems[activeResultIdx]) {
+                      triggerItem(visibleItems[activeResultIdx]);
+                      return;
+                    }
+                    const qNow = search.trim();
+                    if (qNow.length >= 2) {
+                      setSearchLoading(true);
+                      const params = new URLSearchParams({ q: qNow, limit: '8' });
+                      if (viewportCenter) {
+                        params.set('lat', String(viewportCenter.lat));
+                        params.set('lon', String(viewportCenter.lon));
+                      }
+                      fetch(`${API_HTTP_BASE}/api/search?${params.toString()}`)
+                        .then((r) => (r.ok ? (r.json() as Promise<UnifiedSearchResponse>) : null))
+                        .then((json) => {
+                          if (!json) return;
+                          setSearchResults(json);
+                          const firstPlace = json.places?.[0];
+                          const firstStop = json.stops?.[0];
+                          const firstRoute = json.routes?.[0];
+                          const firstVeh = json.vehicles?.[0];
+                          if (firstPlace) {
+                            setSearchFocused(false);
+                            onSelectPlaceFromSearch?.(firstPlace);
+                          } else if (firstStop) {
+                            setSearchFocused(false);
+                            onSelectStopFromSearch?.(firstStop);
+                          } else if (firstRoute) {
+                            setSearchFocused(false);
+                            onSelectLineFromSearch?.(firstRoute);
+                          } else if (firstVeh) {
+                            setSearchFocused(false);
+                            onSelectFromSearch(firstVeh);
+                          }
+                        })
+                        .catch(() => {
+                          // ignore transient search errors
+                        })
+                        .finally(() => setSearchLoading(false));
+                    }
                   } else if (e.key === 'Escape') {
                     setSearchFocused(false);
                     if (search) onSearchChange('');
@@ -782,10 +821,18 @@ export function FilterHUD({
 
                     if (entry.kind === 'place') {
                       const pl = entry.item;
+                      const kindText =
+                        pl.kind === 'address'
+                          ? 'Via / Indirizzo'
+                          : pl.kind === 'coordinate'
+                            ? 'Coordinate'
+                            : pl.kind === 'city'
+                              ? 'Città'
+                              : 'Posizione';
                       return (
                         <button key={entry.key} type="button" onClick={() => triggerItem(entry)} className={rowCls}>
                           <div className="flex items-center gap-2 min-w-0">
-                            <MapPin className="h-3.5 w-3.5 shrink-0 text-[#1D4ED8]" />
+                            <MapPin className="h-3.5 w-3.5 shrink-0 text-[#007AFF]" />
                             <div className="min-w-0">
                               <div className="truncate text-xs font-medium text-[#14171C]">{pl.name}</div>
                               {pl.subtitle && (
@@ -793,7 +840,9 @@ export function FilterHUD({
                               )}
                             </div>
                           </div>
-                          <span className="shrink-0 text-[11px] text-[#5C6573]">Luogo</span>
+                          <span className="shrink-0 rounded-md bg-blue-50 px-1.5 py-0.5 text-[10.5px] font-medium text-[#1D4ED8]">
+                            {kindText}
+                          </span>
                         </button>
                       );
                     }
@@ -1117,7 +1166,7 @@ export function FilterHUD({
       {/* Centered Bottom City & Style Dock */}
       <div
         className={`pointer-events-none fixed bottom-4 left-4 z-20 flex flex-col items-center gap-2 transition-all ${
-          hasRightDrawer ? 'right-4 lg:right-[384px]' : 'right-4'
+          hasRightDrawer ? 'right-4 lg:right-[432px]' : 'right-4'
         }`}
       >
         {optionsOpen && (

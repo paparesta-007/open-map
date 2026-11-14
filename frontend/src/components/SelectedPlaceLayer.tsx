@@ -1,0 +1,209 @@
+import { useEffect } from 'react';
+import type { GeoJSONSource, Map as MapLibreMap } from 'maplibre-gl';
+import type { PlaceSearchResult } from '../types';
+import {
+  ensureOverlayAnchors,
+  OVERLAY_ANCHORS,
+  safeRemoveLayer,
+  safeRemoveSource,
+} from '../utils/mapStyles';
+
+const PLACE_SOURCE_ID = 'selected-place-source';
+const PLACE_HALO_LAYER_ID = 'selected-place-halo-layer';
+const PLACE_PIN_LAYER_ID = 'selected-place-pin-layer';
+const PLACE_LABEL_LAYER_ID = 'selected-place-label-layer';
+const PLACE_PIN_IMAGE_ID = 'selected-place-pin-sprite';
+
+const EMPTY_FC: GeoJSON.FeatureCollection = {
+  type: 'FeatureCollection',
+  features: [],
+};
+
+function createLocationPinCanvas(): HTMLCanvasElement {
+  const w = 72;
+  const h = 88;
+  const canvas = document.createElement('canvas');
+  canvas.width = w;
+  canvas.height = h;
+  const ctx = canvas.getContext('2d');
+  if (!ctx) return canvas;
+
+  const cx = w / 2;
+  const cy = 32;
+  const r = 24;
+
+  // Ground drop shadow
+  ctx.save();
+  ctx.fillStyle = 'rgba(15, 23, 42, 0.24)';
+  ctx.beginPath();
+  ctx.ellipse(cx, 79, 11, 4.2, 0, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.restore();
+
+  // Outer teardrop pin path with crisp white border
+  ctx.save();
+  ctx.beginPath();
+  ctx.moveTo(cx, 77);
+  ctx.bezierCurveTo(cx - 10, 62, cx - r, 46, cx - r, cy);
+  ctx.arc(cx, cy, r, Math.PI, 0, false);
+  ctx.bezierCurveTo(cx + r, 46, cx + 10, 62, cx, 77);
+  ctx.closePath();
+
+  const grad = ctx.createLinearGradient(cx, cy - r, cx, 77);
+  grad.addColorStop(0, '#007AFF');
+  grad.addColorStop(1, '#1D4ED8');
+  ctx.fillStyle = grad;
+  ctx.fill();
+  ctx.lineWidth = 3.2;
+  ctx.strokeStyle = '#FFFFFF';
+  ctx.stroke();
+
+  // Inner white dot
+  ctx.beginPath();
+  ctx.arc(cx, cy, 9.2, 0, Math.PI * 2);
+  ctx.fillStyle = '#FFFFFF';
+  ctx.fill();
+
+  ctx.beginPath();
+  ctx.arc(cx, cy, 3.6, 0, Math.PI * 2);
+  ctx.fillStyle = '#1D4ED8';
+  ctx.fill();
+  ctx.restore();
+
+  return canvas;
+}
+
+function ensurePlacePinImage(map: MapLibreMap): void {
+  if (map.hasImage(PLACE_PIN_IMAGE_ID)) return;
+  const canvas = createLocationPinCanvas();
+  const ctx = canvas.getContext('2d');
+  if (!ctx) return;
+  const imageData = ctx.getImageData(0, 0, canvas.width, canvas.height);
+  map.addImage(
+    PLACE_PIN_IMAGE_ID,
+    {
+      width: canvas.width,
+      height: canvas.height,
+      data: new Uint8Array(imageData.data),
+    },
+    { pixelRatio: 2 },
+  );
+}
+
+export function buildSelectedPlaceGeoJson(
+  place: PlaceSearchResult | null,
+): GeoJSON.FeatureCollection {
+  if (!place || place.stopId) {
+    return EMPTY_FC;
+  }
+  return {
+    type: 'FeatureCollection',
+    features: [
+      {
+        type: 'Feature',
+        geometry: {
+          type: 'Point',
+          coordinates: [place.lon, place.lat],
+        },
+        properties: {
+          name: place.name,
+        },
+      },
+    ],
+  };
+}
+
+interface SelectedPlaceLayerProps {
+  map: MapLibreMap;
+  place: PlaceSearchResult | null;
+}
+
+export function SelectedPlaceLayer({ map, place }: SelectedPlaceLayerProps) {
+  useEffect(() => {
+    const data = buildSelectedPlaceGeoJson(place);
+
+    const ensureLayers = () => {
+      ensureOverlayAnchors(map);
+      ensurePlacePinImage(map);
+
+      if (!map.getSource(PLACE_SOURCE_ID)) {
+        map.addSource(PLACE_SOURCE_ID, {
+          type: 'geojson',
+          data,
+        });
+      } else {
+        (map.getSource(PLACE_SOURCE_ID) as GeoJSONSource).setData(data);
+      }
+
+      if (!map.getLayer(PLACE_HALO_LAYER_ID)) {
+        map.addLayer(
+          {
+            id: PLACE_HALO_LAYER_ID,
+            type: 'circle',
+            source: PLACE_SOURCE_ID,
+            paint: {
+              'circle-radius': 18,
+              'circle-color': '#007AFF',
+              'circle-opacity': 0.16,
+              'circle-stroke-width': 1.5,
+              'circle-stroke-color': '#007AFF',
+              'circle-stroke-opacity': 0.35,
+            },
+          },
+          OVERLAY_ANCHORS.VEHICLES,
+        );
+      }
+
+      if (!map.getLayer(PLACE_PIN_LAYER_ID)) {
+        map.addLayer({
+          id: PLACE_PIN_LAYER_ID,
+          type: 'symbol',
+          source: PLACE_SOURCE_ID,
+          layout: {
+            'icon-image': PLACE_PIN_IMAGE_ID,
+            'icon-size': 1,
+            'icon-anchor': 'bottom',
+            'icon-offset': [0, 3],
+            'icon-allow-overlap': true,
+            'icon-ignore-placement': true,
+          },
+        });
+      }
+
+      if (!map.getLayer(PLACE_LABEL_LAYER_ID)) {
+        map.addLayer({
+          id: PLACE_LABEL_LAYER_ID,
+          type: 'symbol',
+          source: PLACE_SOURCE_ID,
+          layout: {
+            'text-field': ['get', 'name'],
+            'text-font': ['Noto Sans Bold'],
+            'text-size': 12.5,
+            'text-offset': [0, 0.85],
+            'text-anchor': 'top',
+            'text-max-width': 16,
+            'text-allow-overlap': false,
+          },
+          paint: {
+            'text-color': '#1D4ED8',
+            'text-halo-color': 'rgba(255, 255, 255, 0.96)',
+            'text-halo-width': 2.2,
+          },
+        });
+      }
+    };
+
+    ensureLayers();
+    map.on('styledata', ensureLayers);
+
+    return () => {
+      map.off('styledata', ensureLayers);
+      safeRemoveLayer(map, PLACE_LABEL_LAYER_ID);
+      safeRemoveLayer(map, PLACE_PIN_LAYER_ID);
+      safeRemoveLayer(map, PLACE_HALO_LAYER_ID);
+      safeRemoveSource(map, PLACE_SOURCE_ID);
+    };
+  }, [map, place]);
+
+  return null;
+}

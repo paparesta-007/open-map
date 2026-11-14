@@ -484,7 +484,7 @@ export interface PlaceSearchResult {
   id: string;
   name: string;
   subtitle?: string;
-  kind: 'city' | 'address' | 'poi' | 'station' | 'airport' | 'parking';
+  kind: 'city' | 'address' | 'poi' | 'station' | 'airport' | 'parking' | 'coordinate' | 'point';
   lat: number;
   lon: number;
   feedId?: string;

@@ -579,8 +579,19 @@ export async function createServerApp(options?: {
   });
 
   fastify.get<{
-    Querystring: {
-      fromLat?: string;
+    Querystring: { lat?: string; lon?: string; name?: string };
+  }>('/api/reverse', async (req, reply) => {
+    const lat = Number(req.query.lat);
+    const lon = Number(req.query.lon);
+    if (!Number.isFinite(lat) || !Number.isFinite(lon)) {
+      return reply.code(400).send({ error: 'Coordinate non valide' });
+    }
+    const place = await geocodingService.reverseGeocode(lat, lon, req.query.name);
+    return { place };
+  });
+
+  fastify.get<{
+    Querystring: { fromLat?: string;
       fromLon?: string;
       fromName?: string;
       toLat?: string;

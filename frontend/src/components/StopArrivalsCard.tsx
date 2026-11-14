@@ -90,9 +90,9 @@ export function StopArrivalsCard({
   );
 
   return (
-    <div className="pointer-events-auto fixed bottom-16 left-4 z-20 w-[392px] max-w-[calc(100vw-2rem)] max-h-[60vh] flex flex-col rounded-2xl border border-neutral-200 bg-white text-[#14171C] shadow-xl overflow-hidden">
+    <aside className="pointer-events-auto fixed top-0 right-0 bottom-0 z-30 flex h-screen w-[416px] max-w-[100vw] flex-col border-l border-neutral-200/80 bg-white/95 text-[#1D1D1F] shadow-xl backdrop-blur-md">
       {/* Header */}
-      <div className="border-b border-neutral-200 px-4 py-3.5">
+      <div className="border-b border-neutral-200/80 px-5 py-4">
         <div className="flex items-start justify-between gap-2">
           <div className="min-w-0">
             <div className="flex flex-wrap items-center gap-1.5 text-xs text-neutral-500">
@@ -236,7 +236,7 @@ export function StopArrivalsCard({
       </div>
 
       {/* Arrivals list */}
-      <div className="overflow-y-auto divide-y divide-neutral-100">
+      <div className="flex-1 overflow-y-auto divide-y divide-neutral-100">
         {loading && arrivals.length === 0 ? (
           <div className="px-4 py-6 text-center text-sm text-neutral-500 animate-pulse">
             Caricamento mezzi in arrivo...
@@ -397,6 +397,6 @@ export function StopArrivalsCard({
           })
         )}
       </div>
-    </div>
+    </aside>
   );
 }

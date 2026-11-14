@@ -60,6 +60,10 @@ interface NominatimHit {
   type?: string;
   address?: {
     road?: string;
+    house_number?: string;
+    pedestrian?: string;
+    neighbourhood?: string;
+    suburb?: string;
     city?: string;
     town?: string;
     village?: string;
@@ -68,8 +72,21 @@ interface NominatimHit {
   };
 }
 
+function parseCoordinateQuery(raw: string): { lat: number; lon: number } | null {
+  const match = raw
+    .trim()
+    .match(/^(-?\d{1,2}\.\d{2,})\s*[,;\s]\s*(-?\d{1,3}\.\d{2,})$/);
+  if (!match) return null;
+  const lat = Number(match[1]);
+  const lon = Number(match[2]);
+  if (!Number.isFinite(lat) || !Number.isFinite(lon)) return null;
+  if (Math.abs(lat) > 90 || Math.abs(lon) > 180) return null;
+  return { lat, lon };
+}
+
 export class GeocodingService {
   private readonly cache = new Map<string, { createdAt: number; places: PlaceSearchResult[] }>();
+  private readonly reverseCache = new Map<string, { createdAt: number; place: PlaceSearchResult }>();
 
   async searchPlaces(
     query: string,
@@ -80,6 +97,21 @@ export class GeocodingService {
   ): Promise<PlaceSearchResult[]> {
     const clean = query.trim();
     if (clean.length < 2) return [];
+
+    const parsedCoord = parseCoordinateQuery(clean);
+    if (parsedCoord) {
+      return [
+        {
+          id: `coord:${parsedCoord.lat.toFixed(5)}:${parsedCoord.lon.toFixed(5)}`,
+          name: `${parsedCoord.lat.toFixed(5)}, ${parsedCoord.lon.toFixed(5)}`,
+          subtitle: 'Coordinate sulla mappa',
+          kind: 'coordinate',
+          lat: parsedCoord.lat,
+          lon: parsedCoord.lon,
+        },
+      ];
+    }
+
     const lower = clean.toLowerCase();
 
     const localHits: Array<{ place: PlaceSearchResult; score: number }> = [];
@@ -106,7 +138,7 @@ export class GeocodingService {
     localHits.sort((a, b) => b.score - a.score);
     const localPlaces = localHits.slice(0, limit).map((h) => h.place);
 
-    if (options?.allowRemote === false || (localPlaces.length >= 3 && clean.length <= 7)) {
+    if (options?.allowRemote === false || (localPlaces.length >= 3 && clean.length <= 3)) {
       return localPlaces;
     }
 
@@ -120,7 +152,7 @@ export class GeocodingService {
       const params = new URLSearchParams({
         q: clean,
         format: 'jsonv2',
-        limit: String(limit),
+        limit: String(Math.max(limit, 8)),
         addressdetails: '1',
         'accept-language': 'it,en',
       });
@@ -135,7 +167,7 @@ export class GeocodingService {
           Accept: 'application/json',
           'User-Agent': 'LiveTracking/1.0 (+transit-search)',
         },
-        signal: AbortSignal.timeout(1_900),
+        signal: AbortSignal.timeout(2_600),
       });
       if (!res.ok) return localPlaces;
       const raw = (await res.json()) as NominatimHit[];
@@ -144,9 +176,14 @@ export class GeocodingService {
         const lat = Number(hit.lat);
         const lon = Number(hit.lon);
         if (!Number.isFinite(lat) || !Number.isFinite(lon)) continue;
+        const roadName = hit.address?.road || hit.address?.pedestrian;
+        const streetWithNumber =
+          roadName && hit.address?.house_number
+            ? `${roadName}, ${hit.address.house_number}`
+            : roadName;
         const primary =
           hit.name?.trim() ||
-          hit.address?.road ||
+          streetWithNumber ||
           hit.display_name.split(',')[0]?.trim() ||
           clean;
         const cityPart =
@@ -155,15 +192,25 @@ export class GeocodingService {
           hit.address?.village ||
           hit.address?.municipality ||
           '';
-        const subtitle = [cityPart, hit.address?.country]
-          .filter((p) => p && p !== primary)
-          .join(', ') || hit.display_name.split(',').slice(1, 3).join(',').trim();
+        const areaPart =
+          streetWithNumber && primary !== streetWithNumber
+            ? streetWithNumber
+            : hit.address?.neighbourhood || hit.address?.suburb || '';
+        const subtitle =
+          [areaPart, cityPart, hit.address?.country]
+            .filter((p) => p && p !== primary)
+            .join(', ') || hit.display_name.split(',').slice(1, 3).join(',').trim();
 
         remotePlaces.push({
           id: `osm:${hit.place_id}`,
           name: primary,
           subtitle: subtitle || undefined,
-          kind: hit.category === 'highway' || hit.address?.road ? 'address' : 'poi',
+          kind:
+            hit.category === 'highway' || Boolean(roadName)
+              ? 'address'
+              : hit.category === 'place' && !hit.address?.road
+                ? 'city'
+                : 'poi',
           lat,
           lon,
         });
@@ -177,6 +224,86 @@ export class GeocodingService {
       return this.mergePlaces(localPlaces, remotePlaces, limit);
     } catch {
       return localPlaces;
+    }
+  }
+
+  async reverseGeocode(lat: number, lon: number, labelOverride?: string): Promise<PlaceSearchResult> {
+    const cacheKey = `${lat.toFixed(4)}|${lon.toFixed(4)}`;
+    const cached = this.reverseCache.get(cacheKey);
+    if (cached && Date.now() - cached.createdAt < 15 * 60_000) {
+      return labelOverride && labelOverride.trim()
+        ? { ...cached.place, name: labelOverride.trim() }
+        : cached.place;
+    }
+
+    const fallback: PlaceSearchResult = {
+      id: `point:${lat.toFixed(5)}:${lon.toFixed(5)}`,
+      name: labelOverride?.trim() || `${lat.toFixed(5)}, ${lon.toFixed(5)}`,
+      subtitle: 'Punto selezionato sulla mappa',
+      kind: 'point',
+      lat,
+      lon,
+    };
+
+    try {
+      const params = new URLSearchParams({
+        lat: String(lat),
+        lon: String(lon),
+        format: 'jsonv2',
+        addressdetails: '1',
+        'accept-language': 'it,en',
+      });
+      const res = await fetch(`https://nominatim.openstreetmap.org/reverse?${params.toString()}`, {
+        headers: {
+          Accept: 'application/json',
+          'User-Agent': 'LiveTracking/1.0 (+transit-reverse)',
+        },
+        signal: AbortSignal.timeout(1_800),
+      });
+      if (!res.ok) return fallback;
+      const hit = (await res.json()) as NominatimHit;
+      const roadName = hit.address?.road || hit.address?.pedestrian;
+      const streetWithNumber =
+        roadName && hit.address?.house_number
+          ? `${roadName}, ${hit.address.house_number}`
+          : roadName;
+      const cityPart =
+        hit.address?.city ||
+        hit.address?.town ||
+        hit.address?.village ||
+        hit.address?.municipality ||
+        '';
+      const primary =
+        labelOverride?.trim() ||
+        hit.name?.trim() ||
+        streetWithNumber ||
+        hit.display_name?.split(',')[0]?.trim() ||
+        fallback.name;
+      const subtitle =
+        [
+          streetWithNumber && streetWithNumber !== primary ? streetWithNumber : hit.address?.suburb,
+          cityPart,
+          hit.address?.country,
+        ]
+          .filter(Boolean)
+          .join(', ') || fallback.subtitle;
+
+      const resolved: PlaceSearchResult = {
+        id: hit.place_id ? `osm:${hit.place_id}` : fallback.id,
+        name: primary,
+        subtitle,
+        kind: streetWithNumber ? 'address' : 'point',
+        lat,
+        lon,
+      };
+      if (this.reverseCache.size > 300) {
+        const oldest = this.reverseCache.keys().next().value;
+        if (oldest) this.reverseCache.delete(oldest);
+      }
+      this.reverseCache.set(cacheKey, { createdAt: Date.now(), place: resolved });
+      return resolved;
+    } catch {
+      return fallback;
     }
   }
 

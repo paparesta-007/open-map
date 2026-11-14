@@ -107,9 +107,9 @@ export function FuelStationCard({
   };
 
   return (
-    <aside className="pointer-events-auto fixed bottom-16 left-4 z-20 w-[388px] max-w-[calc(100vw-2rem)] max-h-[62vh] flex flex-col rounded-2xl border border-neutral-200/90 bg-white/95 text-[#1D1D1F] shadow-xl backdrop-blur-md">
+    <aside className="pointer-events-auto fixed top-0 right-0 bottom-0 z-30 flex h-screen w-[416px] max-w-[100vw] flex-col border-l border-neutral-200/80 bg-white/95 text-[#1D1D1F] shadow-xl backdrop-blur-md">
       {/* Header */}
-      <div className="border-b border-neutral-100 px-5 py-3.5">
+      <div className="border-b border-neutral-100 px-5 py-4">
         <div className="flex items-start justify-between gap-3">
           <div className="min-w-0">
             <div className="flex flex-wrap items-center gap-1.5">
@@ -178,7 +178,7 @@ export function FuelStationCard({
       </div>
 
       {/* Fuel prices grid */}
-      <div className="overflow-y-auto px-5 py-4 space-y-2.5">
+      <div className="flex-1 overflow-y-auto px-5 py-4 space-y-2.5">
         {station.prices.length === 0 ? (
           <div className="py-5 text-center text-[13px] text-[#6E6E73]">
             Nessun prezzo comunicato di recente.

@@ -6,7 +6,6 @@ import {
   Bell,
   Bike,
   Briefcase,
-  CalendarClock,
   Car,
   ChevronDown,
   ChevronRight,
@@ -66,9 +65,7 @@ interface TripPlannerPanelProps {
   onSetWorkPlace: (pt: TripPlannerPoint) => void;
   recentTrips: RecentTripRecord[];
   onAddReminder: (rem: DepartureReminder) => void;
-  onSelectVehicle: (vehicleId: string) => void;
   onSelectParking: (parking: ParkingRecord) => void;
-  onOpenLineTimetable?: (feedId: string, line: string) => void;
   onShareTrip?: () => void;
   viewportCenter?: { lat: number; lon: number };
   onClose: () => void;
@@ -255,9 +252,7 @@ export function TripPlannerPanel({
   onSetWorkPlace,
   recentTrips,
   onAddReminder,
-  onSelectVehicle,
   onSelectParking,
-  onOpenLineTimetable,
   onShareTrip,
   viewportCenter,
   onClose,
@@ -1248,28 +1243,6 @@ export function TripPlannerPanel({
                                 ) : (
                                   <ChevronDown className="h-3.5 w-3.5" />
                                 )}
-                              </button>
-                            )}
-
-                            {leg.vehicleId && (
-                              <button
-                                type="button"
-                                onClick={() => onSelectVehicle(leg.vehicleId!)}
-                                className="inline-flex items-center gap-1 rounded-full border border-emerald-200 bg-emerald-50 px-2.5 py-0.5 text-xs font-medium text-[#15803D] hover:bg-emerald-100 cursor-pointer"
-                              >
-                                <span className="h-1.5 w-1.5 rounded-full bg-[#15803D]" />
-                                Segui live
-                              </button>
-                            )}
-
-                            {leg.mode === 'transit' && leg.source && leg.line && onOpenLineTimetable && (
-                              <button
-                                type="button"
-                                onClick={() => onOpenLineTimetable(leg.source!, leg.line!)}
-                                className="inline-flex items-center gap-1 rounded-full border border-indigo-200 bg-indigo-50 px-2.5 py-0.5 text-xs font-medium text-indigo-700 hover:bg-indigo-100 cursor-pointer"
-                              >
-                                <CalendarClock className="h-3.5 w-3.5" />
-                                Orari
                               </button>
                             )}
 

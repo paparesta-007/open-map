@@ -50,9 +50,9 @@ export function MicromobilityCard({
       : null;
 
   return (
-    <aside className="pointer-events-auto fixed bottom-16 left-4 z-20 flex max-h-[60vh] w-[388px] max-w-[calc(100vw-2rem)] flex-col rounded-2xl border border-neutral-200/90 bg-white/95 text-[#1D1D1F] shadow-xl backdrop-blur-md">
+    <aside className="pointer-events-auto fixed top-0 right-0 bottom-0 z-30 flex h-screen w-[416px] max-w-[100vw] flex-col border-l border-neutral-200/80 bg-white/95 text-[#1D1D1F] shadow-xl backdrop-blur-md">
       {/* Header */}
-      <div className="border-b border-neutral-100 px-5 py-3.5">
+      <div className="border-b border-neutral-100 px-5 py-4">
         <div className="flex items-start justify-between gap-3">
           <div className="min-w-0">
             <div className="flex flex-wrap items-center gap-1.5">
@@ -99,7 +99,7 @@ export function MicromobilityCard({
       </div>
 
       {/* Live telemetry */}
-      <div className="space-y-3.5 overflow-y-auto px-5 py-4 text-[13px]">
+      <div className="flex-1 space-y-3.5 overflow-y-auto px-5 py-4 text-[13px]">
         {item.category === 'station' ? (
           <div className="grid grid-cols-3 gap-2">
             <div className="rounded-2xl border border-emerald-200/80 bg-emerald-50/70 p-3 text-center">
