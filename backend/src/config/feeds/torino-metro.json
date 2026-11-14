@@ -1,0 +1,15 @@
+{
+  "id": "torino-metro",
+  "enabled": true,
+  "operator": "GTT Metro Torino (Stimato)",
+  "city": "Torino",
+  "country": "IT",
+  "providerType": "gtfs-schedule",
+  "staticGtfsUrl": "https://proxy.busone.app/gtt/gtfs.zip",
+  "headersPreset": "busone",
+  "defaultType": "metro",
+  "schedule": {
+    "mode": "metro-only",
+    "overlayFeedId": "torino-gtt"
+  }
+}

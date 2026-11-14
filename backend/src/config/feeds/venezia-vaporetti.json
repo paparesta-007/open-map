@@ -1,0 +1,17 @@
+{
+  "id": "venezia-vaporetti",
+  "enabled": true,
+  "operator": "ACTV Navigazione",
+  "city": "Venezia Laguna",
+  "country": "IT",
+  "providerType": "gtfs-rt",
+  "url": "https://proxy.busone.app/actv-nav/gtfs-rt/vehicle-positions.pb",
+  "staticGtfsUrl": "https://proxy.busone.app/actv-nav/gtfs.zip",
+  "tripUpdatesUrl": "https://proxy.busone.app/actv-nav/gtfs-rt/trip-updates.pb",
+  "headersPreset": "busone",
+  "defaultType": "ship",
+  "coverageBbox": { "minLat": 45.38, "maxLat": 45.52, "minLon": 12.22, "maxLon": 12.48 },
+  "classification": {
+    "defaultCallsignPrefix": "Vaporetto"
+  }
+}

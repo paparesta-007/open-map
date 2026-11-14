@@ -121,4 +121,28 @@ describe('RouteGeometryService & GTFS shortName index', () => {
     expect(idx.routeFallbackTrips.get('sn:4:0')?.shapeId).toBe('SH_4');
     expect(idx.routeFallbackTrips.get('sn:4')?.shapeId).toBe('SH_4');
   });
+
+  it('supports allowSegmentedFallback=false and immediate getCachedShape lookups', async () => {
+    const fetchMock = vi.fn().mockResolvedValue({
+      ok: true,
+      json: async () => ({ code: 'NoRoute' }),
+    });
+
+    const svc = new RouteGeometryService({ fetchFn: fetchMock as unknown as typeof fetch });
+    const stops = [
+      { lat: 45.062, lon: 7.678 },
+      { lat: 45.233, lon: 7.601 },
+    ];
+
+    expect(svc.getCachedShape('station:fast')).toBeUndefined();
+    const fallback = await svc.snapStopsToNetwork('station:fast', 'train', stops, {
+      allowSegmentedFallback: false,
+      timeoutMs: 900,
+    });
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    expect(fallback).toEqual([
+      [45.062, 7.678],
+      [45.233, 7.601],
+    ]);
+  });
 });

@@ -1,0 +1,22 @@
+{
+  "id": "milano-atm",
+  "enabled": true,
+  "operator": "ATM Milano (Orario / Stimato)",
+  "city": "Milano",
+  "country": "IT",
+  "providerType": "gtfs-schedule",
+  "staticGtfsUrl": "https://dati.comune.milano.it/dataset/ae3f3db9-de61-45b7-94e7-9395c0e3ef53/resource/6251f156-4c74-4a0b-904e-01bcb701a686/download/gtfs.zip",
+  "defaultType": "bus",
+  "coverageBbox": { "minLat": 45.38, "maxLat": 45.58, "minLon": 9.04, "maxLon": 9.31 },
+  "schedule": {
+    "mode": "full",
+    "maxSurfaceVehicles": 900
+  },
+  "classification": {
+    "defaultCallsignPrefix": "ATM",
+    "rules": [
+      { "gtfsRouteTypes": [1], "routes": ["M1", "M2", "M3", "M4", "M5"], "type": "metro", "callsignPrefix": "Metro" },
+      { "gtfsRouteTypes": [0], "type": "tram", "callsignPrefix": "Tram" }
+    ]
+  }
+}

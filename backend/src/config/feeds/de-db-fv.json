@@ -1,0 +1,24 @@
+{
+  "id": "de-db-fv",
+  "enabled": true,
+  "operator": "Deutsche Bahn",
+  "city": "Germany · Central Europe",
+  "country": "DE",
+  "providerType": "gtfs-schedule",
+  "staticGtfsUrl": "https://download.gtfs.de/germany/fv_free/latest.zip",
+  "defaultType": "train",
+  "schedule": {
+    "mode": "full",
+    "maxSurfaceVehicles": 450,
+    "loadPriority": 12
+  },
+  "coverageBbox": {
+    "minLat": 45.2,
+    "maxLat": 55.2,
+    "minLon": 2.0,
+    "maxLon": 21.5
+  },
+  "classification": {
+    "defaultCallsignPrefix": "DB"
+  }
+}

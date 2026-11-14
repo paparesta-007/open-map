@@ -1,0 +1,24 @@
+{
+  "id": "fr-transilien",
+  "enabled": true,
+  "operator": "Transilien / RER",
+  "city": "Paris",
+  "country": "FR",
+  "providerType": "gtfs-schedule",
+  "staticGtfsUrl": "https://eu.ftp.opendatasoft.com/sncf/gtfs/transilien-gtfs.zip",
+  "defaultType": "train",
+  "schedule": {
+    "mode": "full",
+    "maxSurfaceVehicles": 350,
+    "loadPriority": 30
+  },
+  "coverageBbox": {
+    "minLat": 48.0,
+    "maxLat": 49.4,
+    "minLon": 1.3,
+    "maxLon": 3.6
+  },
+  "classification": {
+    "defaultCallsignPrefix": "Transilien"
+  }
+}

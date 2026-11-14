@@ -1,0 +1,16 @@
+{
+  "id": "nyc-mta-bdfm",
+  "enabled": true,
+  "operator": "MTA New York Subway",
+  "city": "New York",
+  "country": "US",
+  "providerType": "gtfs-rt",
+  "url": "https://api-endpoint.mta.info/Dataservice/mtagtfsfeeds/nyct%2Fgtfs-bdfm",
+  "staticGtfsUrl": "https://rrgtfsfeeds.s3.amazonaws.com/gtfs_subway.zip",
+  "tripUpdatesUrl": "https://api-endpoint.mta.info/Dataservice/mtagtfsfeeds/nyct%2Fgtfs-bdfm",
+  "defaultType": "metro",
+  "classification": {
+    "fixedFallbackRoute": "BDFM",
+    "defaultCallsignPrefix": "Subway"
+  }
+}

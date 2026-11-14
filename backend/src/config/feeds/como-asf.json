@@ -1,0 +1,17 @@
+{
+  "id": "como-asf",
+  "enabled": true,
+  "operator": "ASF Autolinee",
+  "city": "Como",
+  "country": "IT",
+  "providerType": "gtfs-rt",
+  "url": "https://proxy.busone.app/asf/gtfs-rt/vehicle-positions.pb",
+  "staticGtfsUrl": "https://proxy.busone.app/asf/gtfs.zip",
+  "tripUpdatesUrl": "https://proxy.busone.app/asf/gtfs-rt/trip-updates.pb",
+  "headersPreset": "busone",
+  "defaultType": "bus",
+  "coverageBbox": { "minLat": 45.65, "maxLat": 46.20, "minLon": 8.85, "maxLon": 9.45 },
+  "classification": {
+    "defaultCallsignPrefix": "ASF"
+  }
+}

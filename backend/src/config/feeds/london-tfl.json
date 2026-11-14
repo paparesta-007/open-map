@@ -1,0 +1,23 @@
+{
+  "id": "london-tfl",
+  "enabled": true,
+  "operator": "TfL London Underground",
+  "city": "London",
+  "country": "GB",
+  "providerType": "tfl-tube",
+  "defaultType": "metro",
+  "tflLines": [
+    "bakerloo",
+    "central",
+    "circle",
+    "district",
+    "hammersmith-city",
+    "jubilee",
+    "metropolitan",
+    "northern",
+    "piccadilly",
+    "victoria",
+    "elizabeth",
+    "dlr"
+  ]
+}

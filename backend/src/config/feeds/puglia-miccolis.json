@@ -1,0 +1,17 @@
+{
+  "id": "puglia-miccolis",
+  "enabled": true,
+  "operator": "Miccolis Autolinee",
+  "city": "Puglia / Basilicata",
+  "country": "IT",
+  "providerType": "gtfs-rt",
+  "url": "https://proxy.busone.app/miccolis/gtfs-rt/vehicle-positions.pb",
+  "staticGtfsUrl": "https://proxy.busone.app/miccolis/gtfs.zip",
+  "tripUpdatesUrl": "https://proxy.busone.app/miccolis/gtfs-rt/trip-updates.pb",
+  "headersPreset": "busone",
+  "defaultType": "bus",
+  "coverageBbox": { "minLat": 40.30, "maxLat": 41.55, "minLon": 15.80, "maxLon": 18.40 },
+  "classification": {
+    "defaultCallsignPrefix": "Miccolis"
+  }
+}

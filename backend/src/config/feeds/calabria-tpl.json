@@ -1,0 +1,17 @@
+{
+  "id": "calabria-tpl",
+  "enabled": true,
+  "operator": "TPL Calabria",
+  "city": "Calabria",
+  "country": "IT",
+  "providerType": "gtfs-rt",
+  "url": "https://proxy.busone.app/calabria/gtfs-rt/vehicle-positions.pb",
+  "staticGtfsUrl": "https://proxy.busone.app/calabria/gtfs.zip",
+  "tripUpdatesUrl": "https://proxy.busone.app/calabria/gtfs-rt/trip-updates.pb",
+  "headersPreset": "busone",
+  "defaultType": "bus",
+  "coverageBbox": { "minLat": 37.90, "maxLat": 40.15, "minLon": 15.60, "maxLon": 17.25 },
+  "classification": {
+    "defaultCallsignPrefix": "Calabria"
+  }
+}

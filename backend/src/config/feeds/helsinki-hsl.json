@@ -1,0 +1,20 @@
+{
+  "id": "helsinki-hsl",
+  "enabled": true,
+  "operator": "HSL Helsinki",
+  "city": "Helsinki",
+  "country": "FI",
+  "providerType": "gtfs-rt",
+  "url": "https://realtime.hsl.fi/realtime/vehicle-positions/v2/hsl",
+  "staticGtfsUrl": "https://infopalvelut.storage.hsldev.com/gtfs/hsl.zip",
+  "defaultType": "bus",
+  "coverageBbox": { "minLat": 60.05, "maxLat": 60.4, "minLon": 24.55, "maxLon": 25.25 },
+  "classification": {
+    "defaultCallsignPrefix": "HSL",
+    "rules": [
+      { "routePrefix": "31M", "type": "metro", "stripPrefixRegex": "^31", "callsignPrefix": "Metro" },
+      { "routePrefix": "300", "type": "train", "callsignPrefix": "Train" },
+      { "routeRegex": "^10(0[1-9]|10)$", "type": "tram", "stripPrefixRegex": "^100?", "callsignPrefix": "Tram" }
+    ]
+  }
+}

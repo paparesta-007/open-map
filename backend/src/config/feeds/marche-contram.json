@@ -1,0 +1,17 @@
+{
+  "id": "marche-contram",
+  "enabled": true,
+  "operator": "Contram Mobilità",
+  "city": "Marche",
+  "country": "IT",
+  "providerType": "gtfs-rt",
+  "url": "https://proxy.busone.app/contram/gtfs-rt/vehicle-positions.pb",
+  "staticGtfsUrl": "https://proxy.busone.app/contram/gtfs.zip",
+  "tripUpdatesUrl": "https://proxy.busone.app/contram/gtfs-rt/trip-updates.pb",
+  "headersPreset": "busone",
+  "defaultType": "bus",
+  "coverageBbox": { "minLat": 42.75, "maxLat": 43.75, "minLon": 12.60, "maxLon": 13.85 },
+  "classification": {
+    "defaultCallsignPrefix": "Contram"
+  }
+}

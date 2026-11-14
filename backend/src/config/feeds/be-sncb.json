@@ -1,0 +1,24 @@
+{
+  "id": "be-sncb",
+  "enabled": true,
+  "operator": "NMBS/SNCB",
+  "city": "Belgium",
+  "country": "BE",
+  "providerType": "gtfs-schedule",
+  "staticGtfsUrl": "https://gtfs.irail.be/nmbs/gtfs/latest.zip",
+  "defaultType": "train",
+  "schedule": {
+    "mode": "full",
+    "maxSurfaceVehicles": 350,
+    "loadPriority": 45
+  },
+  "coverageBbox": {
+    "minLat": 49.4,
+    "maxLat": 51.6,
+    "minLon": -0.3,
+    "maxLon": 6.5
+  },
+  "classification": {
+    "defaultCallsignPrefix": "SNCB"
+  }
+}

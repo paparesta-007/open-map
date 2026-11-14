@@ -1,16 +1,81 @@
-import type { VehicleType } from '../types.js';
+import fs from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import type { BoundingBox, VehicleType } from '../types.js';
+
+export interface ClassificationRuleJson {
+  routes?: string[];
+  routePrefix?: string;
+  routeRegex?: string;
+  gtfsRouteTypes?: number[];
+  type: VehicleType;
+  stripPrefixRegex?: string;
+  fixedCleanRoute?: string;
+  callsignPrefix?: string;
+}
+
+export interface FeedClassificationJson {
+  stripSuffixRegex?: string;
+  stripPrefixRegex?: string;
+  cleanRouteRegex?: string;
+  cleanRouteReplacement?: string;
+  routeFromLabelRegex?: string;
+  fixedCleanRoute?: string;
+  fixedFallbackRoute?: string;
+  defaultCallsignPrefix?: string;
+  useRawLabelAsCallsign?: boolean;
+  firstTokenAsCleanRoute?: boolean;
+  rules?: ClassificationRuleJson[];
+}
+
+export interface FeedScheduleJson {
+  mode?: 'full' | 'metro-only';
+  overlayFeedId?: string;
+  maxSurfaceVehicles?: number;
+  loadPriority?: number;
+}
+
+export interface FeedDefinitionJson {
+  id: string;
+  enabled?: boolean;
+  operator: string;
+  city: string;
+  country?: string;
+  providerType: 'gtfs-rt' | 'gtfs-schedule' | 'tfl-tube';
+  url?: string;
+  fallbackUrl?: string;
+  staticGtfsUrl?: string;
+  tripUpdatesUrl?: string;
+  headersPreset?: 'busone';
+  headers?: Record<string, string>;
+  defaultType: VehicleType;
+  coverageBbox?: BoundingBox;
+  classification?: FeedClassificationJson;
+  schedule?: FeedScheduleJson;
+  tflLines?: string[];
+}
 
 export interface TransitFeedConfig {
   id: string;
   operator: string;
   city: string;
+  country?: string;
+  providerType?: 'gtfs-rt' | 'gtfs-schedule' | 'tfl-tube';
   url: string;
   fallbackUrl?: string;
   staticGtfsUrl?: string;
   tripUpdatesUrl?: string;
   headers?: Record<string, string>;
   defaultType: VehicleType;
-  classify?: (rawRouteId: string, rawLabel: string) => {
+  coverageBbox?: BoundingBox;
+  schedule?: FeedScheduleJson;
+  tflLines?: string[];
+  classification?: FeedClassificationJson;
+  classify?: (
+    rawRouteId: string,
+    rawLabel: string,
+    gtfsRouteType?: number,
+  ) => {
     type: VehicleType;
     cleanRoute?: string;
     callsign: string;
@@ -22,393 +87,202 @@ const BUSONE_HEADERS: Record<string, string> = {
   'X-BusOne-Use': 'non-commercial',
 };
 
-const GTT_TRAM_ROUTES = new Set([
-  '3',
-  '4',
-  '7',
-  '9',
-  '10',
-  '13',
-  '15',
-  '16CD',
-  '16CS',
-]);
+function mapGtfsRouteTypeToVehicleType(gtfsRouteType?: number): VehicleType | undefined {
+  if (typeof gtfsRouteType !== 'number' || !Number.isFinite(gtfsRouteType)) return undefined;
+  if (gtfsRouteType === 1 || (gtfsRouteType >= 400 && gtfsRouteType < 500)) return 'metro';
+  if (gtfsRouteType === 0 || (gtfsRouteType >= 900 && gtfsRouteType < 1000)) return 'tram';
+  if (gtfsRouteType === 2 || (gtfsRouteType >= 100 && gtfsRouteType < 200)) return 'train';
+  if (gtfsRouteType === 4 || (gtfsRouteType >= 1000 && gtfsRouteType < 1300)) return 'ship';
+  if (gtfsRouteType === 3 || (gtfsRouteType >= 700 && gtfsRouteType < 800)) return 'bus';
+  return undefined;
+}
 
-const ROMA_TRAM_ROUTES = new Set(['2', '3', '3L', '5', '8', '14', '19']);
-const ROMA_METRO_ROUTES = new Set(['MEA', 'MEB', 'MEB1', 'MEC', 'A', 'B', 'B1', 'C']);
+export function buildFeedClassifier(
+  def: Pick<FeedDefinitionJson, 'operator' | 'defaultType' | 'classification'>,
+): NonNullable<TransitFeedConfig['classify']> {
+  const cfg = def.classification;
+  const stripSuffixRe = cfg?.stripSuffixRegex ? new RegExp(cfg.stripSuffixRegex, 'i') : null;
+  const stripPrefixRe = cfg?.stripPrefixRegex ? new RegExp(cfg.stripPrefixRegex, 'i') : null;
+  const cleanRouteRe = cfg?.cleanRouteRegex ? new RegExp(cfg.cleanRouteRegex, 'i') : null;
+  const routeFromLabelRe = cfg?.routeFromLabelRegex ? new RegExp(cfg.routeFromLabelRegex, 'i') : null;
 
-export const DEFAULT_TRANSIT_FEEDS: TransitFeedConfig[] = [
-  {
-    id: 'torino-gtt',
-    operator: 'GTT Torino',
-    city: 'Torino',
-    url: 'https://percorsieorari.gtt.to.it/das_gtfsrt/vehicle_position.aspx',
-    fallbackUrl: 'https://proxy.busone.app/gtt/gtfs-rt/vehicle-positions.pb',
-    staticGtfsUrl: 'https://proxy.busone.app/gtt/gtfs.zip',
-    tripUpdatesUrl: 'https://proxy.busone.app/gtt/gtfs-rt/trip-updates.pb',
-    headers: BUSONE_HEADERS,
-    defaultType: 'bus',
-    classify: (rawRoute, rawLabel) => {
-      const cleanRoute = rawRoute.replace(/U$/i, '').trim();
-      const upper = cleanRoute.toUpperCase();
-      if (upper === 'METRO' || upper === 'M1') {
-        return {
-          type: 'metro',
-          cleanRoute: 'M1',
-          callsign: `Metro M1${rawLabel ? ` · ${rawLabel}` : ''}`,
-        };
+  const compiledRules = (cfg?.rules ?? []).map((rule) => ({
+    ...rule,
+    routesUpper: rule.routes ? new Set(rule.routes.map((r) => r.trim().toUpperCase())) : null,
+    routeRegexObj: rule.routeRegex ? new RegExp(rule.routeRegex, 'i') : null,
+    stripPrefixObj: rule.stripPrefixRegex ? new RegExp(rule.stripPrefixRegex, 'i') : null,
+    gtfsTypes: rule.gtfsRouteTypes ? new Set(rule.gtfsRouteTypes) : null,
+  }));
+
+  return (rawRouteId: string, rawLabel: string, gtfsRouteType?: number) => {
+    let clean = rawRouteId.trim();
+    const labelTrimmed = rawLabel.trim();
+    if (!clean && routeFromLabelRe && labelTrimmed) {
+      const m = routeFromLabelRe.exec(labelTrimmed);
+      if (m?.[1]) clean = m[1].trim();
+    }
+    if (clean && cleanRouteRe && cfg?.cleanRouteReplacement !== undefined) {
+      const m = cleanRouteRe.exec(clean);
+      if (m) {
+        clean = clean.replace(cleanRouteRe, cfg.cleanRouteReplacement).trim();
       }
-      if (GTT_TRAM_ROUTES.has(upper)) {
-        return {
-          type: 'tram',
-          cleanRoute,
-          callsign: `Tram ${cleanRoute}${rawLabel ? ` · ${rawLabel}` : ''}`,
-        };
-      }
+    }
+    if (stripSuffixRe) clean = clean.replace(stripSuffixRe, '').trim();
+    if (stripPrefixRe) clean = clean.replace(stripPrefixRe, '').trim();
+
+    const upper = clean.toUpperCase();
+
+    if (cfg?.useRawLabelAsCallsign) {
+      const cleanRoute = cfg.fixedCleanRoute
+        ? cfg.fixedCleanRoute
+        : cfg.firstTokenAsCleanRoute
+          ? labelTrimmed.split(/\s+/)[0] || clean || undefined
+          : clean || undefined;
       return {
-        type: 'bus',
-        cleanRoute: cleanRoute || undefined,
-        callsign: cleanRoute ? `Linea ${cleanRoute}` : rawLabel || 'Bus GTT',
+        type: def.defaultType,
+        cleanRoute,
+        callsign: labelTrimmed || def.operator,
       };
-    },
-  },
-  {
-    id: 'roma-atac',
-    operator: 'ATAC / Roma Mobilita',
-    city: 'Roma',
-    url: 'https://romamobilita.it/sites/default/files/rome_rtgtfs_vehicle_positions_feed.pb',
-    staticGtfsUrl: 'https://romamobilita.it/sites/default/files/rome_static_gtfs.zip',
-    tripUpdatesUrl: 'https://romamobilita.it/sites/default/files/rome_rtgtfs_trip_updates_feed.pb',
-    defaultType: 'bus',
-    classify: (rawRoute, rawLabel) => {
-      const upper = rawRoute.trim().toUpperCase();
-      if (ROMA_METRO_ROUTES.has(upper)) {
-        const line = upper.replace(/^ME/, '');
-        return {
-          type: 'metro',
-          cleanRoute: line,
-          callsign: `Metro ${line}${rawLabel ? ` · ${rawLabel}` : ''}`,
-        };
+    }
+
+    for (const rule of compiledRules) {
+      const matchedRoute =
+        (rule.routesUpper && rule.routesUpper.has(upper)) ||
+        (rule.routePrefix && upper.startsWith(rule.routePrefix.toUpperCase())) ||
+        (rule.routeRegexObj && rule.routeRegexObj.test(clean)) ||
+        (rule.gtfsTypes && gtfsRouteType !== undefined && rule.gtfsTypes.has(gtfsRouteType));
+
+      if (!matchedRoute) continue;
+
+      let ruleClean = clean;
+      if (rule.stripPrefixObj) {
+        ruleClean = ruleClean.replace(rule.stripPrefixObj, '').trim();
       }
-      if (ROMA_TRAM_ROUTES.has(upper)) {
-        return {
-          type: 'tram',
-          cleanRoute: upper,
-          callsign: `Tram ${upper}${rawLabel ? ` · ${rawLabel}` : ''}`,
-        };
-      }
+      const lineOut = rule.fixedCleanRoute || ruleClean || clean || undefined;
+      const prefix = rule.callsignPrefix ? `${rule.callsignPrefix} ` : '';
+      const baseTitle = `${prefix}${lineOut || labelTrimmed || def.operator}`.trim();
+      const needsLabelSuffix =
+        rule.type === 'metro' || rule.type === 'tram'
+          ? labelTrimmed && labelTrimmed !== lineOut
+            ? ` · ${labelTrimmed}`
+            : ''
+          : '';
       return {
-        type: 'bus',
-        cleanRoute: upper || undefined,
-        callsign: upper ? `Linea ${upper}` : rawLabel || 'Bus Roma',
+        type: rule.type,
+        cleanRoute: lineOut,
+        callsign: `${baseTitle}${needsLabelSuffix}`,
       };
-    },
-  },
-  {
-    id: 'milano-autoguidovie',
-    operator: 'Autoguidovie (Area Milano)',
-    city: 'Milano / Lombardia',
-    url: 'https://proxy.busone.app/autoguidovie/gtfs-rt/vehicle-positions.pb',
-    staticGtfsUrl: 'https://proxy.busone.app/autoguidovie/gtfs.zip',
-    tripUpdatesUrl: 'https://proxy.busone.app/autoguidovie/gtfs-rt/trip-updates.pb',
-    headers: BUSONE_HEADERS,
-    defaultType: 'bus',
-    classify: (rawRoute, rawLabel) => {
-      const clean = rawRoute.trim().toUpperCase();
-      return {
-        type: 'bus',
-        cleanRoute: clean || undefined,
-        callsign: clean ? `Bus ${clean}` : rawLabel || 'Autoguidovie',
-      };
-    },
-  },
-  {
-    id: 'italia-trenitalia',
-    operator: 'Trenitalia',
-    city: 'Rete Nazionale',
-    url: 'https://proxy.busone.app/trenitalia/gtfs-rt/vehicle-positions.pb',
-    staticGtfsUrl: 'https://proxy.busone.app/trenitalia/gtfs.zip',
-    tripUpdatesUrl: 'https://proxy.busone.app/trenitalia/gtfs-rt/trip-updates.pb',
-    headers: BUSONE_HEADERS,
-    defaultType: 'train',
-    classify: (_rawRoute, rawLabel) => {
-      const cleanLabel = rawLabel.trim() || 'Treno';
-      return {
-        type: 'train',
-        cleanRoute: cleanLabel.split(' ')[0],
-        callsign: cleanLabel,
-      };
-    },
-  },
-  {
-    id: 'italia-italo',
-    operator: 'Italo AV',
-    city: 'Alta Velocita',
-    url: 'https://proxy.busone.app/italo/gtfs-rt/vehicle-positions.pb',
-    staticGtfsUrl: 'https://proxy.busone.app/italo/gtfs.zip',
-    tripUpdatesUrl: 'https://proxy.busone.app/italo/gtfs-rt/trip-updates.pb',
-    headers: BUSONE_HEADERS,
-    defaultType: 'train',
-    classify: (_rawRoute, rawLabel) => ({
-      type: 'train',
-      cleanRoute: 'AV',
-      callsign: rawLabel.trim() || 'Italo AV',
-    }),
-  },
-  {
-    id: 'napoli-anm',
-    operator: 'ANM Napoli',
-    city: 'Napoli',
-    url: 'https://proxy.busone.app/anm/gtfs-rt/vehicle-positions.pb',
-    staticGtfsUrl: 'https://proxy.busone.app/anm/gtfs.zip',
-    tripUpdatesUrl: 'https://proxy.busone.app/anm/gtfs-rt/trip-updates.pb',
-    headers: BUSONE_HEADERS,
-    defaultType: 'bus',
-    classify: (rawRoute, rawLabel) => {
-      const upper = rawRoute.trim().toUpperCase();
-      const isTram =
-        upper === '1' ||
-        upper === '2' ||
-        upper === '4' ||
-        upper === '412' ||
-        upper === '421' ||
-        upper === '422';
-      return {
-        type: isTram ? 'tram' : 'bus',
-        cleanRoute: upper || undefined,
-        callsign: upper ? `${isTram ? 'Tram' : 'Linea'} ${upper}` : rawLabel || 'ANM Napoli',
-      };
-    },
-  },
-  {
-    id: 'bologna-tper',
-    operator: 'TPER Bologna',
-    city: 'Bologna',
-    url: 'https://proxy.busone.app/tper/gtfs-rt/vehicle-positions.pb',
-    staticGtfsUrl: 'https://proxy.busone.app/tper/gtfs.zip',
-    tripUpdatesUrl: 'https://proxy.busone.app/tper/gtfs-rt/trip-updates.pb',
-    headers: BUSONE_HEADERS,
-    defaultType: 'bus',
-    classify: (rawRoute, rawLabel) => {
-      const clean = rawRoute.replace(/^r/i, '').trim().toUpperCase();
-      return {
-        type: 'bus',
-        cleanRoute: clean || undefined,
-        callsign: clean ? `Linea ${clean}` : rawLabel || 'TPER Bologna',
-      };
-    },
-  },
-  {
-    id: 'firenze-toscana',
-    operator: 'Autolinee Toscane',
-    city: 'Firenze / Toscana',
-    url: 'https://proxy.busone.app/toscana/gtfs-rt/vehicle-positions.pb',
-    staticGtfsUrl: 'https://proxy.busone.app/toscana/gtfs.zip',
-    tripUpdatesUrl: 'https://proxy.busone.app/toscana/gtfs-rt/trip-updates.pb',
-    headers: BUSONE_HEADERS,
-    defaultType: 'bus',
-    classify: (rawRoute, rawLabel) => {
-      const upper = rawRoute.trim().toUpperCase();
-      if (upper === 'T1' || upper === 'T2') {
-        return {
-          type: 'tram',
-          cleanRoute: upper,
-          callsign: `Tramvia ${upper}`,
-        };
-      }
-      return {
-        type: 'bus',
-        cleanRoute: upper || undefined,
-        callsign: upper ? `Linea ${upper}` : rawLabel || 'Bus Toscana',
-      };
-    },
-  },
-  {
-    id: 'venezia-actv-terra',
-    operator: 'ACTV Venezia',
-    city: 'Venezia / Mestre',
-    url: 'https://proxy.busone.app/actv-aut/gtfs-rt/vehicle-positions.pb',
-    staticGtfsUrl: 'https://proxy.busone.app/actv-aut/gtfs.zip',
-    tripUpdatesUrl: 'https://proxy.busone.app/actv-aut/gtfs-rt/trip-updates.pb',
-    headers: BUSONE_HEADERS,
-    defaultType: 'bus',
-    classify: (rawRoute, rawLabel) => {
-      const upper = rawRoute.trim().toUpperCase();
-      if (upper === 'T1' || upper === 'T2') {
-        return { type: 'tram', cleanRoute: upper, callsign: `Tram ${upper}` };
-      }
-      return {
-        type: 'bus',
-        cleanRoute: upper || undefined,
-        callsign: upper ? `ACTV ${upper}` : `ACTV ${rawLabel || 'Bus'}`,
-      };
-    },
-  },
-  {
-    id: 'venezia-vaporetti',
-    operator: 'ACTV Navigazione',
-    city: 'Venezia Laguna',
-    url: 'https://proxy.busone.app/actv-nav/gtfs-rt/vehicle-positions.pb',
-    staticGtfsUrl: 'https://proxy.busone.app/actv-nav/gtfs.zip',
-    tripUpdatesUrl: 'https://proxy.busone.app/actv-nav/gtfs-rt/trip-updates.pb',
-    headers: BUSONE_HEADERS,
-    defaultType: 'ship',
-    classify: (rawRoute, rawLabel) => ({
-      type: 'ship',
-      cleanRoute: rawRoute || undefined,
-      callsign: rawRoute ? `Vaporetto ${rawRoute}` : `Vaporetto ${rawLabel || ''}`.trim(),
-    }),
-  },
-  {
-    id: 'bari-amtab',
-    operator: 'AMTAB Bari',
-    city: 'Bari',
-    url: 'https://proxy.busone.app/amtab/gtfs-rt/vehicle-positions.pb',
-    staticGtfsUrl: 'https://proxy.busone.app/amtab/gtfs.zip',
-    tripUpdatesUrl: 'https://proxy.busone.app/amtab/gtfs-rt/trip-updates.pb',
-    headers: BUSONE_HEADERS,
-    defaultType: 'bus',
-  },
-  {
-    id: 'europa-flixbus',
-    operator: 'FlixBus',
-    city: 'Europa Intercity',
-    url: 'https://proxy.busone.app/flixbus/gtfs-rt/vehicle-positions.pb',
-    staticGtfsUrl: 'https://proxy.busone.app/flixbus/gtfs.zip',
-    tripUpdatesUrl: 'https://proxy.busone.app/flixbus/gtfs-rt/trip-updates.pb',
-    headers: BUSONE_HEADERS,
-    defaultType: 'bus',
-    classify: (rawRoute) => ({
-      type: 'bus',
-      cleanRoute: rawRoute || undefined,
-      callsign: rawRoute ? `FlixBus ${rawRoute}` : 'FlixBus',
-    }),
-  },
-  {
-    id: 'helsinki-hsl',
-    operator: 'HSL Helsinki',
-    city: 'Helsinki',
-    url: 'https://realtime.hsl.fi/realtime/vehicle-positions/v2/hsl',
-    staticGtfsUrl: 'https://infopalvelut.storage.hsldev.com/gtfs/hsl.zip',
-    defaultType: 'bus',
-    classify: (rawRoute, rawLabel) => {
-      const r = rawRoute.trim();
-      if (r.startsWith('31M')) {
-        return {
-          type: 'metro',
-          cleanRoute: r.replace('31', ''),
-          callsign: `Metro ${r.replace('31', '')}`,
-        };
-      }
-      if (r.startsWith('300')) {
-        return { type: 'train', cleanRoute: r, callsign: `Train ${rawLabel || r}` };
-      }
-      if (/^10(0[1-9]|10)$/.test(r)) {
-        const line = String(Number(r.slice(2)));
-        return { type: 'tram', cleanRoute: line, callsign: `Tram ${line}` };
-      }
-      return {
-        type: 'bus',
-        cleanRoute: r || undefined,
-        callsign: rawLabel ? `HSL ${rawLabel}` : `HSL ${r}`,
-      };
-    },
-  },
-  {
-    id: 'boston-mbta',
-    operator: 'MBTA Boston',
-    city: 'Boston',
-    url: 'https://cdn.mbta.com/realtime/VehiclePositions.pb',
-    staticGtfsUrl: 'https://cdn.mbta.com/MBTA_GTFS.zip',
-    tripUpdatesUrl: 'https://cdn.mbta.com/realtime/TripUpdates.pb',
-    defaultType: 'bus',
-    classify: (rawRoute, rawLabel) => {
-      const r = rawRoute.trim();
-      if (r === 'Red' || r === 'Orange' || r === 'Blue') {
-        return { type: 'metro', cleanRoute: r, callsign: `${r} Line` };
-      }
-      if (r.startsWith('Green') || r === 'Mattapan') {
-        return { type: 'tram', cleanRoute: r, callsign: r };
-      }
-      if (r.startsWith('CR-')) {
-        return { type: 'train', cleanRoute: r, callsign: r };
-      }
-      return {
-        type: 'bus',
-        cleanRoute: r || undefined,
-        callsign: r ? `MBTA ${r}` : `MBTA ${rawLabel}`,
-      };
-    },
-  },
-  {
-    id: 'nyc-mta-123456',
-    operator: 'MTA New York Subway',
-    city: 'New York',
-    url: 'https://api-endpoint.mta.info/Dataservice/mtagtfsfeeds/nyct%2Fgtfs',
-    staticGtfsUrl: 'https://rrgtfsfeeds.s3.amazonaws.com/gtfs_subway.zip',
-    tripUpdatesUrl: 'https://api-endpoint.mta.info/Dataservice/mtagtfsfeeds/nyct%2Fgtfs',
-    defaultType: 'metro',
-    classify: (rawRoute, rawLabel) => ({
-      type: 'metro',
-      cleanRoute: rawRoute || 'NYC',
-      callsign: rawRoute ? `Subway ${rawRoute}` : rawLabel || 'NYC Subway',
-    }),
-  },
-  {
-    id: 'nyc-mta-ace',
-    operator: 'MTA New York Subway',
-    city: 'New York',
-    url: 'https://api-endpoint.mta.info/Dataservice/mtagtfsfeeds/nyct%2Fgtfs-ace',
-    staticGtfsUrl: 'https://rrgtfsfeeds.s3.amazonaws.com/gtfs_subway.zip',
-    tripUpdatesUrl: 'https://api-endpoint.mta.info/Dataservice/mtagtfsfeeds/nyct%2Fgtfs-ace',
-    defaultType: 'metro',
-    classify: (rawRoute, rawLabel) => ({
-      type: 'metro',
-      cleanRoute: rawRoute || 'ACE',
-      callsign: rawRoute ? `Subway ${rawRoute}` : rawLabel || 'NYC Subway',
-    }),
-  },
-  {
-    id: 'nyc-mta-bdfm',
-    operator: 'MTA New York Subway',
-    city: 'New York',
-    url: 'https://api-endpoint.mta.info/Dataservice/mtagtfsfeeds/nyct%2Fgtfs-bdfm',
-    staticGtfsUrl: 'https://rrgtfsfeeds.s3.amazonaws.com/gtfs_subway.zip',
-    tripUpdatesUrl: 'https://api-endpoint.mta.info/Dataservice/mtagtfsfeeds/nyct%2Fgtfs-bdfm',
-    defaultType: 'metro',
-    classify: (rawRoute, rawLabel) => ({
-      type: 'metro',
-      cleanRoute: rawRoute || 'BDFM',
-      callsign: rawRoute ? `Subway ${rawRoute}` : rawLabel || 'NYC Subway',
-    }),
-  },
-  {
-    id: 'nyc-mta-nqrw',
-    operator: 'MTA New York Subway',
-    city: 'New York',
-    url: 'https://api-endpoint.mta.info/Dataservice/mtagtfsfeeds/nyct%2Fgtfs-nqrw',
-    staticGtfsUrl: 'https://rrgtfsfeeds.s3.amazonaws.com/gtfs_subway.zip',
-    tripUpdatesUrl: 'https://api-endpoint.mta.info/Dataservice/mtagtfsfeeds/nyct%2Fgtfs-nqrw',
-    defaultType: 'metro',
-    classify: (rawRoute, rawLabel) => ({
-      type: 'metro',
-      cleanRoute: rawRoute || 'NQRW',
-      callsign: rawRoute ? `Subway ${rawRoute}` : rawLabel || 'NYC Subway',
-    }),
-  },
-  {
-    id: 'nyc-mta-lgjz',
-    operator: 'MTA New York Subway',
-    city: 'New York',
-    url: 'https://api-endpoint.mta.info/Dataservice/mtagtfsfeeds/nyct%2Fgtfs-l',
-    fallbackUrl: 'https://api-endpoint.mta.info/Dataservice/mtagtfsfeeds/nyct%2Fgtfs-g',
-    staticGtfsUrl: 'https://rrgtfsfeeds.s3.amazonaws.com/gtfs_subway.zip',
-    tripUpdatesUrl: 'https://api-endpoint.mta.info/Dataservice/mtagtfsfeeds/nyct%2Fgtfs-l',
-    defaultType: 'metro',
-    classify: (rawRoute, rawLabel) => ({
-      type: 'metro',
-      cleanRoute: rawRoute || 'L',
-      callsign: rawRoute ? `Subway ${rawRoute}` : rawLabel || 'NYC Subway',
-    }),
-  },
-];
+    }
+
+    const mappedFromGtfs = mapGtfsRouteTypeToVehicleType(gtfsRouteType);
+    const resolvedType = mappedFromGtfs ?? def.defaultType;
+    const outClean = clean || cfg?.fixedFallbackRoute || undefined;
+    const prefix =
+      resolvedType === 'metro'
+        ? 'Metro'
+        : resolvedType === 'tram'
+          ? 'Tram'
+          : cfg?.defaultCallsignPrefix ?? def.operator;
+
+    const callsign = outClean
+      ? `${prefix} ${outClean}`
+      : labelTrimmed || def.operator;
+
+    return {
+      type: resolvedType,
+      cleanRoute: outClean,
+      callsign,
+    };
+  };
+}
+
+function resolveFeedsDirectory(): string | null {
+  const __dirname = path.dirname(fileURLToPath(import.meta.url));
+  const candidates = [
+    path.resolve(__dirname, 'feeds'),
+    path.resolve(__dirname, '../../src/config/feeds'),
+    path.resolve(process.cwd(), 'src/config/feeds'),
+    path.resolve(process.cwd(), 'backend/src/config/feeds'),
+  ];
+  for (const dir of candidates) {
+    if (fs.existsSync(dir) && fs.statSync(dir).isDirectory()) {
+      return dir;
+    }
+  }
+  return null;
+}
+
+export function loadAllFeedDefinitions(): FeedDefinitionJson[] {
+  const dir = resolveFeedsDirectory();
+  if (!dir) return [];
+
+  const files = fs
+    .readdirSync(dir)
+    .filter((f) => f.endsWith('.json'))
+    .sort((a, b) => a.localeCompare(b));
+
+  const defs: FeedDefinitionJson[] = [];
+  for (const file of files) {
+    try {
+      const raw = fs.readFileSync(path.join(dir, file), 'utf8');
+      const parsed = JSON.parse(raw) as FeedDefinitionJson;
+      if (!parsed.id || parsed.enabled === false) continue;
+      defs.push(parsed);
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err);
+      console.warn(`[FeedRegistry] Errore nel parsing di ${file}: ${msg}`);
+    }
+  }
+  return defs;
+}
+
+function toTransitFeedConfig(def: FeedDefinitionJson): TransitFeedConfig {
+  const headers: Record<string, string> | undefined =
+    def.headersPreset === 'busone' || def.headers
+      ? {
+          ...(def.headersPreset === 'busone' ? BUSONE_HEADERS : {}),
+          ...(def.headers ?? {}),
+        }
+      : undefined;
+
+  return {
+    id: def.id,
+    operator: def.operator,
+    city: def.city,
+    country: def.country,
+    providerType: def.providerType,
+    url: def.url || def.staticGtfsUrl || '',
+    fallbackUrl: def.fallbackUrl,
+    staticGtfsUrl: def.staticGtfsUrl,
+    tripUpdatesUrl: def.tripUpdatesUrl,
+    headers,
+    defaultType: def.defaultType,
+    coverageBbox: def.coverageBbox,
+    schedule: def.schedule,
+    tflLines: def.tflLines,
+    classification: def.classification,
+    classify: buildFeedClassifier(def),
+  };
+}
+
+export const ALL_FEED_DEFINITIONS: FeedDefinitionJson[] = loadAllFeedDefinitions();
+
+/** All realtime GTFS-RT transit feeds polled by TransitWorker */
+export const DEFAULT_TRANSIT_FEEDS: TransitFeedConfig[] = ALL_FEED_DEFINITIONS
+  .filter((d) => d.providerType === 'gtfs-rt' && Boolean(d.url))
+  .map(toTransitFeedConfig);
+
+/** Schedule & metro feeds synthesized by ScheduleWorker */
+export const SCHEDULE_TRANSIT_FEEDS: TransitFeedConfig[] = ALL_FEED_DEFINITIONS
+  .filter((d) => d.providerType === 'gtfs-schedule' && Boolean(d.staticGtfsUrl))
+  .map(toTransitFeedConfig);
+
+/** Special API feeds (e.g. TfL London Underground) */
+export const TFL_FEED_CONFIGS: TransitFeedConfig[] = ALL_FEED_DEFINITIONS
+  .filter((d) => d.providerType === 'tfl-tube')
+  .map(toTransitFeedConfig);
+
+/** Coverage bounding boxes built declaratively from JSON definitions */
+export const FEED_COVERAGE_BOXES: Array<{ feedId: string; bbox: BoundingBox }> = ALL_FEED_DEFINITIONS
+  .filter((d): d is FeedDefinitionJson & { coverageBbox: BoundingBox } => Boolean(d.coverageBbox))
+  .map((d) => ({ feedId: d.id, bbox: d.coverageBbox }));

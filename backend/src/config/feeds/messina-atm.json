@@ -1,0 +1,17 @@
+{
+  "id": "messina-atm",
+  "enabled": true,
+  "operator": "ATM Messina",
+  "city": "Messina",
+  "country": "IT",
+  "providerType": "gtfs-rt",
+  "url": "https://proxy.busone.app/messina/gtfs-rt/vehicle-positions.pb",
+  "staticGtfsUrl": "https://proxy.busone.app/messina/gtfs.zip",
+  "tripUpdatesUrl": "https://proxy.busone.app/messina/gtfs-rt/trip-updates.pb",
+  "headersPreset": "busone",
+  "defaultType": "bus",
+  "coverageBbox": { "minLat": 38.05, "maxLat": 38.30, "minLon": 15.40, "maxLon": 15.68 },
+  "classification": {
+    "defaultCallsignPrefix": "ATM"
+  }
+}

@@ -1,0 +1,20 @@
+{
+  "id": "venezia-actv-terra",
+  "enabled": true,
+  "operator": "ACTV Venezia",
+  "city": "Venezia / Mestre",
+  "country": "IT",
+  "providerType": "gtfs-rt",
+  "url": "https://proxy.busone.app/actv-aut/gtfs-rt/vehicle-positions.pb",
+  "staticGtfsUrl": "https://proxy.busone.app/actv-aut/gtfs.zip",
+  "tripUpdatesUrl": "https://proxy.busone.app/actv-aut/gtfs-rt/trip-updates.pb",
+  "headersPreset": "busone",
+  "defaultType": "bus",
+  "coverageBbox": { "minLat": 45.38, "maxLat": 45.55, "minLon": 12.18, "maxLon": 12.45 },
+  "classification": {
+    "defaultCallsignPrefix": "ACTV",
+    "rules": [
+      { "routes": ["T1", "T2"], "type": "tram", "callsignPrefix": "Tram" }
+    ]
+  }
+}

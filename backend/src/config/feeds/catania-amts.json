@@ -1,0 +1,17 @@
+{
+  "id": "catania-amts",
+  "enabled": true,
+  "operator": "AMTS Catania",
+  "city": "Catania",
+  "country": "IT",
+  "providerType": "gtfs-rt",
+  "url": "https://proxy.busone.app/amts/gtfs-rt/vehicle-positions.pb",
+  "staticGtfsUrl": "https://proxy.busone.app/amts/gtfs.zip",
+  "tripUpdatesUrl": "https://proxy.busone.app/amts/gtfs-rt/trip-updates.pb",
+  "headersPreset": "busone",
+  "defaultType": "bus",
+  "coverageBbox": { "minLat": 37.38, "maxLat": 37.65, "minLon": 14.95, "maxLon": 15.20 },
+  "classification": {
+    "defaultCallsignPrefix": "AMTS"
+  }
+}

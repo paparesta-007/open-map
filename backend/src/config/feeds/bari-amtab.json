@@ -1,0 +1,17 @@
+{
+  "id": "bari-amtab",
+  "enabled": true,
+  "operator": "AMTAB Bari",
+  "city": "Bari",
+  "country": "IT",
+  "providerType": "gtfs-rt",
+  "url": "https://proxy.busone.app/amtab/gtfs-rt/vehicle-positions.pb",
+  "staticGtfsUrl": "https://proxy.busone.app/amtab/gtfs.zip",
+  "tripUpdatesUrl": "https://proxy.busone.app/amtab/gtfs-rt/trip-updates.pb",
+  "headersPreset": "busone",
+  "defaultType": "bus",
+  "coverageBbox": { "minLat": 41.04, "maxLat": 41.18, "minLon": 16.75, "maxLon": 17.0 },
+  "classification": {
+    "defaultCallsignPrefix": "AMTAB"
+  }
+}

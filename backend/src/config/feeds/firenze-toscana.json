@@ -1,0 +1,20 @@
+{
+  "id": "firenze-toscana",
+  "enabled": true,
+  "operator": "Autolinee Toscane (Bus & Pullman)",
+  "city": "Firenze / Toscana",
+  "country": "IT",
+  "providerType": "gtfs-rt",
+  "url": "https://proxy.busone.app/toscana/gtfs-rt/vehicle-positions.pb",
+  "staticGtfsUrl": "https://proxy.busone.app/toscana/gtfs.zip",
+  "tripUpdatesUrl": "https://proxy.busone.app/toscana/gtfs-rt/trip-updates.pb",
+  "headersPreset": "busone",
+  "defaultType": "bus",
+  "coverageBbox": { "minLat": 42.38, "maxLat": 44.48, "minLon": 9.85, "maxLon": 12.18 },
+  "classification": {
+    "defaultCallsignPrefix": "Linea",
+    "rules": [
+      { "routes": ["T1", "T2"], "type": "tram", "callsignPrefix": "Tramvia" }
+    ]
+  }
+}

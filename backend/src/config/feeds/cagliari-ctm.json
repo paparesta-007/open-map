@@ -1,0 +1,17 @@
+{
+  "id": "cagliari-ctm",
+  "enabled": true,
+  "operator": "CTM Cagliari",
+  "city": "Cagliari",
+  "country": "IT",
+  "providerType": "gtfs-rt",
+  "url": "https://proxy.busone.app/ctm/gtfs-rt/vehicle-positions.pb",
+  "staticGtfsUrl": "https://proxy.busone.app/ctm/gtfs.zip",
+  "tripUpdatesUrl": "https://proxy.busone.app/ctm/gtfs-rt/trip-updates.pb",
+  "headersPreset": "busone",
+  "defaultType": "bus",
+  "coverageBbox": { "minLat": 39.12, "maxLat": 39.38, "minLon": 8.95, "maxLon": 9.32 },
+  "classification": {
+    "defaultCallsignPrefix": "CTM"
+  }
+}

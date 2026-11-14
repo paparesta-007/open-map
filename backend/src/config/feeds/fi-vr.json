@@ -1,0 +1,29 @@
+{
+  "id": "fi-vr",
+  "enabled": true,
+  "operator": "VR Group",
+  "city": "Finland",
+  "country": "FI",
+  "providerType": "gtfs-rt",
+  "url": "https://rata.digitraffic.fi/api/v1/trains/gtfs-rt-locations",
+  "tripUpdatesUrl": "https://rata.digitraffic.fi/api/v1/trains/gtfs-rt-updates",
+  "staticGtfsUrl": "https://rata.digitraffic.fi/api/v1/trains/gtfs-passenger-stops.zip",
+  "headers": {
+    "Accept": "*/*",
+    "Digitraffic-User": "GlobalTransit3D/1.0"
+  },
+  "defaultType": "train",
+  "coverageBbox": {
+    "minLat": 59.5,
+    "maxLat": 68.5,
+    "minLon": 20.0,
+    "maxLon": 31.6
+  },
+  "classification": {
+    "cleanRouteRegex": "^(?:[A-Z0-9]+_){2}(\\d+)_([A-Z]+)_\\d+$",
+    "cleanRouteReplacement": "$2 $1",
+    "stripPrefixRegex": "^[A-Z0-9]+_[A-Z0-9]+_",
+    "stripSuffixRegex": "_(?:HL_)?\\d+$",
+    "defaultCallsignPrefix": "VR"
+  }
+}

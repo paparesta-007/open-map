@@ -1,0 +1,17 @@
+{
+  "id": "altoadige-sta",
+  "enabled": true,
+  "operator": "Südtirolmobil / STA (Bus & Pullman)",
+  "city": "Bolzano / Alto Adige",
+  "country": "IT",
+  "providerType": "gtfs-rt",
+  "url": "https://proxy.busone.app/sta/gtfs-rt/vehicle-positions.pb",
+  "staticGtfsUrl": "https://proxy.busone.app/sta/gtfs.zip",
+  "tripUpdatesUrl": "https://proxy.busone.app/sta/gtfs-rt/trip-updates.pb",
+  "headersPreset": "busone",
+  "defaultType": "bus",
+  "coverageBbox": { "minLat": 46.15, "maxLat": 47.08, "minLon": 10.35, "maxLon": 12.48 },
+  "classification": {
+    "defaultCallsignPrefix": "Südtirol"
+  }
+}

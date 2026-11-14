@@ -1,0 +1,20 @@
+{
+  "id": "trentino-trasporti",
+  "enabled": true,
+  "operator": "Trentino Trasporti (Bus & Pullman)",
+  "city": "Trento / Trentino",
+  "country": "IT",
+  "providerType": "gtfs-rt",
+  "url": "https://proxy.busone.app/trentino/gtfs-rt/vehicle-positions.pb",
+  "staticGtfsUrl": "https://proxy.busone.app/trentino/gtfs.zip",
+  "tripUpdatesUrl": "https://proxy.busone.app/trentino/gtfs-rt/trip-updates.pb",
+  "headersPreset": "busone",
+  "defaultType": "bus",
+  "coverageBbox": { "minLat": 45.65, "maxLat": 46.52, "minLon": 10.45, "maxLon": 11.95 },
+  "classification": {
+    "defaultCallsignPrefix": "TT",
+    "rules": [
+      { "routes": ["R", "555", "556"], "routeRegex": "^R\\d+", "type": "train", "callsignPrefix": "Treno TT" }
+    ]
+  }
+}

@@ -1,0 +1,22 @@
+{
+  "id": "es-renfe",
+  "enabled": true,
+  "operator": "Renfe",
+  "city": "Spain",
+  "country": "ES",
+  "providerType": "gtfs-rt",
+  "url": "https://gtfsrt.renfe.com/vehicle_positions.pb",
+  "tripUpdatesUrl": "https://gtfsrt.renfe.com/trip_updates.pb",
+  "staticGtfsUrl": "https://ssl.renfe.com/ftransit/Fichero_CER_FOMENTO/fomento_transit.zip",
+  "defaultType": "train",
+  "coverageBbox": {
+    "minLat": 35.8,
+    "maxLat": 43.9,
+    "minLon": -9.5,
+    "maxLon": 3.6
+  },
+  "classification": {
+    "routeFromLabelRegex": "^([A-Z]\\d+[a-z]?)(?=-)",
+    "defaultCallsignPrefix": "Renfe"
+  }
+}

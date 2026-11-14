@@ -1,5 +1,9 @@
 import GtfsRealtimeBindings from 'gtfs-realtime-bindings';
-import type { TransitFeedConfig } from '../config/transitFeeds.js';
+import {
+  ALL_FEED_DEFINITIONS,
+  FEED_COVERAGE_BOXES,
+  type TransitFeedConfig,
+} from '../config/transitFeeds.js';
 import type { InMemorySpatialStore } from '../store/spatialStore.js';
 import type {
   BoundingBox,
@@ -17,15 +21,21 @@ import type {
 import { computeBearingDegrees, haversineDistanceMeters } from '../utils/geo.js';
 import {
   buildCompactGtfsIndex,
+  getActiveServiceIdsForDate,
+  getZonedDayInfo,
   parseCsvLine,
   type CompactGtfsIndex,
+  type GtfsStopMeta,
 } from '../utils/gtfsParser.js';
 import {
   fetchSelectiveZipEntries,
   streamZipEntryLines,
 } from '../utils/zipSelectiveExtractor.js';
 import { FlightEnrichmentService } from './flightEnrichmentService.js';
+import { GtfsDiskCache } from './gtfsDiskCache.js';
 import { RouteGeometryService } from './routeGeometryService.js';
+import { ShipEnrichmentService } from './shipEnrichmentService.js';
+import { ViaggiatrenoService } from './viaggiatrenoService.js';
 
 interface CachedTripUpdateEntry {
   tripId?: string;
@@ -36,6 +46,7 @@ interface CachedTripUpdateEntry {
     sequence?: number;
     arrivalTimeMs?: number;
     delaySec?: number;
+    isSkipped?: boolean;
   }>;
   delaySec?: number;
 }
@@ -51,27 +62,35 @@ interface CachedTripUpdatesFeed {
 const STATIC_TTL_MS = 6 * 60 * 60 * 1000; // 6 hours
 const TRIP_UPDATES_TTL_MS = 20_000;       // 20 seconds
 const RESOLVED_TTL_MS = 15_000;           // 15 seconds
+const STATIC_GTFS_FILES = [
+  'agency.txt',
+  'calendar.txt',
+  'calendar_dates.txt',
+  'routes.txt',
+  'stops.txt',
+  'trips.txt',
+  'shapes.txt',
+];
+const PRIORITY_PREWARM_FEED_IDS = [
+  'torino-gtt',
+  'roma-atac',
+  'italia-trenitalia',
+  'milano-atm',
+  'eu-eurostar',
+  'fr-trenitalia',
+  'de-db-fv',
+];
 
 const EARTH_RADIUS_M = 6_371_000;
 const DEG_TO_RAD = Math.PI / 180;
 const RAD_TO_DEG = 180 / Math.PI;
 
-/** Geographic bounding boxes for proactive GTFS stop discovery even before vehicles are clicked */
-const CITY_FEED_COVERAGE: Array<{ feedId: string; bbox: BoundingBox }> = [
-  { feedId: 'torino-gtt', bbox: { minLat: 44.85, maxLat: 45.28, minLon: 7.42, maxLon: 7.95 } },
-  { feedId: 'roma-atac', bbox: { minLat: 41.65, maxLat: 42.12, minLon: 12.2, maxLon: 12.78 } },
-  { feedId: 'milano-atm', bbox: { minLat: 45.38, maxLat: 45.58, minLon: 9.04, maxLon: 9.31 } },
-  { feedId: 'milano-autoguidovie', bbox: { minLat: 45.25, maxLat: 45.68, minLon: 8.95, maxLon: 9.55 } },
-  { feedId: 'napoli-anm', bbox: { minLat: 40.75, maxLat: 40.98, minLon: 14.12, maxLon: 14.42 } },
-  { feedId: 'bologna-tper', bbox: { minLat: 44.38, maxLat: 44.62, minLon: 11.18, maxLon: 11.52 } },
-  { feedId: 'firenze-toscana', bbox: { minLat: 43.68, maxLat: 43.88, minLon: 11.1, maxLon: 11.38 } },
-  { feedId: 'venezia-actv-terra', bbox: { minLat: 45.38, maxLat: 45.55, minLon: 12.18, maxLon: 12.45 } },
-  { feedId: 'venezia-vaporetti', bbox: { minLat: 45.38, maxLat: 45.52, minLon: 12.22, maxLon: 12.48 } },
-  { feedId: 'bari-amtab', bbox: { minLat: 41.04, maxLat: 41.18, minLon: 16.75, maxLon: 17.0 } },
-  { feedId: 'italia-trenitalia', bbox: { minLat: 36.5, maxLat: 47.2, minLon: 6.5, maxLon: 18.6 } },
-  { feedId: 'helsinki-hsl', bbox: { minLat: 60.05, maxLat: 60.4, minLon: 24.55, maxLon: 25.25 } },
-  { feedId: 'boston-mbta', bbox: { minLat: 42.18, maxLat: 42.55, minLon: -71.3, maxLon: -70.85 } },
-];
+const OVERLAY_FEED_ALIASES = new Map<string, string>(
+  ALL_FEED_DEFINITIONS.filter((d) => Boolean(d.schedule?.overlayFeedId)).map((d) => [
+    d.id,
+    d.schedule!.overlayFeedId!,
+  ]),
+);
 
 function bboxesOverlap(a: BoundingBox, b: BoundingBox): boolean {
   return a.minLat <= b.maxLat && a.maxLat >= b.minLat && a.minLon <= b.maxLon && a.maxLon >= b.minLon;
@@ -81,8 +100,16 @@ function normalizeStopName(name: string): string {
   return name
     .normalize('NFD')
     .replace(/[\u0300-\u036f]/g, '')
+    .replace(/[’'`]/g, '')
     .toLowerCase()
     .replace(/[^a-z0-9]+/g, ' ')
+    .trim();
+}
+
+function normalizeMetroBaseName(name: string): string {
+  return normalizeStopName(name)
+    .replace(/^(metro|stazione|fermata\s+\d+|m\d+)\s+/g, '')
+    .replace(/\s+(metro|m\d+|fs|rf|cap)$/g, '')
     .trim();
 }
 
@@ -172,15 +199,15 @@ interface StaticStopTimeEntry {
   arrivalSec?: number;
 }
 
-function parseGtfsClockToEpochMs(rawTime: string): number | undefined {
+interface StaticStopArrivalEntry {
+  sec: number;
+  seq?: number;
+}
+
+function parseGtfsClockToSeconds(rawTime: string): number | undefined {
   const m = rawTime.trim().match(/^(\d{1,2}):(\d{2}):(\d{2})$/);
   if (!m) return undefined;
-  const h = Number(m[1]);
-  const min = Number(m[2]);
-  const s = Number(m[3]);
-  const d = new Date();
-  d.setHours(0, 0, 0, 0);
-  return d.getTime() + (h * 3600 + min * 60 + s) * 1000;
+  return Number(m[1]) * 3600 + Number(m[2]) * 60 + Number(m[3]);
 }
 
 export class RouteService {
@@ -192,6 +219,10 @@ export class RouteService {
   private readonly staticCache = new Map<string, CompactGtfsIndex>();
   private readonly tripUpdatesCache = new Map<string, CachedTripUpdatesFeed>();
   private readonly tripStopTimesCache = new Map<string, StaticStopTimeEntry[]>();
+  private readonly stopScheduleCache = new Map<
+    string,
+    { createdAt: number; byTrip: Map<string, StaticStopArrivalEntry> }
+  >();
   private readonly resolvedCache = new Map<
     string,
     { data: VehicleRouteDetails; expiresAt: number }
@@ -200,10 +231,21 @@ export class RouteService {
   private readonly inFlightStatic = new Map<string, Promise<CompactGtfsIndex | null>>();
   private readonly inFlightTripUpdates = new Map<string, Promise<CachedTripUpdatesFeed | null>>();
   private readonly inFlightStopTimes = new Map<string, Promise<StaticStopTimeEntry[]>>();
+  private readonly inFlightStopSchedule = new Map<
+    string,
+    Promise<Map<string, Map<string, StaticStopArrivalEntry>>>
+  >();
+  private readonly stopTypeOverrides = new Map<string, Map<string, VehicleType>>();
+  private readonly inFlightMetroStops = new Map<string, Promise<void>>();
 
   private readonly maxStaticFeeds: number;
   private readonly flightEnrichment: FlightEnrichmentService;
+  private readonly shipEnrichment: ShipEnrichmentService;
   private readonly routeGeometry: RouteGeometryService;
+  private readonly viaggiatreno: ViaggiatrenoService;
+  private readonly diskCache: GtfsDiskCache;
+  private readonly allowViaggiatreno: boolean;
+  private backgroundRefreshTimer: NodeJS.Timeout | null = null;
 
   constructor(
     store: InMemorySpatialStore,
@@ -211,14 +253,121 @@ export class RouteService {
     options?: {
       maxStaticFeeds?: number;
       flightEnrichment?: FlightEnrichmentService;
+      shipEnrichment?: ShipEnrichmentService;
       routeGeometry?: RouteGeometryService;
+      viaggiatreno?: ViaggiatrenoService;
+      diskCache?: GtfsDiskCache;
     },
   ) {
     this.store = store;
-    this.maxStaticFeeds = options?.maxStaticFeeds ?? 8;
+    this.maxStaticFeeds = options?.maxStaticFeeds ?? 20;
     this.flightEnrichment = options?.flightEnrichment ?? new FlightEnrichmentService();
+    this.shipEnrichment = options?.shipEnrichment ?? new ShipEnrichmentService();
     this.routeGeometry = options?.routeGeometry ?? new RouteGeometryService();
+    this.viaggiatreno = options?.viaggiatreno ?? new ViaggiatrenoService();
+    this.diskCache = options?.diskCache ?? new GtfsDiskCache();
+    this.allowViaggiatreno = Boolean(options?.viaggiatreno) || !process.env.VITEST;
     this.registerFeeds(feeds);
+  }
+
+  /**
+   * Pre-warms and indexes static GTFS feeds on disk (and priority feeds in memory)
+   * with bounded concurrency so the first vehicle or stop click is near-instant.
+   */
+  async prewarmFeeds(feedIds?: string[], concurrency = 2): Promise<void> {
+    if (!this.diskCache.enabled) return;
+
+    const envList = process.env.GTFS_PREWARM_FEEDS
+      ?.split(',')
+      .map((s) => s.trim())
+      .filter(Boolean);
+    const explicitIds = feedIds ?? (envList && envList.length > 0 ? envList : undefined);
+
+    const prioritySet = new Set(PRIORITY_PREWARM_FEED_IDS);
+    const targets: TransitFeedConfig[] = [];
+
+    if (explicitIds) {
+      for (const id of explicitIds) {
+        const cfg = this.feedsById.get(id);
+        if (cfg?.staticGtfsUrl && !cfg.staticGtfsUrl.startsWith('http://localhost')) {
+          targets.push(cfg);
+        }
+      }
+    } else {
+      for (const cfg of this.feedsById.values()) {
+        if (!cfg.staticGtfsUrl || cfg.staticGtfsUrl.startsWith('http://localhost')) continue;
+        targets.push(cfg);
+      }
+      targets.sort((a, b) => {
+        const aPrio = prioritySet.has(a.id) ? 0 : a.country === 'IT' ? 1 : 2;
+        const bPrio = prioritySet.has(b.id) ? 0 : b.country === 'IT' ? 1 : 2;
+        return aPrio - bPrio;
+      });
+    }
+
+    if (targets.length === 0) return;
+
+    const workerCount = Math.max(1, Math.min(concurrency, targets.length));
+    let cursor = 0;
+
+    const runOne = async (cfg: TransitFeedConfig) => {
+      try {
+        const warmInRam = Boolean(explicitIds && explicitIds.length <= 4) || prioritySet.has(cfg.id);
+        if (warmInRam) {
+          await this.loadStaticIndex(cfg);
+        } else {
+          let files = await this.diskCache.loadStaticFiles(
+            cfg.id,
+            cfg.staticGtfsUrl!,
+            STATIC_GTFS_FILES,
+            cfg.headers ?? {},
+          );
+          if (!files) {
+            files = await fetchSelectiveZipEntries(
+              cfg.staticGtfsUrl!,
+              STATIC_GTFS_FILES,
+              cfg.headers ?? {},
+              22_000,
+            );
+            if (files.size > 0) {
+              await this.diskCache.saveStaticFiles(
+                cfg.id,
+                cfg.staticGtfsUrl!,
+                files,
+                cfg.headers ?? {},
+              );
+            }
+          }
+        }
+        await this.ensureDiskStopTimes(cfg);
+      } catch {
+        // Non-fatal: individual feed pre-warm failure never aborts others
+      }
+    };
+
+    await Promise.all(
+      Array.from({ length: workerCount }, async () => {
+        while (cursor < targets.length) {
+          const next = targets[cursor++];
+          if (next) await runOne(next);
+        }
+      }),
+    );
+  }
+
+  startBackgroundCacheRefresh(): void {
+    if (!this.diskCache.enabled || this.backgroundRefreshTimer) return;
+    this.backgroundRefreshTimer = setInterval(() => {
+      void this.prewarmFeeds();
+    }, STATIC_TTL_MS);
+    this.backgroundRefreshTimer.unref();
+  }
+
+  stopBackgroundCacheRefresh(): void {
+    if (this.backgroundRefreshTimer) {
+      clearInterval(this.backgroundRefreshTimer);
+      this.backgroundRefreshTimer = null;
+    }
   }
 
   registerFeeds(feeds: TransitFeedConfig[]): void {
@@ -235,8 +384,48 @@ export class RouteService {
     this.scheduledStopProviders.set(sourceId, provider);
   }
 
+  registerStopTypeOverrides(feedId: string, overrides: Map<string, VehicleType>): void {
+    this.stopTypeOverrides.set(feedId, overrides);
+    const idx = this.staticCache.get(feedId);
+    if (idx) {
+      const metroIds = idx.metroStopIds ?? new Set<string>();
+      for (const [stopId, vType] of overrides) {
+        if (vType === 'metro') metroIds.add(stopId);
+      }
+      if (metroIds.size > 0) idx.metroStopIds = metroIds;
+    }
+  }
+
+  private static canonicalStationBaseId(stopId: string): string {
+    return stopId.replace(/:(station|platform:.*|p:.*)$/i, '');
+  }
+
+  private resolveStopVehicleType(
+    feedId: string,
+    stopId: string,
+    stopName: string,
+    cfg: TransitFeedConfig,
+    idx?: CompactGtfsIndex | null,
+  ): VehicleType {
+    const baseId = RouteService.canonicalStationBaseId(stopId);
+    const overrides = this.stopTypeOverrides.get(feedId);
+    const override = overrides?.get(stopId) ?? overrides?.get(baseId);
+    if (override) return override;
+    if (idx?.metroStopIds?.has(stopId) || idx?.metroStopIds?.has(baseId)) return 'metro';
+    if (feedId === 'torino-gtt' && /^METRO\b/i.test(stopName.trim())) return 'metro';
+    return cfg.defaultType;
+  }
+
   /** Allows tests to pre-seed a static GTFS index without network calls */
   seedStaticIndex(feedId: string, index: CompactGtfsIndex): void {
+    const overrides = this.stopTypeOverrides.get(feedId);
+    if (overrides) {
+      const metroIds = index.metroStopIds ?? new Set<string>();
+      for (const [stopId, vType] of overrides) {
+        if (vType === 'metro') metroIds.add(stopId);
+      }
+      if (metroIds.size > 0) index.metroStopIds = metroIds;
+    }
     setBoundedLru(this.staticCache, feedId, index, this.maxStaticFeeds);
   }
 
@@ -296,6 +485,16 @@ export class RouteService {
     const feedCfg = this.feedsById.get(feedId);
 
     if (!feedCfg?.staticGtfsUrl) {
+      if (vehicle.type === 'ship') {
+        const enriched = await this.shipEnrichment.buildEnrichedShipRoute(vehicle, trail);
+        setBoundedLru(
+          this.resolvedCache,
+          vehicleId,
+          { data: enriched, expiresAt: now + RESOLVED_TTL_MS },
+          150,
+        );
+        return enriched;
+      }
       return this.buildTrailRoute(vehicle, trail);
     }
 
@@ -305,10 +504,20 @@ export class RouteService {
     ]);
 
     if (!staticIdx) {
+      if (vehicle.type === 'ship') {
+        const enriched = await this.shipEnrichment.buildEnrichedShipRoute(vehicle, trail);
+        setBoundedLru(
+          this.resolvedCache,
+          vehicleId,
+          { data: enriched, expiresAt: now + RESOLVED_TTL_MS },
+          150,
+        );
+        return enriched;
+      }
       return this.buildTrailRoute(vehicle, trail);
     }
 
-    const resolved = await this.resolveGtfsRoute(
+    let resolved = await this.resolveGtfsRoute(
       vehicle,
       trail,
       staticIdx,
@@ -316,6 +525,9 @@ export class RouteService {
       feedId,
       feedCfg,
     );
+    if (vehicle.type === 'ship') {
+      resolved = await this.shipEnrichment.enrichExistingRoute(vehicle, resolved);
+    }
     setBoundedLru(
       this.resolvedCache,
       vehicleId,
@@ -328,15 +540,27 @@ export class RouteService {
   private discoverFeedsForBBox(bbox: BoundingBox): string[] {
     const feedIds = new Set<string>();
 
-    // Check pre-seeded static caches first
+    // Check pre-seeded static caches first (only if their coverage overlaps this bbox)
     for (const feedId of this.staticCache.keys()) {
-      if (this.feedsById.has(feedId)) feedIds.add(feedId);
+      const cfg = this.feedsById.get(feedId);
+      if (!cfg) continue;
+      if (!cfg.coverageBbox || bboxesOverlap(bbox, cfg.coverageBbox)) {
+        feedIds.add(feedId);
+      }
     }
 
-    // Check known city coverages
-    for (const cov of CITY_FEED_COVERAGE) {
+    // Check configured city coverages (loaded from JSON + dynamic feed registrations)
+    const seenCovIds = new Set<string>();
+    for (const cov of FEED_COVERAGE_BOXES) {
+      seenCovIds.add(cov.feedId);
       if (bboxesOverlap(bbox, cov.bbox) && this.feedsById.has(cov.feedId)) {
         feedIds.add(cov.feedId);
+      }
+    }
+    for (const [feedId, cfg] of this.feedsById) {
+      if (seenCovIds.has(feedId) || !cfg.coverageBbox) continue;
+      if (bboxesOverlap(bbox, cfg.coverageBbox)) {
+        feedIds.add(feedId);
       }
     }
 
@@ -405,20 +629,28 @@ export class RouteService {
         const idx = await this.loadStaticIndex(cfg);
         if (!idx) return;
 
-        for (const [stopId, meta] of idx.stops) {
+        for (const [stopId, meta] of idx.stops as Map<string, GtfsStopMeta>) {
           if (
             meta.lat >= bbox.minLat &&
             meta.lat <= bbox.maxLat &&
             meta.lon >= bbox.minLon &&
             meta.lon <= bbox.maxLon
           ) {
+            // Skip explicit platform sub-stops (:platform:1, :p:2) so tracks don't clutter station pins
+            if (/:(platform:|p:)/i.test(stopId)) continue;
+            // Skip parent :station wrapper if the canonical base stopId (used by trip-updates) is also present
+            const baseId = RouteService.canonicalStationBaseId(stopId);
+            if ((meta.locationType === 1 || /:station$/i.test(stopId)) && baseId !== stopId && idx.stops.has(baseId)) {
+              continue;
+            }
+            const vehicleType = this.resolveStopVehicleType(feedId, stopId, meta.name, cfg, idx);
             rawStops.push({
               stopId,
               stopCode: meta.code,
               stopName: meta.name,
               desc: meta.desc,
               feedId,
-              vehicleType: cfg.defaultType,
+              vehicleType,
               lat: meta.lat,
               lon: meta.lon,
             });
@@ -428,6 +660,60 @@ export class RouteService {
     );
 
     if (rawStops.length === 0) return [];
+
+    // Deduplicate overlapping station pins (e.g. Trenitalia + Italo + Eurostar/SNCF/DB at the same station)
+    const pinPriority = (s: MapStopPin): number => {
+      let p = 0;
+      if (
+        s.feedId === 'italia-trenitalia' ||
+        s.feedId === 'eu-eurostar' ||
+        s.feedId === 'fr-sncf' ||
+        s.feedId === 'de-db-fv' ||
+        /-metro$/i.test(s.feedId)
+      ) {
+        p += 4;
+      }
+      if (!/:(station|platform:|p:)/i.test(s.stopId)) p += 2;
+      if (s.stopCode) p += 1;
+      return p;
+    };
+    const dedupedStops: MapStopPin[] = [];
+    for (const cand of rawStops) {
+      if (cand.vehicleType === 'train' || cand.vehicleType === 'metro') {
+        const candNorm = normalizeStopName(cand.stopName);
+        const candMetroNorm = cand.vehicleType === 'metro' ? normalizeMetroBaseName(cand.stopName) : candNorm;
+        const candBase = RouteService.canonicalStationBaseId(cand.stopId);
+        let merged = false;
+        for (let i = 0; i < dedupedStops.length; i++) {
+          const prev = dedupedStops[i];
+          if (prev.vehicleType !== cand.vehicleType) continue;
+          const dist = haversineDistanceMeters(cand.lat, cand.lon, prev.lat, prev.lon);
+          const sameName = candNorm.length > 0 && candNorm === normalizeStopName(prev.stopName);
+          const sameMetroName =
+            cand.vehicleType === 'metro' &&
+            candMetroNorm.length > 0 &&
+            candMetroNorm === normalizeMetroBaseName(prev.stopName);
+          const isDuplicateStation =
+            cand.vehicleType === 'train'
+              ? (prev.feedId === cand.feedId &&
+                  RouteService.canonicalStationBaseId(prev.stopId) === candBase &&
+                  dist <= 350) ||
+                (sameName && dist <= 280) ||
+                (prev.feedId !== cand.feedId && dist <= 130)
+              : (prev.feedId === cand.feedId && RouteService.canonicalStationBaseId(prev.stopId) === candBase && dist <= 220) ||
+                ((sameName || sameMetroName) && dist <= 135);
+          if (isDuplicateStation) {
+            if (pinPriority(cand) > pinPriority(prev)) {
+              dedupedStops[i] = cand;
+            }
+            merged = true;
+            break;
+          }
+        }
+        if (merged) continue;
+      }
+      dedupedStops.push(cand);
+    }
 
     // Sort by proximity to viewport center, reserving priority slots for rail/metro stations
     // so dense bus stop grids never evict major train or metro stations at city zoom.
@@ -441,7 +727,7 @@ export class RouteService {
 
     const railAndMetro: MapStopPin[] = [];
     const surfaceStops: MapStopPin[] = [];
-    for (const s of rawStops) {
+    for (const s of dedupedStops) {
       if (s.vehicleType === 'train' || s.vehicleType === 'metro') {
         railAndMetro.push(s);
       } else {
@@ -569,6 +855,9 @@ export class RouteService {
           feedsToEnsure.add(fid);
         }
       }
+      if (cfg.defaultType === 'train' && tokens.some((t) => t.length >= 3)) {
+        feedsToEnsure.add(fid);
+      }
     }
 
     if (lat !== undefined && lon !== undefined) {
@@ -577,7 +866,7 @@ export class RouteService {
         maxLat: lat + 0.15,
         minLon: lon - 0.2,
         maxLon: lon + 0.2,
-      }).slice(0, 3)) {
+      }).slice(0, 5)) {
         feedsToEnsure.add(fid);
       }
     }
@@ -585,7 +874,7 @@ export class RouteService {
     if (feedsToEnsure.size > 0) {
       await Promise.all(
         Array.from(feedsToEnsure)
-          .slice(0, 5)
+          .slice(0, 8)
           .map((fid) => {
             const cfg = this.feedsById.get(fid);
             return cfg && !this.staticCache.has(fid) ? this.loadStaticIndex(cfg) : Promise.resolve(null);
@@ -604,6 +893,12 @@ export class RouteService {
       const hasExplicitCityMatch = feedMatchedTokens.length > 0;
 
       for (const [stopId, meta] of idx.stops) {
+        if (/:(platform:|p:)/i.test(stopId)) continue;
+        const baseId = RouteService.canonicalStationBaseId(stopId);
+        if ((meta.locationType === 1 || /:station$/i.test(stopId)) && baseId !== stopId && idx.stops.has(baseId)) {
+          continue;
+        }
+        const resolvedVehicleType = this.resolveStopVehicleType(feedId, stopId, meta.name, cfg, idx);
         const nameNorm = normalizeStopName(meta.name);
         const codeLower = meta.code?.toLowerCase() || '';
         const idLower = stopId.toLowerCase();
@@ -618,7 +913,7 @@ export class RouteService {
               stopName: meta.name,
               desc: meta.desc,
               feedId,
-              vehicleType: cfg.defaultType,
+              vehicleType: resolvedVehicleType,
               lat: meta.lat,
               lon: meta.lon,
             },
@@ -682,7 +977,7 @@ export class RouteService {
             stopName: meta.name,
             desc: meta.desc,
             feedId,
-            vehicleType: cfg.defaultType,
+            vehicleType: resolvedVehicleType,
             lat: meta.lat,
             lon: meta.lon,
           },
@@ -813,23 +1108,45 @@ export class RouteService {
         : [];
 
     const feedIds = new Set<string>();
-    if (options?.feedId && this.feedsById.has(options.feedId)) {
-      feedIds.add(options.feedId);
+    const requestedFeedId = options?.feedId
+      ? OVERLAY_FEED_ALIASES.get(options.feedId) ?? options.feedId
+      : undefined;
+    const hasKnownRequestedFeed = Boolean(requestedFeedId && this.feedsById.has(requestedFeedId));
+    if (hasKnownRequestedFeed && requestedFeedId) {
+      feedIds.add(requestedFeedId);
     }
-    if (options?.lat !== undefined && options?.lon !== undefined) {
-      for (const fid of this.discoverFeedsForBBox({
-        minLat: options.lat - 0.02,
-        maxLat: options.lat + 0.02,
-        minLon: options.lon - 0.02,
-        maxLon: options.lon + 0.02,
-      })) {
-        feedIds.add(fid);
-      }
-    }
-    for (const v of candidateVehicles) {
-      const src = v.meta?.source || v.id.split(':')[0];
-      if (this.feedsById.has(src)) {
-        feedIds.add(src);
+
+    const requestedFeedCfg = requestedFeedId ? this.feedsById.get(requestedFeedId) : undefined;
+    const isTrainOnlyQuery =
+      requestedFeedCfg?.defaultType === 'train' || /:(station|platform:|p:)/i.test(stopId);
+
+    // Only fan out to neighboring/regional feeds when caller didn't specify a local feed,
+    // requested a train station, or explicitly asked to merge sibling feeds.
+    const needsDiscovery =
+      !hasKnownRequestedFeed || isTrainOnlyQuery || options?.includeSiblings === true;
+    if (needsDiscovery) {
+      if (options?.lat !== undefined && options?.lon !== undefined) {
+        for (const fid of this.discoverFeedsForBBox({
+          minLat: options.lat - 0.02,
+          maxLat: options.lat + 0.02,
+          minLon: options.lon - 0.02,
+          maxLon: options.lon + 0.02,
+        })) {
+          feedIds.add(fid);
+        }
+        // Only treat very close vehicles (~2.5 km) as stop-feed hints, never ~200 km corridor traffic
+        for (const v of candidateVehicles) {
+          if (
+            Math.abs(v.lat - options.lat) > 0.025 ||
+            Math.abs(v.lon - options.lon) > 0.025
+          ) {
+            continue;
+          }
+          const src = v.meta?.source || v.id.split(':')[0];
+          if (this.feedsById.has(src)) {
+            feedIds.add(src);
+          }
+        }
       }
     }
 
@@ -841,11 +1158,30 @@ export class RouteService {
     let resolvedName = options?.name?.trim() || '';
     let resolvedCode: string | undefined;
     let resolvedDesc: string | undefined;
-    let resolvedFeedId = options?.feedId;
+    let resolvedFeedId = requestedFeedId;
     let resolvedLat = options?.lat;
     let resolvedLon = options?.lon;
+    let resolvedParentStation: string | undefined;
+    const baseStopId = RouteService.canonicalStationBaseId(stopId);
 
-    // Load feeds & locate primary stop
+    const activeFeedIds = Array.from(feedIds).filter((fid) => {
+      const cfg = this.feedsById.get(fid);
+      if (!cfg) return false;
+      if (isTrainOnlyQuery && cfg.defaultType !== 'train') return false;
+      return true;
+    });
+
+    const loadedPairs = await Promise.all(
+      activeFeedIds.map(async (feedId) => {
+        const cfg = this.feedsById.get(feedId)!;
+        const [staticIdx, tuFeed] = await Promise.all([
+          this.loadStaticIndex(cfg),
+          this.loadTripUpdates(cfg),
+        ]);
+        return { feedId, cfg, staticIdx, tuFeed };
+      }),
+    );
+
     const loadedFeeds: Array<{
       feedId: string;
       cfg: TransitFeedConfig;
@@ -853,16 +1189,11 @@ export class RouteService {
       tuFeed: CachedTripUpdatesFeed | null;
     }> = [];
 
-    for (const feedId of feedIds) {
-      const cfg = this.feedsById.get(feedId);
-      if (!cfg) continue;
-      const [staticIdx, tuFeed] = await Promise.all([
-        this.loadStaticIndex(cfg),
-        this.loadTripUpdates(cfg),
-      ]);
-      loadedFeeds.push({ feedId, cfg, staticIdx, tuFeed });
+    for (const item of loadedPairs) {
+      const { feedId, staticIdx } = item;
+      loadedFeeds.push(item);
 
-      const staticStop = staticIdx?.stops.get(stopId);
+      const staticStop = staticIdx?.stops.get(stopId) ?? staticIdx?.stops.get(baseStopId);
       if (staticStop) {
         if (!resolvedName) resolvedName = staticStop.name;
         if (!resolvedCode) resolvedCode = staticStop.code;
@@ -870,6 +1201,9 @@ export class RouteService {
         if (!resolvedFeedId) resolvedFeedId = feedId;
         if (resolvedLat === undefined) resolvedLat = staticStop.lat;
         if (resolvedLon === undefined) resolvedLon = staticStop.lon;
+        if (!resolvedParentStation && staticStop.parentStation) {
+          resolvedParentStation = staticStop.parentStation;
+        }
       }
     }
 
@@ -913,6 +1247,7 @@ export class RouteService {
 
         for (const { entry, stopIdx } of stopMatches) {
           const match = entry.stopUpdates[stopIdx];
+          if (match.isSkipped) continue;
           const tripId = entry.tripId || '';
           const liveVehicle = tripId ? vehiclesByTrip.get(tripId) : undefined;
           const dedupeKey = liveVehicle ? liveVehicle.id : `${feedId}:${tripId || poleArrivals.length}`;
@@ -926,14 +1261,41 @@ export class RouteService {
           const classified = cfg.classify
             ? cfg.classify(routeMeta?.shortName || rawRId, '')
             : undefined;
-          const vehicleType = liveVehicle?.type ?? classified?.type ?? cfg.defaultType;
-          const line =
+          const isMetroRoute =
+            routeMeta?.routeType === 1 || routeMeta?.routeType === 401 || routeMeta?.routeType === 402;
+          const resolvedStopType = this.resolveStopVehicleType(
+            feedId,
+            targetStopId,
+            originStop?.name || '',
+            cfg,
+            staticIdx,
+          );
+          const vehicleType =
+            liveVehicle?.type ??
+            (isMetroRoute ? 'metro' : classified?.type) ??
+            resolvedStopType ??
+            cfg.defaultType;
+          let line =
             classified?.cleanRoute ||
             routeMeta?.shortName ||
             liveVehicle?.meta?.routeId ||
             rawRId ||
             liveVehicle?.callsign ||
             '?';
+
+          if (feedId === 'fr-sncf' && targetStopId.startsWith('StopPoint:OCE')) {
+            if (/OCEOUIGO/i.test(targetStopId)) line = 'OUIGO';
+            else if (/OCETGV\s*INOUI/i.test(targetStopId)) line = 'TGV';
+            else if (/OCELyria/i.test(targetStopId)) line = 'Lyria';
+            else if (/OCEICE/i.test(targetStopId)) line = 'ICE';
+            else if (/OCEINTERCITES\s+de\s+nuit/i.test(targetStopId)) line = 'ICN';
+            else if (/OCEINTERCITES/i.test(targetStopId)) line = 'IC';
+            else if (/OCETrain/i.test(targetStopId) && (!line || line === '?' || line.length > 5)) {
+              line = 'TER';
+            }
+          } else if (feedId === 'fr-trenitalia' && /^\d{3,5}$/.test(rawRId)) {
+            line = `FR ${rawRId}`;
+          }
 
           lineSet.add(line);
 
@@ -961,9 +1323,9 @@ export class RouteService {
           }
 
           let dest = tripMeta?.headsign?.trim() || '';
-          if (!dest && entry.stopUpdates.length > 0) {
+          if ((!dest || /^\d{3,6}$/.test(dest)) && entry.stopUpdates.length > 0) {
             const lastId = entry.stopUpdates[entry.stopUpdates.length - 1].stopId;
-            dest = staticIdx?.stops.get(lastId)?.name || '';
+            dest = staticIdx?.stops.get(lastId)?.name || dest;
           }
           if (!dest && routeMeta?.longName) {
             dest = routeMeta.longName;
@@ -975,6 +1337,10 @@ export class RouteService {
           const offsetMs = typeof effectiveDelay === 'number' ? effectiveDelay * 1000 : 0;
           const scheduledTimeMs =
             realTimeMs !== undefined ? realTimeMs - offsetMs : undefined;
+          const enRouteBeforeStop =
+            liveVehicle?.meta?.stopSequence !== undefined &&
+            match.sequence !== undefined &&
+            liveVehicle.meta.stopSequence <= match.sequence;
 
           poleArrivals.push({
             tripId: tripId || undefined,
@@ -988,8 +1354,12 @@ export class RouteService {
             realTimeMs: realTimeMs ?? scheduledTimeMs,
             delaySec: effectiveDelay,
             isCancelled: entry.isCancelled || undefined,
-            isLive: Boolean(liveVehicle || realTimeMs !== undefined),
-            isPassed: realTimeMs !== undefined ? realTimeMs < now - 30_000 : false,
+            isLive: Boolean(liveVehicle || realTimeMs !== undefined || effectiveDelay !== undefined),
+            isPassed: enRouteBeforeStop
+              ? false
+              : realTimeMs !== undefined
+                ? realTimeMs < now - 90_000
+                : false,
           });
         }
 
@@ -1056,27 +1426,112 @@ export class RouteService {
     };
 
     const primaryData = collectForPole(stopId, resolvedCode);
+    const primaryAliasIds = [baseStopId, resolvedParentStation].filter(
+      (id): id is string => Boolean(id && id !== stopId),
+    );
+    const primarySeenKeys = new Set<string>(
+      primaryData.arrivals.map(
+        (a) => `${a.vehicleId ?? a.tripId ?? ''}|${a.line}|${a.scheduledTimeMs ?? a.realTimeMs ?? ''}`,
+      ),
+    );
+    for (const aliasId of primaryAliasIds) {
+      const aliasData = collectForPole(aliasId, resolvedCode);
+      for (const l of aliasData.lines) {
+        if (!primaryData.lines.includes(l)) primaryData.lines.push(l);
+      }
+      for (const h of aliasData.headsigns) {
+        if (!primaryData.headsigns.includes(h)) primaryData.headsigns.push(h);
+      }
+      if (!primaryData.directionLabel && aliasData.directionLabel) {
+        primaryData.directionLabel = aliasData.directionLabel;
+      }
+      for (const a of aliasData.arrivals) {
+        const k = `${a.vehicleId ?? a.tripId ?? ''}|${a.line}|${a.scheduledTimeMs ?? a.realTimeMs ?? ''}`;
+        if (!primarySeenKeys.has(k)) {
+          primarySeenKeys.add(k);
+          primaryData.arrivals.push(a);
+        }
+      }
+    }
 
-    // Discover twin / opposite-direction stops within 80m (or same normalized name within 140m)
+    const primaryFeedCfg = resolvedFeedId ? this.feedsById.get(resolvedFeedId) : undefined;
+    const primaryStaticIdx = resolvedFeedId
+      ? loadedFeeds.find((f) => f.feedId === resolvedFeedId)?.staticIdx
+      : undefined;
+    const primaryStopType =
+      primaryFeedCfg && resolvedFeedId
+        ? this.resolveStopVehicleType(resolvedFeedId, stopId, resolvedName, primaryFeedCfg, primaryStaticIdx)
+        : undefined;
+    const isMetroStop = primaryStopType === 'metro';
+    const isTrainStation =
+      primaryStopType === 'train' ||
+      primaryFeedCfg?.defaultType === 'train' ||
+      /:(station|platform:|p:)/i.test(stopId);
+
+    // Discover twin / opposite-direction stops with strict mode isolation:
+    // surface bus/tram stops never absorb nearby metro/train platforms (~50-80m away).
     const siblingStops: SiblingStopInfo[] = [];
+    const seenSiblingKeys = new Set<string>([
+      `${resolvedFeedId ?? ''}:${stopId}`,
+      ...primaryAliasIds.map((aid) => `${resolvedFeedId ?? ''}:${aid}`),
+    ]);
     if (resolvedLat !== undefined && resolvedLon !== undefined) {
       const normPrimary = normalizeStopName(resolvedName);
+      const normMetroPrimary = isMetroStop ? normalizeMetroBaseName(resolvedName) : normPrimary;
+      const degLat = isTrainStation ? 0.0045 : 0.0022;
+      const degLon = isTrainStation ? 0.006 : 0.003;
 
-      for (const { feedId, staticIdx } of loadedFeeds) {
+      for (const { feedId, cfg, staticIdx } of loadedFeeds) {
         if (!staticIdx) continue;
         for (const [candId, meta] of staticIdx.stops) {
-          if (candId === stopId) continue;
-          // Fast degree pre-filter (~200m)
+          const sibKey = `${feedId}:${candId}`;
+          if (seenSiblingKeys.has(sibKey)) continue;
+          // Fast degree pre-filter
           if (
-            Math.abs(meta.lat - resolvedLat) > 0.002 ||
-            Math.abs(meta.lon - resolvedLon) > 0.0028
+            Math.abs(meta.lat - resolvedLat) > degLat ||
+            Math.abs(meta.lon - resolvedLon) > degLon
           ) {
+            continue;
+          }
+          const sibType = this.resolveStopVehicleType(feedId, candId, meta.name, cfg, staticIdx);
+          if (isTrainStation && sibType !== 'train') {
+            continue;
+          }
+          if (isMetroStop && sibType !== 'metro') {
+            continue;
+          }
+          if (!isTrainStation && !isMetroStop && (sibType === 'metro' || sibType === 'train')) {
             continue;
           }
           const distM = haversineDistanceMeters(resolvedLat, resolvedLon, meta.lat, meta.lon);
           const sameName = normPrimary.length > 0 && normalizeStopName(meta.name) === normPrimary;
+          const sameMetroName =
+            isMetroStop &&
+            normMetroPrimary.length > 0 &&
+            normalizeMetroBaseName(meta.name) === normMetroPrimary;
+          const isDirectChild =
+            isTrainStation &&
+            sibType === 'train' &&
+            Boolean(meta.parentStation) &&
+            (meta.parentStation === stopId ||
+              meta.parentStation === baseStopId ||
+              meta.parentStation === resolvedParentStation);
+          const sameBase =
+            RouteService.canonicalStationBaseId(candId) === baseStopId && distM <= 450;
+          const crossFeedTrain = isTrainStation && sibType === 'train' && feedId !== resolvedFeedId && distM <= 160;
+          const matchedTrainRadius = isTrainStation && sibType === 'train' && sameName && distM <= 380;
+          const matchedMetroRadius = isMetroStop && sibType === 'metro' && (sameName || sameMetroName) && distM <= 160;
 
-          if (distM <= 80 || (sameName && distM <= 140)) {
+          if (
+            isDirectChild ||
+            sameBase ||
+            crossFeedTrain ||
+            matchedTrainRadius ||
+            matchedMetroRadius ||
+            distM <= 80 ||
+            (sameName && distM <= 140)
+          ) {
+            seenSiblingKeys.add(sibKey);
             const sibData = collectForPole(candId, meta.code);
             siblingStops.push({
               stopId: candId,
@@ -1095,32 +1550,59 @@ export class RouteService {
         }
       }
 
-      siblingStops.sort((a, b) => a.distanceMeters - b.distanceMeters);
+      siblingStops.sort((a, b) => {
+        const aScore = a.lines.length > 0 ? 0 : 1;
+        const bScore = b.lines.length > 0 ? 0 : 1;
+        if (aScore !== bScore) return aScore - bScore;
+        return a.distanceMeters - b.distanceMeters;
+      });
     }
 
-    const cappedSiblings = siblingStops.slice(0, 4);
+    const cappedSiblings = siblingStops.slice(0, 6);
+    const arrivalSiblings = isTrainStation ? siblingStops.slice(0, 24) : cappedSiblings;
+    const mergeSiblings = options?.includeSiblings ?? (isTrainStation || isMetroStop);
     let combinedArrivals = [...primaryData.arrivals];
     const allLinesSet = new Set<string>(primaryData.lines);
 
-    if (options?.includeSiblings && cappedSiblings.length > 0) {
-      const primaryTag = [
-        resolvedCode ? `#${resolvedCode}` : `#${stopId}`,
-        primaryData.directionLabel,
-      ]
-        .filter(Boolean)
-        .join(' · ');
+    if (mergeSiblings && arrivalSiblings.length > 0) {
+      const resolveStaticPlatformCode = (sid: string): string | undefined => {
+        for (const idx of this.staticCache.values()) {
+          const p = idx.stops.get(sid)?.platformCode;
+          if (p) return p;
+        }
+        return undefined;
+      };
+      const formatPlatformTag = (
+        sid: string,
+        code: string | undefined,
+        dirLabel: string | undefined,
+        distM?: number,
+      ): string | undefined => {
+        if (isTrainStation) {
+          const platMatch = /:(?:platform|p):([A-Za-z0-9]+)/i.exec(sid);
+          if (platMatch?.[1]) return `Bin. ${platMatch[1]}`;
+          const platCode = resolveStaticPlatformCode(sid);
+          if (platCode) return /^bin/i.test(platCode) ? platCode : `Bin. ${platCode}`;
+          return undefined;
+        }
+        return (
+          [
+            code ? `#${code}` : `#${sid}`,
+            dirLabel || (distM !== undefined ? `${distM}m` : undefined),
+          ]
+            .filter(Boolean)
+            .join(' · ') || undefined
+        );
+      };
+
+      const primaryTag = formatPlatformTag(stopId, resolvedCode, primaryData.directionLabel);
       for (const a of combinedArrivals) {
         a.platformLabel = primaryTag;
       }
 
-      for (const sib of cappedSiblings) {
+      for (const sib of arrivalSiblings) {
         const sibData = collectForPole(sib.stopId, sib.stopCode);
-        const sibTag = [
-          sib.stopCode ? `#${sib.stopCode}` : `#${sib.stopId}`,
-          sib.directionLabel || `${sib.distanceMeters}m`,
-        ]
-          .filter(Boolean)
-          .join(' · ');
+        const sibTag = formatPlatformTag(sib.stopId, sib.stopCode, sib.directionLabel, sib.distanceMeters);
         for (const l of sibData.lines) allLinesSet.add(l);
         for (const a of sibData.arrivals) {
           a.platformLabel = sibTag;
@@ -1128,6 +1610,192 @@ export class RouteService {
         }
       }
     }
+
+    // Backfill static stop_times.txt to build the complete daily timetable & fill missing RT timestamps
+    const poleIdsToResolve = new Set<string>([
+      stopId,
+      ...(mergeSiblings ? arrivalSiblings.map((s) => s.stopId) : []),
+    ]);
+
+    if (poleIdsToResolve.size > 0) {
+      const seenTripKeys = new Set<string>(
+        combinedArrivals
+          .map((a) => (a.tripId ? `${a.stopId ?? stopId}:${a.tripId}` : ''))
+          .filter(Boolean),
+      );
+      const platformByStop = new Map<string, string | undefined>();
+      for (const a of combinedArrivals) {
+        if (a.stopId && a.platformLabel && !platformByStop.has(a.stopId)) {
+          platformByStop.set(a.stopId, a.platformLabel);
+        }
+      }
+
+      for (const { feedId, cfg, staticIdx, tuFeed } of loadedFeeds) {
+        if (!cfg.staticGtfsUrl || cfg.staticGtfsUrl.startsWith('http://localhost')) continue;
+        if (this.scheduledStopProviders.has(feedId)) continue;
+
+        const matchingStopsForFeed = new Set<string>();
+        for (const pid of poleIdsToResolve) {
+          if (staticIdx?.stops.has(pid)) matchingStopsForFeed.add(pid);
+        }
+        if (matchingStopsForFeed.size === 0) continue;
+
+        const stopSchedules = await this.loadStaticStopTimesForStops(cfg, matchingStopsForFeed);
+        if (stopSchedules.size === 0) continue;
+
+        const dayInfo = getZonedDayInfo(staticIdx?.agencyTimezone, now);
+        const activeToday = staticIdx
+          ? getActiveServiceIdsForDate(staticIdx, dayInfo.today, dayInfo.weekdayIdx)
+          : null;
+        const activeYesterday = staticIdx
+          ? getActiveServiceIdsForDate(staticIdx, dayInfo.yesterday, dayInfo.yesterdayWeekdayIdx)
+          : null;
+
+        const resolveSchedEpoch = (tripId: string, sec: number): number | null => {
+          const serviceId = staticIdx?.trips.get(tripId)?.serviceId;
+          const okToday = !activeToday || !serviceId || activeToday.has(serviceId);
+          const todayMs = dayInfo.midnightEpochMs + sec * 1000;
+          if (okToday && (!activeYesterday || sec < 86400 || Math.abs(todayMs - now) < 6 * 3600_000)) {
+            return todayMs;
+          }
+          if (sec >= 86400) {
+            const okYest = !activeYesterday || !serviceId || activeYesterday.has(serviceId);
+            const yestMs = dayInfo.yesterdayMidnightEpochMs + sec * 1000;
+            if (okYest && Math.abs(yestMs - now) < 4 * 3600_000) return yestMs;
+          }
+          return okToday ? todayMs : null;
+        };
+
+        // 1) Fill scheduled & realTimeMs onto existing RT / live entries that lacked timestamps
+        for (const a of combinedArrivals) {
+          if (a.scheduledTimeMs !== undefined && a.realTimeMs !== undefined) continue;
+          if (!a.tripId || !a.stopId) continue;
+          const byTrip = stopSchedules.get(a.stopId);
+          const schedEntry = byTrip?.get(a.tripId);
+          if (!schedEntry) continue;
+          const schedMs = dayInfo.midnightEpochMs + schedEntry.sec * 1000;
+          const delayMs = typeof a.delaySec === 'number' ? a.delaySec * 1000 : 0;
+          a.scheduledTimeMs = schedMs;
+          a.realTimeMs = schedMs + delayMs;
+          const liveVehicle = vehiclesByTrip.get(a.tripId);
+          const enRouteBeforeStop =
+            liveVehicle?.meta?.stopSequence !== undefined &&
+            schedEntry.seq !== undefined &&
+            liveVehicle.meta.stopSequence <= schedEntry.seq;
+          a.isPassed = enRouteBeforeStop ? false : (a.realTimeMs ?? a.scheduledTimeMs) < now - 90_000;
+        }
+
+        // 2) Add upcoming scheduled trips (and late in-progress trips) active on today's GTFS service calendar
+        const addedStatic: StopArrivalInfo[] = [];
+        for (const [sid, byTrip] of stopSchedules) {
+          const stopMeta = staticIdx?.stops.get(sid);
+          const platformLabel = platformByStop.get(sid);
+          const resolvedStopType = this.resolveStopVehicleType(
+            feedId,
+            sid,
+            stopMeta?.name || resolvedName || '',
+            cfg,
+            staticIdx,
+          );
+          for (const [tripId, schedEntry] of byTrip) {
+            const key = `${sid}:${tripId}`;
+            if (seenTripKeys.has(key)) continue;
+
+            const tripMeta = staticIdx?.trips.get(tripId);
+            const routeMeta = tripMeta ? staticIdx?.routes.get(tripMeta.routeId) : undefined;
+            const isMetroRoute =
+              routeMeta?.routeType === 1 ||
+              routeMeta?.routeType === 401 ||
+              routeMeta?.routeType === 402;
+            if (!isMetroStop && !isTrainStation && resolvedStopType !== 'metro' && isMetroRoute) {
+              continue;
+            }
+
+            const tuEntry = tuFeed?.byTripId.get(tripId);
+            const tuStopMatch = tuEntry?.stopUpdates.find((su) => su.stopId === sid);
+            if (tuStopMatch?.isSkipped) continue;
+
+            const schedMs = resolveSchedEpoch(tripId, schedEntry.sec);
+            if (schedMs === null) continue;
+
+            const liveVehicle = vehiclesByTrip.get(tripId);
+            const enRouteBeforeStop =
+              liveVehicle?.meta?.stopSequence !== undefined &&
+              schedEntry.seq !== undefined &&
+              liveVehicle.meta.stopSequence <= schedEntry.seq;
+
+            const effDelay = tuStopMatch?.delaySec ?? tuEntry?.delaySec;
+            let rtMs =
+              tuStopMatch?.arrivalTimeMs ??
+              (typeof effDelay === 'number' ? schedMs + effDelay * 1000 : schedMs);
+
+            if (enRouteBeforeStop && rtMs < now) {
+              const stopsAway = Math.max(1, (schedEntry.seq ?? 1) - (liveVehicle!.meta!.stopSequence ?? 0));
+              rtMs = Math.max(rtMs, now + Math.min(25, stopsAway) * 60_000);
+            }
+
+            const endOfServiceMs = dayInfo.midnightEpochMs + 29 * 3600_000;
+            // Skip stale post-midnight leftovers from yesterday's service day
+            if (schedMs < dayInfo.midnightEpochMs && rtMs < now - 35 * 60_000) continue;
+            if (schedMs > endOfServiceMs) continue;
+
+            const isPassed = enRouteBeforeStop
+              ? false
+              : rtMs < (liveVehicle ? now - 35 * 60_000 : now - 90_000);
+
+            const rawShort = routeMeta?.shortName || tripMeta?.routeId || '';
+            const classified = cfg.classify ? cfg.classify(rawShort, '') : undefined;
+            const line = classified?.cleanRoute || rawShort || '?';
+            const vType =
+              (isMetroRoute ? 'metro' : classified?.type) ?? resolvedStopType ?? cfg.defaultType;
+
+            seenTripKeys.add(key);
+            allLinesSet.add(line);
+            addedStatic.push({
+              tripId,
+              vehicleId: liveVehicle?.id,
+              vehicleType: liveVehicle?.type ?? vType,
+              line,
+              destination: tripMeta?.headsign?.trim() || routeMeta?.longName || undefined,
+              stopId: sid,
+              stopCode: stopMeta?.code,
+              platformLabel,
+              scheduledTimeMs: schedMs,
+              realTimeMs: rtMs,
+              delaySec: effDelay ?? (enRouteBeforeStop && rtMs > schedMs ? Math.round((rtMs - schedMs) / 1000) : undefined),
+              isCancelled: tuEntry?.isCancelled || undefined,
+              isLive: Boolean(liveVehicle || tuEntry),
+              isPassed,
+            });
+          }
+        }
+        addedStatic.sort((a, b) => {
+          const aPassed = a.isPassed ? 1 : 0;
+          const bPassed = b.isPassed ? 1 : 0;
+          if (aPassed !== bPassed) return aPassed - bPassed;
+          return (a.realTimeMs ?? a.scheduledTimeMs ?? 0) - (b.realTimeMs ?? b.scheduledTimeMs ?? 0);
+        });
+        combinedArrivals.push(...addedStatic.slice(0, 600));
+      }
+    }
+
+    // Deduplicate redundant untimed (--:--) entries whenever timed arrivals exist for the same line/direction
+    const timedLineDestKeys = new Set<string>();
+    for (const a of combinedArrivals) {
+      if ((a.realTimeMs ?? a.scheduledTimeMs) !== undefined) {
+        timedLineDestKeys.add(`${a.line}|${a.destination || ''}`);
+      }
+    }
+    const untimedCountPerKey = new Map<string, number>();
+    combinedArrivals = combinedArrivals.filter((a) => {
+      if ((a.realTimeMs ?? a.scheduledTimeMs) !== undefined) return true;
+      const k = `${a.line}|${a.destination || ''}`;
+      if (timedLineDestKeys.has(k)) return false;
+      const count = untimedCountPerKey.get(k) ?? 0;
+      if (count >= 1) return false;
+      untimedCountPerKey.set(k, count + 1);
+      return true;
+    });
 
     combinedArrivals.sort((a, b) => {
       const aPassed = a.isPassed ? 1 : 0;
@@ -1138,8 +1806,75 @@ export class RouteService {
       return at - bt;
     });
 
+    // Guarantee per-line fairness across upcoming trips while keeping the full daily timetable
+    const perLinePicked = new Map<string, number>();
+    const guaranteed: StopArrivalInfo[] = [];
+    const overflow: StopArrivalInfo[] = [];
+    for (const a of combinedArrivals) {
+      if (!a.isPassed) {
+        const count = perLinePicked.get(a.line) ?? 0;
+        if (count < 12) {
+          guaranteed.push(a);
+          perLinePicked.set(a.line, count + 1);
+          continue;
+        }
+      }
+      overflow.push(a);
+    }
+    const maxArrivals = 600;
+    const slicedArrivals = [...guaranteed, ...overflow]
+      .slice(0, maxArrivals)
+      .sort((a, b) => {
+        const aPassed = a.isPassed ? 1 : 0;
+        const bPassed = b.isPassed ? 1 : 0;
+        if (aPassed !== bPassed) return aPassed - bPassed;
+        const at = a.realTimeMs ?? a.scheduledTimeMs ?? Number.MAX_SAFE_INTEGER;
+        const bt = b.realTimeMs ?? b.scheduledTimeMs ?? Number.MAX_SAFE_INTEGER;
+        return at - bt;
+      });
+
+    if (
+      isTrainStation &&
+      resolvedName &&
+      this.allowViaggiatreno &&
+      typeof resolvedLat === 'number' &&
+      typeof resolvedLon === 'number' &&
+      resolvedLat >= 35 &&
+      resolvedLat <= 48 &&
+      resolvedLon >= 6 &&
+      resolvedLon <= 19 &&
+      slicedArrivals.some((a) => !a.platformLabel || /^(?:TRAIN|REG|R|TRENO)$/i.test(a.line.trim()))
+    ) {
+      const hints = await this.viaggiatreno.getStationTrainHints(resolvedName);
+      if (hints.size > 0) {
+        for (const a of slicedArrivals) {
+          const candidates = [a.line, a.tripId, a.vehicleId].filter(Boolean) as string[];
+          let hint;
+          for (const raw of candidates) {
+            const matches = raw.match(/\d{3,6}/g);
+            if (!matches) continue;
+            for (const num of matches) {
+              const found = hints.get(num);
+              if (found) {
+                hint = found;
+                break;
+              }
+            }
+            if (hint) break;
+          }
+          if (!hint) continue;
+          if (!a.platformLabel && hint.platform) {
+            a.platformLabel = /^bin/i.test(hint.platform) ? hint.platform : `Bin. ${hint.platform}`;
+          }
+          if (hint.category && /^(?:TRAIN|REG|R|TRENO)$/i.test(a.line.trim())) {
+            a.line = hint.category;
+            allLinesSet.add(a.line);
+          }
+        }
+      }
+    }
+
     const finalLines = Array.from(allLinesSet);
-    const slicedArrivals = combinedArrivals.slice(0, 45);
 
     // Build all route shapes serving this station/stop + full set of live vehicles on those routes
     const servingSet = new Set<string>();
@@ -1178,7 +1913,7 @@ export class RouteService {
       if (resolvedFeedId && vSrc !== resolvedFeedId && allowedStopTypes.size === 1 && !allowedStopTypes.has('train')) {
         continue;
       }
-      const rawLine = (v.meta?.routeId || v.callsign || '').replace(/^(GTT|ATM|ATAC|TRENITALIA)\s+/i, '').trim().toUpperCase();
+      const rawLine = (v.meta?.routeId || v.callsign || '').replace(/^(GTT|ATM|ATAC|TRENITALIA|ITALO)\s+/i, '').trim().toUpperCase();
       const stripped = rawLine.endsWith('U') && rawLine.length > 1 ? rawLine.slice(0, -1) : rawLine;
       const matchedLine = lineUpperSet.has(rawLine) ? rawLine : lineUpperSet.has(stripped) ? stripped : null;
       if (matchedLine) {
@@ -1214,6 +1949,42 @@ export class RouteService {
     const branchCandidates = new Map<string, BranchCandidate>();
     const coveredLines = new Set<string>();
 
+    const sampleBranchStops = (
+      stopIds: string[],
+      staticIdx: CompactGtfsIndex,
+    ): {
+      stops?: StopLineBranchStop[];
+      stopUpdatePoints?: Array<{ lat: number; lon: number }>;
+    } => {
+      const pts: Array<{ lat: number; lon: number }> = [];
+      const bStops: StopLineBranchStop[] = [];
+      for (let i = 0; i < stopIds.length; i++) {
+        const sid = stopIds[i];
+        const sm = staticIdx.stops.get(sid);
+        if (!sm) continue;
+        pts.push({ lat: sm.lat, lon: sm.lon });
+        bStops.push({
+          id: sid,
+          name: sm.name,
+          lat: sm.lat,
+          lon: sm.lon,
+          isTerminus: i === stopIds.length - 1,
+        });
+      }
+      if (pts.length < 2) return {};
+      const stops =
+        bStops.length <= 16
+          ? bStops
+          : bStops.filter(
+              (st, idx) =>
+                idx === 0 ||
+                idx === bStops.length - 1 ||
+                st.id === stopId ||
+                idx % Math.ceil(bStops.length / 14) === 0,
+            );
+      return { stops, stopUpdatePoints: pts };
+    };
+
     const registerBranchCandidate = (opts: {
       line: string;
       headsign?: string;
@@ -1229,7 +2000,13 @@ export class RouteService {
       const staticIdx = loaded?.staticIdx ?? null;
       const tripMeta = opts.tripId ? staticIdx?.trips.get(opts.tripId) : undefined;
       const tuEntry = opts.tripId ? loaded?.tuFeed?.byTripId.get(opts.tripId) : undefined;
-      const shapeId = tripMeta?.shapeId;
+      const effRouteId = tripMeta?.routeId || tuEntry?.routeId;
+      const effDir = tripMeta?.directionId ?? 0;
+      const fallbackShapeTrip = effRouteId
+        ? staticIdx?.routeFallbackTrips.get(`${effRouteId}:${effDir}`) ||
+          staticIdx?.routeFallbackTrips.get(effRouteId)
+        : undefined;
+      const shapeId = tripMeta?.shapeId || fallbackShapeTrip?.shapeId || undefined;
       const headsign = opts.headsign || tripMeta?.headsign || undefined;
       const branchKey = shapeId
         ? `${opts.feedId}:sh:${shapeId}`
@@ -1241,37 +2018,26 @@ export class RouteService {
 
       let existing = branchCandidates.get(branchKey);
       if (!existing) {
-        if (branchCandidates.size >= 22) return;
+        const maxBranches = isTrainStation ? 28 : 22;
+        if (branchCandidates.size >= maxBranches) return;
         let stops: StopLineBranchStop[] | undefined;
         let stopUpdatePoints: Array<{ lat: number; lon: number }> | undefined;
         if (tuEntry && tuEntry.stopUpdates.length >= 2 && staticIdx) {
-          const pts: Array<{ lat: number; lon: number }> = [];
-          const bStops: StopLineBranchStop[] = [];
-          for (let idxStu = 0; idxStu < tuEntry.stopUpdates.length; idxStu++) {
-            const stu = tuEntry.stopUpdates[idxStu];
-            const sm = staticIdx.stops.get(stu.stopId);
-            if (!sm) continue;
-            pts.push({ lat: sm.lat, lon: sm.lon });
-            bStops.push({
-              id: stu.stopId,
-              name: sm.name,
-              lat: sm.lat,
-              lon: sm.lon,
-              isTerminus: idxStu === tuEntry.stopUpdates.length - 1,
-            });
-          }
-          if (pts.length >= 2) {
-            stopUpdatePoints = pts;
-            // Sample up to 16 stops preserving station origin & final terminus
-            if (bStops.length <= 16) {
-              stops = bStops;
-            } else {
-              const step = Math.ceil(bStops.length / 14);
-              stops = bStops.filter(
-                (st, idx) =>
-                  idx === 0 || idx === bStops.length - 1 || st.id === stopId || idx % step === 0,
-              );
-            }
+          const sampled = sampleBranchStops(
+            tuEntry.stopUpdates.map((stu) => stu.stopId),
+            staticIdx,
+          );
+          stops = sampled.stops;
+          stopUpdatePoints = sampled.stopUpdatePoints;
+        } else if (opts.tripId && staticIdx) {
+          const cachedTripStops = this.tripStopTimesCache.get(`${opts.feedId}:${opts.tripId}`);
+          if (cachedTripStops && cachedTripStops.length >= 2) {
+            const sampled = sampleBranchStops(
+              cachedTripStops.map((st) => st.stopId),
+              staticIdx,
+            );
+            stops = sampled.stops;
+            stopUpdatePoints = sampled.stopUpdatePoints;
           }
         }
         existing = {
@@ -1340,11 +2106,86 @@ export class RouteService {
       });
     }
 
+    // Batch-fetch missing static trip stop sequences concurrently per feed so every train branch gets full stops in a single pass
+    const missingByFeed = new Map<string, Set<string>>();
+    for (const cand of branchCandidates.values()) {
+      if (cand.shapeId || (cand.stopUpdatePoints && cand.stopUpdatePoints.length >= 2) || !cand.tripId) {
+        continue;
+      }
+      const loaded = loadedByFeedId.get(cand.feedId);
+      if (
+        loaded?.staticIdx &&
+        loaded.cfg.staticGtfsUrl &&
+        !loaded.cfg.staticGtfsUrl.startsWith('http://localhost')
+      ) {
+        let set = missingByFeed.get(cand.feedId);
+        if (!set) {
+          set = new Set<string>();
+          missingByFeed.set(cand.feedId, set);
+        }
+        set.add(cand.tripId);
+      }
+    }
+    if (missingByFeed.size > 0) {
+      const batchResults = await Promise.all(
+        Array.from(missingByFeed.entries()).map(async ([fId, tripIds]) => {
+          const loaded = loadedByFeedId.get(fId);
+          if (!loaded) return [fId, new Map<string, StaticStopTimeEntry[]>()] as const;
+          const stopsMap = await Promise.race([
+            this.loadBatchTripStopTimes(loaded.cfg, tripIds).catch(
+              () => new Map<string, StaticStopTimeEntry[]>(),
+            ),
+            new Promise<Map<string, StaticStopTimeEntry[]>>((resolve) =>
+              setTimeout(() => resolve(new Map()), 2500),
+            ),
+          ]);
+          return [fId, stopsMap] as const;
+        }),
+      );
+      const batchByFeed = new Map(batchResults);
+      for (const cand of branchCandidates.values()) {
+        if (cand.stopUpdatePoints && cand.stopUpdatePoints.length >= 2) continue;
+        if (!cand.tripId) continue;
+        const staticIdx = loadedByFeedId.get(cand.feedId)?.staticIdx;
+        const rows = batchByFeed.get(cand.feedId)?.get(cand.tripId);
+        if (!staticIdx || !rows || rows.length < 2) continue;
+        const sampled = sampleBranchStops(
+          rows.map((st) => st.stopId),
+          staticIdx,
+        );
+        cand.stops = sampled.stops ?? cand.stops;
+        cand.stopUpdatePoints = sampled.stopUpdatePoints;
+      }
+    }
+
+    let urbanSnapBudget = 3;
+    const branchSnapJobs = Array.from(branchCandidates.values()).map((cand) => ({
+      cand,
+      allowNetworkSnap:
+        isTrainStation || cand.vehicleType === 'train' || urbanSnapBudget-- > 0,
+    }));
+
     const resolvedRawShapes = await Promise.all(
-      Array.from(branchCandidates.values()).map(async (cand): Promise<StopLineShape | null> => {
+      branchSnapJobs.map(async ({ cand, allowNetworkSnap }): Promise<StopLineShape | null> => {
         const loaded = loadedByFeedId.get(cand.feedId);
         let shape: Array<[number, number]> = [];
-        if (cand.shapeId && loaded?.staticIdx) {
+        for (const vid of cand.vehicleIds) {
+          const cachedRoute = this.resolvedCache.get(vid);
+          if (cachedRoute && cachedRoute.expiresAt > now && cachedRoute.data.shape.length >= 2) {
+            shape = cachedRoute.data.shape;
+            if (!cand.stops && cachedRoute.data.allStops.length >= 2) {
+              cand.stops = cachedRoute.data.allStops.slice(0, 16).map((st, idx, arr) => ({
+                id: st.id,
+                name: st.name,
+                lat: st.lat,
+                lon: st.lon,
+                isTerminus: idx === arr.length - 1,
+              }));
+            }
+            break;
+          }
+        }
+        if (shape.length < 2 && cand.shapeId && loaded?.staticIdx) {
           const flat = loaded.staticIdx.shapes.get(cand.shapeId);
           if (flat) {
             for (let i = 0; i < flat.length; i += 2) {
@@ -1353,12 +2194,35 @@ export class RouteService {
           }
         }
         if (shape.length < 2 && cand.stopUpdatePoints && cand.stopUpdatePoints.length >= 2) {
-          shape = await this.routeGeometry
-            .snapStopsToNetwork(cand.branchKey, cand.vehicleType, cand.stopUpdatePoints)
-            .catch(() => []);
+          const cachedShape = this.routeGeometry.getCachedShape(cand.branchKey);
+          if (cachedShape && cachedShape.length >= 2) {
+            shape = cachedShape;
+          } else if (allowNetworkSnap) {
+            const isRail = cand.vehicleType === 'train';
+            const snapTimeoutMs = isRail ? 900 : 650;
+            const snapped = await Promise.race([
+              this.routeGeometry
+                .snapStopsToNetwork(cand.branchKey, cand.vehicleType, cand.stopUpdatePoints, {
+                  allowSegmentedFallback: false,
+                  maxWaypoints: isRail ? 12 : 14,
+                  timeoutMs: snapTimeoutMs,
+                })
+                .catch(() => [] as Array<[number, number]>),
+              new Promise<Array<[number, number]>>((resolve) =>
+                setTimeout(() => resolve([]), snapTimeoutMs + 200),
+              ),
+            ]);
+            shape =
+              snapped.length >= 2 ? snapped : cand.stopUpdatePoints.map((p) => [p.lat, p.lon]);
+          } else {
+            shape = cand.stopUpdatePoints.map((p) => [p.lat, p.lon]);
+          }
         }
-        if (shape.length < 2) {
-          shape = await this.getLineShape(cand.feedId, cand.line).catch(() => []);
+        if (shape.length < 2 && !cand.fromFallback) {
+          shape = await Promise.race([
+            this.getLineShape(cand.feedId, cand.line).catch(() => []),
+            new Promise<Array<[number, number]>>((resolve) => setTimeout(() => resolve([]), 1000)),
+          ]);
         }
         if (shape.length < 2) return null;
 
@@ -1442,7 +2306,9 @@ export class RouteService {
     return {
       vehicleId: vehicle.id,
       routeShortName: vehicle.meta?.routeId,
-      destination: vehicle.meta?.origin ? `Origine: ${vehicle.meta.origin}` : undefined,
+      destination:
+        vehicle.meta?.destination ||
+        (vehicle.meta?.origin ? `Origine: ${vehicle.meta.origin}` : undefined),
       previousStops: [],
       upcomingStops: [],
       allStops: [],
@@ -1477,8 +2343,10 @@ export class RouteService {
       undefined;
     const tuRoute = tuEntry?.routeId || '';
 
+    const exactTripMeta = tripId ? idx.trips.get(tripId) : undefined;
+    const matchedExactTrip = Boolean(exactTripMeta);
     const tripMeta =
-      (tripId ? idx.trips.get(tripId) : undefined) ||
+      exactTripMeta ||
       (rawRouteId ? idx.routeFallbackTrips.get(`${rawRouteId}:${dirId}`) : undefined) ||
       (rawRouteId ? idx.routeFallbackTrips.get(rawRouteId) : undefined) ||
       (strippedRouteId ? idx.routeFallbackTrips.get(`${strippedRouteId}:${dirId}`) : undefined) ||
@@ -1505,6 +2373,7 @@ export class RouteService {
 
     const allStops: RouteStopInfo[] = [];
     const now = Date.now();
+    const dayInfo = getZonedDayInfo(idx.agencyTimezone, now);
     const resolvedTripId = tripId || tuEntry?.tripId || '';
 
     // Merge static stop_times.txt with GTFS-RT stop updates so BOTH all passed stops and all upcoming stops are complete
@@ -1520,14 +2389,13 @@ export class RouteService {
     const shouldLoadStaticStops =
       Boolean(resolvedTripId) &&
       Boolean(feedCfg?.staticGtfsUrl) &&
-      !feedCfg?.staticGtfsUrl?.startsWith('http://localhost') &&
-      (!tuEntry || tuEntry.stopUpdates.length <= 2 || !vehicle.meta?.stopSequence || vehicle.meta.stopSequence > 1);
+      !feedCfg?.staticGtfsUrl?.startsWith('http://localhost');
 
     const staticStops = shouldLoadStaticStops && feedCfg
       ? await this.loadTripStopTimes(feedCfg, resolvedTripId)
       : [];
 
-    if (staticStops.length >= (tuEntry?.stopUpdates.length ?? 0) && staticStops.length >= 2) {
+    if (staticStops.length >= 2) {
       for (const st of staticStops) {
         const stopMeta = idx.stops.get(st.stopId);
         if (!stopMeta) continue;
@@ -1537,9 +2405,13 @@ export class RouteService {
         const scheduledTimeMs =
           st.arrivalSec !== undefined
             ? (() => {
-                const d = new Date();
-                d.setHours(0, 0, 0, 0);
-                return d.getTime() + st.arrivalSec * 1000;
+                const baseMidnight =
+                  st.arrivalSec >= 86_400 &&
+                  Math.abs(dayInfo.yesterdayMidnightEpochMs + st.arrivalSec * 1000 - now) <
+                    Math.abs(dayInfo.midnightEpochMs + st.arrivalSec * 1000 - now)
+                    ? dayInfo.yesterdayMidnightEpochMs
+                    : dayInfo.midnightEpochMs;
+                return baseMidnight + st.arrivalSec * 1000;
               })()
             : realTimeMs !== undefined && typeof effectiveDelay === 'number'
               ? realTimeMs - effectiveDelay * 1000
@@ -1606,7 +2478,7 @@ export class RouteService {
           (s) => s.sequence !== undefined && s.sequence >= vehicle.meta!.stopSequence!,
         );
       }
-      if (nextIdx === -1) {
+      if (nextIdx === -1 && matchedExactTrip) {
         nextIdx = allStops.findIndex(
           (s) => s.arrivalTimeMs !== undefined && s.arrivalTimeMs >= now - 30_000,
         );
@@ -1627,6 +2499,29 @@ export class RouteService {
           }
         }
         nextIdx = bestDist > 60 && bestIdx + 1 < allStops.length ? bestIdx + 1 : bestIdx;
+      }
+
+      // Align stale/fallback static schedules with current clock while preserving inter-stop run times
+      const hasLiveStopTimes = Boolean(tuEntry?.stopUpdates.some((stu) => stu.arrivalTimeMs !== undefined));
+      const lastStopTimeMs =
+        allStops[allStops.length - 1]?.realTimeMs ?? allStops[allStops.length - 1]?.scheduledTimeMs;
+      const firstStopTimeMs = allStops[0]?.realTimeMs ?? allStops[0]?.scheduledTimeMs;
+      const anchorStop = allStops[Math.max(0, nextIdx)];
+      const anchorMs = anchorStop?.scheduledTimeMs ?? anchorStop?.arrivalTimeMs;
+      const isStaleFallbackSchedule =
+        !hasLiveStopTimes &&
+        anchorMs !== undefined &&
+        ((!matchedExactTrip && Math.abs(anchorMs - now) > 12 * 60_000) ||
+          (lastStopTimeMs !== undefined && lastStopTimeMs < now - 15 * 60_000) ||
+          (firstStopTimeMs !== undefined && firstStopTimeMs > now + 3 * 3600_000));
+
+      if (isStaleFallbackSchedule && anchorMs !== undefined) {
+        const shiftMs = now + 60_000 - anchorMs;
+        for (const s of allStops) {
+          if (s.scheduledTimeMs !== undefined) s.scheduledTimeMs += shiftMs;
+          if (s.realTimeMs !== undefined) s.realTimeMs += shiftMs;
+          if (s.arrivalTimeMs !== undefined) s.arrivalTimeMs += shiftMs;
+        }
       }
 
       allStops.forEach((s, i) => {
@@ -1674,6 +2569,21 @@ export class RouteService {
     };
   }
 
+  private async ensureDiskStopTimes(feedCfg: TransitFeedConfig): Promise<boolean> {
+    if (
+      !this.diskCache.enabled ||
+      !feedCfg.staticGtfsUrl ||
+      feedCfg.staticGtfsUrl.startsWith('http://localhost')
+    ) {
+      return false;
+    }
+    return this.diskCache.ensureStopTimesIndexed(
+      feedCfg.id,
+      feedCfg.staticGtfsUrl,
+      feedCfg.headers ?? {},
+    );
+  }
+
   private async loadTripStopTimes(
     feedCfg: TransitFeedConfig,
     tripId: string,
@@ -1688,6 +2598,19 @@ export class RouteService {
 
     const promise = (async () => {
       try {
+        if (this.diskCache.enabled) {
+          let diskRows = await this.diskCache.lookupTripStops(feedCfg.id, tripId);
+          if (!diskRows && (await this.ensureDiskStopTimes(feedCfg))) {
+            diskRows = await this.diskCache.lookupTripStops(feedCfg.id, tripId);
+          }
+          if (diskRows) {
+            if (diskRows.length > 0) {
+              setBoundedLru(this.tripStopTimesCache, cacheKey, diskRows, 250);
+            }
+            return diskRows;
+          }
+        }
+
         let tripCol = -1;
         let stopCol = -1;
         let seqCol = -1;
@@ -1695,6 +2618,9 @@ export class RouteService {
         let depCol = -1;
         const rows: StaticStopTimeEntry[] = [];
         let seenTarget = false;
+        let prevSampleTrip = '';
+        let sameTripPairs = 0;
+        let diffTripPairs = 0;
 
         await streamZipEntryLines(
           feedCfg.staticGtfsUrl!,
@@ -1710,15 +2636,25 @@ export class RouteService {
               depCol = headers.indexOf('departure_time');
               return tripCol >= 0 && stopCol >= 0;
             }
+            // Detect whether stop_times.txt is grouped by trip_id (standard) vs sorted by stop_id (e.g. GTT Torino)
+            if (lineIdx <= 300) {
+              const sampleCols = parseCsvLine(line);
+              const sampleTrip = (sampleCols[tripCol] || '').trim();
+              if (prevSampleTrip) {
+                if (sampleTrip === prevSampleTrip) sameTripPairs++;
+                else diffTripPairs++;
+              }
+              prevSampleTrip = sampleTrip;
+            }
+            const isGroupedByTrip = lineIdx > 250 && sameTripPairs > diffTripPairs;
             // Fast raw substring check before expensive CSV tokenization
             if (!line.includes(tripId)) {
-              // Most GTFS stop_times.txt group rows contiguously by trip_id; exit early once past block
-              if (seenTarget) return false;
+              if (seenTarget && isGroupedByTrip) return false;
               return;
             }
             const cols = parseCsvLine(line);
             if ((cols[tripCol] || '').trim() !== tripId) {
-              if (seenTarget) return false;
+              if (seenTarget && isGroupedByTrip) return false;
               return;
             }
             seenTarget = true;
@@ -1726,13 +2662,7 @@ export class RouteService {
             if (!stopId) return;
             const sequence = Number(cols[seqCol] || rows.length + 1);
             const rawTime = (cols[arrCol] || cols[depCol] || '').trim();
-            let arrivalSec: number | undefined;
-            const epoch = rawTime ? parseGtfsClockToEpochMs(rawTime) : undefined;
-            if (epoch !== undefined) {
-              const d = new Date();
-              d.setHours(0, 0, 0, 0);
-              arrivalSec = Math.round((epoch - d.getTime()) / 1000);
-            }
+            const arrivalSec = rawTime ? parseGtfsClockToSeconds(rawTime) : undefined;
             rows.push({ stopId, sequence, arrivalSec });
           },
           feedCfg.headers ?? {},
@@ -1755,6 +2685,267 @@ export class RouteService {
     return promise;
   }
 
+  /**
+   * Streams stop_times.txt once for a batch of trip_ids and caches each trip's stops in `tripStopTimesCache`.
+   */
+  private async loadBatchTripStopTimes(
+    feedCfg: TransitFeedConfig,
+    tripIds: Set<string>,
+  ): Promise<Map<string, StaticStopTimeEntry[]>> {
+    const result = new Map<string, StaticStopTimeEntry[]>();
+    if (!feedCfg.staticGtfsUrl || tripIds.size === 0) return result;
+
+    const missing = new Set<string>();
+    const inflightWait: Array<Promise<void>> = [];
+    for (const tid of tripIds) {
+      const cacheKey = `${feedCfg.id}:${tid}`;
+      const cached = this.tripStopTimesCache.get(cacheKey);
+      if (cached) {
+        result.set(tid, cached);
+        continue;
+      }
+      const existing = this.inFlightStopTimes.get(cacheKey);
+      if (existing) {
+        inflightWait.push(
+          existing.then((rows) => {
+            if (rows.length > 0) result.set(tid, rows);
+          }),
+        );
+      } else {
+        missing.add(tid);
+      }
+    }
+    if (inflightWait.length > 0) await Promise.all(inflightWait);
+    if (missing.size === 0) return result;
+
+    if (this.diskCache.enabled) {
+      let diskMap = await this.diskCache.lookupBatchTripStops(feedCfg.id, missing);
+      if (!diskMap && (await this.ensureDiskStopTimes(feedCfg))) {
+        diskMap = await this.diskCache.lookupBatchTripStops(feedCfg.id, missing);
+      }
+      if (diskMap) {
+        for (const [tid, rows] of diskMap) {
+          if (rows.length > 0) {
+            setBoundedLru(this.tripStopTimesCache, `${feedCfg.id}:${tid}`, rows, 250);
+            result.set(tid, rows);
+          }
+        }
+        return result;
+      }
+    }
+
+    if (missing.size === 1) {
+      const onlyTid = Array.from(missing)[0];
+      const rows = await this.loadTripStopTimes(feedCfg, onlyTid);
+      if (rows.length > 0) result.set(onlyTid, rows);
+      return result;
+    }
+
+    try {
+      let tripCol = -1;
+      let stopCol = -1;
+      let seqCol = -1;
+      let arrCol = -1;
+      let depCol = -1;
+      const missingArr = Array.from(missing);
+      const rowsByTrip = new Map<string, StaticStopTimeEntry[]>();
+
+      await streamZipEntryLines(
+        feedCfg.staticGtfsUrl,
+        'stop_times.txt',
+        (line, lineIdx) => {
+          if (lineIdx === 0) {
+            const cleaned = line.charCodeAt(0) === 0xfeff ? line.slice(1) : line;
+            const headers = parseCsvLine(cleaned).map((h) => h.trim());
+            tripCol = headers.indexOf('trip_id');
+            stopCol = headers.indexOf('stop_id');
+            seqCol = headers.indexOf('stop_sequence');
+            arrCol = headers.indexOf('arrival_time');
+            depCol = headers.indexOf('departure_time');
+            return tripCol >= 0 && stopCol >= 0;
+          }
+          let maybeHit = false;
+          for (let i = 0; i < missingArr.length; i++) {
+            if (line.includes(missingArr[i])) {
+              maybeHit = true;
+              break;
+            }
+          }
+          if (!maybeHit) return;
+
+          const cols = parseCsvLine(line);
+          const tid = (cols[tripCol] || '').trim();
+          if (!missing.has(tid)) return;
+          const stopId = (cols[stopCol] || '').trim();
+          if (!stopId) return;
+
+          let list = rowsByTrip.get(tid);
+          if (!list) {
+            list = [];
+            rowsByTrip.set(tid, list);
+          }
+          const rawTime = (cols[arrCol] || cols[depCol] || '').trim();
+          list.push({
+            stopId,
+            sequence: Number(cols[seqCol] || list.length + 1),
+            arrivalSec: rawTime ? parseGtfsClockToSeconds(rawTime) : undefined,
+          });
+        },
+        feedCfg.headers ?? {},
+        18_000,
+      );
+
+      for (const [tid, rows] of rowsByTrip) {
+        rows.sort((a, b) => a.sequence - b.sequence);
+        if (rows.length > 0) {
+          setBoundedLru(this.tripStopTimesCache, `${feedCfg.id}:${tid}`, rows, 250);
+          result.set(tid, rows);
+        }
+      }
+    } catch {
+      // Partial or skipped batch static lookup falls back to GTFS-RT stop updates
+    }
+    return result;
+  }
+
+  /**
+   * Streams stop_times.txt once for a set of stop_ids (cached in a bounded LRU map)
+   * so stop arrival boards always get scheduled times even when GTFS-RT omits timestamps.
+   */
+  private async loadStaticStopTimesForStops(
+    feedCfg: TransitFeedConfig,
+    stopIds: Set<string>,
+  ): Promise<Map<string, Map<string, StaticStopArrivalEntry>>> {
+    const result = new Map<string, Map<string, StaticStopArrivalEntry>>();
+    if (!feedCfg.staticGtfsUrl || stopIds.size === 0) return result;
+
+    const now = Date.now();
+    const missing = new Set<string>();
+    for (const sid of stopIds) {
+      const key = `${feedCfg.id}:${sid}`;
+      const cached = this.stopScheduleCache.get(key);
+      if (cached && now - cached.createdAt < STATIC_TTL_MS) {
+        result.set(sid, cached.byTrip);
+      } else {
+        missing.add(sid);
+      }
+    }
+    if (missing.size === 0) return result;
+
+    const flightKey = `${feedCfg.id}:${Array.from(missing).sort().join(',')}`;
+    const existing = this.inFlightStopSchedule.get(flightKey);
+    if (existing) {
+      const resolved = await existing;
+      for (const [sid, map] of resolved) result.set(sid, map);
+      return result;
+    }
+
+    const promise = (async () => {
+      const fetched = new Map<string, Map<string, StaticStopArrivalEntry>>();
+      for (const sid of missing) fetched.set(sid, new Map<string, StaticStopArrivalEntry>());
+
+      try {
+        if (this.diskCache.enabled) {
+          let diskArrivals = await this.diskCache.lookupStopsArrivals(feedCfg.id, missing);
+          if (!diskArrivals) {
+            const readyInTime = await Promise.race([
+              this.ensureDiskStopTimes(feedCfg),
+              new Promise<boolean>((resolve) => setTimeout(() => resolve(false), 900)),
+            ]);
+            if (readyInTime) {
+              diskArrivals = await this.diskCache.lookupStopsArrivals(feedCfg.id, missing);
+            }
+          }
+          if (diskArrivals) {
+            for (const [sid, byTrip] of diskArrivals) {
+              fetched.set(sid, byTrip);
+              setBoundedLru(
+                this.stopScheduleCache,
+                `${feedCfg.id}:${sid}`,
+                { createdAt: Date.now(), byTrip },
+                300,
+              );
+            }
+            return fetched;
+          }
+        }
+
+        let tripCol = -1;
+        let stopCol = -1;
+        let arrCol = -1;
+        let depCol = -1;
+        let seqCol = -1;
+        const missingArr = Array.from(missing);
+
+        await streamZipEntryLines(
+          feedCfg.staticGtfsUrl!,
+          'stop_times.txt',
+          (line, lineIdx) => {
+            if (lineIdx === 0) {
+              const cleaned = line.charCodeAt(0) === 0xfeff ? line.slice(1) : line;
+              const headers = parseCsvLine(cleaned).map((h) => h.trim());
+              tripCol = headers.indexOf('trip_id');
+              stopCol = headers.indexOf('stop_id');
+              arrCol = headers.indexOf('arrival_time');
+              depCol = headers.indexOf('departure_time');
+              seqCol = headers.indexOf('stop_sequence');
+              return tripCol >= 0 && stopCol >= 0;
+            }
+
+            // Quick substring check avoids expensive CSV tokenization on non-matching lines
+            let maybeHit = false;
+            for (let i = 0; i < missingArr.length; i++) {
+              if (line.includes(missingArr[i])) {
+                maybeHit = true;
+                break;
+              }
+            }
+            if (!maybeHit) return;
+
+            const cols = parseCsvLine(line);
+            const sid = (cols[stopCol] || '').trim();
+            const map = fetched.get(sid);
+            if (!map) return;
+
+            const tid = (cols[tripCol] || '').trim();
+            if (!tid) return;
+
+            const rawTime = (cols[arrCol] || cols[depCol] || '').trim();
+            const sec = rawTime ? parseGtfsClockToSeconds(rawTime) : undefined;
+            if (sec !== undefined && !map.has(tid)) {
+              const rawSeq = seqCol >= 0 ? Number(cols[seqCol]) : NaN;
+              map.set(tid, {
+                sec,
+                seq: Number.isFinite(rawSeq) ? rawSeq : undefined,
+              });
+            }
+          },
+          feedCfg.headers ?? {},
+          8_000,
+        );
+
+        for (const [sid, byTrip] of fetched) {
+          setBoundedLru(
+            this.stopScheduleCache,
+            `${feedCfg.id}:${sid}`,
+            { createdAt: Date.now(), byTrip },
+            300,
+          );
+        }
+      } catch {
+        // Ignore transient stop_times errors cleanly
+      } finally {
+        this.inFlightStopSchedule.delete(flightKey);
+      }
+      return fetched;
+    })();
+
+    this.inFlightStopSchedule.set(flightKey, promise);
+    const resolved = await promise;
+    for (const [sid, map] of resolved) result.set(sid, map);
+    return result;
+  }
+
   private async loadStaticIndex(feedCfg: TransitFeedConfig): Promise<CompactGtfsIndex | null> {
     if (!feedCfg.staticGtfsUrl) return null;
 
@@ -1769,15 +2960,52 @@ export class RouteService {
 
     const promise = (async () => {
       try {
-        const files = await fetchSelectiveZipEntries(
+        let files = await this.diskCache.loadStaticFiles(
+          feedCfg.id,
           feedCfg.staticGtfsUrl!,
-          ['routes.txt', 'stops.txt', 'trips.txt', 'shapes.txt'],
+          STATIC_GTFS_FILES,
           feedCfg.headers ?? {},
-          22_000,
         );
+        let fetchedFromNetwork = false;
+        if (!files) {
+          files = await fetchSelectiveZipEntries(
+            feedCfg.staticGtfsUrl!,
+            STATIC_GTFS_FILES,
+            feedCfg.headers ?? {},
+            22_000,
+          );
+          fetchedFromNetwork = true;
+        }
         if (files.size === 0) return null;
+        if (fetchedFromNetwork) {
+          await this.diskCache.saveStaticFiles(
+            feedCfg.id,
+            feedCfg.staticGtfsUrl!,
+            files,
+            feedCfg.headers ?? {},
+          );
+        }
         const index = buildCompactGtfsIndex(files);
+        const overrides = this.stopTypeOverrides.get(feedCfg.id);
+        if (overrides) {
+          const metroIds = index.metroStopIds ?? new Set<string>();
+          for (const [stopId, vType] of overrides) {
+            if (vType === 'metro') metroIds.add(stopId);
+          }
+          if (metroIds.size > 0) index.metroStopIds = metroIds;
+        }
         setBoundedLru(this.staticCache, feedCfg.id, index, this.maxStaticFeeds);
+        void this.ensureDiskStopTimes(feedCfg);
+        if (
+          index.hasMetroRoutes &&
+          !index.metroStopIds &&
+          !feedCfg.staticGtfsUrl!.startsWith('http://localhost')
+        ) {
+          await Promise.race([
+            this.populateMetroStopsFromGtfs(feedCfg, index),
+            new Promise<void>((resolve) => setTimeout(resolve, 600)),
+          ]);
+        }
         return index;
       } catch (err) {
         const msg = err instanceof Error ? err.message : String(err);
@@ -1790,6 +3018,90 @@ export class RouteService {
 
     this.inFlightStatic.set(feedCfg.id, promise);
     return promise;
+  }
+
+  private async populateMetroStopsFromGtfs(
+    feedCfg: TransitFeedConfig,
+    index: CompactGtfsIndex,
+  ): Promise<void> {
+    if (!feedCfg.staticGtfsUrl || index.metroStopIds) return;
+    const inflight = this.inFlightMetroStops.get(feedCfg.id);
+    if (inflight) return inflight;
+
+    const task = (async () => {
+      try {
+        const metroRouteIds = new Set<string>();
+        for (const [routeId, meta] of index.routes) {
+          if (meta.routeType === 1 || meta.routeType === 401 || meta.routeType === 402) {
+            metroRouteIds.add(routeId);
+          }
+        }
+        if (metroRouteIds.size === 0) return;
+
+        const metroTripIds = new Set<string>();
+        for (const [tripId, tMeta] of index.trips) {
+          if (metroRouteIds.has(tMeta.routeId)) {
+            metroTripIds.add(tripId);
+          }
+        }
+        if (metroTripIds.size === 0) return;
+
+        const metroStops = new Set<string>();
+        if (this.diskCache.enabled) {
+          const diskMap = await this.diskCache.lookupBatchTripStops(feedCfg.id, metroTripIds);
+          if (diskMap) {
+            for (const rows of diskMap.values()) {
+              for (const row of rows) {
+                metroStops.add(row.stopId);
+                const parent = index.stops.get(row.stopId)?.parentStation;
+                if (parent) metroStops.add(parent);
+              }
+            }
+            if (metroStops.size > 0) {
+              index.metroStopIds = metroStops;
+            }
+            return;
+          }
+        }
+
+        let tripCol = -1;
+        let stopCol = -1;
+        await streamZipEntryLines(
+          feedCfg.staticGtfsUrl!,
+          'stop_times.txt',
+          (line, lineIdx) => {
+            if (lineIdx === 0) {
+              const cleaned = line.charCodeAt(0) === 0xfeff ? line.slice(1) : line;
+              const headers = parseCsvLine(cleaned).map((h) => h.trim());
+              tripCol = headers.indexOf('trip_id');
+              stopCol = headers.indexOf('stop_id');
+              return tripCol >= 0 && stopCol >= 0;
+            }
+            const cols = parseCsvLine(line);
+            const tid = (cols[tripCol] || '').trim();
+            if (!metroTripIds.has(tid)) return;
+            const sid = (cols[stopCol] || '').trim();
+            if (!sid) return;
+            metroStops.add(sid);
+            const parent = index.stops.get(sid)?.parentStation;
+            if (parent) metroStops.add(parent);
+          },
+          feedCfg.headers ?? {},
+          18_000,
+        );
+
+        if (metroStops.size > 0) {
+          index.metroStopIds = metroStops;
+        }
+      } catch {
+        // Non-fatal: surface classification continues
+      } finally {
+        this.inFlightMetroStops.delete(feedCfg.id);
+      }
+    })();
+
+    this.inFlightMetroStops.set(feedCfg.id, task);
+    return task;
   }
 
   private async loadTripUpdates(feedCfg: TransitFeedConfig): Promise<CachedTripUpdatesFeed | null> {
@@ -1830,30 +3142,44 @@ export class RouteService {
           if (!tu) continue;
 
           const stopUpdates: CachedTripUpdateEntry['stopUpdates'] = [];
+          let propagatedDelaySec: number | undefined =
+            typeof tu.delay === 'number' && tu.delay !== 0 ? tu.delay : undefined;
+
           for (const stu of tu.stopTimeUpdate ?? []) {
             if (!stu.stopId) continue;
             const timeSec = decodeLong(stu.arrival?.time) ?? decodeLong(stu.departure?.time);
-            const delaySec =
+            const explicitDelay =
               typeof stu.arrival?.delay === 'number'
                 ? stu.arrival.delay
                 : typeof stu.departure?.delay === 'number'
                   ? stu.departure.delay
                   : undefined;
 
+            if (explicitDelay !== undefined) {
+              propagatedDelaySec = explicitDelay;
+            }
+            const delaySec = explicitDelay ?? propagatedDelaySec;
+
             stopUpdates.push({
               stopId: stu.stopId,
               sequence: typeof stu.stopSequence === 'number' ? stu.stopSequence : undefined,
               arrivalTimeMs: timeSec ? timeSec * 1000 : undefined,
               delaySec,
+              isSkipped: stu.scheduleRelationship === 1 ? true : undefined,
             });
           }
+
+          const entryDelaySec =
+            typeof tu.delay === 'number' && tu.delay !== 0
+              ? tu.delay
+              : propagatedDelaySec ?? (typeof tu.delay === 'number' ? tu.delay : undefined);
 
           const entry: CachedTripUpdateEntry = {
             tripId: tu.trip?.tripId || undefined,
             routeId: tu.trip?.routeId || undefined,
             isCancelled: tu.trip?.scheduleRelationship === 3,
             stopUpdates,
-            delaySec: typeof tu.delay === 'number' ? tu.delay : undefined,
+            delaySec: entryDelaySec,
           };
 
           if (tu.trip?.tripId) {

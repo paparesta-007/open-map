@@ -1,0 +1,17 @@
+{
+  "id": "cuneo-grandabus",
+  "enabled": true,
+  "operator": "Granda Bus",
+  "city": "Cuneo",
+  "country": "IT",
+  "providerType": "gtfs-rt",
+  "url": "https://proxy.busone.app/grandabus/gtfs-rt/vehicle-positions.pb",
+  "staticGtfsUrl": "https://proxy.busone.app/grandabus/gtfs.zip",
+  "tripUpdatesUrl": "https://proxy.busone.app/grandabus/gtfs-rt/trip-updates.pb",
+  "headersPreset": "busone",
+  "defaultType": "bus",
+  "coverageBbox": { "minLat": 44.05, "maxLat": 44.95, "minLon": 6.85, "maxLon": 8.25 },
+  "classification": {
+    "defaultCallsignPrefix": "GrandaBus"
+  }
+}

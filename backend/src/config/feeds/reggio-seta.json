@@ -1,0 +1,17 @@
+{
+  "id": "reggio-seta",
+  "enabled": true,
+  "operator": "SETA Reggio Emilia (Bus & Pullman)",
+  "city": "Reggio Emilia",
+  "country": "IT",
+  "providerType": "gtfs-rt",
+  "url": "https://proxy.busone.app/seta-re/gtfs-rt/vehicle-positions.pb",
+  "staticGtfsUrl": "https://proxy.busone.app/seta-re/gtfs.zip",
+  "tripUpdatesUrl": "https://proxy.busone.app/seta-re/gtfs-rt/trip-updates.pb",
+  "headersPreset": "busone",
+  "defaultType": "bus",
+  "coverageBbox": { "minLat": 44.30, "maxLat": 44.98, "minLon": 10.22, "maxLon": 10.90 },
+  "classification": {
+    "defaultCallsignPrefix": "SETA"
+  }
+}

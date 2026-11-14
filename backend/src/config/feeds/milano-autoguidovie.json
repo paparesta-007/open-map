@@ -1,0 +1,17 @@
+{
+  "id": "milano-autoguidovie",
+  "enabled": true,
+  "operator": "Autoguidovie (Area Milano / Pullman)",
+  "city": "Milano / Lombardia",
+  "country": "IT",
+  "providerType": "gtfs-rt",
+  "url": "https://proxy.busone.app/autoguidovie/gtfs-rt/vehicle-positions.pb",
+  "staticGtfsUrl": "https://proxy.busone.app/autoguidovie/gtfs.zip",
+  "tripUpdatesUrl": "https://proxy.busone.app/autoguidovie/gtfs-rt/trip-updates.pb",
+  "headersPreset": "busone",
+  "defaultType": "bus",
+  "coverageBbox": { "minLat": 45.15, "maxLat": 45.72, "minLon": 8.90, "maxLon": 9.75 },
+  "classification": {
+    "defaultCallsignPrefix": "Pullman"
+  }
+}

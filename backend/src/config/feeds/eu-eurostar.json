@@ -1,0 +1,25 @@
+{
+  "id": "eu-eurostar",
+  "enabled": true,
+  "operator": "Eurostar",
+  "city": "London · Paris · Brussels · Amsterdam",
+  "country": "EU",
+  "providerType": "gtfs-schedule",
+  "staticGtfsUrl": "https://integration-storage.dm.eurostar.com/gtfs-prod/gtfs_static_commercial_v2.zip",
+  "tripUpdatesUrl": "https://integration-storage.dm.eurostar.com/gtfs-prod/gtfs_rt_v2.bin",
+  "defaultType": "train",
+  "schedule": {
+    "mode": "full",
+    "maxSurfaceVehicles": 200,
+    "loadPriority": 11
+  },
+  "coverageBbox": {
+    "minLat": 45.3,
+    "maxLat": 52.7,
+    "minLon": -0.5,
+    "maxLon": 7.2
+  },
+  "classification": {
+    "defaultCallsignPrefix": "Eurostar"
+  }
+}

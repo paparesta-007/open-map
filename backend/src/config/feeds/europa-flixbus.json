@@ -1,0 +1,16 @@
+{
+  "id": "europa-flixbus",
+  "enabled": true,
+  "operator": "FlixBus",
+  "city": "Europa Intercity",
+  "country": "EU",
+  "providerType": "gtfs-rt",
+  "url": "https://proxy.busone.app/flixbus/gtfs-rt/vehicle-positions.pb",
+  "staticGtfsUrl": "https://proxy.busone.app/flixbus/gtfs.zip",
+  "tripUpdatesUrl": "https://proxy.busone.app/flixbus/gtfs-rt/trip-updates.pb",
+  "headersPreset": "busone",
+  "defaultType": "bus",
+  "classification": {
+    "defaultCallsignPrefix": "FlixBus"
+  }
+}

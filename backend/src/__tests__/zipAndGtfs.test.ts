@@ -6,14 +6,16 @@ import {
   fetchSelectiveZipEntries,
 } from '../utils/zipSelectiveExtractor.js';
 
-function createTestZipBuffer(files: Array<{ name: string; content: string; storeOnly?: boolean }>): Buffer {
+function createTestZipBuffer(
+  files: Array<{ name: string; content: string | Buffer; storeOnly?: boolean }>,
+): Buffer {
   const localParts: Buffer[] = [];
   const cdParts: Buffer[] = [];
   let offset = 0;
 
   for (const f of files) {
     const nameBuf = Buffer.from(f.name, 'utf8');
-    const rawBuf = Buffer.from(f.content, 'utf8');
+    const rawBuf = Buffer.isBuffer(f.content) ? f.content : Buffer.from(f.content, 'utf8');
     const method = f.storeOnly ? 0 : 8;
     const compBuf = f.storeOnly ? rawBuf : zlib.deflateRawSync(rawBuf);
 
@@ -150,5 +152,38 @@ describe('ZIP selective extraction & GTFS CSV parser', () => {
     ]);
     expect(streamResult.get('routes.txt')).toContain('2U,2,Linea 2');
     expect(streamResult.get('stops.txt')).toContain('Garibaldi');
+  });
+
+  it('preserves Latin-1 accented Italian station names (e.g. Ciriè) and platform_code across chunked streams', async () => {
+    const latin1Stops = Buffer.from(
+      'stop_id,stop_code,stop_name,stop_lat,stop_lon,platform_code\nCIRIE,00601,Ciriè,45.2336,7.6012,3\nSANTHIA,00602,Santhià,45.367,8.172,\n',
+      'latin1',
+    );
+    const zip = createTestZipBuffer([{ name: 'stops.txt', content: latin1Stops, storeOnly: true }]);
+
+    const bufExtracted = extractFromZipBuffer(zip, new Set(['stops.txt']));
+    const bufIdx = buildCompactGtfsIndex(bufExtracted);
+    expect(bufIdx.stops.get('CIRIE')?.name).toBe('Ciriè');
+    expect(bufIdx.stops.get('CIRIE')?.platformCode).toBe('3');
+    expect(bufIdx.stops.get('SANTHIA')?.name).toBe('Santhià');
+
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async () => {
+      const stream = new ReadableStream<Uint8Array>({
+        start(controller) {
+          for (let i = 0; i < zip.length; i += 19) {
+            controller.enqueue(zip.subarray(i, Math.min(zip.length, i + 19)));
+          }
+          controller.close();
+        },
+      });
+      return new Response(stream, { status: 200 });
+    });
+
+    const streamExtracted = await fetchSelectiveZipEntries('https://mock-latin1.test/gtfs.zip', [
+      'stops.txt',
+    ]);
+    const streamIdx = buildCompactGtfsIndex(streamExtracted);
+    expect(streamIdx.stops.get('CIRIE')?.name).toBe('Ciriè');
+    expect(streamIdx.stops.get('SANTHIA')?.name).toBe('Santhià');
   });
 });

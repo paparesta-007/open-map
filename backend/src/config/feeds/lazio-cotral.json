@@ -1,0 +1,17 @@
+{
+  "id": "lazio-cotral",
+  "enabled": true,
+  "operator": "Cotral (Pullman Lazio)",
+  "city": "Lazio",
+  "country": "IT",
+  "providerType": "gtfs-rt",
+  "url": "https://proxy.busone.app/cotral/gtfs-rt/vehicle-positions.pb",
+  "staticGtfsUrl": "https://proxy.busone.app/cotral/gtfs.zip",
+  "tripUpdatesUrl": "https://proxy.busone.app/cotral/gtfs-rt/trip-updates.pb",
+  "headersPreset": "busone",
+  "defaultType": "bus",
+  "coverageBbox": { "minLat": 41.18, "maxLat": 42.85, "minLon": 11.45, "maxLon": 14.05 },
+  "classification": {
+    "defaultCallsignPrefix": "Cotral"
+  }
+}

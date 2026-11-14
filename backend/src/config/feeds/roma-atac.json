@@ -1,0 +1,20 @@
+{
+  "id": "roma-atac",
+  "enabled": true,
+  "operator": "ATAC / Roma Mobilita",
+  "city": "Roma",
+  "country": "IT",
+  "providerType": "gtfs-rt",
+  "url": "https://romamobilita.it/sites/default/files/rome_rtgtfs_vehicle_positions_feed.pb",
+  "staticGtfsUrl": "https://romamobilita.it/sites/default/files/rome_static_gtfs.zip",
+  "tripUpdatesUrl": "https://romamobilita.it/sites/default/files/rome_rtgtfs_trip_updates_feed.pb",
+  "defaultType": "bus",
+  "coverageBbox": { "minLat": 41.65, "maxLat": 42.12, "minLon": 12.2, "maxLon": 12.78 },
+  "classification": {
+    "defaultCallsignPrefix": "Linea",
+    "rules": [
+      { "routes": ["MEA", "MEB", "MEB1", "MEC", "A", "B", "B1", "C"], "type": "metro", "stripPrefixRegex": "^ME", "callsignPrefix": "Metro" },
+      { "routes": ["2", "3", "3L", "5", "8", "14", "19"], "type": "tram", "callsignPrefix": "Tram" }
+    ]
+  }
+}

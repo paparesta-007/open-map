@@ -1,0 +1,25 @@
+{
+  "id": "fr-sncf",
+  "enabled": true,
+  "operator": "SNCF",
+  "city": "France",
+  "country": "FR",
+  "providerType": "gtfs-schedule",
+  "staticGtfsUrl": "https://eu.ftp.opendatasoft.com/sncf/plandata/Export_OpenData_SNCF_GTFS_NewTripId.zip",
+  "tripUpdatesUrl": "https://proxy.transport.data.gouv.fr/resource/sncf-gtfs-rt-trip-updates",
+  "defaultType": "train",
+  "schedule": {
+    "mode": "full",
+    "maxSurfaceVehicles": 500,
+    "loadPriority": 20
+  },
+  "coverageBbox": {
+    "minLat": 41.2,
+    "maxLat": 51.2,
+    "minLon": -5.2,
+    "maxLon": 8.6
+  },
+  "classification": {
+    "defaultCallsignPrefix": "SNCF"
+  }
+}

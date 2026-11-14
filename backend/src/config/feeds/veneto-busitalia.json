@@ -1,0 +1,20 @@
+{
+  "id": "veneto-busitalia",
+  "enabled": true,
+  "operator": "Busitalia Veneto (Tram, Bus & Pullman)",
+  "city": "Padova / Rovigo",
+  "country": "IT",
+  "providerType": "gtfs-rt",
+  "url": "https://proxy.busone.app/biv/gtfs-rt/vehicle-positions.pb",
+  "staticGtfsUrl": "https://proxy.busone.app/biv/gtfs.zip",
+  "tripUpdatesUrl": "https://proxy.busone.app/biv/gtfs-rt/trip-updates.pb",
+  "headersPreset": "busone",
+  "defaultType": "bus",
+  "coverageBbox": { "minLat": 44.85, "maxLat": 45.65, "minLon": 11.45, "maxLon": 12.40 },
+  "classification": {
+    "defaultCallsignPrefix": "Busitalia",
+    "rules": [
+      { "routes": ["SIR1", "SIR2", "SIR3", "TRAM"], "type": "tram", "callsignPrefix": "Tram" }
+    ]
+  }
+}

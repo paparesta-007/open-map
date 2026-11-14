@@ -1,0 +1,20 @@
+{
+  "id": "brescia-trasporti",
+  "enabled": true,
+  "operator": "Brescia Trasporti / Metro",
+  "city": "Brescia",
+  "country": "IT",
+  "providerType": "gtfs-rt",
+  "url": "https://proxy.busone.app/brescia/gtfs-rt/vehicle-positions.pb",
+  "staticGtfsUrl": "https://proxy.busone.app/brescia/gtfs.zip",
+  "tripUpdatesUrl": "https://proxy.busone.app/brescia/gtfs-rt/trip-updates.pb",
+  "headersPreset": "busone",
+  "defaultType": "bus",
+  "coverageBbox": { "minLat": 45.40, "maxLat": 45.65, "minLon": 10.05, "maxLon": 10.42 },
+  "classification": {
+    "defaultCallsignPrefix": "Brescia",
+    "rules": [
+      { "routes": ["M", "METRO", "M1"], "type": "metro", "callsignPrefix": "Metro" }
+    ]
+  }
+}

@@ -1,10 +1,11 @@
 # Dependencies
 node_modules/
 
-# Build outputs
+# Build outputs & caches
 dist/
 build/
 coverage/
+.cache/
 
 # Environment variables (never commit API keys or tokens)
 .env

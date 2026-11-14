@@ -1,0 +1,18 @@
+{
+  "id": "bologna-tper",
+  "enabled": true,
+  "operator": "TPER Bologna (Bus & Pullman)",
+  "city": "Bologna",
+  "country": "IT",
+  "providerType": "gtfs-rt",
+  "url": "https://proxy.busone.app/tper/gtfs-rt/vehicle-positions.pb",
+  "staticGtfsUrl": "https://proxy.busone.app/tper/gtfs.zip",
+  "tripUpdatesUrl": "https://proxy.busone.app/tper/gtfs-rt/trip-updates.pb",
+  "headersPreset": "busone",
+  "defaultType": "bus",
+  "coverageBbox": { "minLat": 44.32, "maxLat": 44.88, "minLon": 11.05, "maxLon": 11.95 },
+  "classification": {
+    "stripPrefixRegex": "^r",
+    "defaultCallsignPrefix": "Linea"
+  }
+}

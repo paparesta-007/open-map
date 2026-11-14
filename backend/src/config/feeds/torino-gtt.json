@@ -1,0 +1,23 @@
+{
+  "id": "torino-gtt",
+  "enabled": true,
+  "operator": "GTT Torino",
+  "city": "Torino",
+  "country": "IT",
+  "providerType": "gtfs-rt",
+  "url": "https://percorsieorari.gtt.to.it/das_gtfsrt/vehicle_position.aspx",
+  "fallbackUrl": "https://proxy.busone.app/gtt/gtfs-rt/vehicle-positions.pb",
+  "staticGtfsUrl": "https://proxy.busone.app/gtt/gtfs.zip",
+  "tripUpdatesUrl": "https://proxy.busone.app/gtt/gtfs-rt/trip-updates.pb",
+  "headersPreset": "busone",
+  "defaultType": "bus",
+  "coverageBbox": { "minLat": 44.85, "maxLat": 45.28, "minLon": 7.42, "maxLon": 7.95 },
+  "classification": {
+    "stripSuffixRegex": "U$",
+    "defaultCallsignPrefix": "Linea",
+    "rules": [
+      { "routes": ["METRO", "M1"], "type": "metro", "fixedCleanRoute": "M1", "callsignPrefix": "Metro" },
+      { "routes": ["3", "4", "7", "9", "10", "13", "15", "16CD", "16CS"], "type": "tram", "callsignPrefix": "Tram" }
+    ]
+  }
+}

@@ -1,0 +1,27 @@
+{
+  "id": "fr-trenitalia",
+  "enabled": true,
+  "operator": "Trenitalia France",
+  "city": "France · Italy",
+  "country": "FR",
+  "providerType": "gtfs-schedule",
+  "staticGtfsUrl": "https://thello.axelor.com/public/gtfs/gtfs.zip",
+  "tripUpdatesUrl": "https://proxy.transport.data.gouv.fr/resource/trenitalia-gtfs-rt",
+  "defaultType": "train",
+  "schedule": {
+    "mode": "full",
+    "maxSurfaceVehicles": 80,
+    "loadPriority": 10
+  },
+  "coverageBbox": {
+    "minLat": 43.0,
+    "maxLat": 49.2,
+    "minLon": 2.0,
+    "maxLon": 9.5
+  },
+  "classification": {
+    "cleanRouteRegex": "^.*/.*$",
+    "cleanRouteReplacement": "FR",
+    "defaultCallsignPrefix": "Frecciarossa"
+  }
+}

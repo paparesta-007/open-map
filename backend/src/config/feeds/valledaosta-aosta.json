@@ -1,0 +1,17 @@
+{
+  "id": "valledaosta-aosta",
+  "enabled": true,
+  "operator": "SIT Vallée / Arriva",
+  "city": "Valle d'Aosta",
+  "country": "IT",
+  "providerType": "gtfs-rt",
+  "url": "https://proxy.busone.app/aosta/gtfs-rt/vehicle-positions.pb",
+  "staticGtfsUrl": "https://proxy.busone.app/aosta/gtfs.zip",
+  "tripUpdatesUrl": "https://proxy.busone.app/aosta/gtfs-rt/trip-updates.pb",
+  "headersPreset": "busone",
+  "defaultType": "bus",
+  "coverageBbox": { "minLat": 45.45, "maxLat": 45.98, "minLon": 6.80, "maxLon": 7.95 },
+  "classification": {
+    "defaultCallsignPrefix": "VDA"
+  }
+}

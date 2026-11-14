@@ -1,0 +1,20 @@
+{
+  "id": "napoli-anm",
+  "enabled": true,
+  "operator": "ANM Napoli",
+  "city": "Napoli",
+  "country": "IT",
+  "providerType": "gtfs-rt",
+  "url": "https://proxy.busone.app/anm/gtfs-rt/vehicle-positions.pb",
+  "staticGtfsUrl": "https://proxy.busone.app/anm/gtfs.zip",
+  "tripUpdatesUrl": "https://proxy.busone.app/anm/gtfs-rt/trip-updates.pb",
+  "headersPreset": "busone",
+  "defaultType": "bus",
+  "coverageBbox": { "minLat": 40.75, "maxLat": 40.98, "minLon": 14.12, "maxLon": 14.42 },
+  "classification": {
+    "defaultCallsignPrefix": "Linea",
+    "rules": [
+      { "routes": ["1", "2", "4", "412", "421", "422"], "type": "tram", "callsignPrefix": "Tram" }
+    ]
+  }
+}

@@ -60,10 +60,41 @@ export class RouteGeometryService {
   private readonly inFlight = new Map<string, Promise<Array<[number, number]>>>();
   private readonly fetchImpl: typeof fetch;
   private readonly enabled: boolean;
+  private railwayCooldownUntil = 0;
+  private roadCooldownUntil = 0;
+  private activeExternalRequests = 0;
+  private readonly waitQueue: Array<() => void> = [];
 
   constructor(options?: { fetchFn?: typeof fetch; enabled?: boolean }) {
     this.fetchImpl = options?.fetchFn ?? fetch;
     this.enabled = options?.enabled ?? true;
+  }
+
+  private async runWithConcurrencyLimit<T>(fn: () => Promise<T>): Promise<T> {
+    if (this.activeExternalRequests >= 12) {
+      await new Promise<void>((resolve) => {
+        this.waitQueue.push(resolve);
+      });
+    }
+    this.activeExternalRequests++;
+    try {
+      return await fn();
+    } finally {
+      this.activeExternalRequests--;
+      const next = this.waitQueue.shift();
+      if (next) next();
+    }
+  }
+
+  /**
+   * Returns cached geometry immediately if available (0ms), otherwise undefined.
+   */
+  getCachedShape(cacheKey: string): Array<[number, number]> | undefined {
+    const cached = this.cache.get(cacheKey);
+    if (cached && cached.expiresAt > Date.now()) {
+      return cached.coords;
+    }
+    return undefined;
   }
 
   /**
@@ -74,6 +105,11 @@ export class RouteGeometryService {
     cacheKey: string,
     vehicleType: VehicleType,
     stops: Array<{ lat: number; lon: number }>,
+    options?: {
+      allowSegmentedFallback?: boolean;
+      maxWaypoints?: number;
+      timeoutMs?: number;
+    },
   ): Promise<Array<[number, number]>> {
     const straightFallback = (): Array<[number, number]> =>
       stops.map((s) => [s.lat, s.lon]);
@@ -92,13 +128,19 @@ export class RouteGeometryService {
     const existingPromise = this.inFlight.get(cacheKey);
     if (existingPromise) return existingPromise;
 
+    const timeoutMs = options?.timeoutMs ?? 1700;
+    const allowSegmented = options?.allowSegmentedFallback ?? true;
+    const defaultMaxWp = vehicleType === 'train' ? 10 : 18;
+    const maxWaypoints = options?.maxWaypoints ?? defaultMaxWp;
+
     const promise = (async () => {
       try {
-        const waypoints = sampleWaypoints(stops, vehicleType === 'train' ? 16 : 24);
-        const snapped =
+        const waypoints = sampleWaypoints(stops, maxWaypoints);
+        const snapped = await this.runWithConcurrencyLimit(() =>
           vehicleType === 'train'
-            ? await this.routeRailway(waypoints)
-            : await this.routeRoad(waypoints);
+            ? this.routeRailway(waypoints, timeoutMs, allowSegmented)
+            : this.routeRoad(waypoints, timeoutMs),
+        );
 
         const result = snapped && snapped.length >= 2 ? decimatePolyline(snapped) : straightFallback();
         if (snapped && snapped.length >= 2) {
@@ -123,31 +165,50 @@ export class RouteGeometryService {
 
   private async routeRoad(
     waypoints: Array<{ lat: number; lon: number }>,
+    timeoutMs: number,
   ): Promise<Array<[number, number]> | null> {
+    if (Date.now() < this.roadCooldownUntil) return null;
     const coordStr = waypoints.map((p) => `${p.lon.toFixed(5)},${p.lat.toFixed(5)}`).join(';');
     const url = `https://router.project-osrm.org/route/v1/driving/${coordStr}?overview=full&geometries=geojson&continue_straight=false`;
-    return this.fetchOsrmGeojson(url);
+    const res = await this.fetchOsrmGeojson(url, timeoutMs);
+    if (res.networkFailed) {
+      this.roadCooldownUntil = Date.now() + 45_000;
+    }
+    return res.coords;
   }
 
   private async routeRailway(
     waypoints: Array<{ lat: number; lon: number }>,
+    timeoutMs: number,
+    allowSegmentedFallback: boolean,
   ): Promise<Array<[number, number]> | null> {
+    if (Date.now() < this.railwayCooldownUntil) return null;
     const coordStr = waypoints.map((p) => `${p.lon.toFixed(5)},${p.lat.toFixed(5)}`).join(';');
     const radiuses = waypoints.map(() => '5000').join(';');
     const fullUrl = `https://signal.eu.org/osm/eu/route/v1/train/${coordStr}?overview=full&geometries=geojson&radiuses=${radiuses}&continue_straight=false`;
-    const full = await this.fetchOsrmGeojson(fullUrl);
-    if (full && full.length >= 2) return full;
+    const full = await this.fetchOsrmGeojson(fullUrl, timeoutMs);
+    if (full.coords && full.coords.length >= 2) return full.coords;
+    if (full.networkFailed) {
+      this.railwayCooldownUntil = Date.now() + 45_000;
+      return null;
+    }
 
-    // Fallback: route station-to-station segments independently so one terminus switch never breaks the whole route
+    // Parallel fallback only when requested (e.g. single train selection) and Signal responded quickly with NoRoute
+    if (!allowSegmentedFallback || waypoints.length > 9) return null;
+    const segResults = await Promise.all(
+      waypoints.slice(0, -1).map(async (a, i) => {
+        const b = waypoints[i + 1];
+        const segUrl = `https://signal.eu.org/osm/eu/route/v1/train/${a.lon.toFixed(5)},${a.lat.toFixed(5)};${b.lon.toFixed(5)},${b.lat.toFixed(5)}?overview=full&geometries=geojson&radiuses=5000;5000&continue_straight=false`;
+        const seg = await this.fetchOsrmGeojson(segUrl, timeoutMs);
+        return { a, b, coords: seg.coords };
+      }),
+    );
+
     const combined: Array<[number, number]> = [];
-    for (let i = 0; i < waypoints.length - 1; i++) {
-      const a = waypoints[i];
-      const b = waypoints[i + 1];
-      const segUrl = `https://signal.eu.org/osm/eu/route/v1/train/${a.lon.toFixed(5)},${a.lat.toFixed(5)};${b.lon.toFixed(5)},${b.lat.toFixed(5)}?overview=full&geometries=geojson&radiuses=5000;5000&continue_straight=false`;
-      const seg = await this.fetchOsrmGeojson(segUrl);
-      if (seg && seg.length >= 2) {
-        if (combined.length > 0) combined.push(...seg.slice(1));
-        else combined.push(...seg);
+    for (const { a, b, coords } of segResults) {
+      if (coords && coords.length >= 2) {
+        if (combined.length > 0) combined.push(...coords.slice(1));
+        else combined.push(...coords);
       } else {
         if (combined.length === 0) combined.push([a.lat, a.lon]);
         combined.push([b.lat, b.lon]);
@@ -156,27 +217,30 @@ export class RouteGeometryService {
     return combined.length >= 2 ? combined : null;
   }
 
-  private async fetchOsrmGeojson(url: string): Promise<Array<[number, number]> | null> {
+  private async fetchOsrmGeojson(
+    url: string,
+    timeoutMs = 1700,
+  ): Promise<{ coords: Array<[number, number]> | null; networkFailed: boolean }> {
     try {
       const res = await this.fetchImpl(url, {
         headers: {
           Accept: 'application/json',
           'User-Agent': USER_AGENT,
         },
-        signal: AbortSignal.timeout(4500),
+        signal: AbortSignal.timeout(timeoutMs),
       });
-      if (!res.ok) return null;
+      if (!res.ok) return { coords: null, networkFailed: res.status >= 500 || res.status === 429 };
       const json = (await res.json()) as {
         code?: string;
         routes?: Array<{ geometry?: { coordinates?: Array<[number, number]> } }>;
       };
-      if (json.code !== 'Ok') return null;
+      if (json.code !== 'Ok') return { coords: null, networkFailed: false };
       const raw = json.routes?.[0]?.geometry?.coordinates;
-      if (!Array.isArray(raw) || raw.length < 2) return null;
+      if (!Array.isArray(raw) || raw.length < 2) return { coords: null, networkFailed: false };
       // GeoJSON is [lon, lat] -> convert to [lat, lon]
-      return raw.map(([lon, lat]) => [lat, lon]);
+      return { coords: raw.map(([lon, lat]) => [lat, lon]), networkFailed: false };
     } catch {
-      return null;
+      return { coords: null, networkFailed: true };
     }
   }
 }

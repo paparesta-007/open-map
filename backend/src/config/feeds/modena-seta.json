@@ -1,0 +1,17 @@
+{
+  "id": "modena-seta",
+  "enabled": true,
+  "operator": "SETA Modena (Bus & Pullman)",
+  "city": "Modena",
+  "country": "IT",
+  "providerType": "gtfs-rt",
+  "url": "https://proxy.busone.app/seta-mo/gtfs-rt/vehicle-positions.pb",
+  "staticGtfsUrl": "https://proxy.busone.app/seta-mo/gtfs.zip",
+  "tripUpdatesUrl": "https://proxy.busone.app/seta-mo/gtfs-rt/trip-updates.pb",
+  "headersPreset": "busone",
+  "defaultType": "bus",
+  "coverageBbox": { "minLat": 44.18, "maxLat": 44.92, "minLon": 10.50, "maxLon": 11.20 },
+  "classification": {
+    "defaultCallsignPrefix": "SETA"
+  }
+}

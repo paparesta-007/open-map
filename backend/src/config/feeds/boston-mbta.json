@@ -1,0 +1,21 @@
+{
+  "id": "boston-mbta",
+  "enabled": true,
+  "operator": "MBTA Boston",
+  "city": "Boston",
+  "country": "US",
+  "providerType": "gtfs-rt",
+  "url": "https://cdn.mbta.com/realtime/VehiclePositions.pb",
+  "staticGtfsUrl": "https://cdn.mbta.com/MBTA_GTFS.zip",
+  "tripUpdatesUrl": "https://cdn.mbta.com/realtime/TripUpdates.pb",
+  "defaultType": "bus",
+  "coverageBbox": { "minLat": 42.18, "maxLat": 42.55, "minLon": -71.3, "maxLon": -70.85 },
+  "classification": {
+    "defaultCallsignPrefix": "MBTA",
+    "rules": [
+      { "routes": ["Red", "Orange", "Blue"], "type": "metro" },
+      { "routePrefix": "Green", "routes": ["Mattapan"], "type": "tram" },
+      { "routePrefix": "CR-", "type": "train" }
+    ]
+  }
+}

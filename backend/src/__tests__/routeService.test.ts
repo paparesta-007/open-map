@@ -3,8 +3,9 @@ import { DEFAULT_TRANSIT_FEEDS } from '../config/transitFeeds.js';
 import { FlightEnrichmentService } from '../services/flightEnrichmentService.js';
 import { RouteGeometryService } from '../services/routeGeometryService.js';
 import { RouteService } from '../services/routeService.js';
+import type { ViaggiatrenoService, ViaggiatrenoTrainHint } from '../services/viaggiatrenoService.js';
 import { InMemorySpatialStore } from '../store/spatialStore.js';
-import { buildCompactGtfsIndex } from '../utils/gtfsParser.js';
+import { buildCompactGtfsIndex, getActiveServiceIdsForDate } from '../utils/gtfsParser.js';
 
 describe('RouteService & TransitFeed Classifiers', () => {
   it('classifies Torino GTT trams, metro, and buses accurately', () => {
@@ -441,5 +442,657 @@ describe('RouteService & TransitFeed Classifiers', () => {
     expect(matched).not.toBeNull();
     expect(matched?.feedId).toBe('italia-trenitalia');
     expect(matched?.stopId).toBe('FS_PN');
+  });
+
+  it('deduplicates station wrappers, platform sub-stops, and cross-feed rail stops while resolving station routes', async () => {
+    const store = new InMemorySpatialStore(60_000);
+    const routeService = new RouteService(
+      store,
+      [
+        {
+          id: 'italia-trenitalia',
+          operator: 'Trenitalia',
+          city: 'Rete Nazionale',
+          url: 'http://localhost/fs.pb',
+          staticGtfsUrl: 'http://localhost/fs.zip',
+          defaultType: 'train',
+        },
+        {
+          id: 'italia-italo',
+          operator: 'Italo AV',
+          city: 'Alta Velocita',
+          url: 'http://localhost/italo.pb',
+          staticGtfsUrl: 'http://localhost/italo.zip',
+          defaultType: 'train',
+        },
+        {
+          id: 'torino-gtt',
+          operator: 'GTT',
+          city: 'Torino',
+          url: 'http://localhost/gtt.pb',
+          staticGtfsUrl: 'http://localhost/gtt.zip',
+          defaultType: 'bus',
+        },
+      ],
+      {
+        maxStaticFeeds: 4,
+        routeGeometry: new RouteGeometryService({ enabled: false }),
+      },
+    );
+
+    const fsIdx = buildCompactGtfsIndex(
+      new Map([
+        ['routes.txt', 'route_id,route_short_name,route_long_name,route_type\nR1,RV,Torino - Milano,2\n'],
+        [
+          'stops.txt',
+          'stop_id,stop_name,stop_lat,stop_lon,location_type,parent_station\n' +
+            '00219,TORINO PORTA NUOVA,45.0616,7.6790,0,00219:station\n' +
+            '00219:station,TORINO PORTA NUOVA,45.0616,7.6790,1,\n' +
+            '00219:platform:1,TORINO PORTA NUOVA Bin. 1,45.0615,7.6789,0,00219:station\n',
+        ],
+        [
+          'trips.txt',
+          'trip_id,route_id,service_id,trip_headsign,shape_id,direction_id\nFS_T1,R1,S1,Milano Centrale,SH1,0\n',
+        ],
+        [
+          'shapes.txt',
+          'shape_id,shape_pt_lat,shape_pt_lon,shape_pt_sequence\nSH1,45.0616,7.6790,1\nSH1,45.4860,9.2040,2\n',
+        ],
+      ]),
+    );
+    expect(fsIdx.stops.get('00219:station')?.locationType).toBe(1);
+    expect(fsIdx.stops.get('00219')?.parentStation).toBe('00219:station');
+
+    routeService.seedStaticIndex('italia-trenitalia', fsIdx);
+    routeService.seedStaticIndex(
+      'italia-italo',
+      buildCompactGtfsIndex(
+        new Map([
+          ['routes.txt', 'route_id,route_short_name,route_long_name,route_type\nI1,AV,Italo AV,2\n'],
+          ['stops.txt', 'stop_id,stop_name,stop_lat,stop_lon,location_type,parent_station\nTPN,Torino Porta Nuova,45.0617,7.6791,0,TPN:station\nTPN:station,Torino Porta Nuova,45.0617,7.6791,1,\n'],
+        ]),
+      ),
+    );
+    routeService.seedStaticIndex(
+      'torino-gtt',
+      buildCompactGtfsIndex(
+        new Map([
+          ['routes.txt', 'route_id,route_short_name,route_long_name,route_type\n101U,M1,Metro M1,1\n68,68,Linea 68,3\n'],
+          [
+            'stops.txt',
+            'stop_id,stop_name,stop_lat,stop_lon\nM_PN,METRO PORTA NUOVA,45.0620,7.6785\nBUS_PN,PORTA NUOVA,45.0621,7.6786\n',
+          ],
+        ]),
+      ),
+    );
+    routeService.registerStopTypeOverrides('torino-gtt', new Map([['M_PN', 'metro']]));
+
+    const pins = await routeService.getStopsInBounds({
+      minLat: 45.055,
+      maxLat: 45.07,
+      minLon: 7.67,
+      maxLon: 7.69,
+    });
+
+    const trainPins = pins.filter((p) => p.vehicleType === 'train');
+    expect(trainPins).toHaveLength(1);
+    expect(trainPins[0].feedId).toBe('italia-trenitalia');
+    expect(trainPins[0].stopId).toBe('00219');
+
+    const metroPins = pins.filter((p) => p.vehicleType === 'metro');
+    expect(metroPins.map((p) => p.stopId)).toContain('M_PN');
+
+    const now = Date.now();
+    store.upsert({
+      id: 'italia-trenitalia:train1',
+      type: 'train',
+      callsign: 'RV 2015',
+      lat: 45.0616,
+      lon: 7.679,
+      altitude: 0,
+      speed: 0,
+      heading: 45,
+      updatedAt: now,
+      meta: {
+        source: 'italia-trenitalia',
+        routeId: 'RV',
+        rawRouteId: 'R1',
+        tripId: 'FS_T1',
+        stopId: '00219',
+      },
+    });
+    store.upsert({
+      id: 'italia-italo:9912',
+      type: 'train',
+      callsign: 'Italo 9912',
+      lat: 45.0617,
+      lon: 7.6791,
+      altitude: 0,
+      speed: 0,
+      heading: 90,
+      updatedAt: now,
+      meta: {
+        source: 'italia-italo',
+        routeId: 'AV',
+        stopId: 'TPN',
+      },
+    });
+    store.upsert({
+      id: 'torino-gtt:68',
+      type: 'bus',
+      callsign: 'Linea 68',
+      lat: 45.0621,
+      lon: 7.6786,
+      altitude: 0,
+      speed: 5,
+      heading: 0,
+      updatedAt: now,
+      meta: {
+        source: 'torino-gtt',
+        routeId: '68',
+        stopId: 'BUS_PN',
+      },
+    });
+
+    // Even if caller clicks :station directly, base stopId + cross-feed Italo should resolve while excluding urban bus
+    const board = await routeService.getStopArrivals('00219:station', {
+      feedId: 'italia-trenitalia',
+      lat: 45.0616,
+      lon: 7.679,
+      name: 'TORINO PORTA NUOVA',
+      includeSiblings: true,
+    });
+    expect(board.servingVehicleIds).toContain('italia-trenitalia:train1');
+    expect(board.servingVehicleIds).toContain('italia-italo:9912');
+    expect(board.servingVehicleIds).not.toContain('torino-gtt:68');
+    expect(board.lineShapes.length).toBeGreaterThanOrEqual(1);
+  });
+
+  it('isolates surface tram/bus stops from nearby metro stations and deduplicates twin metro pins', async () => {
+    const store = new InMemorySpatialStore(60_000);
+    const routeService = new RouteService(
+      store,
+      [
+        {
+          id: 'torino-gtt',
+          operator: 'GTT',
+          city: 'Torino',
+          url: 'http://localhost/gtt.pb',
+          staticGtfsUrl: 'http://localhost/gtt.zip',
+          defaultType: 'bus',
+          coverageBbox: { minLat: 44.95, maxLat: 45.18, minLon: 7.55, maxLon: 7.78 },
+        },
+      ],
+      { maxStaticFeeds: 2, routeGeometry: new RouteGeometryService({ enabled: false }) },
+    );
+
+    const staticIdx = buildCompactGtfsIndex(
+      new Map([
+        ['routes.txt', 'route_id,route_short_name,route_long_name,route_type\n10U,10,Line 10,0\nM1U,M1,Fermi - Bengasi,1\n'],
+        [
+          'stops.txt',
+          [
+            'stop_id,stop_code,stop_name,stop_lat,stop_lon',
+            '1975,28,Fermata 28 - XVIII DICEMBRE,45.07210,7.66950',
+            '3630,8212,METRO XVIII DICEMBRE,45.07145,7.66960',
+            '3631,8213,METRO XVIII DICEMBRE,45.07195,7.66995',
+          ].join('\n'),
+        ],
+      ]),
+    );
+    staticIdx.metroStopIds = new Set(['3630', '3631']);
+    routeService.seedStaticIndex('torino-gtt', staticIdx);
+
+    const now = Date.now();
+    routeService.registerScheduledStopProvider('torino-gtt', (sid) => {
+      if (sid === '3630' || sid === '3631') {
+        return [
+          {
+            tripId: 'M1_TRIP',
+            vehicleType: 'metro',
+            line: 'M1',
+            destination: 'BENGASI',
+            stopId: sid,
+            scheduledTimeMs: now + 120_000,
+            realTimeMs: now + 120_000,
+            isLive: false,
+            isPassed: false,
+          },
+        ];
+      }
+      return [];
+    });
+
+    // Twin metro pins ~62m apart must collapse into 1 metro pin
+    const pins = await routeService.getStopsInBounds({
+      minLat: 45.069,
+      maxLat: 45.075,
+      minLon: 7.666,
+      maxLon: 7.674,
+    });
+    const metroPins = pins.filter((p) => p.vehicleType === 'metro');
+    expect(metroPins).toHaveLength(1);
+
+    // Clicking surface stop 1975 must NEVER pull M1 metro departures from 3630 (~73m away)
+    const surfaceBoard = await routeService.getStopArrivals('1975', {
+      feedId: 'torino-gtt',
+      includeSiblings: true,
+    });
+    expect(surfaceBoard.arrivals.some((a) => a.line === 'M1')).toBe(false);
+    expect(surfaceBoard.siblingStops.some((s) => s.stopId === '3630')).toBe(false);
+  });
+
+  it('filters active service_ids from calendar.txt and calendar_dates.txt exceptions', () => {
+    const idx = buildCompactGtfsIndex(
+      new Map([
+        ['agency.txt', 'agency_id,agency_name,agency_timezone\nGTT,GTT,Europe/Rome\n'],
+        [
+          'calendar.txt',
+          [
+            'service_id,monday,tuesday,wednesday,thursday,friday,saturday,sunday,start_date,end_date',
+            'WKDAY,1,1,1,1,1,0,0,20260101,20261231',
+            'SAT,0,0,0,0,0,1,0,20260101,20261231',
+          ].join('\n'),
+        ],
+        [
+          'calendar_dates.txt',
+          [
+            'service_id,date,exception_type',
+            'SAT,20261114,2',
+            'SPEC_SAT,20261114,1',
+          ].join('\n'),
+        ],
+      ]),
+    );
+
+    const active = getActiveServiceIdsForDate(idx, '20261114', 5)!; // Saturday (idx=5)
+    expect(active.has('WKDAY')).toBe(false);
+    expect(active.has('SAT')).toBe(false); // removed by exception_type=2
+    expect(active.has('SPEC_SAT')).toBe(true); // added by exception_type=1
+  });
+
+  it('matches accented train stations (Ciriè/cirie) and never shows #code Dir. fallback on train platforms', async () => {
+    const store = new InMemorySpatialStore(60_000);
+    store.upsert({
+      id: 'trenitalia-rfi:26114',
+      type: 'train',
+      callsign: 'SFM 26114',
+      lat: 45.233,
+      lon: 7.601,
+      altitude: 0,
+      speed: 14,
+      heading: 5,
+      updatedAt: Date.now(),
+      meta: {
+        operator: 'Trenitalia',
+        city: 'Piemonte',
+        routeId: 'REG',
+        tripId: 'T_26114',
+        stopId: 'S_CIRIE_B',
+        source: 'trenitalia-rfi',
+      },
+    });
+    store.upsert({
+      id: 'trenitalia-rfi:26118',
+      type: 'train',
+      callsign: 'REG 26118',
+      lat: 45.225,
+      lon: 7.605,
+      altitude: 0,
+      speed: 18,
+      heading: 0,
+      updatedAt: Date.now(),
+      meta: {
+        operator: 'Trenitalia',
+        city: 'Piemonte',
+        routeId: 'REG',
+        tripId: 'T_26118',
+        stopId: 'S_CIRIE_A',
+        source: 'trenitalia-rfi',
+      },
+    });
+
+    const stubViaggiatreno = {
+      async getStationTrainHints(stationName: string) {
+        const map = new Map<string, ViaggiatrenoTrainHint>();
+        if (stationName.toLowerCase().includes('ciri')) {
+          map.set('26114', {
+            trainNumber: '26114',
+            category: 'SFM',
+            platform: '4',
+          });
+        }
+        return map;
+      },
+    } as unknown as ViaggiatrenoService;
+
+    const routeService = new RouteService(
+      store,
+      [
+        {
+          id: 'trenitalia-rfi',
+          operator: 'Trenitalia',
+          city: 'Italia',
+          url: 'http://localhost/rfi.pb',
+          staticGtfsUrl: 'http://localhost/rfi.zip',
+          tripUpdatesUrl: 'http://localhost/rfi-tu.pb',
+          defaultType: 'train',
+        },
+      ],
+      {
+        maxStaticFeeds: 2,
+        routeGeometry: new RouteGeometryService({ enabled: false }),
+        viaggiatreno: stubViaggiatreno,
+      },
+    );
+
+    const staticIdx = buildCompactGtfsIndex(
+      new Map([
+        ['routes.txt', 'route_id,route_short_name,route_long_name,route_type\nR_SFM,REG,Torino - Ciriè,2\n'],
+        [
+          'stops.txt',
+          [
+            'stop_id,stop_code,stop_name,stop_lat,stop_lon',
+            'S_CIRIE_A,00601,Ciriè,45.2336,7.6012',
+            'S_CIRIE_B,00601,Ciriè,45.2338,7.6014',
+          ].join('\n'),
+        ],
+        [
+          'trips.txt',
+          [
+            'route_id,service_id,trip_id,trip_headsign,direction_id',
+            'R_SFM,W,T_26114,GERMAGNANO,0',
+            'R_SFM,W,T_26118,SAVONA,0',
+          ].join('\n'),
+        ],
+      ]),
+    );
+    (routeService as unknown as { staticCache: Map<string, unknown> }).staticCache.set(
+      'trenitalia-rfi',
+      staticIdx,
+    );
+
+    const byPlain = await routeService.searchStops('cirie');
+    const byAccent = await routeService.searchStops('Ciriè');
+    expect(byPlain.some((s) => s.stopName === 'Ciriè')).toBe(true);
+    expect(byAccent.some((s) => s.stopName === 'Ciriè')).toBe(true);
+
+    const board = await routeService.getStopArrivals('S_CIRIE_A', {
+      feedId: 'trenitalia-rfi',
+      includeSiblings: true,
+    });
+    const matched26114 = board.arrivals.find((a) => a.tripId === 'T_26114');
+    const matched26118 = board.arrivals.find((a) => a.tripId === 'T_26118');
+    expect(matched26114?.platformLabel).toBe('Bin. 4');
+    expect(matched26114?.line).toBe('SFM');
+    expect(matched26118?.platformLabel).toBeUndefined();
+  });
+
+  it('snaps train station lineShapes onto real railway geometry quickly and aligns stale fallback stop times to PC clock', async () => {
+    const store = new InMemorySpatialStore(60_000);
+    const now = Date.now();
+    store.upsert({
+      id: 'torino-gtt:8033',
+      type: 'tram',
+      callsign: 'Tram 9 · 8033',
+      lat: 45.059,
+      lon: 7.678,
+      altitude: 0,
+      speed: 7,
+      heading: 340,
+      updatedAt: now,
+      meta: {
+        operator: 'GTT Torino',
+        city: 'Torino',
+        routeId: '9',
+        rawRouteId: '9U',
+        tripId: 'LIVE_UNKNOWN_TRIP',
+        source: 'torino-gtt',
+      },
+    });
+
+    const routeGeom = new RouteGeometryService({ enabled: true, fetchFn: (async () => ({
+      ok: true,
+      json: async () => ({
+        code: 'Ok',
+        routes: [
+          {
+            geometry: {
+              coordinates: [
+                [7.678, 45.062],
+                [7.645, 45.145],
+                [7.601, 45.233],
+              ],
+            },
+          },
+        ],
+      }),
+    })) as unknown as typeof fetch });
+
+    const routeService = new RouteService(
+      store,
+      [
+        {
+          id: 'torino-gtt',
+          operator: 'GTT Torino',
+          city: 'Torino',
+          url: 'http://localhost/gtt.pb',
+          staticGtfsUrl: 'https://mock.test/gtt.zip',
+          defaultType: 'bus',
+        },
+        {
+          id: 'trenitalia-rfi',
+          operator: 'Trenitalia',
+          city: 'Italia',
+          url: 'http://localhost/rfi.pb',
+          staticGtfsUrl: 'http://localhost/rfi.zip',
+          tripUpdatesUrl: 'http://localhost/rfi-tu.pb',
+          defaultType: 'train',
+        },
+      ],
+      {
+        maxStaticFeeds: 4,
+        routeGeometry: routeGeom,
+      },
+    );
+
+    const gttIdx = buildCompactGtfsIndex(
+      new Map([
+        ['agency.txt', 'agency_id,agency_name,agency_timezone\nGTT,GTT,Europe/Rome\n'],
+        ['routes.txt', 'route_id,route_short_name,route_long_name\n9U,9,Tram 9\n'],
+        [
+          'stops.txt',
+          'stop_id,stop_name,stop_lat,stop_lon\nS1,D Azeglio Cap,45.051,7.682\nS2,Valentino,45.059,7.678\nS3,Porta Nuova,45.062,7.678\n',
+        ],
+        [
+          'trips.txt',
+          'route_id,service_id,trip_id,trip_headsign,direction_id\n9U,W,FALLBACK_0600,STAMPALIA,0\n',
+        ],
+      ]),
+    );
+
+    const railIdx = buildCompactGtfsIndex(
+      new Map([
+        ['routes.txt', 'route_id,route_short_name,route_long_name,route_type\nR_SFM,SFM4,Torino - Ciriè,2\n'],
+        [
+          'stops.txt',
+          'stop_id,stop_name,stop_lat,stop_lon\nPN,Torino Porta Nuova,45.062,7.678\nCIR,Ciriè,45.233,7.601\n',
+        ],
+        [
+          'trips.txt',
+          'route_id,service_id,trip_id,trip_headsign,direction_id\nR_SFM,W,TR_401,CIRIE,0\n',
+        ],
+      ]),
+    );
+
+    const caches = routeService as unknown as {
+      staticCache: Map<string, unknown>;
+      tripUpdatesCache: Map<string, unknown>;
+      tripStopTimesCache: Map<string, Array<{ stopId: string; sequence: number; arrivalSec?: number }>>;
+    };
+    caches.staticCache.set('torino-gtt', gttIdx);
+    caches.staticCache.set('trenitalia-rfi', railIdx);
+    caches.tripStopTimesCache.set('torino-gtt:LIVE_UNKNOWN_TRIP', [
+      { stopId: 'S1', sequence: 1, arrivalSec: 6 * 3600 },
+      { stopId: 'S2', sequence: 2, arrivalSec: 6 * 3600 + 180 },
+      { stopId: 'S3', sequence: 3, arrivalSec: 6 * 3600 + 360 },
+    ]);
+    caches.tripUpdatesCache.set('trenitalia-rfi', {
+      fetchedAt: now,
+      byTripId: new Map([
+        [
+          'TR_401',
+          {
+            tripId: 'TR_401',
+            routeId: 'R_SFM',
+            stopUpdates: [
+              { stopId: 'PN', sequence: 1, arrivalTimeMs: now + 120_000 },
+              { stopId: 'CIR', sequence: 2, arrivalTimeMs: now + 900_000 },
+            ],
+          },
+        ],
+      ]),
+      byVehicleId: new Map(),
+      byStopId: new Map([
+        [
+          'PN',
+          [
+            {
+              entry: {
+                tripId: 'TR_401',
+                routeId: 'R_SFM',
+                stopUpdates: [
+                  { stopId: 'PN', sequence: 1, arrivalTimeMs: now + 120_000 },
+                  { stopId: 'CIR', sequence: 2, arrivalTimeMs: now + 900_000 },
+                ],
+              },
+              stopIdx: 0,
+            },
+          ],
+        ],
+      ]),
+    });
+
+    const stationBoard = await routeService.getStopArrivals('PN', {
+      feedId: 'trenitalia-rfi',
+      lat: 45.062,
+      lon: 7.678,
+      includeSiblings: true,
+    });
+    expect(stationBoard.lineShapes.length).toBeGreaterThan(0);
+    // Snapped multi-point railway shape (contains intermediate curve point 45.145, 7.645)
+    expect(stationBoard.lineShapes[0].shape.length).toBe(3);
+    expect(stationBoard.lineShapes[0].shape[1]).toEqual([45.145, 7.645]);
+
+    const vehicleRoute = await routeService.getVehicleRoute('torino-gtt:8033', []);
+    expect(vehicleRoute).not.toBeNull();
+    // Stale 06:00 fallback stop schedule was re-anchored around current PC clock (~now + 60s at nextStop)
+    expect(vehicleRoute!.nextStop?.id).toBe('S2');
+    expect(Math.abs((vehicleRoute!.nextStop?.realTimeMs ?? 0) - (now + 60_000))).toBeLessThan(20_000);
+    expect((vehicleRoute!.allStops[2].realTimeMs ?? 0) - (vehicleRoute!.allStops[1].realTimeMs ?? 0)).toBe(180_000);
+  });
+
+  it('snaps more than 5 station train branches concurrently without hitting the old 5-branch cutoff', async () => {
+    const store = new InMemorySpatialStore(60_000);
+    const now = Date.now();
+    let fetchCount = 0;
+
+    const routeGeom = new RouteGeometryService({
+      enabled: true,
+      fetchFn: (async () => {
+        fetchCount++;
+        return {
+          ok: true,
+          json: async () => ({
+            code: 'Ok',
+            routes: [
+              {
+                geometry: {
+                  coordinates: [
+                    [7.678, 45.062],
+                    [7.72, 45.09],
+                    [7.78, 45.13],
+                  ],
+                },
+              },
+            ],
+          }),
+        };
+      }) as unknown as typeof fetch,
+    });
+
+    const routeService = new RouteService(
+      store,
+      [
+        {
+          id: 'trenitalia-rfi',
+          operator: 'Trenitalia',
+          city: 'Italia',
+          url: 'http://localhost/rfi.pb',
+          staticGtfsUrl: 'http://localhost/rfi.zip',
+          tripUpdatesUrl: 'http://localhost/rfi-tu.pb',
+          defaultType: 'train',
+        },
+      ],
+      { maxStaticFeeds: 2, routeGeometry: routeGeom },
+    );
+
+    const stopLines = ['stop_id,stop_name,stop_lat,stop_lon', 'PN,Torino Porta Nuova,45.062,7.678'];
+    const tripLines = ['route_id,service_id,trip_id,trip_headsign,direction_id'];
+    const byTripId = new Map();
+    const byStopPN: Array<{ entry: unknown; stopIdx: number }> = [];
+
+    for (let i = 1; i <= 8; i++) {
+      const sid = `D${i}`;
+      const tid = `TR_${i}`;
+      stopLines.push(`${sid},Destinazione ${i},45.${10 + i},${7.7 + i * 0.02}`);
+      tripLines.push(`R_SFM,W,${tid},DEST ${i},0`);
+      const entry = {
+        tripId: tid,
+        routeId: 'R_SFM',
+        stopUpdates: [
+          { stopId: 'PN', sequence: 1, arrivalTimeMs: now + i * 60_000 },
+          { stopId: sid, sequence: 2, arrivalTimeMs: now + (i + 10) * 60_000 },
+        ],
+      };
+      byTripId.set(tid, entry);
+      byStopPN.push({ entry, stopIdx: 0 });
+    }
+
+    const railIdx = buildCompactGtfsIndex(
+      new Map([
+        ['routes.txt', 'route_id,route_short_name,route_long_name,route_type\nR_SFM,REG,Regionale,2\n'],
+        ['stops.txt', `${stopLines.join('\n')}\n`],
+        ['trips.txt', `${tripLines.join('\n')}\n`],
+      ]),
+    );
+
+    const caches = routeService as unknown as {
+      staticCache: Map<string, unknown>;
+      tripUpdatesCache: Map<string, unknown>;
+    };
+    caches.staticCache.set('trenitalia-rfi', railIdx);
+    caches.tripUpdatesCache.set('trenitalia-rfi', {
+      fetchedAt: now,
+      byTripId,
+      byVehicleId: new Map(),
+      byStopId: new Map([['PN', byStopPN]]),
+    });
+
+    const board = await routeService.getStopArrivals('PN', {
+      feedId: 'trenitalia-rfi',
+      lat: 45.062,
+      lon: 7.678,
+      includeSiblings: true,
+    });
+
+    // All 8 branches attempted concurrent snapping (same destination geometry deduplicates later)
+    expect(fetchCount).toBe(8);
+    expect(board.lineShapes.length).toBeGreaterThan(0);
+    expect(board.lineShapes[0].shape).toEqual([
+      [45.062, 7.678],
+      [45.09, 7.72],
+      [45.13, 7.78],
+    ]);
   });
 });

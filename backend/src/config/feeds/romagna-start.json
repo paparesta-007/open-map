@@ -1,0 +1,17 @@
+{
+  "id": "romagna-start",
+  "enabled": true,
+  "operator": "Start Romagna (Bus & Pullman)",
+  "city": "Rimini / Ravenna / Forlì",
+  "country": "IT",
+  "providerType": "gtfs-rt",
+  "url": "https://proxy.busone.app/start/gtfs-rt/vehicle-positions.pb",
+  "staticGtfsUrl": "https://proxy.busone.app/start/gtfs.zip",
+  "tripUpdatesUrl": "https://proxy.busone.app/start/gtfs-rt/trip-updates.pb",
+  "headersPreset": "busone",
+  "defaultType": "bus",
+  "coverageBbox": { "minLat": 43.82, "maxLat": 44.58, "minLon": 11.72, "maxLon": 12.82 },
+  "classification": {
+    "defaultCallsignPrefix": "Start"
+  }
+}

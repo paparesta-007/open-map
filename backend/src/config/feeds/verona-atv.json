@@ -1,0 +1,17 @@
+{
+  "id": "verona-atv",
+  "enabled": true,
+  "operator": "ATV Verona (Bus & Pullman)",
+  "city": "Verona",
+  "country": "IT",
+  "providerType": "gtfs-rt",
+  "url": "https://proxy.busone.app/atv/gtfs-rt/vehicle-positions.pb",
+  "staticGtfsUrl": "https://proxy.busone.app/atv/gtfs.zip",
+  "tripUpdatesUrl": "https://proxy.busone.app/atv/gtfs-rt/trip-updates.pb",
+  "headersPreset": "busone",
+  "defaultType": "bus",
+  "coverageBbox": { "minLat": 45.08, "maxLat": 45.82, "minLon": 10.65, "maxLon": 11.42 },
+  "classification": {
+    "defaultCallsignPrefix": "ATV"
+  }
+}

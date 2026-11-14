@@ -1,0 +1,17 @@
+{
+  "id": "piacenza-seta",
+  "enabled": true,
+  "operator": "SETA Piacenza (Bus & Pullman)",
+  "city": "Piacenza",
+  "country": "IT",
+  "providerType": "gtfs-rt",
+  "url": "https://proxy.busone.app/seta-pc/gtfs-rt/vehicle-positions.pb",
+  "staticGtfsUrl": "https://proxy.busone.app/seta-pc/gtfs.zip",
+  "tripUpdatesUrl": "https://proxy.busone.app/seta-pc/gtfs-rt/trip-updates.pb",
+  "headersPreset": "busone",
+  "defaultType": "bus",
+  "coverageBbox": { "minLat": 44.60, "maxLat": 45.16, "minLon": 9.25, "maxLon": 10.12 },
+  "classification": {
+    "defaultCallsignPrefix": "SETA"
+  }
+}

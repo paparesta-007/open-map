@@ -1,0 +1,17 @@
+{
+  "id": "parma-tep",
+  "enabled": true,
+  "operator": "TEP Parma (Bus & Pullman)",
+  "city": "Parma",
+  "country": "IT",
+  "providerType": "gtfs-rt",
+  "url": "https://proxy.busone.app/tep/gtfs-rt/vehicle-positions.pb",
+  "staticGtfsUrl": "https://proxy.busone.app/tep/gtfs.zip",
+  "tripUpdatesUrl": "https://proxy.busone.app/tep/gtfs-rt/trip-updates.pb",
+  "headersPreset": "busone",
+  "defaultType": "bus",
+  "coverageBbox": { "minLat": 44.45, "maxLat": 45.05, "minLon": 9.65, "maxLon": 10.55 },
+  "classification": {
+    "defaultCallsignPrefix": "TEP"
+  }
+}

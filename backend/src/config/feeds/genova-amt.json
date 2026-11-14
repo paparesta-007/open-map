@@ -1,0 +1,22 @@
+{
+  "id": "genova-amt",
+  "enabled": true,
+  "operator": "AMT Genova (Orario)",
+  "city": "Genova",
+  "country": "IT",
+  "providerType": "gtfs-schedule",
+  "staticGtfsUrl": "http://opendatagoogletransit.comune.genova.it/downloads/google_transit.zip",
+  "defaultType": "bus",
+  "coverageBbox": { "minLat": 44.28, "maxLat": 44.58, "minLon": 8.68, "maxLon": 9.25 },
+  "schedule": {
+    "mode": "full",
+    "maxSurfaceVehicles": 550
+  },
+  "classification": {
+    "defaultCallsignPrefix": "AMT",
+    "rules": [
+      { "gtfsRouteTypes": [1], "routes": ["MM", "M"], "type": "metro", "callsignPrefix": "Metro" },
+      { "gtfsRouteTypes": [0, 5, 6, 7], "type": "tram", "callsignPrefix": "Impianto" }
+    ]
+  }
+}

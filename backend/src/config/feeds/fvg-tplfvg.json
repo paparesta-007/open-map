@@ -1,0 +1,17 @@
+{
+  "id": "fvg-tplfvg",
+  "enabled": true,
+  "operator": "TPL FVG (Bus & Pullman)",
+  "city": "Trieste / Udine / FVG",
+  "country": "IT",
+  "providerType": "gtfs-rt",
+  "url": "https://proxy.busone.app/TPLFVG/gtfs-rt/vehicle-positions.pb",
+  "staticGtfsUrl": "https://proxy.busone.app/TPLFVG/gtfs.zip",
+  "tripUpdatesUrl": "https://proxy.busone.app/TPLFVG/gtfs-rt/trip-updates.pb",
+  "headersPreset": "busone",
+  "defaultType": "bus",
+  "coverageBbox": { "minLat": 45.55, "maxLat": 46.65, "minLon": 12.35, "maxLon": 13.92 },
+  "classification": {
+    "defaultCallsignPrefix": "TPL FVG"
+  }
+}

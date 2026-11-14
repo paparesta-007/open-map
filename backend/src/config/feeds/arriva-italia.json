@@ -1,0 +1,17 @@
+{
+  "id": "arriva-italia",
+  "enabled": true,
+  "operator": "Arriva Italia (Pullman Regionali)",
+  "city": "Lombardia / Piemonte",
+  "country": "IT",
+  "providerType": "gtfs-rt",
+  "url": "https://proxy.busone.app/arriva/gtfs-rt/vehicle-positions.pb",
+  "staticGtfsUrl": "https://proxy.busone.app/arriva/gtfs.zip",
+  "tripUpdatesUrl": "https://proxy.busone.app/arriva/gtfs-rt/trip-updates.pb",
+  "headersPreset": "busone",
+  "defaultType": "bus",
+  "coverageBbox": { "minLat": 44.65, "maxLat": 46.55, "minLon": 7.05, "maxLon": 10.65 },
+  "classification": {
+    "defaultCallsignPrefix": "Arriva"
+  }
+}
