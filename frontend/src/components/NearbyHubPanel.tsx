@@ -22,7 +22,7 @@ import type {
   ParkingRecord,
   TripPlannerPoint,
 } from '../types';
-import { formatEtaLabel } from '../utils/routeFormatting';
+import { formatCompactMinutes } from '../utils/routeFormatting';
 import { VehicleGlyph } from '../utils/vehicleIcons';
 
 interface NearbyHubPanelProps {
@@ -91,13 +91,13 @@ export function NearbyHubPanel({
   };
 
   return (
-    <aside className="pointer-events-auto fixed top-0 right-0 bottom-0 z-30 flex h-screen w-[368px] max-w-[100vw] flex-col border-l border-[#E5E7EB] bg-white text-[#14171C] shadow-[-8px_0_24px_rgba(20,23,28,0.06)]">
+    <aside className="pointer-events-auto fixed top-0 right-0 bottom-0 z-30 flex h-screen w-[416px] max-w-[100vw] flex-col border-l border-neutral-200/80 bg-white/95 text-[#1D1D1F] shadow-xl backdrop-blur-md">
       {/* Header */}
-      <div className="shrink-0 border-b border-[#E5E7EB] px-4 pt-3 pb-2.5">
+      <div className="shrink-0 border-b border-neutral-100 px-5 pt-4 pb-3.5">
         <div className="flex items-center justify-between gap-2">
-          <div className="flex items-center gap-2">
-            <Compass className="h-4 w-4 text-[#1D4ED8]" />
-            <h2 className="text-[15px] font-semibold tracking-tight text-[#14171C]">
+          <div className="flex items-center gap-2.5">
+            <Compass className="h-4.5 w-4.5 text-[#007AFF]" />
+            <h2 className="text-[18px] font-semibold tracking-tight text-[#1D1D1F]">
               Vicino a te
             </h2>
           </div>
@@ -105,21 +105,21 @@ export function NearbyHubPanel({
             type="button"
             onClick={onClose}
             aria-label="Chiudi pannello intorno a te"
-            className="rounded-lg p-1.5 text-[#5C6573] hover:bg-[#F7F8FA] hover:text-[#14171C] cursor-pointer"
+            className="flex h-8 w-8 items-center justify-center rounded-full text-[#6E6E73] hover:bg-neutral-100 hover:text-[#1D1D1F] transition cursor-pointer"
           >
             <X className="h-4 w-4" />
           </button>
         </div>
 
-        <div className="mt-2.5 flex items-center justify-between gap-1.5 text-[11px]">
-          <div className="flex items-center gap-1 rounded-lg bg-[#F7F8FA] p-0.5">
+        <div className="mt-3 flex items-center justify-between gap-2">
+          <div className="inline-flex items-center gap-0.5 rounded-xl bg-neutral-100 p-1 text-[12px]">
             <button
               type="button"
               onClick={() => setSourceMode('map')}
-              className={`rounded-md px-2 py-1 font-medium cursor-pointer transition ${
+              className={`rounded-[9px] px-2.5 py-1 font-medium cursor-pointer transition ${
                 sourceMode === 'map'
-                  ? 'bg-white text-[#14171C] shadow-2xs'
-                  : 'text-[#5C6573] hover:text-[#14171C]'
+                  ? 'bg-white text-[#1D1D1F] shadow-xs'
+                  : 'text-[#6E6E73] hover:text-[#1D1D1F]'
               }`}
             >
               Centro mappa
@@ -127,27 +127,27 @@ export function NearbyHubPanel({
             <button
               type="button"
               onClick={handleUseGps}
-              className={`inline-flex items-center gap-1 rounded-md px-2 py-1 font-medium cursor-pointer transition ${
+              className={`inline-flex items-center gap-1 rounded-[9px] px-2.5 py-1 font-medium cursor-pointer transition ${
                 sourceMode === 'gps'
-                  ? 'bg-[#1D4ED8] text-white'
-                  : 'text-[#5C6573] hover:text-[#14171C]'
+                  ? 'bg-[#007AFF] text-white shadow-xs'
+                  : 'text-[#6E6E73] hover:text-[#1D1D1F]'
               }`}
             >
-              <LocateFixed className="h-3 w-3" />
+              <LocateFixed className="h-3.5 w-3.5" />
               GPS
             </button>
           </div>
 
-          <div className="flex items-center gap-1">
+          <div className="flex items-center gap-1 text-[12px]">
             {[500, 1000, 2000].map((r) => (
               <button
                 key={r}
                 type="button"
                 onClick={() => setRadiusMeters(r)}
-                className={`tnum rounded-lg px-2 py-1 font-medium cursor-pointer ${
+                className={`tabular-nums rounded-full px-2.5 py-1 font-medium cursor-pointer transition ${
                   radiusMeters === r
-                    ? 'bg-[#14171C] text-white'
-                    : 'text-[#5C6573] hover:bg-[#F7F8FA]'
+                    ? 'bg-[#1D1D1F] text-white'
+                    : 'bg-neutral-100 text-[#6E6E73] hover:bg-neutral-200/70 hover:text-[#1D1D1F]'
                 }`}
               >
                 {r >= 1000 ? `${r / 1000} km` : `${r} m`}
@@ -157,7 +157,7 @@ export function NearbyHubPanel({
               type="button"
               onClick={() => void fetchNearby(activeCoords, radiusMeters)}
               title="Aggiorna"
-              className="rounded-lg p-1.5 text-[#5C6573] hover:bg-[#F7F8FA] cursor-pointer"
+              className="flex h-7 w-7 items-center justify-center rounded-full text-[#6E6E73] hover:bg-neutral-100 cursor-pointer"
             >
               <RefreshCw className={`h-3.5 w-3.5 ${loading ? 'animate-spin' : ''}`} />
             </button>
@@ -166,40 +166,40 @@ export function NearbyHubPanel({
       </div>
 
       {/* Body */}
-      <div className="flex-1 overflow-y-auto px-3.5 py-3 space-y-3 text-xs">
+      <div className="flex-1 overflow-y-auto px-5 py-4 space-y-4">
         {loading && !data ? (
-          <div className="py-8 text-center text-neutral-500 animate-pulse">
-            Scansione servizi intorno al punto...
+          <div className="py-10 text-center text-[13px] text-[#6E6E73] animate-pulse">
+            Scansione servizi nella zona...
           </div>
         ) : !data ? null : (
           <>
             {/* Quick Highlight Cards */}
-            <div className="grid grid-cols-1 gap-2">
+            <div className="grid grid-cols-1 gap-2.5">
               {data.cheapestFuel && (
-                <div className="rounded-xl border border-yellow-300 bg-yellow-50/75 p-2.5">
+                <div className="rounded-2xl border border-amber-200/90 bg-amber-50/70 p-3.5">
                   <div className="flex items-center justify-between gap-2">
-                    <div className="flex items-center gap-1.5 text-[10px] font-bold uppercase tracking-wide text-yellow-900">
-                      <Fuel className="h-3.5 w-3.5 text-yellow-700" />
-                      Benzina più economica vicina
+                    <div className="flex items-center gap-1.5 text-[12px] font-semibold text-amber-900">
+                      <Fuel className="h-3.5 w-3.5 text-amber-700" />
+                      Benzina più economica
                     </div>
-                    <span className="font-mono text-xs font-extrabold text-yellow-950">
+                    <span className="tabular-nums text-[14px] font-bold text-amber-950">
                       {data.cheapestFuel.bestPrice.toFixed(3)} €/L
                     </span>
                   </div>
-                  <div className="mt-1 flex items-center justify-between gap-2">
+                  <div className="mt-1.5 flex items-center justify-between gap-2">
                     <div className="min-w-0">
-                      <div className="truncate font-semibold text-neutral-900">
+                      <div className="truncate text-[13.5px] font-semibold text-[#1D1D1F]">
                         {data.cheapestFuel.station.brand} · {data.cheapestFuel.station.name}
                       </div>
-                      <div className="text-[10px] text-neutral-600">
+                      <div className="mt-0.5 text-[12px] text-[#6E6E73]">
                         A {data.cheapestFuel.distanceMeters} m · {data.cheapestFuel.station.city}
                       </div>
                     </div>
-                    <div className="flex shrink-0 items-center gap-1">
+                    <div className="flex shrink-0 items-center gap-1.5">
                       <button
                         type="button"
                         onClick={() => onSelectFuel(data.cheapestFuel!.station)}
-                        className="rounded-lg bg-white px-2 py-1 text-[10px] font-semibold text-neutral-800 border border-neutral-200 hover:bg-neutral-100 cursor-pointer"
+                        className="rounded-xl border border-neutral-200 bg-white px-2.5 py-1.5 text-[12px] font-medium text-[#1D1D1F] hover:bg-neutral-50 cursor-pointer"
                       >
                         Prezzi
                       </button>
@@ -212,10 +212,10 @@ export function NearbyHubPanel({
                             name: `${data.cheapestFuel!.station.brand} ${data.cheapestFuel!.station.name}`,
                           })
                         }
-                        className="rounded-lg bg-neutral-900 p-1 text-white hover:bg-neutral-800 cursor-pointer"
+                        className="flex h-8 w-8 items-center justify-center rounded-xl bg-[#007AFF] text-white hover:bg-[#0066D6] cursor-pointer"
                         title="Portami qui"
                       >
-                        <Navigation className="h-3 w-3" />
+                        <Navigation className="h-3.5 w-3.5" />
                       </button>
                     </div>
                   </div>
@@ -223,30 +223,30 @@ export function NearbyHubPanel({
               )}
 
               {data.bestParking && (
-                <div className="rounded-xl border border-blue-200 bg-blue-50/75 p-2.5">
+                <div className="rounded-2xl border border-sky-200/90 bg-sky-50/70 p-3.5">
                   <div className="flex items-center justify-between gap-2">
-                    <div className="flex items-center gap-1.5 text-[10px] font-bold uppercase tracking-wide text-blue-900">
-                      <SquareParking className="h-3.5 w-3.5 text-blue-600" />
+                    <div className="flex items-center gap-1.5 text-[12px] font-semibold text-sky-900">
+                      <SquareParking className="h-3.5 w-3.5 text-[#007AFF]" />
                       Parcheggio libero vicino
                     </div>
-                    <span className="font-mono text-xs font-extrabold text-emerald-700">
+                    <span className="tabular-nums text-[14px] font-bold text-[#15803D]">
                       {data.bestParking.parking.freeSpots} posti
                     </span>
                   </div>
-                  <div className="mt-1 flex items-center justify-between gap-2">
+                  <div className="mt-1.5 flex items-center justify-between gap-2">
                     <div className="min-w-0">
-                      <div className="truncate font-semibold text-neutral-900">
+                      <div className="truncate text-[13.5px] font-semibold text-[#1D1D1F]">
                         {data.bestParking.parking.name}
                       </div>
-                      <div className="text-[10px] text-neutral-600">
+                      <div className="mt-0.5 text-[12px] text-[#6E6E73]">
                         A {data.bestParking.distanceMeters} m · {data.bestParking.parking.city}
                       </div>
                     </div>
-                    <div className="flex shrink-0 items-center gap-1">
+                    <div className="flex shrink-0 items-center gap-1.5">
                       <button
                         type="button"
                         onClick={() => onSelectParking(data.bestParking!.parking)}
-                        className="rounded-lg bg-white px-2 py-1 text-[10px] font-semibold text-neutral-800 border border-neutral-200 hover:bg-neutral-100 cursor-pointer"
+                        className="rounded-xl border border-neutral-200 bg-white px-2.5 py-1.5 text-[12px] font-medium text-[#1D1D1F] hover:bg-neutral-50 cursor-pointer"
                       >
                         Dettagli
                       </button>
@@ -259,10 +259,10 @@ export function NearbyHubPanel({
                             name: data.bestParking!.parking.name,
                           })
                         }
-                        className="rounded-lg bg-neutral-900 p-1 text-white hover:bg-neutral-800 cursor-pointer"
+                        className="flex h-8 w-8 items-center justify-center rounded-xl bg-[#007AFF] text-white hover:bg-[#0066D6] cursor-pointer"
                         title="Portami qui"
                       >
-                        <Navigation className="h-3 w-3" />
+                        <Navigation className="h-3.5 w-3.5" />
                       </button>
                     </div>
                   </div>
@@ -270,23 +270,23 @@ export function NearbyHubPanel({
               )}
 
               {data.nearestSharing && (
-                <div className="rounded-xl border border-emerald-200 bg-emerald-50/75 p-2.5">
+                <div className="rounded-2xl border border-emerald-200/90 bg-emerald-50/70 p-3.5">
                   <div className="flex items-center justify-between gap-2">
-                    <div className="flex items-center gap-1.5 text-[10px] font-bold uppercase tracking-wide text-emerald-900">
-                      <Bike className="h-3.5 w-3.5 text-emerald-700" />
+                    <div className="flex items-center gap-1.5 text-[12px] font-semibold text-emerald-900">
+                      <Bike className="h-3.5 w-3.5 text-[#15803D]" />
                       Sharing più vicino
                     </div>
-                    <span className="font-mono text-[11px] font-bold text-emerald-800">
+                    <span className="tabular-nums text-[13px] font-semibold text-[#15803D]">
                       {data.nearestSharing.distanceMeters} m
                     </span>
                   </div>
-                  <div className="mt-1 flex items-center justify-between gap-2">
+                  <div className="mt-1.5 flex items-center justify-between gap-2">
                     <div className="min-w-0">
-                      <div className="truncate font-semibold text-neutral-900">
+                      <div className="truncate text-[13.5px] font-semibold text-[#1D1D1F]">
                         {data.nearestSharing.item.operator} ·{' '}
                         {data.nearestSharing.item.name || data.nearestSharing.item.category}
                       </div>
-                      <div className="text-[10px] text-neutral-600">
+                      <div className="mt-0.5 text-[12px] text-[#6E6E73]">
                         {data.nearestSharing.item.batteryPct !== null
                           ? `Batteria ${data.nearestSharing.item.batteryPct}%`
                           : data.nearestSharing.item.freeBikes !== null
@@ -297,7 +297,7 @@ export function NearbyHubPanel({
                     <button
                       type="button"
                       onClick={() => onSelectMicromobility(data.nearestSharing!.item)}
-                      className="rounded-lg bg-white px-2 py-1 text-[10px] font-semibold text-neutral-800 border border-neutral-200 hover:bg-neutral-100 cursor-pointer"
+                      className="rounded-xl border border-neutral-200 bg-white px-3 py-1.5 text-[12px] font-medium text-[#1D1D1F] hover:bg-neutral-50 cursor-pointer"
                     >
                       Apri
                     </button>
@@ -306,14 +306,14 @@ export function NearbyHubPanel({
               )}
 
               {data.nearestAirport && (
-                <div className="flex items-center justify-between gap-2 rounded-xl border border-rose-200 bg-rose-50/50 px-3 py-2">
-                  <div className="flex items-center gap-2 min-w-0">
-                    <Plane className="h-3.5 w-3.5 shrink-0 text-rose-600" />
+                <div className="flex items-center justify-between gap-3 rounded-2xl border border-rose-200/90 bg-rose-50/60 px-3.5 py-3">
+                  <div className="flex items-center gap-2.5 min-w-0">
+                    <Plane className="h-4 w-4 shrink-0 text-[#E11D48]" />
                     <div className="min-w-0">
-                      <div className="truncate font-semibold text-neutral-900">
+                      <div className="truncate text-[13.5px] font-semibold text-[#1D1D1F]">
                         {data.nearestAirport.airport.name} ({data.nearestAirport.airport.iata})
                       </div>
-                      <div className="text-[10px] text-neutral-500">
+                      <div className="mt-0.5 text-[12px] text-[#6E6E73]">
                         {(data.nearestAirport.distanceMeters / 1000).toFixed(1)} km di distanza
                       </div>
                     </div>
@@ -321,7 +321,7 @@ export function NearbyHubPanel({
                   <button
                     type="button"
                     onClick={() => onSelectAirport(data.nearestAirport!.airport)}
-                    className="rounded-lg border border-neutral-200 bg-white px-2 py-1 text-[10px] font-semibold text-neutral-800 hover:bg-neutral-100 cursor-pointer"
+                    className="shrink-0 rounded-xl border border-neutral-200 bg-white px-3 py-1.5 text-[12px] font-medium text-[#1D1D1F] hover:bg-neutral-50 cursor-pointer"
                   >
                     Voli
                   </button>
@@ -331,33 +331,30 @@ export function NearbyHubPanel({
 
             {/* Nearest Stops & Live Next Arrivals */}
             <div>
-              <h3 className="mb-1.5 text-[10px] font-semibold uppercase tracking-wide text-neutral-400">
-                Fermate & Stazioni vicine ({data.stops.length})
+              <h3 className="mb-2 text-[12px] font-medium text-[#6E6E73]">
+                Fermate e stazioni vicine ({data.stops.length})
               </h3>
               {data.stops.length === 0 ? (
-                <div className="rounded-xl border border-neutral-200 bg-neutral-50 p-3 text-center text-neutral-500">
+                <div className="rounded-2xl border border-neutral-200/80 bg-neutral-50 p-4 text-center text-[13px] text-[#6E6E73]">
                   Nessuna fermata rilevata nel raggio selezionato.
                 </div>
               ) : (
-                <div className="space-y-2">
+                <div className="overflow-hidden rounded-2xl border border-neutral-200/90 bg-white divide-y divide-neutral-100">
                   {data.stops.map((st) => (
-                    <div
-                      key={`${st.feedId}:${st.stopId}`}
-                      className="rounded-xl border border-neutral-200 bg-neutral-50/60 p-2.5"
-                    >
+                    <div key={`${st.feedId}:${st.stopId}`} className="px-4 py-3">
                       <div className="flex items-center justify-between gap-2">
                         <button
                           type="button"
                           onClick={() => onSelectStop(st)}
-                          className="flex min-w-0 items-center gap-1.5 text-left hover:underline cursor-pointer"
+                          className="flex min-w-0 items-center gap-2 text-left hover:underline cursor-pointer"
                         >
-                          <MapPin className="h-3.5 w-3.5 shrink-0 text-[#EA580C]" />
-                          <span className="truncate font-semibold text-neutral-900">
+                          <MapPin className="h-4 w-4 shrink-0 text-[#EA580C]" />
+                          <span className="truncate text-[13.5px] font-semibold text-[#1D1D1F]">
                             {st.stopName}
                           </span>
                         </button>
-                        <div className="flex shrink-0 items-center gap-1.5">
-                          <span className="font-mono text-[10px] text-neutral-500">
+                        <div className="flex shrink-0 items-center gap-2">
+                          <span className="tabular-nums text-[12px] text-[#6E6E73]">
                             {st.distanceMeters} m · {Math.max(1, Math.round(st.distanceMeters / 76))} min
                           </span>
                           <button
@@ -372,36 +369,38 @@ export function NearbyHubPanel({
                               })
                             }
                             title="Calcola rotta fino a questa fermata"
-                            className="rounded-md bg-white border border-neutral-200 p-1 text-neutral-700 hover:bg-neutral-100 cursor-pointer"
+                            className="flex h-7 w-7 items-center justify-center rounded-lg bg-neutral-100 text-[#1D1D1F] hover:bg-neutral-200/80 cursor-pointer"
                           >
-                            <Navigation className="h-2.5 w-2.5" />
+                            <Navigation className="h-3.5 w-3.5" />
                           </button>
                         </div>
                       </div>
 
                       {st.nextArrivals && st.nextArrivals.length > 0 && (
-                        <div className="mt-1.5 flex flex-wrap gap-1.5">
+                        <div className="mt-2 flex flex-wrap gap-1.5">
                           {st.nextArrivals.map((arr, aIdx) => {
                             const theme = CATEGORY_THEMES[arr.vehicleType];
-                            const eta = formatEtaLabel(arr.realTimeMs ?? arr.scheduledTimeMs);
+                            const eta = formatCompactMinutes(arr.realTimeMs ?? arr.scheduledTimeMs);
                             return (
                               <span
                                 key={`${arr.line}-${aIdx}`}
-                                className="inline-flex items-center gap-1 rounded-lg border border-neutral-200 bg-white px-1.5 py-0.5 text-[10px]"
+                                className="inline-flex items-center gap-1.5 rounded-lg border border-neutral-200/80 bg-neutral-50/70 px-2 py-1 text-[12px]"
                               >
                                 <span
-                                  className={`inline-flex items-center gap-0.5 rounded px-1 py-0.2 text-[9px] font-bold ${theme.badgeClass}`}
+                                  className={`inline-flex items-center gap-1 rounded-md px-1.5 py-0.5 text-[11px] font-bold ${theme.badgeClass}`}
                                 >
-                                  <VehicleGlyph type={arr.vehicleType} inverted className="h-2.5 w-3" />
+                                  <VehicleGlyph type={arr.vehicleType} inverted className="h-3 w-3" />
                                   {arr.line}
                                 </span>
                                 {arr.destination && (
-                                  <span className="max-w-[95px] truncate text-neutral-600">
+                                  <span className="max-w-[110px] truncate text-[#6E6E73]">
                                     {arr.destination}
                                   </span>
                                 )}
                                 {eta && (
-                                  <span className="font-mono font-bold text-neutral-900">{eta}</span>
+                                  <span className="tabular-nums font-semibold text-[#1D1D1F]">
+                                    {eta}
+                                  </span>
                                 )}
                               </span>
                             );

@@ -1,6 +1,8 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { createServerApp } from '../app.js';
 import type { TransitFeedConfig } from '../config/transitFeeds.js';
+import { RouteService } from '../services/routeService.js';
+import { InMemorySpatialStore } from '../store/spatialStore.js';
 import { buildCompactGtfsIndex } from '../utils/gtfsParser.js';
 
 describe('Unified Search, Nearby Hub & Multi-Modal Trip Planner A->B', () => {
@@ -264,5 +266,89 @@ describe('Unified Search, Nearby Hub & Multi-Modal Trip Planner A->B', () => {
     expect(nearby.nearestSharing?.item.operator).toBe('Lime');
 
     await ctx.fastify.close();
+  });
+
+  it('snaps train A->B leg geometry to railway tracks when GTFS shapes.txt is absent', async () => {
+    const railFeed: TransitFeedConfig = {
+      id: 'italia-trenitalia',
+      operator: 'Trenitalia',
+      city: 'Italia',
+      url: 'http://localhost/trenitalia-rt.pb',
+      staticGtfsUrl: 'http://localhost/trenitalia-static.zip',
+      defaultType: 'train',
+    };
+
+    const snappedCoords: Array<[number, number]> = [
+      [45.0621, 7.6781],
+      [44.9912, 7.6854],
+      [44.9183, 7.6991],
+      [44.8472, 7.7191],
+    ];
+    const snapSpy = vi.fn(async () => snappedCoords);
+
+    const store = new InMemorySpatialStore();
+    const svc = new RouteService(store, [railFeed], {
+      routeGeometry: { snapStopsToNetwork: snapSpy } as any,
+    });
+
+    const railIdx = buildCompactGtfsIndex(
+      new Map([
+        ['routes.txt', 'route_id,route_short_name,route_long_name,route_type\nSFM4,SFM4,Torino - Alba,2\n'],
+        [
+          'stops.txt',
+          'stop_id,stop_name,stop_code,stop_lat,stop_lon\n' +
+            'TO_PN,TORINO PORTA NUOVA,0001,45.0621,7.6781\n' +
+            'CARM,CARMAGNOLA,0002,44.8472,7.7191\n',
+        ],
+        ['trips.txt', 'trip_id,route_id,service_id,trip_headsign,direction_id\nTR1,SFM4,W,Alba,0\n'],
+      ]),
+    );
+    svc.seedStaticIndex('italia-trenitalia', railIdx);
+
+    const now = Date.now();
+    svc.registerScheduledStopProvider('italia-trenitalia', (stopId, _fid, ts) => {
+      if (stopId === 'TO_PN') {
+        return [
+          {
+            tripId: 'TR1',
+            vehicleType: 'train',
+            line: 'SFM4',
+            destination: 'Alba',
+            scheduledTimeMs: ts + 5 * 60_000,
+            realTimeMs: ts + 5 * 60_000,
+            isLive: true,
+          },
+        ];
+      }
+      if (stopId === 'CARM') {
+        return [
+          {
+            tripId: 'TR1',
+            vehicleType: 'train',
+            line: 'SFM4',
+            destination: 'Alba',
+            scheduledTimeMs: ts + 29 * 60_000,
+            realTimeMs: ts + 29 * 60_000,
+            isLive: true,
+          },
+        ];
+      }
+      return [];
+    });
+
+    const options = await svc.queryTransitItineraries(
+      { lat: 45.0621, lon: 7.6781 },
+      { lat: 44.8472, lon: 7.7191 },
+      now,
+      { maxOptions: 6 },
+    );
+
+    const trainOpt = options.find((opt) =>
+      opt.legs.some((l) => l.mode === 'transit' && l.vehicleType === 'train'),
+    );
+    expect(trainOpt).toBeDefined();
+    expect(snapSpy).toHaveBeenCalled();
+    const trainLeg = trainOpt!.legs.find((l) => l.mode === 'transit' && l.vehicleType === 'train');
+    expect(trainLeg?.shape).toEqual(snappedCoords);
   });
 });

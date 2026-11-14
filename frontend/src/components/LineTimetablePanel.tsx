@@ -3,7 +3,7 @@ import {
   ArrowLeft,
   ArrowRight,
   Bell,
-  CalendarClock,
+  ChevronRight,
   MapPin,
   RefreshCw,
   Search,
@@ -21,8 +21,8 @@ import type {
 import { OperatorBadge, resolveOperatorLogo } from '../utils/operatorLogos';
 import {
   formatClockTime,
+  formatCompactMinutes,
   formatDelayBadge,
-  formatEtaLabel,
 } from '../utils/routeFormatting';
 import { VehicleGlyph } from '../utils/vehicleIcons';
 
@@ -204,48 +204,48 @@ export function LineTimetablePanel({
     : null;
 
   return (
-    <aside className="pointer-events-auto fixed top-0 right-0 bottom-0 z-30 flex h-screen w-[368px] max-w-[100vw] flex-col border-l border-[#E5E7EB] bg-white text-[#14171C] shadow-[-8px_0_24px_rgba(20,23,28,0.06)]">
+    <aside className="pointer-events-auto fixed top-0 right-0 bottom-0 z-30 flex h-screen w-[416px] max-w-[100vw] flex-col border-l border-neutral-200/80 bg-white/95 text-[#1D1D1F] shadow-xl backdrop-blur-md">
       {/* Header */}
-      <div className="shrink-0 border-b border-[#E5E7EB] px-4 pt-3 pb-2.5">
-        <div className="flex items-center justify-between gap-2">
-          <div className="flex items-center gap-2 min-w-0">
+      <div className="shrink-0 border-b border-neutral-100 px-5 pt-4 pb-3.5">
+        <div className="flex items-start justify-between gap-3">
+          <div className="flex items-center gap-2.5 min-w-0">
             {target && (
               <button
                 type="button"
                 onClick={() => onSelectTarget(null)}
                 title="Tutte le linee della zona"
-                className="rounded-lg border border-[#E5E7EB] p-1.5 text-[#5C6573] hover:bg-[#F7F8FA] hover:text-[#14171C] cursor-pointer"
+                className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-neutral-100 text-[#6E6E73] hover:bg-neutral-200 hover:text-[#1D1D1F] transition cursor-pointer"
               >
-                <ArrowLeft className="h-3.5 w-3.5" />
+                <ArrowLeft className="h-4 w-4" />
               </button>
             )}
             <div className="min-w-0">
-              <h2 className="truncate text-[15px] font-semibold tracking-tight text-[#14171C]">
+              <h2 className="truncate text-[18px] font-semibold tracking-tight text-[#1D1D1F]">
                 {target ? `Linea ${target.line}` : 'Orari linee'}
               </h2>
               {timetable && (
-                <p className="truncate text-[11px] text-[#5C6573]">
-                  {timetable.city} ({timetable.operator}
-                  {timetable.liveVehiclesCount > 0 ? `, ${timetable.liveVehiclesCount} attivi` : ''})
+                <p className="mt-0.5 truncate text-[13px] text-[#6E6E73]">
+                  {timetable.city} · {timetable.operator}
+                  {timetable.liveVehiclesCount > 0 ? ` · ${timetable.liveVehiclesCount} attivi` : ''}
                 </p>
               )}
             </div>
           </div>
 
-          <div className="flex items-center gap-0.5">
+          <div className="flex shrink-0 items-center gap-1">
             <button
               type="button"
               onClick={() => setRefreshNonce((n) => n + 1)}
               title="Aggiorna orari live"
-              className="rounded-lg p-1.5 text-[#5C6573] hover:bg-[#F7F8FA] hover:text-[#14171C] cursor-pointer"
+              className="flex h-8 w-8 items-center justify-center rounded-full text-[#6E6E73] hover:bg-neutral-100 hover:text-[#1D1D1F] transition cursor-pointer"
             >
-              <RefreshCw className={`h-3.5 w-3.5 ${ttLoading || areaLoading ? 'animate-spin' : ''}`} />
+              <RefreshCw className={`h-4 w-4 ${ttLoading || areaLoading ? 'animate-spin' : ''}`} />
             </button>
             <button
               type="button"
               onClick={onClose}
               aria-label="Chiudi orari"
-              className="rounded-lg p-1.5 text-[#5C6573] hover:bg-[#F7F8FA] hover:text-[#14171C] cursor-pointer"
+              className="flex h-8 w-8 items-center justify-center rounded-full text-[#6E6E73] hover:bg-neutral-100 hover:text-[#1D1D1F] transition cursor-pointer"
             >
               <X className="h-4 w-4" />
             </button>
@@ -254,19 +254,19 @@ export function LineTimetablePanel({
 
         {/* Directory Controls OR Direction + Scope Controls */}
         {!target ? (
-          <div className="mt-2.5 space-y-2">
-            <div className="flex items-center rounded-xl border border-neutral-200 bg-neutral-50 px-2.5 py-1.5 focus-within:border-neutral-400 focus-within:bg-white">
-              <Search className="h-3.5 w-3.5 text-neutral-400 shrink-0" />
+          <div className="mt-3.5 space-y-2.5">
+            <div className="flex items-center rounded-xl bg-neutral-100 px-3 py-2 focus-within:bg-white focus-within:ring-2 focus-within:ring-[#007AFF]/20 transition">
+              <Search className="h-4 w-4 text-neutral-400 shrink-0" />
               <input
                 type="text"
                 value={dirSearch}
                 onChange={(e) => setDirSearch(e.target.value)}
-                placeholder="Filtra linea, operatore o tratta (es. 4, 58, M1, RV...)"
-                className="w-full bg-transparent px-2 text-xs text-neutral-900 placeholder-neutral-400 outline-none"
+                placeholder="Cerca linea, operatore o tratta (4, 58, M1, RV...)"
+                className="w-full bg-transparent px-2.5 text-[13.5px] text-[#1D1D1F] placeholder-neutral-400 outline-none"
               />
             </div>
 
-            <div className="flex items-center gap-1 overflow-x-auto pb-0.5">
+            <div className="flex items-center gap-1 overflow-x-auto no-scrollbar">
               {(
                 [
                   { id: 'all', label: `Tutte (${areaLines.length})` },
@@ -281,10 +281,10 @@ export function LineTimetablePanel({
                   key={t.id}
                   type="button"
                   onClick={() => setDirTypeFilter(t.id)}
-                  className={`shrink-0 rounded-full border px-2.5 py-0.5 text-[10px] font-semibold cursor-pointer transition ${
+                  className={`shrink-0 rounded-full px-3 py-1 text-[12px] font-medium cursor-pointer transition ${
                     dirTypeFilter === t.id
-                      ? 'border-neutral-900 bg-neutral-900 text-white'
-                      : 'border-neutral-200 bg-neutral-50 text-neutral-700 hover:bg-white'
+                      ? 'bg-[#1D1D1F] text-white'
+                      : 'bg-neutral-100 text-[#6E6E73] hover:bg-neutral-200/70 hover:text-[#1D1D1F]'
                   }`}
                 >
                   {t.label}
@@ -294,29 +294,27 @@ export function LineTimetablePanel({
           </div>
         ) : (
           timetable && (
-            <div className="mt-2.5 space-y-2">
-              <div className="flex items-center justify-between gap-2">
-                <div className="flex items-center gap-1.5 min-w-0">
-                  {opLogo && <OperatorBadge info={opLogo} size="xs" />}
-                  <span
-                    className={`inline-flex shrink-0 items-center gap-1 rounded-md border px-2 py-0.5 text-xs font-bold ${
-                      CATEGORY_THEMES[timetable.vehicleType]?.badgeClass ?? ''
-                    }`}
-                  >
-                    <VehicleGlyph type={timetable.vehicleType} inverted className="h-3.5 w-4" />
-                    <span>{timetable.line}</span>
+            <div className="mt-3 space-y-3">
+              <div className="flex items-center gap-2 min-w-0">
+                {opLogo && <OperatorBadge info={opLogo} size="sm" />}
+                <span
+                  className={`inline-flex shrink-0 items-center gap-1.5 rounded-lg border px-2.5 py-1 text-[12.5px] font-bold ${
+                    CATEGORY_THEMES[timetable.vehicleType]?.badgeClass ?? ''
+                  }`}
+                >
+                  <VehicleGlyph type={timetable.vehicleType} inverted className="h-3.5 w-3.5" />
+                  <span>{timetable.line}</span>
+                </span>
+                {timetable.longName && (
+                  <span className="truncate text-[13px] font-medium text-[#6E6E73]">
+                    {timetable.longName}
                   </span>
-                  {timetable.longName && (
-                    <span className="truncate text-[11px] font-medium text-neutral-600">
-                      {timetable.longName}
-                    </span>
-                  )}
-                </div>
+                )}
               </div>
 
-              {/* Direction Switcher */}
+              {/* Apple Segmented Direction Switcher */}
               {timetable.directions.length > 0 && (
-                <div className="flex flex-wrap gap-1">
+                <div className="flex flex-wrap gap-1 rounded-xl bg-neutral-100 p-1">
                   {timetable.directions.map((d, idx) => (
                     <button
                       key={`dir-${d.directionId}-${idx}`}
@@ -325,15 +323,15 @@ export function LineTimetablePanel({
                         setDirIdx(idx);
                         setStopFilterIdx(null);
                       }}
-                      className={`flex-1 min-w-[140px] truncate rounded-xl border px-2.5 py-1.5 text-left text-[10.5px] font-semibold transition cursor-pointer ${
+                      className={`flex-1 min-w-[140px] truncate rounded-[10px] px-3 py-1.5 text-left text-[12.5px] font-medium transition cursor-pointer ${
                         idx === dirIdx
-                          ? 'border-neutral-900 bg-neutral-900 text-white'
-                          : 'border-neutral-200 bg-neutral-50 text-neutral-700 hover:bg-white'
+                          ? 'bg-white text-[#1D1D1F] shadow-xs font-semibold'
+                          : 'text-[#6E6E73] hover:text-[#1D1D1F]'
                       }`}
                       title={`Direzione ${d.headsign}`}
                     >
-                      <ArrowRight className="mr-1 inline h-3 w-3 opacity-75" />
-                      {d.headsign} ({d.trips.length})
+                      <ArrowRight className="mr-1 inline h-3 w-3 opacity-60" />
+                      {d.headsign}
                     </button>
                   ))}
                 </div>
@@ -341,15 +339,15 @@ export function LineTimetablePanel({
 
               {/* Upcoming vs Full Day */}
               {activeDir && (
-                <div className="flex items-center justify-between gap-2 text-[10px]">
-                  <div className="flex items-center gap-1">
+                <div className="flex items-center justify-between gap-2">
+                  <div className="inline-flex items-center gap-1 rounded-full bg-neutral-100 p-0.5">
                     <button
                       type="button"
                       onClick={() => setShowFullDay(false)}
-                      className={`rounded-full border px-2 py-0.5 font-semibold cursor-pointer ${
+                      className={`rounded-full px-3 py-1 text-[12px] font-medium cursor-pointer transition ${
                         !showFullDay
-                          ? 'border-neutral-900 bg-neutral-900 text-white'
-                          : 'border-neutral-200 bg-white text-neutral-600 hover:bg-neutral-50'
+                          ? 'bg-white text-[#1D1D1F] shadow-xs font-semibold'
+                          : 'text-[#6E6E73] hover:text-[#1D1D1F]'
                       }`}
                     >
                       Da adesso ({activeDir.trips.filter((t) => !t.isPassed).length})
@@ -357,22 +355,21 @@ export function LineTimetablePanel({
                     <button
                       type="button"
                       onClick={() => setShowFullDay(true)}
-                      className={`rounded-full border px-2 py-0.5 font-semibold cursor-pointer ${
+                      className={`rounded-full px-3 py-1 text-[12px] font-medium cursor-pointer transition ${
                         showFullDay
-                          ? 'border-neutral-900 bg-neutral-900 text-white'
-                          : 'border-neutral-200 bg-white text-neutral-600 hover:bg-neutral-50'
+                          ? 'bg-white text-[#1D1D1F] shadow-xs font-semibold'
+                          : 'text-[#6E6E73] hover:text-[#1D1D1F]'
                       }`}
                     >
                       Tutta la giornata ({activeDir.trips.length})
                     </button>
                   </div>
-                  <span className="text-neutral-400">
-                    {timetable.scheduleSource === 'gtfs_static_rt'
-                      ? 'GTFS + Live RT'
-                      : timetable.scheduleSource === 'scheduled_overlay'
-                        ? 'Frequenza programmata'
-                        : 'Solo Live'}
-                  </span>
+                  {timetable.liveVehiclesCount > 0 && (
+                    <span className="inline-flex items-center gap-1.5 text-[12px] font-medium text-[#15803D]">
+                      <span className="h-1.5 w-1.5 rounded-full bg-[#15803D] animate-pulse" />
+                      Live
+                    </span>
+                  )}
                 </div>
               )}
             </div>
@@ -381,18 +378,18 @@ export function LineTimetablePanel({
       </div>
 
       {/* Body */}
-      <div className="flex-1 overflow-y-auto px-3.5 py-3 space-y-2.5">
+      <div className="flex-1 overflow-y-auto px-5 py-4 space-y-4">
         {!target ? (
           areaLoading ? (
-            <div className="py-8 text-center text-xs text-neutral-500 animate-pulse">
-              Caricamento linee attive nella tua area...
+            <div className="py-10 text-center text-[13px] text-[#6E6E73] animate-pulse">
+              Caricamento linee attive nella zona...
             </div>
           ) : filteredDirectory.length === 0 ? (
-            <div className="rounded-xl border border-neutral-200 bg-neutral-50 p-4 text-center text-xs text-neutral-600">
-              Nessuna linea trovata nella vista attuale. Sposta o zooma la mappa sulla tua città e clicca aggiorna.
+            <div className="rounded-2xl border border-neutral-200/80 bg-neutral-50 p-5 text-center text-[13px] text-[#6E6E73]">
+              Nessuna linea trovata nella vista attuale. Sposta o zooma la mappa e aggiorna.
             </div>
           ) : (
-            <div className="grid grid-cols-1 gap-1.5">
+            <div className="overflow-hidden rounded-2xl border border-neutral-200/90 bg-white divide-y divide-neutral-100">
               {filteredDirectory.map((item) => {
                 const theme = CATEGORY_THEMES[item.vehicleType as VehicleType];
                 return (
@@ -406,11 +403,11 @@ export function LineTimetablePanel({
                         label: item.longName,
                       })
                     }
-                    className="flex w-full items-center justify-between gap-2 rounded-xl border border-neutral-200 bg-white px-3 py-2 text-left transition hover:border-neutral-400 hover:bg-neutral-50 cursor-pointer"
+                    className="flex w-full items-center justify-between gap-3 px-4 py-3 text-left transition hover:bg-neutral-50 cursor-pointer"
                   >
-                    <div className="flex min-w-0 items-center gap-2">
+                    <div className="flex min-w-0 items-center gap-3">
                       <span
-                        className={`inline-flex shrink-0 items-center gap-1 rounded-md border px-2 py-0.5 text-[11px] font-bold ${
+                        className={`inline-flex shrink-0 items-center gap-1.5 rounded-lg border px-2.5 py-1 text-[12.5px] font-bold ${
                           theme?.badgeClass ?? ''
                         }`}
                       >
@@ -418,22 +415,22 @@ export function LineTimetablePanel({
                         <span>{item.line}</span>
                       </span>
                       <div className="min-w-0">
-                        <div className="truncate text-xs font-semibold text-neutral-900">
+                        <div className="truncate text-[13.5px] font-medium text-[#1D1D1F]">
                           {item.longName || `Linea ${item.line}`}
                         </div>
-                        <div className="truncate text-[10px] text-neutral-500">
+                        <div className="mt-0.5 truncate text-[12px] text-[#6E6E73]">
                           {item.city} · {item.operator}
                         </div>
                       </div>
                     </div>
-                    <div className="shrink-0 flex items-center gap-1.5">
+                    <div className="shrink-0 flex items-center gap-2">
                       {item.liveCount > 0 && (
-                        <span className="inline-flex items-center gap-1 rounded-full bg-emerald-50 px-2 py-0.5 text-[10px] font-semibold text-emerald-700">
+                        <span className="inline-flex items-center gap-1.5 rounded-full bg-emerald-50 px-2.5 py-0.5 text-[11.5px] font-semibold text-emerald-700">
                           <span className="h-1.5 w-1.5 rounded-full bg-emerald-600 animate-pulse" />
                           {item.liveCount}
                         </span>
                       )}
-                      <ArrowRight className="h-3.5 w-3.5 text-neutral-400" />
+                      <ChevronRight className="h-4 w-4 text-neutral-300" />
                     </div>
                   </button>
                 );
@@ -441,35 +438,35 @@ export function LineTimetablePanel({
             </div>
           )
         ) : ttLoading ? (
-          <div className="py-8 text-center text-xs text-neutral-500 animate-pulse">
-            Caricamento fermate e orari completi di linea {target.line}...
+          <div className="py-10 text-center text-[13px] text-[#6E6E73] animate-pulse">
+            Caricamento fermate e orari linea {target.line}...
           </div>
         ) : ttError ? (
-          <div className="rounded-xl border border-amber-200 bg-amber-50 p-3.5 text-xs text-amber-900">
+          <div className="rounded-2xl border border-amber-200 bg-amber-50 p-4 text-[13px] text-amber-900">
             {ttError}
           </div>
         ) : !activeDir ? (
-          <div className="py-6 text-center text-xs text-neutral-500">
+          <div className="py-8 text-center text-[13px] text-[#6E6E73]">
             Nessuna corsa disponibile oggi per questa linea.
           </div>
         ) : (
           <>
             {/* Interactive Line Stop Strip */}
             {activeDir.stops.length > 0 && (
-              <div className="rounded-xl border border-neutral-200 bg-neutral-50/70 p-2.5">
-                <div className="mb-1.5 flex items-center justify-between text-[10px] font-semibold text-neutral-500">
-                  <span>Fermate ({activeDir.stops.length}) — clicca per vedere orari alla fermata</span>
+              <div className="rounded-2xl border border-neutral-200/90 bg-neutral-50/70 p-3.5">
+                <div className="mb-2 flex items-center justify-between text-[12px] font-medium text-[#6E6E73]">
+                  <span>Fermate ({activeDir.stops.length})</span>
                   {stopFilterIdx !== null && (
                     <button
                       type="button"
                       onClick={() => setStopFilterIdx(null)}
-                      className="text-sky-700 underline cursor-pointer"
+                      className="font-medium text-[#007AFF] hover:underline cursor-pointer"
                     >
-                      Mostra capolinea
+                      Torna al capolinea
                     </button>
                   )}
                 </div>
-                <div className="flex items-center gap-1 overflow-x-auto pb-1">
+                <div className="flex items-center gap-1.5 overflow-x-auto pb-1 no-scrollbar">
                   {activeDir.stops.map((st, sIdx) => {
                     const selected = stopFilterIdx === sIdx;
                     return (
@@ -477,16 +474,22 @@ export function LineTimetablePanel({
                         key={`${st.stopId}-${sIdx}`}
                         type="button"
                         onClick={() => setStopFilterIdx(selected ? null : sIdx)}
-                        className={`shrink-0 rounded-lg border px-2 py-1 text-left text-[10px] transition cursor-pointer ${
+                        className={`shrink-0 rounded-xl border px-2.5 py-1.5 text-left transition cursor-pointer ${
                           selected
-                            ? 'border-emerald-700 bg-emerald-700 text-white font-semibold'
-                            : 'border-neutral-200 bg-white text-neutral-700 hover:border-neutral-400'
+                            ? 'border-[#1D1D1F] bg-[#1D1D1F] text-white font-medium'
+                            : 'border-neutral-200/80 bg-white text-[#1D1D1F] hover:border-neutral-300'
                         }`}
                         title={`${st.stopName} (+${st.offsetMin} min dal capolinea)`}
                       >
-                        <div className="max-w-[115px] truncate">{st.stopName}</div>
-                        <div className={`text-[9px] font-mono ${selected ? 'text-emerald-100' : 'text-neutral-400'}`}>
-                          +{st.offsetMin}m
+                        <div className="max-w-[132px] truncate text-[12.5px] font-medium">
+                          {st.stopName}
+                        </div>
+                        <div
+                          className={`text-[11px] tabular-nums ${
+                            selected ? 'text-neutral-300' : 'text-[#6E6E73]'
+                          }`}
+                        >
+                          +{st.offsetMin} min
                         </div>
                       </button>
                     );
@@ -505,17 +508,17 @@ export function LineTimetablePanel({
                         lon: selectedStopMeta.lon,
                       })
                     }
-                    className="mt-1.5 inline-flex items-center gap-1 text-[10px] font-semibold text-sky-700 hover:underline cursor-pointer"
+                    className="mt-2 inline-flex items-center gap-1.5 text-[12.5px] font-medium text-[#007AFF] hover:underline cursor-pointer"
                   >
-                    <MapPin className="h-3 w-3" />
-                    Apri tabellone completo fermata {selectedStopMeta.stopName}
+                    <MapPin className="h-3.5 w-3.5" />
+                    Apri tabellone fermata {selectedStopMeta.stopName}
                   </button>
                 )}
               </div>
             )}
 
-            {/* Departure / Passing Times Table */}
-            <div className="space-y-1.5">
+            {/* Unified Departures List */}
+            <div className="overflow-hidden rounded-2xl border border-neutral-200/90 bg-white divide-y divide-neutral-100">
               {visibleTrips.map((trip) => {
                 const displayMs =
                   stopFilterIdx !== null && trip.stopEpochMs[stopFilterIdx]
@@ -529,8 +532,16 @@ export function LineTimetablePanel({
                 const schedClock = formatClockTime(schedMs);
                 const liveClock = formatClockTime(displayMs);
                 const delayInfo = formatDelayBadge(trip.delaySec, trip.isCancelled);
-                const countdown = !trip.isPassed ? formatEtaLabel(displayMs) : null;
-                const shifted = Boolean(schedClock && liveClock && schedClock !== liveClock);
+                const countdown = !trip.isPassed ? formatCompactMinutes(displayMs) : null;
+                const showShift = Boolean(
+                  schedClock &&
+                    liveClock &&
+                    schedClock !== liveClock &&
+                    delayInfo &&
+                    delayInfo.tone !== 'ontime',
+                );
+                const sameHeadsign =
+                  trip.headsign.trim().toLowerCase() === activeDir.headsign.trim().toLowerCase();
 
                 return (
                   <div
@@ -544,69 +555,79 @@ export function LineTimetablePanel({
                         onSelectVehicle(trip.vehicleId);
                       }
                     }}
-                    className={`rounded-xl border px-3 py-2 transition ${
+                    className={`px-4 py-3 transition ${
                       trip.vehicleId
-                        ? 'border-emerald-300 bg-emerald-50/40 hover:bg-emerald-50 cursor-pointer'
+                        ? 'hover:bg-neutral-50/90 cursor-pointer'
                         : trip.isPassed
-                          ? 'border-neutral-100 bg-neutral-50/40 opacity-60'
-                          : 'border-neutral-200 bg-white'
+                          ? 'bg-neutral-50/40 opacity-55'
+                          : ''
                     }`}
                   >
-                    <div className="flex items-center justify-between gap-2">
-                      <div className="flex items-center gap-2 min-w-0">
-                        <span className="font-mono text-xs font-extrabold text-neutral-900">
-                          {shifted ? (
+                    <div className="flex items-center justify-between gap-3">
+                      <div className="flex items-center gap-2.5 min-w-0">
+                        <span className="text-[15px] font-semibold tabular-nums text-[#1D1D1F]">
+                          {showShift ? (
                             <>
-                              <span className="mr-1 line-through text-neutral-400 font-normal">
+                              <span className="mr-1.5 text-[13px] line-through text-neutral-400 font-normal">
                                 {schedClock}
                               </span>
                               <span
                                 className={
-                                  delayInfo?.tone === 'early' ? 'text-violet-700' : 'text-red-600'
+                                  delayInfo?.tone === 'early'
+                                    ? 'text-[#7C3AED]'
+                                    : 'text-[#DC2626]'
                                 }
                               >
                                 {liveClock}
                               </span>
                             </>
                           ) : (
-                            liveClock ?? schedClock ?? '--:--'
+                            schedClock ?? liveClock ?? '--:--'
                           )}
                         </span>
-                        <span className="truncate text-[11px] font-medium text-neutral-700">
-                          → {trip.headsign}
-                        </span>
+
+                        {trip.isLive && (
+                          <span
+                            className="h-2 w-2 shrink-0 rounded-full bg-[#15803D] animate-pulse"
+                            title="Corsa monitorata live"
+                          />
+                        )}
+
+                        {!sameHeadsign && (
+                          <span className="truncate text-[13px] font-medium text-[#1D1D1F]">
+                            {trip.headsign}
+                          </span>
+                        )}
+
+                        {trip.platformLabel && (
+                          <span className="shrink-0 rounded-md bg-neutral-100 px-1.5 py-0.5 text-[11.5px] font-semibold text-[#1D1D1F]">
+                            {trip.platformLabel}
+                          </span>
+                        )}
                       </div>
 
-                      <div className="flex shrink-0 items-center gap-1.5">
-                        {trip.isLive && (
-                          <span className="h-2 w-2 rounded-full bg-emerald-600 animate-pulse" />
-                        )}
+                      <div className="flex shrink-0 items-center gap-2">
                         {countdown && (
-                          <span className="font-mono text-[11px] font-bold text-neutral-900">
+                          <span className="text-[14px] font-semibold tabular-nums text-[#1D1D1F]">
                             {countdown}
                           </span>
                         )}
                       </div>
                     </div>
 
-                    <div className="mt-1 flex items-center justify-between gap-2 text-[10px]">
-                      <div className="flex items-center gap-2 text-neutral-500">
+                    <div className="mt-1 flex items-center justify-between gap-2 text-[12.5px]">
+                      <div className="flex items-center gap-2.5 text-[#6E6E73]">
                         {trip.arrivalMs && stopFilterIdx === null && (
-                          <span className="font-mono">
-                            Arr. capolinea {formatClockTime(trip.arrivalMs)}
-                          </span>
-                        )}
-                        {trip.platformLabel && (
-                          <span className="rounded bg-neutral-200/70 px-1.5 py-0.2 font-mono font-semibold text-neutral-700">
-                            {trip.platformLabel}
+                          <span className="tabular-nums">
+                            Arrivo {formatClockTime(trip.arrivalMs)}
                           </span>
                         )}
                         {trip.vehicleId && (
-                          <span className="font-semibold text-emerald-700">Segui live →</span>
+                          <span className="font-medium text-[#007AFF]">Vedi live</span>
                         )}
                       </div>
 
-                      <div className="flex items-center gap-1.5">
+                      <div className="flex items-center gap-2">
                         {!trip.isPassed && displayMs > Date.now() + 60_000 && (
                           <button
                             type="button"
@@ -616,25 +637,28 @@ export function LineTimetablePanel({
                                 id: `tt-${timetable?.feedId}-${trip.tripId}`,
                                 line: timetable?.line || target.line,
                                 destination: trip.headsign,
-                                stopName: selectedStopMeta?.stopName || activeDir.stops[0]?.stopName || 'Capolinea',
+                                stopName:
+                                  selectedStopMeta?.stopName ||
+                                  activeDir.stops[0]?.stopName ||
+                                  'Capolinea',
                                 targetMs: displayMs,
                                 notifyBeforeMin: 3,
                               });
                             }}
-                            className="inline-flex items-center gap-0.5 rounded-full border border-neutral-200 bg-white px-1.5 py-0.5 text-[9.5px] font-medium text-neutral-700 hover:bg-neutral-100 cursor-pointer"
+                            className="inline-flex items-center gap-1 rounded-full bg-neutral-100 px-2 py-0.5 text-[11.5px] font-medium text-[#1D1D1F] hover:bg-neutral-200/80 transition cursor-pointer"
                           >
-                            <Bell className="h-2.5 w-2.5 text-amber-600" />
+                            <Bell className="h-3 w-3 text-amber-600" />
                             Avvisa
                           </button>
                         )}
                         {delayInfo && (
                           <span
-                            className={`font-semibold ${
+                            className={`font-medium ${
                               delayInfo.tone === 'cancelled' || delayInfo.tone === 'late'
-                                ? 'text-red-600'
+                                ? 'text-[#DC2626]'
                                 : delayInfo.tone === 'early'
-                                  ? 'text-violet-700'
-                                  : 'text-emerald-700'
+                                  ? 'text-[#7C3AED]'
+                                  : 'text-[#15803D]'
                             }`}
                           >
                             {delayInfo.label}

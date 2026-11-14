@@ -82,23 +82,23 @@ export function ParkingCard({
   const updatedText = formatUpdatedAt(parking.updatedAt);
 
   return (
-    <aside className="pointer-events-auto fixed bottom-16 left-4 z-20 w-[364px] max-w-[calc(100vw-2rem)] max-h-[68vh] flex flex-col rounded-xl border border-[#E5E7EB] bg-white text-[#14171C] shadow-lg">
+    <aside className="pointer-events-auto fixed bottom-16 left-4 z-20 w-[388px] max-w-[calc(100vw-2rem)] max-h-[68vh] flex flex-col rounded-2xl border border-neutral-200/90 bg-white/95 text-[#1D1D1F] shadow-xl backdrop-blur-md">
       {/* Header */}
-      <div className="border-b border-[#E5E7EB] px-4 py-3">
-        <div className="flex items-start justify-between gap-2">
+      <div className="border-b border-neutral-100 px-5 py-3.5">
+        <div className="flex items-start justify-between gap-3">
           <div className="min-w-0">
             <div className="flex flex-wrap items-center gap-1.5">
-              <span className="inline-flex items-center gap-1 rounded-full border border-blue-300 bg-blue-50 px-2 py-0.5 text-[10px] font-bold text-blue-900">
-                <SquareParking className="h-3 w-3 text-blue-700" />
-                Parcheggio Live
+              <span className="inline-flex items-center gap-1 rounded-full border border-blue-200 bg-blue-50 px-2.5 py-0.5 text-[11.5px] font-semibold text-blue-900">
+                <SquareParking className="h-3 w-3 text-[#007AFF]" />
+                Parcheggio
               </span>
-              <span className={`rounded-full border px-2 py-0.5 text-[10px] font-semibold ${statusMeta.pillClass}`}>
+              <span className={`rounded-full border px-2.5 py-0.5 text-[11.5px] font-semibold ${statusMeta.pillClass}`}>
                 {statusMeta.label}
               </span>
             </div>
-            <h3 className="mt-1 truncate text-sm font-semibold text-neutral-900">{parking.name}</h3>
-            <p className="mt-0.5 flex items-center gap-1 text-[11px] text-neutral-500">
-              <MapPin className="h-3 w-3 shrink-0 text-neutral-400" />
+            <h3 className="mt-2 truncate text-[16px] font-semibold tracking-tight text-[#1D1D1F]">{parking.name}</h3>
+            <p className="mt-0.5 flex items-center gap-1 text-[12.5px] text-[#6E6E73]">
+              <MapPin className="h-3.5 w-3.5 shrink-0 text-neutral-400" />
               <span className="truncate">
                 {[parking.city, parking.address].filter(Boolean).join(' · ')}
               </span>
@@ -115,7 +115,7 @@ export function ParkingCard({
             type="button"
             onClick={onClose}
             aria-label="Chiudi parcheggio"
-            className="rounded-lg p-1 text-neutral-400 transition hover:bg-neutral-100 hover:text-neutral-700 cursor-pointer"
+            className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full text-[#6E6E73] transition hover:bg-neutral-100 hover:text-[#1D1D1F] cursor-pointer"
           >
             <X className="h-4 w-4" />
           </button>
@@ -123,43 +123,43 @@ export function ParkingCard({
       </div>
 
       {/* Body */}
-      <div className="flex-1 overflow-y-auto px-3.5 py-3 space-y-3">
+      <div className="flex-1 overflow-y-auto px-5 py-4 space-y-3.5">
         {/* Live spot counters */}
-        <div className="rounded-xl border border-neutral-200 bg-neutral-50/70 p-3">
+        <div className="rounded-2xl border border-neutral-200/80 bg-neutral-50/80 p-3.5">
           <div className="grid grid-cols-3 gap-2 text-center">
             <div>
-              <div className="text-[10px] font-medium uppercase tracking-wide text-neutral-500">
+              <div className="text-[11.5px] font-medium text-[#6E6E73]">
                 Liberi
               </div>
-              <div className={`font-mono text-xl font-bold ${statusMeta.freeClass}`}>
+              <div className={`tabular-nums text-[22px] font-bold ${statusMeta.freeClass}`}>
                 {parking.freeSpots !== null ? parking.freeSpots.toLocaleString('it-IT') : 'N/D'}
               </div>
             </div>
             <div className="border-x border-neutral-200">
-              <div className="text-[10px] font-medium uppercase tracking-wide text-neutral-500">
+              <div className="text-[11.5px] font-medium text-[#6E6E73]">
                 Occupati
               </div>
-              <div className="font-mono text-xl font-bold text-neutral-800">
+              <div className="tabular-nums text-[22px] font-bold text-[#1D1D1F]">
                 {parking.occupiedSpots !== null
                   ? parking.occupiedSpots.toLocaleString('it-IT')
                   : 'N/D'}
               </div>
             </div>
             <div>
-              <div className="text-[10px] font-medium uppercase tracking-wide text-neutral-500">
+              <div className="text-[11.5px] font-medium text-[#6E6E73]">
                 Totali
               </div>
-              <div className="font-mono text-xl font-bold text-neutral-700">
+              <div className="tabular-nums text-[22px] font-bold text-[#6E6E73]">
                 {parking.totalSpots !== null ? parking.totalSpots.toLocaleString('it-IT') : 'N/D'}
               </div>
             </div>
           </div>
 
           {parking.occupancyPct !== null && (
-            <div className="mt-2.5">
-              <div className="mb-1 flex items-center justify-between text-[10px] text-neutral-500">
+            <div className="mt-3">
+              <div className="mb-1 flex items-center justify-between text-[12px] text-[#6E6E73]">
                 <span>Occupazione attuale</span>
-                <span className="font-mono font-semibold text-neutral-700">
+                <span className="tabular-nums font-semibold text-[#1D1D1F]">
                   {parking.occupancyPct}%
                 </span>
               </div>
@@ -174,32 +174,32 @@ export function ParkingCard({
         </div>
 
         {/* Details */}
-        <div className="space-y-1.5 text-[11px] text-neutral-600">
+        <div className="space-y-2 text-[12.5px] text-[#6E6E73]">
           {parking.operator && (
             <div className="flex items-center justify-between gap-2">
               <span className="text-neutral-400">Gestore</span>
-              <span className="font-medium text-neutral-800 text-right">{parking.operator}</span>
+              <span className="font-medium text-[#1D1D1F] text-right">{parking.operator}</span>
             </div>
           )}
           {parking.schedule && (
             <div className="flex items-start justify-between gap-2">
               <span className="text-neutral-400 shrink-0">Orario</span>
-              <span className="font-medium text-neutral-700 text-right">{parking.schedule}</span>
+              <span className="font-medium text-[#1D1D1F] text-right">{parking.schedule}</span>
             </div>
           )}
           {parking.tariffs && (
             <div className="flex items-start justify-between gap-2">
               <span className="text-neutral-400 shrink-0">Tariffe</span>
-              <span className="font-medium text-neutral-700 text-right">{parking.tariffs}</span>
+              <span className="font-medium text-[#1D1D1F] text-right">{parking.tariffs}</span>
             </div>
           )}
           {updatedText && (
             <div className="flex items-center justify-between gap-2">
               <span className="inline-flex items-center gap-1 text-neutral-400">
-                <Clock className="h-3 w-3" />
+                <Clock className="h-3.5 w-3.5" />
                 Aggiornato
               </span>
-              <span className="font-mono text-[10px] text-neutral-600">{updatedText}</span>
+              <span className="tabular-nums text-[12px] text-[#6E6E73]">{updatedText}</span>
             </div>
           )}
         </div>
@@ -210,7 +210,7 @@ export function ParkingCard({
             type="button"
             onClick={handleRefresh}
             disabled={refreshing}
-            className="inline-flex flex-1 items-center justify-center gap-1.5 rounded-xl border border-neutral-200 bg-neutral-50 px-3 py-1.5 text-xs font-medium text-neutral-700 transition hover:bg-neutral-100 disabled:opacity-50 cursor-pointer"
+            className="inline-flex flex-1 items-center justify-center gap-1.5 rounded-xl border border-neutral-200 bg-neutral-50 px-3.5 py-2 text-[12.5px] font-medium text-[#1D1D1F] transition hover:bg-neutral-100 disabled:opacity-50 cursor-pointer"
           >
             <RefreshCw className={`h-3.5 w-3.5 ${refreshing ? 'animate-spin' : ''}`} />
             <span>Aggiorna</span>
@@ -219,7 +219,7 @@ export function ParkingCard({
             href={mapsUrl}
             target="_blank"
             rel="noopener noreferrer"
-            className="inline-flex flex-1 items-center justify-center gap-1.5 rounded-xl bg-blue-600 px-3 py-1.5 text-xs font-medium text-white transition hover:bg-blue-700"
+            className="inline-flex flex-1 items-center justify-center gap-1.5 rounded-xl bg-[#007AFF] px-3.5 py-2 text-[12.5px] font-medium text-white transition hover:bg-[#0066D6]"
           >
             <ExternalLink className="h-3.5 w-3.5" />
             <span>Naviga</span>

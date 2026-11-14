@@ -296,8 +296,14 @@ export default function App() {
           setLiveSelectedVehicle(null);
         } else if (plannerOpen) {
           setPlannerOpen(false);
+          setMapPickTarget(null);
+          setPlanFrom(null);
+          setPlanTo(null);
+          setPlanData(null);
+          setSelectedPlanOptionId(null);
         } else if (timetableOpen) {
           setTimetableOpen(false);
+          setHighlightedLineShape(null);
         } else if (nearbyOpen) {
           setNearbyOpen(false);
         } else if (search) {
@@ -311,26 +317,13 @@ export default function App() {
       const lower = e.key.toLowerCase();
       if (lower === 'p') {
         e.preventDefault();
-        setNearbyOpen(false);
-        setTimetableOpen(false);
-        setSelectedId(null);
-        setSelectedAirportCode(null);
-        setPlannerOpen((prev) => !prev);
+        hotkeyHandlersRef.current.openPlanner();
       } else if (lower === 'o') {
         e.preventDefault();
-        setPlannerOpen(false);
-        setNearbyOpen(false);
-        setSelectedId(null);
-        setSelectedAirportCode(null);
-        setSelectedStop(null);
-        setTimetableOpen((prev) => !prev);
+        hotkeyHandlersRef.current.openTimetable();
       } else if (lower === 'n') {
         e.preventDefault();
-        setPlannerOpen(false);
-        setTimetableOpen(false);
-        setSelectedId(null);
-        setSelectedAirportCode(null);
-        setNearbyOpen((prev) => !prev);
+        hotkeyHandlersRef.current.openNearby();
       } else if (lower === 'l') {
         e.preventDefault();
         locateMeRef.current?.();
@@ -394,16 +387,31 @@ export default function App() {
     setActiveFilters(ALL_VEHICLE_TYPES);
   }, []);
 
+  const hotkeyHandlersRef = useRef<{
+    openPlanner: () => void;
+    openNearby: () => void;
+    openTimetable: () => void;
+  }>({
+    openPlanner: () => {},
+    openNearby: () => {},
+    openTimetable: () => {},
+  });
+
   const handleSelectVehicle = useCallback((id: string | null) => {
     setSelectedId(id);
     if (id) {
       setPlannerOpen(false);
+      setMapPickTarget(null);
+      setTimetableOpen(false);
       setNearbyOpen(false);
       setSelectedAirportCode(null);
       setSelectedStop(null);
+      setSelectedStopLine(null);
+      setHighlightedLineShape(null);
       setSelectedFuelStation(null);
       setSelectedParking(null);
       setSelectedMicromobility(null);
+      setSelectedWebcam(null);
     } else {
       setFollowSelected(false);
       setLiveSelectedVehicle(null);
@@ -414,12 +422,17 @@ export default function App() {
     setSelectedAirportCode(code);
     if (code) {
       setPlannerOpen(false);
+      setMapPickTarget(null);
+      setTimetableOpen(false);
       setNearbyOpen(false);
       setSelectedId(null);
       setSelectedStop(null);
+      setSelectedStopLine(null);
+      setHighlightedLineShape(null);
       setSelectedFuelStation(null);
       setSelectedParking(null);
       setSelectedMicromobility(null);
+      setSelectedWebcam(null);
       setFollowSelected(false);
       setLiveSelectedVehicle(null);
     }
@@ -430,10 +443,18 @@ export default function App() {
     setSelectedStopLine(null);
     setHighlightedLineShape(null);
     if (stop) {
+      setPlannerOpen(false);
+      setMapPickTarget(null);
+      setTimetableOpen(false);
+      setNearbyOpen(false);
+      setSelectedId(null);
       setSelectedAirportCode(null);
       setSelectedFuelStation(null);
       setSelectedParking(null);
       setSelectedMicromobility(null);
+      setSelectedWebcam(null);
+      setFollowSelected(false);
+      setLiveSelectedVehicle(null);
     }
   }, []);
 
@@ -863,70 +884,100 @@ export default function App() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
+  const clearInspectorSelection = useCallback(() => {
+    setSelectedId(null);
+    setSelectedStop(null);
+    setSelectedAirportCode(null);
+    setSelectedFuelStation(null);
+    setSelectedParking(null);
+    setSelectedMicromobility(null);
+    setSelectedWebcam(null);
+    setSelectedStopLine(null);
+    setHighlightedLineShape(null);
+    setFollowSelected(false);
+    setLiveSelectedVehicle(null);
+  }, []);
+
+  const handleClosePlanner = useCallback(() => {
+    setPlannerOpen(false);
+    setMapPickTarget(null);
+    setPlanFrom(null);
+    setPlanTo(null);
+    setPlanData(null);
+    setSelectedPlanOptionId(null);
+  }, []);
+
   const handleOpenPlanner = useCallback(() => {
+    if (plannerOpen) {
+      handleClosePlanner();
+      return;
+    }
     setNearbyOpen(false);
     setTimetableOpen(false);
-    setSelectedId(null);
-    setSelectedAirportCode(null);
-    setPlannerOpen((prev) => !prev);
-  }, []);
+    clearInspectorSelection();
+    setPlannerOpen(true);
+  }, [clearInspectorSelection, handleClosePlanner, plannerOpen]);
 
   const handleOpenNearby = useCallback(() => {
     setPlannerOpen(false);
+    setMapPickTarget(null);
     setTimetableOpen(false);
-    setSelectedId(null);
-    setSelectedAirportCode(null);
+    clearInspectorSelection();
     setNearbyOpen((prev) => !prev);
-  }, []);
+  }, [clearInspectorSelection]);
 
   const handleOpenTimetable = useCallback(() => {
     setPlannerOpen(false);
+    setMapPickTarget(null);
     setNearbyOpen(false);
-    setSelectedId(null);
-    setSelectedAirportCode(null);
-    setSelectedStop(null);
+    clearInspectorSelection();
     setTimetableOpen((prev) => !prev);
-  }, []);
+  }, [clearInspectorSelection]);
+
+  hotkeyHandlersRef.current = {
+    openPlanner: handleOpenPlanner,
+    openNearby: handleOpenNearby,
+    openTimetable: handleOpenTimetable,
+  };
 
   const handleOpenLineTimetable = useCallback(
     (feedId: string, line: string, label?: string) => {
       setPlannerOpen(false);
+      setMapPickTarget(null);
       setNearbyOpen(false);
-      setSelectedId(null);
-      setSelectedAirportCode(null);
-      setSelectedStop(null);
+      clearInspectorSelection();
       setTimetableTarget({ feedId, line, label });
       setTimetableOpen(true);
     },
-    [],
+    [clearInspectorSelection],
   );
 
   const handlePlanFromPoint = useCallback(
     (pt: TripPlannerPoint) => {
       setNearbyOpen(false);
-      setSelectedId(null);
-      setSelectedAirportCode(null);
+      setTimetableOpen(false);
+      clearInspectorSelection();
       setPlanFrom(pt);
       setPlannerOpen(true);
       if (planTo) {
         void executePlan(pt, planTo);
       }
     },
-    [executePlan, planTo],
+    [clearInspectorSelection, executePlan, planTo],
   );
 
   const handlePlanToPoint = useCallback(
     (pt: TripPlannerPoint) => {
       setNearbyOpen(false);
-      setSelectedId(null);
-      setSelectedAirportCode(null);
+      setTimetableOpen(false);
+      clearInspectorSelection();
       setPlanTo(pt);
       setPlannerOpen(true);
       if (planFrom) {
         void executePlan(planFrom, pt);
       }
     },
-    [executePlan, planFrom],
+    [clearInspectorSelection, executePlan, planFrom],
   );
 
   const handlePickCoordinate = useCallback(
@@ -1386,18 +1437,18 @@ export default function App() {
           <>
             <PlannedRouteLayer
               map={map}
-              from={planFrom}
-              to={planTo}
-              option={selectedPlanOption}
+              from={plannerOpen ? planFrom : null}
+              to={plannerOpen ? planTo : null}
+              option={plannerOpen ? selectedPlanOption : null}
             />
             <RouteLayer
               map={map}
-              vehicle={selectedVehicle}
-              route={selectedRoute}
-              selectedStop={selectedStop}
-              highlightedLineShape={highlightedLineShape}
-              stationRouteShapes={stationRouteShapes}
-              hasFocusedStopLine={Boolean(selectedStopLine)}
+              vehicle={plannerOpen ? null : selectedVehicle}
+              route={plannerOpen ? null : selectedRoute}
+              selectedStop={plannerOpen ? null : selectedStop}
+              highlightedLineShape={plannerOpen ? null : highlightedLineShape}
+              stationRouteShapes={plannerOpen ? [] : stationRouteShapes}
+              hasFocusedStopLine={!plannerOpen && Boolean(selectedStopLine)}
             />
             <AirportLayer
               map={map}
@@ -1748,10 +1799,7 @@ export default function App() {
             );
           }}
           viewportCenter={viewportCenter}
-          onClose={() => {
-            setMapPickTarget(null);
-            setPlannerOpen(false);
-          }}
+          onClose={handleClosePlanner}
         />
       )}
 

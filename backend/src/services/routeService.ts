@@ -386,6 +386,7 @@ export class RouteService {
   private readonly viaggiatreno: ViaggiatrenoService;
   private readonly diskCache: GtfsDiskCache;
   private readonly allowViaggiatreno: boolean;
+  private readonly allowNetworkGeometry: boolean;
   private backgroundRefreshTimer: NodeJS.Timeout | null = null;
 
   constructor(
@@ -408,6 +409,7 @@ export class RouteService {
     this.viaggiatreno = options?.viaggiatreno ?? new ViaggiatrenoService();
     this.diskCache = options?.diskCache ?? new GtfsDiskCache();
     this.allowViaggiatreno = Boolean(options?.viaggiatreno) || !process.env.VITEST;
+    this.allowNetworkGeometry = Boolean(options?.routeGeometry) || !process.env.VITEST;
     this.registerFeeds(feeds);
   }
 
@@ -1860,6 +1862,39 @@ export class RouteService {
             alightLat,
             alightLon,
           );
+        }
+      }
+      if (
+        shape.length < 2 &&
+        this.allowNetworkGeometry &&
+        (board.vehicleType === 'train' ||
+          board.vehicleType === 'tram' ||
+          board.vehicleType === 'bus')
+      ) {
+        const isRail = board.vehicleType === 'train';
+        const waypoints =
+          intermediateStops.length >= 2
+            ? intermediateStops.map((s) => ({ lat: s.lat, lon: s.lon }))
+            : [
+                { lat: board.stop.lat, lon: board.stop.lon },
+                { lat: alightLat, lon: alightLon },
+              ];
+        const snapKey = `plan:${board.feedId}:${board.vehicleType}:${board.line}:${board.stop.stopId}:${alightLat.toFixed(4)},${alightLon.toFixed(4)}`;
+        const snapTimeoutMs = isRail ? 2600 : 1200;
+        const snapped = await Promise.race([
+          this.routeGeometry
+            .snapStopsToNetwork(snapKey, board.vehicleType, waypoints, {
+              allowSegmentedFallback: isRail,
+              maxWaypoints: isRail ? 12 : 14,
+              timeoutMs: snapTimeoutMs,
+            })
+            .catch(() => [] as Array<[number, number]>),
+          new Promise<Array<[number, number]>>((resolve) =>
+            setTimeout(() => resolve([]), snapTimeoutMs + 150),
+          ),
+        ]);
+        if (snapped.length >= 2) {
+          shape = snapped;
         }
       }
       if (shape.length < 2 && intermediateStops.length >= 2) {

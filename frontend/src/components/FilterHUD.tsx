@@ -914,15 +914,15 @@ export function FilterHUD({
 
           {/* Primary Action Segmented Control */}
           {(onOpenPlanner || onOpenNearby || onOpenTimetable) && (
-            <div className="pointer-events-auto inline-flex h-9 items-center gap-0.5 rounded-xl border border-[#E5E7EB] bg-white p-1 shadow-xs">
+            <div className="pointer-events-auto inline-flex h-9 items-center gap-0.5 rounded-xl border border-neutral-200/90 bg-white/95 p-0.5 shadow-xs backdrop-blur-md">
               {onOpenPlanner && (
                 <button
                   type="button"
                   onClick={onOpenPlanner}
-                  className={`inline-flex h-7 items-center gap-1.5 rounded-lg px-2.5 text-xs font-medium transition cursor-pointer ${
+                  className={`inline-flex h-8 items-center gap-1.5 rounded-[10px] px-2.5 text-[12px] font-medium transition cursor-pointer ${
                     plannerOpen
-                      ? 'bg-[#1D4ED8] text-white'
-                      : 'text-[#14171C] hover:bg-[#F7F8FA]'
+                      ? 'bg-[#007AFF] text-white shadow-xs'
+                      : 'text-[#1D1D1F] hover:bg-neutral-100'
                   }`}
                   title="Pianifica percorso (Tasto P)"
                 >
@@ -934,10 +934,10 @@ export function FilterHUD({
                 <button
                   type="button"
                   onClick={onOpenNearby}
-                  className={`inline-flex h-7 items-center gap-1.5 rounded-lg px-2.5 text-xs font-medium transition cursor-pointer ${
+                  className={`inline-flex h-8 items-center gap-1.5 rounded-[10px] px-2.5 text-[12px] font-medium transition cursor-pointer ${
                     nearbyOpen
-                      ? 'bg-[#1D4ED8] text-white'
-                      : 'text-[#5C6573] hover:bg-[#F7F8FA] hover:text-[#14171C]'
+                      ? 'bg-[#007AFF] text-white shadow-xs'
+                      : 'text-[#6E6E73] hover:bg-neutral-100 hover:text-[#1D1D1F]'
                   }`}
                   title="Vicino a te (Tasto N)"
                 >
@@ -949,10 +949,10 @@ export function FilterHUD({
                 <button
                   type="button"
                   onClick={onOpenTimetable}
-                  className={`inline-flex h-7 items-center gap-1.5 rounded-lg px-2.5 text-xs font-medium transition cursor-pointer ${
+                  className={`inline-flex h-8 items-center gap-1.5 rounded-[10px] px-2.5 text-[12px] font-medium transition cursor-pointer ${
                     timetableOpen
-                      ? 'bg-[#1D4ED8] text-white'
-                      : 'text-[#5C6573] hover:bg-[#F7F8FA] hover:text-[#14171C]'
+                      ? 'bg-[#007AFF] text-white shadow-xs'
+                      : 'text-[#6E6E73] hover:bg-neutral-100 hover:text-[#1D1D1F]'
                   }`}
                   title="Orari completi linee (Tasto O)"
                 >
@@ -964,8 +964,8 @@ export function FilterHUD({
           )}
         </div>
 
-        {/* Quiet Single-Line Layer & Mode Strip */}
-        <div className="pointer-events-auto inline-flex w-fit max-w-full items-center gap-0.5 overflow-x-auto no-scrollbar rounded-xl border border-[#E5E7EB] bg-white/95 px-1.5 py-1 shadow-xs backdrop-blur-xs">
+        {/* Compact Single-Line Layer & Mode Strip */}
+        <div className="pointer-events-auto inline-flex w-fit max-w-full items-center gap-0.5 overflow-x-auto no-scrollbar rounded-xl border border-neutral-200/90 bg-white/95 px-1 py-0.5 shadow-xs backdrop-blur-md">
           {ALL_VEHICLE_TYPES.map((type) => {
             const theme = CATEGORY_THEMES[type];
             const active = activeFilters.includes(type);
@@ -974,17 +974,17 @@ export function FilterHUD({
                 key={type}
                 type="button"
                 onClick={() => onToggleFilter(type)}
-                className={`inline-flex shrink-0 items-center gap-1.5 rounded-lg px-2 py-1 text-[11px] font-medium transition cursor-pointer ${
+                className={`inline-flex h-6 shrink-0 items-center gap-1 rounded-lg px-1.5 text-[11px] font-medium transition cursor-pointer ${
                   active
-                    ? 'bg-[#F7F8FA] text-[#14171C]'
-                    : 'text-[#9CA3AF] hover:text-[#5C6573]'
+                    ? 'bg-neutral-100/90 text-[#1D1D1F]'
+                    : 'text-neutral-400 hover:text-[#6E6E73]'
                 }`}
               >
                 <span
-                  className="h-2 w-2 rounded-full transition-opacity"
+                  className="h-1.5 w-1.5 rounded-full transition-opacity"
                   style={{
                     backgroundColor: theme.hex,
-                    opacity: active ? 1 : 0.28,
+                    opacity: active ? 1 : 0.3,
                   }}
                 />
                 <span>{SHORT_LABELS[type]}</span>
@@ -996,29 +996,29 @@ export function FilterHUD({
             <button
               type="button"
               onClick={onResetFilters}
-              className="ml-0.5 shrink-0 rounded-lg px-2 py-1 text-[11px] font-medium text-[#1D4ED8] hover:bg-[#F7F8FA] cursor-pointer"
+              className="shrink-0 rounded-lg px-1.5 py-0.5 text-[11px] font-medium text-[#007AFF] hover:bg-neutral-100 cursor-pointer"
             >
               Tutti
             </button>
           )}
 
           {(onToggleFuel || onToggleParkings || onToggleMicromobility || onToggleWebcams) && (
-            <div className="mx-1 h-4 w-px shrink-0 bg-[#E5E7EB]" />
+            <div className="mx-0.5 h-3.5 w-px shrink-0 bg-neutral-200" />
           )}
 
           {onToggleParkings && (
             <button
               type="button"
               onClick={onToggleParkings}
-              className={`inline-flex shrink-0 items-center gap-1 rounded-lg px-2 py-1 text-[11px] font-medium transition cursor-pointer ${
+              className={`inline-flex h-6 shrink-0 items-center gap-1 rounded-lg px-1.5 text-[11px] font-medium transition cursor-pointer ${
                 showParkings
                   ? 'bg-[#EFF6FF] text-[#1D4ED8]'
-                  : 'text-[#9CA3AF] hover:text-[#5C6573]'
+                  : 'text-neutral-400 hover:text-[#6E6E73]'
               }`}
               title="Parcheggi pubblici live"
             >
               <SquareParking className="h-3 w-3" />
-              <span>Parcheggi</span>
+              <span>Park</span>
             </button>
           )}
 
@@ -1026,10 +1026,10 @@ export function FilterHUD({
             <button
               type="button"
               onClick={onToggleMicromobility}
-              className={`inline-flex shrink-0 items-center gap-1 rounded-lg px-2 py-1 text-[11px] font-medium transition cursor-pointer ${
+              className={`inline-flex h-6 shrink-0 items-center gap-1 rounded-lg px-1.5 text-[11px] font-medium transition cursor-pointer ${
                 showMicromobility
                   ? 'bg-[#ECFDF5] text-[#15803D]'
-                  : 'text-[#9CA3AF] hover:text-[#5C6573]'
+                  : 'text-neutral-400 hover:text-[#6E6E73]'
               }`}
               title="Sharing bici e monopattini"
             >
@@ -1042,15 +1042,15 @@ export function FilterHUD({
             <button
               type="button"
               onClick={onToggleFuel}
-              className={`inline-flex shrink-0 items-center gap-1 rounded-lg px-2 py-1 text-[11px] font-medium transition cursor-pointer ${
+              className={`inline-flex h-6 shrink-0 items-center gap-1 rounded-lg px-1.5 text-[11px] font-medium transition cursor-pointer ${
                 showFuel
                   ? 'bg-[#FEF3C7] text-[#B45309]'
-                  : 'text-[#9CA3AF] hover:text-[#5C6573]'
+                  : 'text-neutral-400 hover:text-[#6E6E73]'
               }`}
               title="Prezzi carburanti MIMIT"
             >
               <Fuel className="h-3 w-3" />
-              <span>Carburanti</span>
+              <span>Carb.</span>
             </button>
           )}
 
@@ -1058,31 +1058,31 @@ export function FilterHUD({
             <button
               type="button"
               onClick={onToggleWebcams}
-              className={`inline-flex shrink-0 items-center gap-1 rounded-lg px-2 py-1 text-[11px] font-medium transition cursor-pointer ${
+              className={`inline-flex h-6 shrink-0 items-center gap-1 rounded-lg px-1.5 text-[11px] font-medium transition cursor-pointer ${
                 showWebcams
                   ? 'bg-[#F0F9FF] text-[#0369A1]'
-                  : 'text-[#9CA3AF] hover:text-[#5C6573]'
+                  : 'text-neutral-400 hover:text-[#6E6E73]'
               }`}
               title="Webcam Live"
             >
               <Camera className="h-3 w-3" />
-              <span>Webcam</span>
+              <span>Cam</span>
             </button>
           )}
         </div>
 
         {/* Fuel Sub-selector only when Fuel layer enabled */}
         {showFuel && onFuelTypeChange && (
-          <div className="pointer-events-auto inline-flex w-fit items-center gap-1 rounded-xl border border-[#E5E7EB] bg-white/95 px-2 py-1 shadow-xs">
+          <div className="pointer-events-auto inline-flex w-fit items-center gap-0.5 rounded-xl border border-neutral-200/90 bg-white/95 px-1 py-0.5 shadow-xs backdrop-blur-md">
             {(['Benzina', 'Gasolio', 'GPL', 'Metano'] as const).map((ft) => (
               <button
                 key={ft}
                 type="button"
                 onClick={() => onFuelTypeChange(ft)}
-                className={`rounded-lg px-2 py-0.5 text-[11px] font-medium transition cursor-pointer ${
+                className={`h-6 rounded-lg px-2 text-[11px] font-medium transition cursor-pointer ${
                   fuelType === ft
                     ? 'bg-[#FEF3C7] text-[#92400E]'
-                    : 'text-[#5C6573] hover:text-[#14171C]'
+                    : 'text-[#6E6E73] hover:text-[#1D1D1F]'
                 }`}
               >
                 {ft}

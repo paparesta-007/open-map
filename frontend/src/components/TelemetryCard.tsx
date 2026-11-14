@@ -254,9 +254,9 @@ export function TelemetryCard({
   );
 
   return (
-    <aside className="pointer-events-auto fixed top-0 right-0 bottom-0 z-30 flex h-screen w-[368px] max-w-[100vw] flex-col border-l border-[#E5E7EB] bg-white text-[#14171C] shadow-[-8px_0_24px_rgba(20,23,28,0.06)]">
+    <aside className="pointer-events-auto fixed top-0 right-0 bottom-0 z-30 flex h-screen w-[416px] max-w-[100vw] flex-col border-l border-neutral-200/80 bg-white/95 text-[#1D1D1F] shadow-xl backdrop-blur-md">
       {/* Pinned Drawer Header */}
-      <div className="shrink-0 border-b border-[#E5E7EB] bg-white px-4 pt-3.5 pb-3">
+      <div className="shrink-0 border-b border-neutral-100 px-5 pt-4 pb-3.5">
         <div className="flex items-center justify-between gap-3">
           <div className="flex min-w-0 items-center gap-3">
             {opLogo ? (
@@ -275,16 +275,16 @@ export function TelemetryCard({
             )}
 
             <div className="min-w-0">
-              <h2 className="truncate text-lg font-semibold leading-tight tracking-tight text-neutral-900">
+              <h2 className="truncate text-[18px] font-semibold leading-tight tracking-tight text-[#1D1D1F]">
                 {vehicle.callsign}
               </h2>
               {(railServiceLabel || delayStatus) && (
-                <div className="mt-0.5 flex flex-wrap items-center gap-1.5 text-xs font-semibold">
+                <div className="mt-0.5 flex flex-wrap items-center gap-1.5 text-[13px] font-medium">
                   {railServiceLabel && (
-                    <span className="text-neutral-600">{railServiceLabel}</span>
+                    <span className="text-[#6E6E73]">{railServiceLabel}</span>
                   )}
                   {railServiceLabel && delayStatus && (
-                    <span className="text-neutral-400">·</span>
+                    <span className="text-neutral-300">·</span>
                   )}
                   {delayStatus && (
                     <span className={statusTextClasses}>{delayStatus.label}</span>
@@ -297,7 +297,7 @@ export function TelemetryCard({
           <button
             type="button"
             onClick={onClose}
-            className="shrink-0 rounded-full p-1.5 text-neutral-500 transition hover:bg-neutral-100 hover:text-neutral-900 cursor-pointer"
+            className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full text-[#6E6E73] transition hover:bg-neutral-100 hover:text-[#1D1D1F] cursor-pointer"
             aria-label="Chiudi scheda"
           >
             <X className="h-4 w-4" />
@@ -319,31 +319,31 @@ export function TelemetryCard({
               onClick={() =>
                 onOpenLineTimetable(feedId, route?.routeShortName || vehicle.meta!.routeId!)
               }
-              className="mt-2 inline-flex items-center gap-1.5 rounded-full border border-indigo-200 bg-indigo-50 px-2.5 py-1 text-[11px] font-semibold text-indigo-700 transition hover:bg-indigo-100 cursor-pointer"
+              className="mt-2.5 inline-flex items-center gap-1.5 rounded-full bg-[#EFF6FF] px-3 py-1 text-[12px] font-medium text-[#007AFF] transition hover:bg-[#DBEAFE] cursor-pointer"
               title="Visualizza tabella oraria completa e fermate della linea"
             >
               <CalendarClock className="h-3.5 w-3.5 shrink-0" />
-              <span>Orari completi linea {route?.routeShortName || vehicle.meta?.routeId}</span>
+              <span>Orari linea {route?.routeShortName || vehicle.meta?.routeId}</span>
             </button>
           )}
 
         {/* Minimal Metrics Strip */}
         {isSurfaceTransit ? (
-          <div className="mt-3.5 grid grid-cols-2 gap-2">
-            <div className="rounded-xl border border-neutral-200 bg-neutral-50 px-3 py-2 text-center">
-              <div className="text-[10px] font-medium uppercase tracking-wide text-neutral-500">
+          <div className="mt-3.5 grid grid-cols-2 gap-2.5">
+            <div className="rounded-2xl border border-neutral-200/80 bg-neutral-50/80 px-3.5 py-2.5 text-center">
+              <div className="text-[11.5px] font-medium text-[#6E6E73]">
                 Velocità
               </div>
-              <div className="mt-0.5 font-mono text-xs font-semibold text-neutral-900">
+              <div className="mt-0.5 tabular-nums text-[14px] font-semibold text-[#1D1D1F]">
                 {speedPrimary}
               </div>
             </div>
 
-            <div className="min-w-0 rounded-xl border border-neutral-200 bg-neutral-50 px-3 py-2 text-center">
-              <div className="text-[10px] font-medium uppercase tracking-wide text-neutral-500">
+            <div className="min-w-0 rounded-2xl border border-neutral-200/80 bg-neutral-50/80 px-3.5 py-2.5 text-center">
+              <div className="text-[11.5px] font-medium text-[#6E6E73]">
                 {nextStopInfo ? 'Prossima' : 'Servizio'}
               </div>
-              <div className="mt-0.5 truncate text-xs font-semibold text-neutral-900">
+              <div className="mt-0.5 truncate text-[13.5px] font-semibold text-[#1D1D1F]">
                 {nextStopInfo?.name ||
                   (typeof route?.nextStop === 'string' ? route.nextStop : route?.nextStop?.name) ||
                   route?.destination ||
