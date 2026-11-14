@@ -207,13 +207,24 @@ export function MicromobilityLayer({
       src.setData({ type: 'FeatureCollection', features });
     };
 
+    const handleStyleData = () => {
+      try {
+        if (!map.getStyle()) return;
+        if (!map.getSource(SOURCE_ID) || !map.getLayer(SYMBOL_LAYER_ID)) {
+          syncLayers();
+        }
+      } catch {
+        // Ignore mid-destroy style calls
+      }
+    };
+
     syncLayers();
     map.on('style.load', syncLayers);
-    map.on('styledata', syncLayers);
+    map.on('styledata', handleStyleData);
 
     return () => {
       map.off('style.load', syncLayers);
-      map.off('styledata', syncLayers);
+      map.off('styledata', handleStyleData);
     };
   }, [map, items, shouldShow, selectedMicromobilityId]);
 

@@ -980,6 +980,8 @@ export function getFuelBrandLogoPath(key: FuelBrandKey): string | null {
 const fuelBrandImageDataCache = new Map<FuelBrandKey, ImageData>();
 const fuelBrandImagePromises = new Map<FuelBrandKey, Promise<ImageData | null>>();
 const fuelBrandFallbackOnlyByMap = new WeakMap<MapLibreMap, Set<string>>();
+const activeEnsureSpritesMaps = new WeakSet<MapLibreMap>();
+const activeFuelSwapMaps = new WeakSet<MapLibreMap>();
 
 function getFallbackSet(map: MapLibreMap): Set<string> {
   let set = fuelBrandFallbackOnlyByMap.get(map);
@@ -1037,30 +1039,47 @@ function loadFuelBrandImageData(key: FuelBrandKey): Promise<ImageData | null> {
   return promise;
 }
 
+function swapFuelBrandPngOnMap(
+  map: MapLibreMap,
+  spriteId: string,
+  imageData: ImageData,
+): void {
+  const fallbackSet = getFallbackSet(map);
+  const needsInstall = !map.hasImage(spriteId) || fallbackSet.has(spriteId);
+  if (!needsInstall) return;
+
+  // Clear fallback flag and guard map BEFORE removeImage/addImage because MapLibre
+  // synchronously emits 'styledata' inside addImage/_afterImageUpdated().
+  fallbackSet.delete(spriteId);
+  if (activeFuelSwapMaps.has(map)) return;
+  activeFuelSwapMaps.add(map);
+  try {
+    if (map.hasImage(spriteId)) map.removeImage(spriteId);
+    // Preserves natural non-square dimensions (e.g. Esso 160x115, Tamoil 160x100)
+    map.addImage(spriteId, imageData, { pixelRatio: FUEL_BRAND_PNG_PIXEL_RATIO });
+    map.triggerRepaint();
+  } catch {
+    // Ignore while style is mid-reload or map is destroyed
+  } finally {
+    activeFuelSwapMaps.delete(map);
+  }
+}
+
 function registerFuelBrandSprite(map: MapLibreMap, key: FuelBrandKey): string {
   const spriteId = `fuel:brand:${key}`;
   const fallbackSet = getFallbackSet(map);
   const cachedPng = fuelBrandImageDataCache.get(key);
 
   if (cachedPng) {
-    try {
-      if (!map.hasImage(spriteId) || fallbackSet.has(spriteId)) {
-        if (map.hasImage(spriteId)) map.removeImage(spriteId);
-        // Preserves natural non-square dimensions (e.g. Esso 160x115, Tamoil 160x100)
-        map.addImage(spriteId, cachedPng, { pixelRatio: FUEL_BRAND_PNG_PIXEL_RATIO });
-        fallbackSet.delete(spriteId);
-        map.triggerRepaint();
-      }
-    } catch {
-      // Ignore while style is mid-reload
-    }
+    swapFuelBrandPngOnMap(map, spriteId, cachedPng);
     return spriteId;
   }
 
   if (!map.hasImage(spriteId)) {
+    fallbackSet.add(spriteId);
     registerCanvasSprite(map, spriteId, buildFuelBrandCanvas(key), 3);
-    if (map.hasImage(spriteId)) {
-      fallbackSet.add(spriteId);
+    if (!map.hasImage(spriteId)) {
+      fallbackSet.delete(spriteId);
     }
   }
 
@@ -1069,13 +1088,7 @@ function registerFuelBrandSprite(map: MapLibreMap, key: FuelBrandKey): string {
       if (!imageData) return;
       try {
         if (!map.getStyle()) return;
-        const set = getFallbackSet(map);
-        if (!map.hasImage(spriteId) || set.has(spriteId)) {
-          if (map.hasImage(spriteId)) map.removeImage(spriteId);
-          map.addImage(spriteId, imageData, { pixelRatio: FUEL_BRAND_PNG_PIXEL_RATIO });
-          set.delete(spriteId);
-          map.triggerRepaint();
-        }
+        swapFuelBrandPngOnMap(map, spriteId, imageData);
       } catch {
         // Ignore if map has been destroyed
       }
@@ -1370,7 +1383,10 @@ function buildStopPinCanvas(t: VehicleType): HTMLCanvasElement {
  * Safe to invoke repeatedly across style reloads.
  */
 export function ensureStaticMapSprites(map: MapLibreMap): void {
-  const jetCanvas = drawJetIcon();
+  if (activeEnsureSpritesMaps.has(map)) return;
+  activeEnsureSpritesMaps.add(map);
+  try {
+    const jetCanvas = drawJetIcon();
   registerCanvasSprite(map, 'veh:aircraft', jetCanvas);
   registerCanvasSprite(map, 'veh:aircraft_medium', jetCanvas);
   registerCanvasSprite(map, 'veh:aircraft_heavy', drawHeavyJetIcon());
@@ -1407,11 +1423,14 @@ export function ensureStaticMapSprites(map: MapLibreMap): void {
   registerCanvasSprite(map, 'parking:ok', buildParkingPinCanvas('ok'));
   registerCanvasSprite(map, 'parking:low', buildParkingPinCanvas('low'));
   registerCanvasSprite(map, 'parking:full', buildParkingPinCanvas('full'));
-  for (const brand of Object.keys(MICROMOBILITY_BRAND_PALETTE) as GbfsBrandKey[]) {
-    registerCanvasSprite(map, `micro:${brand}:scooter`, buildMicromobilityPinCanvas(brand, 'scooter'));
-    registerCanvasSprite(map, `micro:${brand}:bike`, buildMicromobilityPinCanvas(brand, 'bike'));
-    registerCanvasSprite(map, `micro:${brand}:moped`, buildMicromobilityPinCanvas(brand, 'moped'));
-    registerCanvasSprite(map, `micro:${brand}:station`, buildMicromobilityPinCanvas(brand, 'station'));
+    for (const brand of Object.keys(MICROMOBILITY_BRAND_PALETTE) as GbfsBrandKey[]) {
+      registerCanvasSprite(map, `micro:${brand}:scooter`, buildMicromobilityPinCanvas(brand, 'scooter'));
+      registerCanvasSprite(map, `micro:${brand}:bike`, buildMicromobilityPinCanvas(brand, 'bike'));
+      registerCanvasSprite(map, `micro:${brand}:moped`, buildMicromobilityPinCanvas(brand, 'moped'));
+      registerCanvasSprite(map, `micro:${brand}:station`, buildMicromobilityPinCanvas(brand, 'station'));
+    }
+  } finally {
+    activeEnsureSpritesMaps.delete(map);
   }
 }
 
