@@ -12,6 +12,7 @@ import { ParkingLayer } from './components/ParkingLayer';
 import { MicromobilityCard } from './components/MicromobilityCard';
 import { MicromobilityLayer } from './components/MicromobilityLayer';
 import { NearbyHubPanel } from './components/NearbyHubPanel';
+import { LineTimetablePanel, type TimetableTarget } from './components/LineTimetablePanel';
 import { PlannedRouteLayer } from './components/PlannedRouteLayer';
 import { TripPlannerPanel } from './components/TripPlannerPanel';
 import {
@@ -90,6 +91,8 @@ export default function App() {
   const [locatingUser, setLocatingUser] = useState(false);
   const [plannerOpen, setPlannerOpen] = useState(false);
   const [nearbyOpen, setNearbyOpen] = useState(false);
+  const [timetableOpen, setTimetableOpen] = useState(false);
+  const [timetableTarget, setTimetableTarget] = useState<TimetableTarget | null>(null);
   const [planFrom, setPlanFrom] = useState<TripPlannerPoint | null>(null);
   const [planTo, setPlanTo] = useState<TripPlannerPoint | null>(null);
   const [mapPickTarget, setMapPickTarget] = useState<'from' | 'to' | null>(null);
@@ -169,10 +172,16 @@ export default function App() {
     async (
       fromPt: TripPlannerPoint | null,
       toPt: TripPlannerPoint | null,
-      options?: { saveHistory?: boolean; departureMs?: number },
+      options?: {
+        saveHistory?: boolean;
+        departureMs?: number;
+        arriveByMs?: number;
+        silent?: boolean;
+        preserveSelection?: boolean;
+      },
     ) => {
       if (!fromPt || !toPt) return;
-      setPlanLoading(true);
+      if (!options?.silent) setPlanLoading(true);
       try {
         const params = new URLSearchParams({
           fromLat: String(fromPt.lat),
@@ -182,31 +191,43 @@ export default function App() {
         });
         if (fromPt.name) params.set('fromName', fromPt.name);
         if (toPt.name) params.set('toName', toPt.name);
-        if (options?.departureMs) params.set('departureMs', String(options.departureMs));
+        if (options?.arriveByMs) {
+          params.set('arriveByMs', String(options.arriveByMs));
+        } else if (options?.departureMs) {
+          params.set('departureMs', String(options.departureMs));
+        }
 
         const res = await fetch(`${API_HTTP_BASE}/api/plan?${params.toString()}`);
         if (res.ok) {
           const json = (await res.json()) as TripPlanResponse;
           setPlanData(json);
           const firstOpt = json.options[0] ?? null;
-          setSelectedPlanOptionId(firstOpt?.id ?? null);
-          if (options?.saveHistory !== false) {
+          setSelectedPlanOptionId((prev) =>
+            options?.preserveSelection && prev && json.options.some((o) => o.id === prev)
+              ? prev
+              : (firstOpt?.id ?? null),
+          );
+          if (options?.saveHistory !== false && !options?.silent) {
             pushRecentTrip(fromPt, toPt);
           }
-          const boundsPts: Array<[number, number]> = [[fromPt.lat, fromPt.lon], [toPt.lat, toPt.lon]];
-          if (firstOpt) {
-            for (const leg of firstOpt.legs) {
-              for (const pt of leg.shape) boundsPts.push(pt);
+          if (!options?.silent) {
+            const boundsPts: Array<[number, number]> = [[fromPt.lat, fromPt.lon], [toPt.lat, toPt.lon]];
+            if (firstOpt) {
+              for (const leg of firstOpt.legs) {
+                for (const pt of leg.shape) boundsPts.push(pt);
+              }
             }
+            setFitBoundsTarget({ points: boundsPts, nonce: Date.now() });
           }
-          setFitBoundsTarget({ points: boundsPts, nonce: Date.now() });
-        } else {
+        } else if (!options?.silent) {
           showToast('Impossibile calcolare il percorso al momento.');
         }
       } catch {
-        showToast('Errore di rete nel calcolo del percorso.');
+        if (!options?.silent) {
+          showToast('Errore di rete nel calcolo del percorso.');
+        }
       } finally {
-        setPlanLoading(false);
+        if (!options?.silent) setPlanLoading(false);
       }
     },
     [pushRecentTrip, showToast],
@@ -275,6 +296,8 @@ export default function App() {
           setLiveSelectedVehicle(null);
         } else if (plannerOpen) {
           setPlannerOpen(false);
+        } else if (timetableOpen) {
+          setTimetableOpen(false);
         } else if (nearbyOpen) {
           setNearbyOpen(false);
         } else if (search) {
@@ -289,12 +312,22 @@ export default function App() {
       if (lower === 'p') {
         e.preventDefault();
         setNearbyOpen(false);
+        setTimetableOpen(false);
         setSelectedId(null);
         setSelectedAirportCode(null);
         setPlannerOpen((prev) => !prev);
+      } else if (lower === 'o') {
+        e.preventDefault();
+        setPlannerOpen(false);
+        setNearbyOpen(false);
+        setSelectedId(null);
+        setSelectedAirportCode(null);
+        setSelectedStop(null);
+        setTimetableOpen((prev) => !prev);
       } else if (lower === 'n') {
         e.preventDefault();
         setPlannerOpen(false);
+        setTimetableOpen(false);
         setSelectedId(null);
         setSelectedAirportCode(null);
         setNearbyOpen((prev) => !prev);
@@ -320,6 +353,7 @@ export default function App() {
     selectedParking,
     selectedStop,
     selectedWebcam,
+    timetableOpen,
   ]);
 
   useEffect(() => {
@@ -831,6 +865,7 @@ export default function App() {
 
   const handleOpenPlanner = useCallback(() => {
     setNearbyOpen(false);
+    setTimetableOpen(false);
     setSelectedId(null);
     setSelectedAirportCode(null);
     setPlannerOpen((prev) => !prev);
@@ -838,10 +873,33 @@ export default function App() {
 
   const handleOpenNearby = useCallback(() => {
     setPlannerOpen(false);
+    setTimetableOpen(false);
     setSelectedId(null);
     setSelectedAirportCode(null);
     setNearbyOpen((prev) => !prev);
   }, []);
+
+  const handleOpenTimetable = useCallback(() => {
+    setPlannerOpen(false);
+    setNearbyOpen(false);
+    setSelectedId(null);
+    setSelectedAirportCode(null);
+    setSelectedStop(null);
+    setTimetableOpen((prev) => !prev);
+  }, []);
+
+  const handleOpenLineTimetable = useCallback(
+    (feedId: string, line: string, label?: string) => {
+      setPlannerOpen(false);
+      setNearbyOpen(false);
+      setSelectedId(null);
+      setSelectedAirportCode(null);
+      setSelectedStop(null);
+      setTimetableTarget({ feedId, line, label });
+      setTimetableOpen(true);
+    },
+    [],
+  );
 
   const handlePlanFromPoint = useCallback(
     (pt: TripPlannerPoint) => {
@@ -998,6 +1056,17 @@ export default function App() {
         vehicleType: line.vehicleType,
       });
       setSelectedStopLine(line.line);
+      setPlannerOpen(false);
+      setNearbyOpen(false);
+      setSelectedId(null);
+      setSelectedAirportCode(null);
+      setSelectedStop(null);
+      setTimetableTarget({
+        feedId: line.feedId,
+        line: line.line,
+        label: line.longName || `${line.city} · ${line.operator}`,
+      });
+      setTimetableOpen(true);
       const shape = await fetchLineShape(line.feedId, line.line);
       if (shape.length >= 2) {
         setHighlightedLineShape(shape);
@@ -1431,6 +1500,8 @@ export default function App() {
         plannerOpen={plannerOpen}
         onOpenNearby={handleOpenNearby}
         nearbyOpen={nearbyOpen}
+        onOpenTimetable={handleOpenTimetable}
+        timetableOpen={timetableOpen}
         favorites={favorites}
         recentSearches={recentSearches}
         homePlace={homePlace}
@@ -1464,7 +1535,8 @@ export default function App() {
             selectedAirportCode ||
             selectedFuelStation ||
             plannerOpen ||
-            nearbyOpen,
+            nearbyOpen ||
+            timetableOpen,
         )}
         onMapStyleChange={setMapStyle}
         onFlyToPreset={handleFlyToPreset}
@@ -1548,6 +1620,7 @@ export default function App() {
               selectedVehicle.callsign,
             )
           }
+          onOpenLineTimetable={(fId, ln) => handleOpenLineTimetable(fId, ln)}
           onClose={() => handleSelectVehicle(null)}
         />
       )}
@@ -1627,11 +1700,19 @@ export default function App() {
           loading={planLoading}
           selectedOptionId={selectedPlanOptionId}
           onSelectOption={handleSelectPlanOption}
-          onRunPlan={(f, t, depMs) => {
+          onRunPlan={(f, t, timing) => {
             setPlanFrom(f);
             setPlanTo(t);
-            void executePlan(f, t, { departureMs: depMs });
+            void executePlan(f, t, {
+              ...(timing.mode === 'arrive_by'
+                ? { arriveByMs: timing.targetMs }
+                : { departureMs: timing.targetMs }),
+              silent: timing.silent,
+              preserveSelection: timing.silent,
+              saveHistory: !timing.silent,
+            });
           }}
+          onOpenLineTimetable={(fId, ln) => handleOpenLineTimetable(fId, ln)}
           homePlace={homePlace}
           workPlace={workPlace}
           onSetHomePlace={(pt) => {
@@ -1674,7 +1755,7 @@ export default function App() {
         />
       )}
 
-      {nearbyOpen && !plannerOpen && !selectedVehicle && !selectedAirportCode && (
+      {nearbyOpen && !plannerOpen && !timetableOpen && !selectedVehicle && !selectedAirportCode && (
         <NearbyHubPanel
           center={viewportCenter}
           onSelectStop={(st) => handleSelectStopFromSearch(st)}
@@ -1690,6 +1771,37 @@ export default function App() {
           onSelectAirport={(ap) => handleSelectAirportFromSearch(ap)}
           onPlanTo={handlePlanToPoint}
           onClose={() => setNearbyOpen(false)}
+        />
+      )}
+
+      {timetableOpen && !plannerOpen && !nearbyOpen && !selectedVehicle && !selectedAirportCode && (
+        <LineTimetablePanel
+          target={timetableTarget}
+          viewportCenter={viewportCenter}
+          onSelectTarget={setTimetableTarget}
+          onHighlightShape={(shape, fit) => {
+            if (shape.length >= 2) {
+              setHighlightedLineShape(shape);
+              if (fit) {
+                setFitBoundsTarget({ points: shape, nonce: Date.now() });
+              }
+            }
+          }}
+          onSelectStop={(stop) => handleSelectStop(stop)}
+          onSelectVehicle={(vehicleId) => {
+            setTimetableOpen(false);
+            handleSelectVehicle(vehicleId);
+          }}
+          onAddReminder={(rem) => {
+            addReminder(rem);
+            showToast(
+              `Avviso attivo: ${rem.line} a ${rem.stopName} (${rem.notifyBeforeMin} min prima)`,
+            );
+          }}
+          onClose={() => {
+            setTimetableOpen(false);
+            setHighlightedLineShape(null);
+          }}
         />
       )}
 
@@ -1762,6 +1874,7 @@ export default function App() {
             });
             showToast(`Avviso impostato: ${line} a ${stopName} (3 min prima)`);
           }}
+          onOpenLineTimetable={(fId, ln) => handleOpenLineTimetable(fId, ln)}
           onClose={() => handleSelectStop(null)}
         />
       )}

@@ -2,6 +2,7 @@ import { useEffect, useMemo, useRef, useState, type RefObject } from 'react';
 import {
   Bike,
   Briefcase,
+  CalendarClock,
   Camera,
   Clock,
   Compass,
@@ -126,6 +127,8 @@ interface FilterHUDProps {
   plannerOpen?: boolean;
   onOpenNearby?: () => void;
   nearbyOpen?: boolean;
+  onOpenTimetable?: () => void;
+  timetableOpen?: boolean;
   favorites?: FavoriteItem[];
   recentSearches?: FavoriteItem[];
   homePlace?: TripPlannerPoint | null;
@@ -222,6 +225,8 @@ export function FilterHUD({
   plannerOpen = false,
   onOpenNearby,
   nearbyOpen = false,
+  onOpenTimetable,
+  timetableOpen = false,
   favorites = [],
   recentSearches = [],
   homePlace,
@@ -499,11 +504,11 @@ export function FilterHUD({
             )}
           </div>
 
-          {/* Empty-focus Quick Access Panel (A->B, Nearby, Casa/Lavoro, Favorites, Recents) */}
+          {/* Empty-focus Quick Access Panel (A->B, Nearby, Timetable, Casa/Lavoro, Favorites, Recents) */}
           {searchFocused && !search.trim() && (
             <div className="w-[340px] max-w-full max-h-[58vh] overflow-y-auto rounded-2xl border border-neutral-200 bg-[#ffffff] p-2.5 shadow-lg">
-              {(onOpenPlanner || onOpenNearby) && (
-                <div className="grid grid-cols-2 gap-1.5 pb-2 border-b border-neutral-100">
+              {(onOpenPlanner || onOpenNearby || onOpenTimetable) && (
+                <div className="flex flex-wrap gap-1.5 pb-2 border-b border-neutral-100">
                   {onOpenPlanner && (
                     <button
                       type="button"
@@ -511,7 +516,7 @@ export function FilterHUD({
                         setSearchFocused(false);
                         onOpenPlanner();
                       }}
-                      className="flex items-center justify-center gap-1.5 rounded-xl bg-neutral-900 px-2.5 py-2 text-[11px] font-semibold text-white transition hover:bg-neutral-800 cursor-pointer"
+                      className="flex flex-1 min-w-[100px] items-center justify-center gap-1.5 rounded-xl bg-neutral-900 px-2.5 py-2 text-[11px] font-semibold text-white transition hover:bg-neutral-800 cursor-pointer"
                     >
                       <Navigation className="h-3 w-3" />
                       Percorso A → B
@@ -524,10 +529,23 @@ export function FilterHUD({
                         setSearchFocused(false);
                         onOpenNearby();
                       }}
-                      className="flex items-center justify-center gap-1.5 rounded-xl border border-indigo-200 bg-indigo-50 px-2.5 py-2 text-[11px] font-semibold text-indigo-800 transition hover:bg-indigo-100 cursor-pointer"
+                      className="flex flex-1 min-w-[95px] items-center justify-center gap-1.5 rounded-xl border border-indigo-200 bg-indigo-50 px-2.5 py-2 text-[11px] font-semibold text-indigo-800 transition hover:bg-indigo-100 cursor-pointer"
                     >
                       <Compass className="h-3 w-3" />
                       Vicino a te
+                    </button>
+                  )}
+                  {onOpenTimetable && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setSearchFocused(false);
+                        onOpenTimetable();
+                      }}
+                      className="flex flex-1 min-w-[95px] items-center justify-center gap-1.5 rounded-xl border border-amber-200 bg-amber-50 px-2.5 py-2 text-[11px] font-semibold text-amber-900 transition hover:bg-amber-100 cursor-pointer"
+                    >
+                      <CalendarClock className="h-3 w-3" />
+                      Orari linee
                     </button>
                   )}
                 </div>
@@ -1023,6 +1041,22 @@ export function FilterHUD({
             >
               <Compass className="h-3.5 w-3.5 shrink-0" />
               <span>Vicino a te</span>
+            </button>
+          )}
+
+          {onOpenTimetable && (
+            <button
+              type="button"
+              onClick={onOpenTimetable}
+              className={`inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1 text-[11px] font-semibold shadow-2xs transition cursor-pointer ${
+                timetableOpen
+                  ? 'border-amber-700 bg-amber-600 text-white'
+                  : 'border-neutral-200 bg-[#ffffff] text-neutral-700 hover:bg-neutral-50 hover:text-amber-800'
+              }`}
+              title="Orari completi di tutti i mezzi: Bus, Tram, Metro, Treni e Navi (Tasto O)"
+            >
+              <CalendarClock className="h-3.5 w-3.5 shrink-0" />
+              <span>Orari mezzi</span>
             </button>
           )}
         </div>

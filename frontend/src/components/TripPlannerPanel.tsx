@@ -1,10 +1,13 @@
 import { useEffect, useMemo, useState } from 'react';
 import {
+  AlertTriangle,
   ArrowDownUp,
   Bell,
   Bike,
   Briefcase,
+  CalendarClock,
   Car,
+  CheckCircle2,
   ChevronDown,
   ChevronUp,
   Clock,
@@ -16,6 +19,7 @@ import {
   MapPin,
   Navigation,
   Plane,
+  RefreshCw,
   Share2,
   SquareParking,
   TrainFront,
@@ -28,6 +32,7 @@ import type {
   DepartureReminder,
   ParkingRecord,
   RecentTripRecord,
+  TransferSyncStatus,
   TripLeg,
   TripOption,
   TripPlanResponse,
@@ -35,10 +40,11 @@ import type {
   UnifiedSearchResponse,
 } from '../types';
 import { OperatorBadge, resolveOperatorLogo } from '../utils/operatorLogos';
-import { formatClockTime } from '../utils/routeFormatting';
+import { formatClockTime, formatDelayBadge, formatEtaLabel } from '../utils/routeFormatting';
 
 type ModeFilter = 'all' | 'transit' | 'train' | 'car' | 'bike' | 'walk' | 'flight';
 type SortBy = 'fastest' | 'cheapest' | 'fewest_transfers' | 'greenest';
+type TimingMode = 'now' | 'depart_at' | 'arrive_by';
 
 interface TripPlannerPanelProps {
   from: TripPlannerPoint | null;
@@ -51,7 +57,11 @@ interface TripPlannerPanelProps {
   loading: boolean;
   selectedOptionId: string | null;
   onSelectOption: (option: TripOption | null) => void;
-  onRunPlan: (from: TripPlannerPoint, to: TripPlannerPoint, departureMs: number) => void;
+  onRunPlan: (
+    from: TripPlannerPoint,
+    to: TripPlannerPoint,
+    timing: { mode: TimingMode; targetMs: number; silent?: boolean },
+  ) => void;
   homePlace: TripPlannerPoint | null;
   workPlace: TripPlannerPoint | null;
   onSetHomePlace: (pt: TripPlannerPoint) => void;
@@ -60,6 +70,7 @@ interface TripPlannerPanelProps {
   onAddReminder: (rem: DepartureReminder) => void;
   onSelectVehicle: (vehicleId: string) => void;
   onSelectParking: (parking: ParkingRecord) => void;
+  onOpenLineTimetable?: (feedId: string, line: string) => void;
   onShareTrip?: () => void;
   viewportCenter?: { lat: number; lon: number };
   onClose: () => void;
@@ -110,6 +121,14 @@ const TAG_META: Record<string, { label: string; cls: string }> = {
   live: { label: 'Live', cls: 'bg-green-50 text-green-700 border-green-200' },
 };
 
+const COINCIDENCE_BANNER_CLS: Record<TransferSyncStatus, string> = {
+  safe: 'border-emerald-200 bg-emerald-50 text-emerald-900',
+  tight: 'border-amber-200 bg-amber-50 text-amber-900',
+  at_risk: 'border-red-200 bg-red-50 text-red-900',
+  missed: 'border-orange-300 bg-orange-50 text-orange-950',
+  rescued: 'border-sky-200 bg-sky-50 text-sky-900',
+};
+
 export function TripPlannerPanel({
   from,
   to,
@@ -130,6 +149,7 @@ export function TripPlannerPanel({
   onAddReminder,
   onSelectVehicle,
   onSelectParking,
+  onOpenLineTimetable,
   onShareTrip,
   viewportCenter,
   onClose,
@@ -138,7 +158,7 @@ export function TripPlannerPanel({
   const [toQuery, setToQuery] = useState(to?.name ?? '');
   const [activeField, setActiveField] = useState<'from' | 'to' | null>(null);
   const [suggestions, setSuggestions] = useState<AutocompleteCandidate[]>([]);
-  const [departureMode, setDepartureMode] = useState<'now' | 'custom'>('now');
+  const [timingMode, setTimingMode] = useState<TimingMode>('now');
   const [customTime, setCustomTime] = useState(() => {
     const d = new Date();
     return `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`;
@@ -156,12 +176,15 @@ export function TripPlannerPanel({
     setToQuery(to?.name ?? '');
   }, [to?.name, to?.lat, to?.lon]);
 
-  const computeDepartureMs = (): number => {
-    if (departureMode === 'now') return Date.now();
+  const computeTargetMs = (): number => {
+    if (timingMode === 'now') return Date.now();
     const [hh, mm] = customTime.split(':').map(Number);
     if (!Number.isFinite(hh) || !Number.isFinite(mm)) return Date.now();
     const d = new Date();
     d.setHours(hh, mm, 0, 0);
+    if (d.getTime() < Date.now() - 15 * 60_000) {
+      d.setDate(d.getDate() + 1);
+    }
     return d.getTime();
   };
 
@@ -242,13 +265,23 @@ export function TripPlannerPanel({
     };
   }, [activeField, fromQuery, toQuery, viewportCenter?.lat, viewportCenter?.lon]);
 
-  // Automatically trigger routing whenever both points & time change
+  // Automatically trigger routing whenever both points or timing mode change
   useEffect(() => {
     if (from && to) {
-      onRunPlan(from, to, computeDepartureMs());
+      onRunPlan(from, to, { mode: timingMode, targetMs: computeTargetMs() });
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [from?.lat, from?.lon, to?.lat, to?.lon, departureMode, customTime]);
+  }, [from?.lat, from?.lon, to?.lat, to?.lon, timingMode, customTime]);
+
+  // Live auto-refresh every 15 seconds in "Adesso" mode so delays/early shifts update coincidences
+  useEffect(() => {
+    if (!from || !to || timingMode !== 'now') return;
+    const timer = window.setInterval(() => {
+      onRunPlan(from, to, { mode: 'now', targetMs: Date.now(), silent: true });
+    }, 15_000);
+    return () => window.clearInterval(timer);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [from?.lat, from?.lon, to?.lat, to?.lon, timingMode]);
 
   const handleUseMyLocation = (field: 'from' | 'to') => {
     if (typeof navigator === 'undefined' || !navigator.geolocation) return;
@@ -523,31 +556,82 @@ export function TripPlannerPanel({
             <Clock className="h-3 w-3 text-neutral-400" />
             <button
               type="button"
-              onClick={() => setDepartureMode('now')}
+              onClick={() => setTimingMode('now')}
               className={`rounded-full px-2 py-0.5 font-semibold cursor-pointer ${
-                departureMode === 'now'
+                timingMode === 'now'
+                  ? 'bg-emerald-700 text-white'
+                  : 'border border-neutral-200 text-neutral-600 hover:bg-neutral-100'
+              }`}
+              title="Monitora in tempo reale coincidenze e ritardi"
+            >
+              Live adesso
+            </button>
+            <button
+              type="button"
+              onClick={() => setTimingMode('depart_at')}
+              className={`rounded-full px-1.5 py-0.5 font-semibold cursor-pointer ${
+                timingMode === 'depart_at'
                   ? 'bg-neutral-900 text-white'
                   : 'border border-neutral-200 text-neutral-600 hover:bg-neutral-100'
               }`}
             >
-              Adesso
+              Parti alle
             </button>
-            <input
-              type="time"
-              value={customTime}
-              onFocus={() => setDepartureMode('custom')}
-              onChange={(e) => {
-                setCustomTime(e.target.value);
-                setDepartureMode('custom');
-              }}
-              className={`rounded-full border px-1.5 py-0.5 font-mono text-[10px] outline-none ${
-                departureMode === 'custom'
-                  ? 'border-neutral-900 bg-neutral-900 text-white'
-                  : 'border-neutral-200 bg-white text-neutral-700'
+            <button
+              type="button"
+              onClick={() => setTimingMode('arrive_by')}
+              className={`rounded-full px-1.5 py-0.5 font-semibold cursor-pointer ${
+                timingMode === 'arrive_by'
+                  ? 'bg-neutral-900 text-white'
+                  : 'border border-neutral-200 text-neutral-600 hover:bg-neutral-100'
               }`}
-            />
+            >
+              Arriva entro
+            </button>
+            {timingMode !== 'now' && (
+              <input
+                type="time"
+                value={customTime}
+                onChange={(e) => setCustomTime(e.target.value)}
+                className="rounded-full border border-neutral-900 bg-neutral-900 px-1.5 py-0.5 font-mono text-[10px] text-white outline-none"
+              />
+            )}
           </div>
         </div>
+
+        {/* Live timing status bar */}
+        {from && to && planData && (
+          <div className="mt-2 flex items-center justify-between gap-2 rounded-xl bg-neutral-50 px-2.5 py-1 text-[10px] text-neutral-600">
+            <span className="flex items-center gap-1.5">
+              {timingMode === 'now' ? (
+                <>
+                  <span className="h-1.5 w-1.5 rounded-full bg-emerald-600 animate-pulse" />
+                  <span>
+                    Monitoraggio coincidenze attivo
+                    {planData.computedAtMs
+                      ? ` · agg. ${formatClockTime(planData.computedAtMs)}`
+                      : ''}
+                  </span>
+                </>
+              ) : timingMode === 'arrive_by' ? (
+                <span>Arrivo richiesto entro le {customTime}</span>
+              ) : (
+                <span>Partenza programmata alle {customTime}</span>
+              )}
+            </span>
+            <button
+              type="button"
+              onClick={() =>
+                onRunPlan(from, to, { mode: timingMode, targetMs: computeTargetMs() })
+              }
+              title="Ricalcola ora con ultimi dati live e treni"
+              className="inline-flex items-center gap-1 font-semibold text-neutral-700 hover:text-neutral-900 cursor-pointer"
+            >
+              <RefreshCw className={`h-2.5 w-2.5 ${loading ? 'animate-spin' : ''}`} />
+              Aggiorna
+            </button>
+          </div>
+        )}
 
         {/* Mode Filters & Sort */}
         {planData && planData.options.length > 0 && (
@@ -698,6 +782,21 @@ export function TripPlannerPanel({
                         })}
                       </div>
                       <p className="mt-1 truncate text-[11px] text-neutral-600">{opt.subtitle}</p>
+                      {opt.coincidenceSummary && (
+                        <div
+                          className={`mt-1.5 flex items-center gap-1.5 rounded-lg border px-2 py-1 text-[10px] font-medium ${
+                            COINCIDENCE_BANNER_CLS[opt.coincidenceSummary.status]
+                          }`}
+                        >
+                          {opt.coincidenceSummary.status === 'safe' ||
+                          opt.coincidenceSummary.status === 'rescued' ? (
+                            <CheckCircle2 className="h-3 w-3 shrink-0" />
+                          ) : (
+                            <AlertTriangle className="h-3 w-3 shrink-0" />
+                          )}
+                          <span className="truncate">{opt.coincidenceSummary.headline}</span>
+                        </div>
+                      )}
                     </div>
 
                     <div className="shrink-0 text-right">
@@ -759,10 +858,50 @@ export function TripPlannerPanel({
                           : null;
                       const legKey = `${opt.id}-leg-${idx}`;
                       const stopsExpanded = expandedStopLeg === legKey;
+                      const delayBadge =
+                        leg.mode === 'transit'
+                          ? formatDelayBadge(leg.boardingDeltaSec ?? leg.delaySec)
+                          : null;
+                      const etaStr = formatClockTime(leg.scheduledDepartureMs);
+                      const rtaStr = formatClockTime(leg.departureMs);
+                      const hasTimeShift = Boolean(etaStr && rtaStr && etaStr !== rtaStr);
+                      const liveCountdown =
+                        leg.mode === 'transit' ? formatEtaLabel(leg.departureMs) : null;
+
+                      // Show transfer margin badge between consecutive transit legs (with or without intermediate walk)
+                      const prevTransitIdx = (() => {
+                        for (let p = idx - 1; p >= 0; p--) {
+                          if (opt.legs[p].mode === 'transit') return p;
+                        }
+                        return -1;
+                      })();
+                      const transferSync =
+                        leg.mode === 'transit' && prevTransitIdx >= 0 && opt.coincidenceSummary
+                          ? opt.coincidenceSummary.transfers.find(
+                              (t) =>
+                                t.toLine === leg.line &&
+                                t.fromLine === opt.legs[prevTransitIdx]?.line,
+                            ) ?? null
+                          : null;
 
                       return (
+                        <div key={legKey} className="space-y-1.5">
+                          {transferSync && (
+                            <div
+                              className={`flex items-center justify-between gap-2 rounded-lg border px-2 py-1 text-[10px] ${
+                                COINCIDENCE_BANNER_CLS[transferSync.status]
+                              }`}
+                            >
+                              <span className="truncate font-semibold">
+                                Cambio a {transferSync.stopName}: {transferSync.walkSec}s a piedi
+                              </span>
+                              <span className="shrink-0 font-mono font-bold">
+                                margine {Math.round(transferSync.liveMarginSec / 60)}m
+                              </span>
+                            </div>
+                          )}
+
                         <div
-                          key={legKey}
                           className="rounded-xl border border-neutral-100 bg-neutral-50/70 p-2.5 space-y-1.5"
                         >
                           <div className="flex items-start justify-between gap-2">
@@ -781,23 +920,71 @@ export function TripPlannerPanel({
                                           ? `Volo ${leg.line || ''}`
                                           : `${leg.line || 'Mezzo'}${leg.headsign ? ` → ${leg.headsign}` : ''}`}
                               </span>
+                              {leg.platformLabel && (
+                                <span className="shrink-0 rounded bg-neutral-200 px-1.5 py-0.2 font-mono text-[9.5px] font-bold text-neutral-800">
+                                  {leg.platformLabel}
+                                </span>
+                              )}
                             </div>
-                            <span className="shrink-0 font-mono text-[10px] font-semibold text-neutral-600">
-                              {formatDurationCompact(leg.durationSec)}
-                            </span>
+                            <div className="shrink-0 flex items-center gap-1.5">
+                              {liveCountdown && (
+                                <span className="rounded-full bg-neutral-900 px-1.5 py-0.2 font-mono text-[9.5px] font-bold text-white">
+                                  {liveCountdown}
+                                </span>
+                              )}
+                              <span className="font-mono text-[10px] font-semibold text-neutral-600">
+                                {formatDurationCompact(leg.durationSec)}
+                              </span>
+                            </div>
                           </div>
 
-                          <div className="flex items-center justify-between text-[10.5px] text-neutral-600">
+                          <div className="flex items-center justify-between gap-2 text-[10.5px] text-neutral-600">
                             <span className="truncate">
                               {leg.fromName} → {leg.toName}
                             </span>
                             {leg.departureMs && (
                               <span className="shrink-0 font-mono text-neutral-800">
-                                {formatClockTime(leg.departureMs)}
+                                {hasTimeShift && (
+                                  <span className="mr-1 line-through text-neutral-400">{etaStr}</span>
+                                )}
+                                <span
+                                  className={
+                                    delayBadge?.tone === 'late'
+                                      ? 'font-bold text-red-600'
+                                      : delayBadge?.tone === 'early'
+                                        ? 'font-bold text-violet-700'
+                                        : ''
+                                  }
+                                >
+                                  {rtaStr}
+                                </span>
                                 {leg.arrivalMs ? `–${formatClockTime(leg.arrivalMs)}` : ''}
                               </span>
                             )}
                           </div>
+
+                          {(delayBadge || leg.liveNote) && (
+                            <div className="flex flex-wrap items-center gap-1.5 text-[10px]">
+                              {delayBadge && (
+                                <span
+                                  className={`font-semibold ${
+                                    delayBadge.tone === 'late' || delayBadge.tone === 'cancelled'
+                                      ? 'text-red-600'
+                                      : delayBadge.tone === 'early'
+                                        ? 'text-violet-700'
+                                        : 'text-emerald-700'
+                                  }`}
+                                >
+                                  {delayBadge.label}
+                                </span>
+                              )}
+                              {leg.liveNote && (
+                                <span className="rounded bg-white px-1.5 py-0.2 text-neutral-700 border border-neutral-200">
+                                  {leg.liveNote}
+                                </span>
+                              )}
+                            </div>
+                          )}
 
                           <div className="flex flex-wrap items-center gap-1.5">
                             {leg.vehicleId && (
@@ -808,6 +995,16 @@ export function TripPlannerPanel({
                               >
                                 <span className="h-1.5 w-1.5 rounded-full bg-emerald-600 animate-pulse" />
                                 Segui veicolo live
+                              </button>
+                            )}
+                            {leg.mode === 'transit' && leg.source && leg.line && onOpenLineTimetable && (
+                              <button
+                                type="button"
+                                onClick={() => onOpenLineTimetable(leg.source!, leg.line!)}
+                                className="inline-flex items-center gap-1 rounded-full border border-neutral-200 bg-white px-2 py-0.5 text-[9.5px] font-medium text-neutral-700 hover:bg-neutral-100 cursor-pointer"
+                              >
+                                <CalendarClock className="h-2.5 w-2.5 text-emerald-700" />
+                                Orari {leg.line}
                               </button>
                             )}
                             {leg.mode === 'transit' && leg.departureMs && leg.departureMs > Date.now() && (
@@ -870,7 +1067,7 @@ export function TripPlannerPanel({
                           )}
 
                           {stopsExpanded && leg.steps && leg.steps.length > 0 && (
-                            <ul className="mt-1 space-y-1 border-l-2 border-blue-200 pl-2.5 text-[10px] text-neutral-600">
+                                <ul className="mt-1 space-y-1 border-l-2 border-blue-200 pl-2.5 text-[10px] text-neutral-600">
                               {leg.steps.slice(0, 12).map((step, sIdx) => (
                                 <li key={`step-${sIdx}`} className="flex justify-between gap-2">
                                   <span>{step.instruction}</span>
@@ -885,6 +1082,7 @@ export function TripPlannerPanel({
                               ))}
                             </ul>
                           )}
+                        </div>
                         </div>
                       );
                     })}

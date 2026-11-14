@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import {
   ArrowRight,
+  CalendarClock,
   ChevronDown,
   ChevronLeft,
   ChevronRight,
@@ -41,6 +42,7 @@ interface TelemetryCardProps {
   isFavorite?: boolean;
   onToggleFavorite?: () => void;
   onShare?: () => void;
+  onOpenLineTimetable?: (feedId: string, line: string) => void;
   onClose: () => void;
 }
 
@@ -177,6 +179,7 @@ export function TelemetryCard({
   isFavorite,
   onToggleFavorite,
   onShare,
+  onOpenLineTimetable,
   onClose,
 }: TelemetryCardProps) {
   const feedId = vehicle.meta?.source || vehicle.id.split(':')[0] || undefined;
@@ -306,6 +309,23 @@ export function TelemetryCard({
           onToggleFavorite={onToggleFavorite}
           onShare={onShare}
         />
+
+        {isSurfaceTransit &&
+          onOpenLineTimetable &&
+          feedId &&
+          (route?.routeShortName || vehicle.meta?.routeId) && (
+            <button
+              type="button"
+              onClick={() =>
+                onOpenLineTimetable(feedId, route?.routeShortName || vehicle.meta!.routeId!)
+              }
+              className="mt-2 inline-flex items-center gap-1.5 rounded-full border border-indigo-200 bg-indigo-50 px-2.5 py-1 text-[11px] font-semibold text-indigo-700 transition hover:bg-indigo-100 cursor-pointer"
+              title="Visualizza tabella oraria completa e fermate della linea"
+            >
+              <CalendarClock className="h-3.5 w-3.5 shrink-0" />
+              <span>Orari completi linea {route?.routeShortName || vehicle.meta?.routeId}</span>
+            </button>
+          )}
 
         {/* Minimal Metrics Strip */}
         {isSurfaceTransit ? (

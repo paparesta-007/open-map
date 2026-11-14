@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from 'react';
-import { ArrowRight, Bell, MapPin, X } from 'lucide-react';
+import { ArrowRight, Bell, CalendarClock, MapPin, X } from 'lucide-react';
 import { CATEGORY_THEMES } from '../config/theme';
 import type { StopArrivalsResponse, StopSelection } from '../types';
 import { formatClockTime, formatDelayStatus, formatEtaLabel } from '../utils/routeFormatting';
@@ -21,6 +21,7 @@ interface StopArrivalsCardProps {
   onPlanTo?: () => void;
   onShare?: () => void;
   onAddReminder?: (line: string, stopName: string, targetTimeMs: number) => void;
+  onOpenLineTimetable?: (feedId: string, line: string) => void;
   onClose: () => void;
 }
 
@@ -38,6 +39,7 @@ export function StopArrivalsCard({
   onPlanTo,
   onShare,
   onAddReminder,
+  onOpenLineTimetable,
   onClose,
 }: StopArrivalsCardProps) {
   const [showFullDay, setShowFullDay] = useState(false);
@@ -178,6 +180,22 @@ export function StopArrivalsCard({
                 </button>
               );
             })}
+            {onOpenLineTimetable && (data?.feedId || stop.feedId) && (selectedLine || lines[0]) && (
+              <button
+                type="button"
+                onClick={() =>
+                  onOpenLineTimetable(
+                    (data?.feedId || stop.feedId)!,
+                    selectedLine || lines[0],
+                  )
+                }
+                className="ml-auto inline-flex shrink-0 items-center gap-1 rounded-full border border-indigo-200 bg-indigo-50 px-2 py-0.5 text-[10px] font-semibold text-indigo-700 transition hover:bg-indigo-100 cursor-pointer"
+                title="Apri tabella oraria completa della linea"
+              >
+                <CalendarClock className="h-3 w-3" />
+                Orari {selectedLine || lines[0]}
+              </button>
+            )}
           </div>
         )}
 
