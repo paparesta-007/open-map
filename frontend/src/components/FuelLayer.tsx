@@ -170,7 +170,7 @@ export function FuelLayer({
           maxLat: queryMaxLat.toFixed(4),
           minLon: queryMinLon.toFixed(4),
           maxLon: queryMaxLon.toFixed(4),
-          max: '200',
+          max: '80',
         });
         if (fuelType) params.set('fuelType', fuelType);
         if (selfOnly) params.set('selfOnly', 'true');

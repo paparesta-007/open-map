@@ -98,7 +98,7 @@ export function useLiveStream(initialSub: SubscriptionState) {
         try {
           const payload = JSON.parse(event.data as string) as SnapshotPayload;
           if (payload.type === 'snapshot') {
-            setVehicles(payload.vehicles);
+            setVehicles(payload.vehicles.slice(0, 400));
             setStats(payload.stats);
             setLastUpdateAt(payload.timestamp);
           }

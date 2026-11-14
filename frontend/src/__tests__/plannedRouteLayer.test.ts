@@ -10,8 +10,8 @@ describe('buildPlannedRouteGeoJson', () => {
     const res = buildPlannedRouteGeoJson(from, to, null);
     expect(res.lines.features).toHaveLength(0);
     expect(res.points.features).toHaveLength(2);
-    expect(res.points.features[0]?.properties?.label).toBe('A · Porta Nuova');
-    expect(res.points.features[1]?.properties?.label).toBe('B · Piazza Castello');
+    expect(res.points.features[0]?.properties?.label).toBe('Porta Nuova');
+    expect(res.points.features[1]?.properties?.label).toBe('Piazza Castello');
   });
 
   it('renders walk vs transit legs, intermediate stops and parking pin', () => {

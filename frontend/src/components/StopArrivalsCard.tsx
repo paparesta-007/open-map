@@ -2,7 +2,7 @@ import { useEffect, useMemo, useState } from 'react';
 import { ArrowRight, Bell, CalendarClock, MapPin, X } from 'lucide-react';
 import { CATEGORY_THEMES } from '../config/theme';
 import type { StopArrivalsResponse, StopSelection } from '../types';
-import { formatClockTime, formatDelayStatus, formatEtaLabel } from '../utils/routeFormatting';
+import { formatClockTime, formatCompactMinutes, formatDelayStatus } from '../utils/routeFormatting';
 import { OperatorBadge, resolveOperatorLogo } from '../utils/operatorLogos';
 import { VehicleGlyph } from '../utils/vehicleIcons';
 import { CardActionBar } from './CardActionBar';
@@ -81,27 +81,30 @@ export function StopArrivalsCard({
       .trim() || rawCode;
   const lines = data?.lines ?? [];
 
+  const visibleSiblings = useMemo(
+    () =>
+      (data?.siblingStops ?? [])
+        .filter((s) => Boolean(s.directionLabel) || !/:platform:/i.test(s.stopCode || s.stopId))
+        .slice(0, 3),
+    [data?.siblingStops],
+  );
+
   return (
-    <div className="pointer-events-auto fixed bottom-16 left-4 z-20 w-[368px] max-w-[calc(100vw-2rem)] max-h-[58vh] flex flex-col rounded-xl border border-[#E5E7EB] bg-white text-[#14171C] shadow-lg">
+    <div className="pointer-events-auto fixed bottom-16 left-4 z-20 w-[356px] max-w-[calc(100vw-2rem)] max-h-[54vh] flex flex-col rounded-xl border border-[#E5E7EB] bg-white text-[#14171C] shadow-lg overflow-hidden">
       {/* Header */}
-      <div className="border-b border-[#E5E7EB] px-4 py-3">
+      <div className="border-b border-[#E5E7EB] px-3.5 py-2.5">
         <div className="flex items-start justify-between gap-2">
           <div className="min-w-0">
-            <div className="flex flex-wrap items-center gap-1.5">
-              <span className="inline-flex items-center gap-1 rounded-full bg-neutral-100 px-2 py-0.5 text-[10px] font-medium text-neutral-700">
-                <MapPin className="h-3 w-3 text-neutral-500" />
+            <div className="flex flex-wrap items-center gap-1.5 text-[10px] text-[#5C6573]">
+              <span className="inline-flex items-center gap-1 font-medium text-[#14171C]">
+                <MapPin className="h-3 w-3 text-[#5C6573]" />
                 #{cleanCode}
               </span>
               {data?.directionLabel && (
-                <span className="inline-flex items-center rounded-full bg-neutral-100 px-2 py-0.5 text-[10px] font-medium text-neutral-600">
-                  {data.directionLabel}
-                </span>
+                <span>· {data.directionLabel.replace(/^Dir\.\s*/i, '')}</span>
               )}
             </div>
-            <h3 className="mt-1 truncate text-sm font-semibold text-neutral-900">{title}</h3>
-            {data?.desc && (
-              <p className="truncate text-[10px] text-neutral-500">{data.desc}</p>
-            )}
+            <h3 className="mt-0.5 truncate text-sm font-semibold text-[#14171C]">{title}</h3>
             <CardActionBar
               isFavorite={isFavorite}
               onToggleFavorite={onToggleFavorite}
@@ -109,30 +112,34 @@ export function StopArrivalsCard({
               onPlanTo={onPlanTo}
               onShare={onShare}
             />
-            {onSelectStop && (data?.siblingStops?.length ?? 0) > 0 && (
-              <div className="mt-1.5 flex items-center gap-1 overflow-x-auto pb-0.5">
-                <span className="shrink-0 text-[10px] text-neutral-400">Vicine:</span>
-                {data!.siblingStops.slice(0, 4).map((sib) => (
-                  <button
-                    key={`${sib.feedId}:${sib.stopId}`}
-                    type="button"
-                    onClick={() =>
-                      onSelectStop({
-                        stopId: sib.stopId,
-                        stopName: sib.stopName,
-                        stopCode: sib.stopCode,
-                        feedId: sib.feedId,
-                        lat: sib.lat,
-                        lon: sib.lon,
-                      })
-                    }
-                    title={`${sib.stopName}${sib.lines.length ? ` (${sib.lines.slice(0, 4).join(', ')})` : ''}`}
-                    className="shrink-0 rounded-full border border-neutral-200 bg-neutral-50 px-2 py-0.5 text-[10px] font-medium text-neutral-600 transition hover:border-neutral-400 hover:bg-white hover:text-neutral-900 cursor-pointer"
-                  >
-                    #{sib.stopCode || sib.stopId}
-                    {sib.directionLabel ? ` · ${sib.directionLabel.replace(/^Dir\.\s*/i, '')}` : ''}
-                  </button>
-                ))}
+            {onSelectStop && visibleSiblings.length > 0 && (
+              <div className="mt-1.5 flex items-center gap-1 overflow-x-auto no-scrollbar">
+                {visibleSiblings.map((sib) => {
+                  const sibCode = (sib.stopCode || sib.stopId).replace(/:platform:.*$/i, '');
+                  const label = sib.directionLabel
+                    ? sib.directionLabel.replace(/^Dir\.\s*/i, '')
+                    : `#${sibCode}`;
+                  return (
+                    <button
+                      key={`${sib.feedId}:${sib.stopId}`}
+                      type="button"
+                      onClick={() =>
+                        onSelectStop({
+                          stopId: sib.stopId,
+                          stopName: sib.stopName,
+                          stopCode: sib.stopCode,
+                          feedId: sib.feedId,
+                          lat: sib.lat,
+                          lon: sib.lon,
+                        })
+                      }
+                      title={`${sib.stopName}${sib.lines.length ? ` (${sib.lines.slice(0, 4).join(', ')})` : ''}`}
+                      className="shrink-0 rounded-md border border-[#E5E7EB] bg-[#F7F8FA] px-2 py-0.5 text-[10px] font-medium text-[#5C6573] transition hover:text-[#14171C] cursor-pointer"
+                    >
+                      {label}
+                    </button>
+                  );
+                })}
               </div>
             )}
           </div>
@@ -199,50 +206,43 @@ export function StopArrivalsCard({
           </div>
         )}
 
-        {/* Schedule scope pills: upcoming rest-of-day vs complete 00:00-24:00 timetable */}
-        {lineFiltered.length > 0 && (
-          <div className="mt-2 flex items-center justify-between gap-2 text-[10px]">
-            <div className="flex items-center gap-1">
-              <button
-                type="button"
-                onClick={() => setShowFullDay(false)}
-                className={`rounded-full border px-2 py-0.5 font-semibold transition cursor-pointer ${
-                  !showFullDay && upcomingArrivals.length > 0
-                    ? 'border-neutral-900 bg-neutral-900 text-white'
-                    : 'border-neutral-200 bg-white text-neutral-600 hover:bg-neutral-50'
-                }`}
-              >
-                Da adesso ({upcomingArrivals.length})
-              </button>
-              {passedCount > 0 && (
-                <button
-                  type="button"
-                  onClick={() => setShowFullDay(true)}
-                  className={`rounded-full border px-2 py-0.5 font-semibold transition cursor-pointer ${
-                    showFullDay || upcomingArrivals.length === 0
-                      ? 'border-neutral-900 bg-neutral-900 text-white'
-                      : 'border-neutral-200 bg-white text-neutral-600 hover:bg-neutral-50'
-                  }`}
-                >
-                  Tutta la giornata ({lineFiltered.length})
-                </button>
-              )}
-            </div>
-            <span className="text-neutral-400">
-              {showFullDay ? '00:00 → fine servizio' : 'Fino a fine giornata'}
-            </span>
+        {/* Schedule scope pills */}
+        {lineFiltered.length > 0 && passedCount > 0 && (
+          <div className="mt-2 flex items-center gap-1 text-[10px]">
+            <button
+              type="button"
+              onClick={() => setShowFullDay(false)}
+              className={`rounded-full border px-2 py-0.5 font-medium transition cursor-pointer ${
+                !showFullDay && upcomingArrivals.length > 0
+                  ? 'border-[#14171C] bg-[#14171C] text-white'
+                  : 'border-[#E5E7EB] bg-white text-[#5C6573] hover:bg-[#F7F8FA]'
+              }`}
+            >
+              Adesso ({upcomingArrivals.length})
+            </button>
+            <button
+              type="button"
+              onClick={() => setShowFullDay(true)}
+              className={`rounded-full border px-2 py-0.5 font-medium transition cursor-pointer ${
+                showFullDay || upcomingArrivals.length === 0
+                  ? 'border-[#14171C] bg-[#14171C] text-white'
+                  : 'border-[#E5E7EB] bg-white text-[#5C6573] hover:bg-[#F7F8FA]'
+              }`}
+            >
+              Tutti ({lineFiltered.length})
+            </button>
           </div>
         )}
       </div>
 
       {/* Arrivals list */}
-      <div className="overflow-y-auto px-3 py-2.5 space-y-1.5">
+      <div className="overflow-y-auto divide-y divide-[#E5E7EB]">
         {loading && arrivals.length === 0 ? (
-          <div className="py-4 text-center text-xs text-neutral-500 animate-pulse">
+          <div className="px-3.5 py-4 text-center text-xs text-[#5C6573] animate-pulse">
             Caricamento mezzi in arrivo...
           </div>
         ) : arrivals.length === 0 ? (
-          <div className="py-4 text-center text-xs text-neutral-600">
+          <div className="px-3.5 py-4 text-center text-xs text-[#5C6573]">
             {selectedLine
               ? `Nessun passaggio imminente per la linea ${selectedLine}.`
               : 'Nessun passaggio live rilevato per questa fermata al momento.'}
@@ -252,7 +252,7 @@ export function StopArrivalsCard({
             const theme = CATEGORY_THEMES[arr.vehicleType];
             const rta = formatClockTime(arr.realTimeMs);
             const eta = formatClockTime(arr.scheduledTimeMs);
-            const countdown = formatEtaLabel(arr.realTimeMs ?? arr.scheduledTimeMs);
+            const countdown = formatCompactMinutes(arr.realTimeMs ?? arr.scheduledTimeMs);
             const delay = formatDelayStatus(arr.delaySec, arr.isCancelled);
             const isDelayedRta =
               delay.tone === 'late' ||
@@ -260,6 +260,13 @@ export function StopArrivalsCard({
               (arr.realTimeMs != null &&
                 arr.scheduledTimeMs != null &&
                 arr.realTimeMs - arr.scheduledTimeMs > 45_000);
+            const isEarlyRta =
+              !isDelayedRta &&
+              (delay.tone === 'early' ||
+                (arr.realTimeMs != null &&
+                  arr.scheduledTimeMs != null &&
+                  arr.scheduledTimeMs - arr.realTimeMs > 45_000));
+            const hasClockShift = Boolean(eta && rta && eta !== rta && (isDelayedRta || isEarlyRta));
             const isGenericTrain =
               arr.vehicleType === 'train' && arr.line.trim().toLowerCase() === 'treno';
             const opLogo =
@@ -293,66 +300,83 @@ export function StopArrivalsCard({
                     onSelectVehicle(arr.vehicleId);
                   }
                 }}
-                className={`w-full rounded-xl border px-3 py-2 text-left transition ${
+                className={`w-full px-3.5 py-2 text-left transition ${
                   clickable
-                    ? 'border-neutral-200 bg-neutral-50/75 hover:border-neutral-300 hover:bg-white cursor-pointer'
-                    : 'border-neutral-100 bg-neutral-50/40 opacity-85 cursor-default'
+                    ? 'bg-white hover:bg-[#F7F8FA] cursor-pointer'
+                    : 'bg-[#F7F8FA]/50 opacity-85 cursor-default'
                 }`}
               >
                 <div className="flex items-center justify-between gap-2">
-                  <div className="flex min-w-0 items-center gap-2">
+                  <div className="flex min-w-0 items-center gap-1.5">
                     {opLogo && <OperatorBadge info={opLogo} size="xs" />}
                     <span
-                      className={`inline-flex shrink-0 items-center gap-1 rounded-md border px-1.5 py-0.5 text-[11px] font-bold ${theme.badgeClass}`}
+                      className={`inline-flex shrink-0 items-center gap-1 rounded px-1.5 py-0.5 text-[11px] font-bold leading-none ${theme.badgeClass}`}
                       title={isGenericTrain ? 'Treno' : arr.line}
                     >
-                      <VehicleGlyph type={arr.vehicleType} inverted className="h-3.5 w-4" />
+                      <VehicleGlyph type={arr.vehicleType} inverted className="h-3 w-3.5" />
                       {!isGenericTrain && <span>{arr.line}</span>}
                     </span>
-                    <span className="flex min-w-0 items-center gap-1 truncate text-xs font-medium text-neutral-900">
-                      <ArrowRight className="h-3 w-3 shrink-0 text-neutral-400" />
-                      <span className="truncate">{arr.destination || 'In servizio'}</span>
+                    <span className="min-w-0 truncate text-xs font-medium text-[#14171C]">
+                      {arr.destination || 'In servizio'}
                     </span>
                   </div>
 
                   <div className="flex shrink-0 items-center gap-1.5">
                     {arr.isLive && (
                       <span
-                        className="h-2 w-2 rounded-full bg-[#15803D] animate-pulse"
+                        className="h-1.5 w-1.5 rounded-full bg-[#15803D]"
                         title="Posizione in tempo reale"
                       />
                     )}
                     {countdown && (
-                      <span className="font-mono text-xs font-semibold text-neutral-900">
+                      <span
+                        className={`tnum text-xs font-semibold ${
+                          isDelayedRta ? 'text-[#DC2626]' : 'text-[#14171C]'
+                        }`}
+                      >
                         {countdown}
                       </span>
                     )}
                   </div>
                 </div>
 
-                <div className="mt-1 flex flex-wrap items-center justify-between gap-2 text-[10px] font-mono text-neutral-600">
-                  <div className="flex items-center gap-2">
-                    <span>ETA {eta ?? '--:--'}</span>
-                    <span>
-                      RTA{' '}
-                      <span
-                        className={
-                          isDelayedRta
-                            ? 'font-bold text-[#DC2626]'
-                            : 'font-normal text-neutral-900'
-                        }
-                      >
+                <div className="mt-1 flex items-center justify-between gap-2 text-[11px] text-[#5C6573]">
+                  <div className="flex items-center gap-1.5 tnum">
+                    {hasClockShift ? (
+                      <>
+                        <span className="line-through text-[#9CA3AF]">{eta}</span>
+                        <span
+                          className={`font-semibold ${
+                            isDelayedRta ? 'text-[#DC2626]' : 'text-[#7C3AED]'
+                          }`}
+                        >
+                          {rta}
+                        </span>
+                      </>
+                    ) : (
+                      <span className={isDelayedRta ? 'font-semibold text-[#DC2626]' : 'text-[#14171C]'}>
                         {rta ?? eta ?? '--:--'}
                       </span>
-                    </span>
+                    )}
                     {arr.platformLabel && (
-                      <span className="rounded bg-neutral-200/70 px-1 py-0.2 text-[9px] font-semibold text-neutral-700">
+                      <span className="rounded bg-[#F7F8FA] px-1 py-0.2 text-[10px] font-medium text-[#5C6573] border border-[#E5E7EB]">
                         {arr.platformLabel}
                       </span>
                     )}
-                    {arr.isPassed && <span className="text-neutral-400">Passato</span>}
+                    {arr.isPassed && <span className="text-[#9CA3AF]">Passato</span>}
                   </div>
                   <div className="flex items-center gap-1.5">
+                    {delay.tone !== 'ontime' && (
+                      <span
+                        className={`font-medium ${
+                          delay.tone === 'cancelled' || delay.tone === 'late'
+                            ? 'text-[#DC2626]'
+                            : 'text-[#7C3AED]'
+                        }`}
+                      >
+                        {delay.label}
+                      </span>
+                    )}
                     {canRemind && targetMs && (
                       <button
                         type="button"
@@ -360,24 +384,12 @@ export function StopArrivalsCard({
                           e.stopPropagation();
                           onAddReminder?.(arr.line, title, targetMs);
                         }}
-                        className="inline-flex items-center gap-0.5 rounded-full border border-neutral-200 bg-white px-1.5 py-0.5 font-sans text-[9px] font-medium text-neutral-600 hover:border-neutral-400 hover:text-neutral-900 cursor-pointer"
+                        className="inline-flex h-5 w-5 items-center justify-center rounded-full text-[#5C6573] hover:bg-[#F7F8FA] hover:text-[#14171C] cursor-pointer"
                         title="Avvisami 3 minuti prima della partenza"
                       >
-                        <Bell className="h-2.5 w-2.5" />
-                        Avvisa
+                        <Bell className="h-3 w-3" />
                       </button>
                     )}
-                    <span
-                      className={`font-sans font-semibold ${
-                        delay.tone === 'cancelled' || delay.tone === 'late'
-                          ? 'text-[#DC2626]'
-                          : delay.tone === 'early'
-                            ? 'text-[#7C3AED]'
-                            : 'text-[#15803D]'
-                      }`}
-                    >
-                      {delay.label}
-                    </span>
                   </div>
                 </div>
               </div>

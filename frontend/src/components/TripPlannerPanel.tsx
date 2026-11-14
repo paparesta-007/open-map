@@ -36,7 +36,7 @@ import type {
   UnifiedSearchResponse,
 } from '../types';
 import { OperatorBadge, resolveTripLegVisual } from '../utils/operatorLogos';
-import { formatClockTime, formatDelayBadge, formatEtaLabel } from '../utils/routeFormatting';
+import { formatClockTime, formatCompactMinutes, formatDelayBadge } from '../utils/routeFormatting';
 import { VehicleGlyph } from '../utils/vehicleIcons';
 
 type ModeFilter = 'all' | 'transit' | 'train' | 'car' | 'bike' | 'walk' | 'flight';
@@ -426,6 +426,16 @@ export function TripPlannerPanel({
     [filteredAndSortedOptions, selectedOptionId],
   );
 
+  useEffect(() => {
+    if (
+      activeOption &&
+      selectedOptionId &&
+      !filteredAndSortedOptions.some((o) => o.id === selectedOptionId)
+    ) {
+      onSelectOption(activeOption);
+    }
+  }, [activeOption, filteredAndSortedOptions, selectedOptionId, onSelectOption]);
+
   return (
     <aside className="pointer-events-auto fixed top-0 right-0 bottom-0 z-30 flex h-screen w-[368px] max-w-[100vw] flex-col border-l border-[#E5E7EB] bg-white text-[#14171C] shadow-[-8px_0_24px_rgba(20,23,28,0.06)]">
       {/* Compact Header */}
@@ -771,10 +781,10 @@ export function TripPlannerPanel({
                 <button
                   type="button"
                   onClick={() => onSelectOption(opt)}
-                  className="w-full px-4 py-3 text-left cursor-pointer"
+                  className="w-full px-3.5 py-2.5 text-left cursor-pointer"
                 >
                   {/* Primary Row: Visual Icon Chain + Duration/Clock */}
-                  <div className="flex items-start justify-between gap-3">
+                  <div className="flex items-start justify-between gap-2.5">
                     <div className="min-w-0 flex-1">{renderJourneyChain(opt)}</div>
 
                     <div className="shrink-0 text-right">
@@ -787,8 +797,8 @@ export function TripPlannerPanel({
                     </div>
                   </div>
 
-                  {/* Secondary Quiet Line: Stops + Walk/Price or Alert */}
-                  <div className="mt-1.5 flex items-center justify-between gap-2 text-[11px] text-[#5C6573]">
+                  {/* Secondary Quiet Line: Stops + Walk/Price */}
+                  <div className="mt-1 flex items-center justify-between gap-2 text-[11px] text-[#5C6573]">
                     <span className="truncate">{opt.subtitle}</span>
                     <span className="shrink-0 tnum">
                       {sortBy === 'cheapest' && typeof opt.estimatedCostEur === 'number'
@@ -803,9 +813,9 @@ export function TripPlannerPanel({
                     </span>
                   </div>
 
-                  {showCriticalSync && opt.coincidenceSummary && (
+                  {!isSelected && showCriticalSync && opt.coincidenceSummary && (
                     <div
-                      className={`mt-1.5 flex items-center gap-1.5 text-[11px] font-medium ${
+                      className={`mt-1 flex items-center gap-1.5 text-[11px] font-medium ${
                         COINCIDENCE_TEXT_CLS[opt.coincidenceSummary.status]
                       }`}
                     >
@@ -817,8 +827,8 @@ export function TripPlannerPanel({
 
                 {/* Expanded Hairline Vertical Step Timeline */}
                 {isSelected && (
-                  <div className="border-t border-[#E5E7EB] bg-white px-4 py-3 space-y-3">
-                    {opt.coincidenceSummary && (
+                  <div className="border-t border-[#E5E7EB] bg-white px-3.5 py-2.5 space-y-2">
+                    {showCriticalSync && opt.coincidenceSummary && (
                       <div
                         className={`rounded-lg border px-2.5 py-1.5 text-[11px] font-medium ${
                           COINCIDENCE_PANEL_CLS[opt.coincidenceSummary.status]
@@ -828,7 +838,7 @@ export function TripPlannerPanel({
                       </div>
                     )}
 
-                    <div className="relative space-y-3">
+                    <div className="relative space-y-2">
                       {opt.legs.map((leg: TripLeg, idx: number) => {
                         const vis = resolveTripLegVisual(leg);
                         const legKey = `${opt.id}-leg-${idx}`;
@@ -841,7 +851,13 @@ export function TripPlannerPanel({
                         const rtaStr = formatClockTime(leg.departureMs);
                         const hasTimeShift = Boolean(etaStr && rtaStr && etaStr !== rtaStr);
                         const liveCountdown =
-                          leg.mode === 'transit' ? formatEtaLabel(leg.departureMs) : null;
+                          leg.mode === 'transit' ? formatCompactMinutes(leg.departureMs) : null;
+                        const showExtraNote =
+                          Boolean(leg.liveNote) &&
+                          (!delayBadge ||
+                            !/^(ritardo|anticipo|in orario|soppress|live)/i.test(
+                              leg.liveNote!.trim(),
+                            ));
 
                         const prevTransitIdx = (() => {
                           for (let p = idx - 1; p >= 0; p--) {
@@ -858,20 +874,54 @@ export function TripPlannerPanel({
                               ) ?? null
                             : null;
 
-                        return (
-                          <div key={legKey} className="space-y-1.5">
-                            {transferSync && (
-                              <div className="flex items-center justify-between text-[11px] text-[#5C6573] pl-6">
-                                <span className="truncate">
-                                  Cambio a {transferSync.stopName} ({Math.max(1, Math.round(transferSync.walkSec / 60))} min a piedi)
+                        if (leg.mode === 'walk' && !(leg.steps && leg.steps.length > 0)) {
+                          return (
+                            <div key={legKey} className="space-y-1">
+                              {transferSync && (
+                                <div className="flex items-center justify-between gap-2 pl-6 text-[11px] text-[#5C6573]">
+                                  <span className="truncate">Cambio a {transferSync.stopName}</span>
+                                  <span
+                                    className={`shrink-0 whitespace-nowrap tnum font-medium ${COINCIDENCE_TEXT_CLS[transferSync.status]}`}
+                                  >
+                                    {Math.round(transferSync.liveMarginSec / 60)} min margine
+                                  </span>
+                                </div>
+                              )}
+                              <div className="flex items-center gap-2 py-0.5 text-[11px] text-[#5C6573]">
+                                <div className="flex h-5 w-5 shrink-0 items-center justify-center">
+                                  <Footprints className="h-3.5 w-3.5 text-[#5C6573]" />
+                                </div>
+                                <span className="min-w-0 flex-1 truncate">
+                                  <span className="font-medium text-[#14171C]">A piedi</span> · {leg.toName}
+                                  {leg.distanceMeters ? ` (${formatDistanceCompact(leg.distanceMeters)})` : ''}
                                 </span>
-                                <span className={`tnum font-medium ${COINCIDENCE_TEXT_CLS[transferSync.status]}`}>
+                                <span className="shrink-0 whitespace-nowrap tnum">
+                                  {formatDurationCompact(leg.durationSec)}
+                                  {leg.departureMs && leg.arrivalMs
+                                    ? ` · ${formatClockTime(leg.departureMs)}-${formatClockTime(leg.arrivalMs)}`
+                                    : ''}
+                                </span>
+                              </div>
+                            </div>
+                          );
+                        }
+
+                        return (
+                          <div key={legKey} className="space-y-1">
+                            {transferSync && (
+                              <div className="flex items-center justify-between gap-2 pl-6 text-[11px] text-[#5C6573]">
+                                <span className="truncate">
+                                  Cambio a {transferSync.stopName}
+                                </span>
+                                <span
+                                  className={`shrink-0 whitespace-nowrap tnum font-medium ${COINCIDENCE_TEXT_CLS[transferSync.status]}`}
+                                >
                                   {Math.round(transferSync.liveMarginSec / 60)} min margine
                                 </span>
                               </div>
                             )}
 
-                            <div className="flex items-start gap-2.5">
+                            <div className="flex items-start gap-2">
                               {/* Left Icon Node */}
                               <div className="mt-0.5 flex h-5 w-5 shrink-0 items-center justify-center">
                                 {vis.logo ? (
@@ -894,7 +944,7 @@ export function TripPlannerPanel({
                               </div>
 
                               {/* Right Step Body */}
-                              <div className="min-w-0 flex-1 space-y-1">
+                              <div className="min-w-0 flex-1 space-y-0.5">
                                 <div className="flex items-center justify-between gap-2">
                                   <div className="flex min-w-0 items-center gap-1.5">
                                     {leg.mode === 'transit' ? (
@@ -966,22 +1016,20 @@ export function TripPlannerPanel({
                                   )}
                                 </div>
 
-                                {(delayBadge || leg.liveNote) && (
+                                {((delayBadge && delayBadge.tone !== 'ontime') || showExtraNote) && (
                                   <div className="flex flex-wrap items-center gap-2 text-[11px]">
-                                    {delayBadge && (
+                                    {delayBadge && delayBadge.tone !== 'ontime' && (
                                       <span
                                         className={`font-medium ${
                                           delayBadge.tone === 'late' || delayBadge.tone === 'cancelled'
                                             ? 'text-[#DC2626]'
-                                            : delayBadge.tone === 'early'
-                                              ? 'text-[#7E22CE]'
-                                              : 'text-[#15803D]'
+                                            : 'text-[#7E22CE]'
                                         }`}
                                       >
                                         {delayBadge.label}
                                       </span>
                                     )}
-                                    {leg.liveNote && (
+                                    {showExtraNote && (
                                       <span className="text-[#5C6573]">{leg.liveNote}</span>
                                     )}
                                   </div>

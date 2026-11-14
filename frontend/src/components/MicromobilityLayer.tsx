@@ -146,7 +146,7 @@ export function MicromobilityLayer({
         maxLat: bbox.maxLat.toFixed(4),
         minLon: bbox.minLon.toFixed(4),
         maxLon: bbox.maxLon.toFixed(4),
-        max: '180',
+        max: '90',
       });
 
       fetch(`${API_HTTP_BASE}/api/micromobility/bbox?${params.toString()}`, {

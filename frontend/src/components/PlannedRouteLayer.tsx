@@ -61,7 +61,7 @@ export function buildPlannedRouteGeoJson(
         fill: '#10B981',
         stroke: '#FFFFFF',
         strokeWidth: 2.5,
-        label: `A · ${from.name || 'Partenza'}`,
+        label: from.name || 'Partenza',
       },
     });
   }
@@ -75,7 +75,7 @@ export function buildPlannedRouteGeoJson(
         fill: '#DC2626',
         stroke: '#FFFFFF',
         strokeWidth: 2.5,
-        label: `B · ${to.name || 'Destinazione'}`,
+        label: to.name || 'Destinazione',
       },
     });
   }
@@ -166,20 +166,9 @@ export function PlannedRouteLayer({ map, from, to, option }: PlannedRouteLayerPr
   const linesRef = useRef<GeoJSON.FeatureCollection>(EMPTY_FC);
   const pointsRef = useRef<GeoJSON.FeatureCollection>(EMPTY_FC);
 
-  useEffect(() => {
-    const { lines: lFc, points: pFc } = buildPlannedRouteGeoJson(from, to, option);
-    linesRef.current = lFc;
-    pointsRef.current = pFc;
-
-    const lSrc = map.getSource(PLAN_LINES_SRC) as GeoJSONSource | undefined;
-    if (lSrc) lSrc.setData(lFc);
-    const pSrc = map.getSource(PLAN_POINTS_SRC) as GeoJSONSource | undefined;
-    if (pSrc) pSrc.setData(pFc);
-  }, [map, from, to, option]);
-
-  useEffect(() => {
-    const setup = () => {
-      if (!map.isStyleLoaded()) return;
+  const ensureLayers = () => {
+    try {
+      if (!map.getStyle()) return;
       ensureOverlayAnchors(map);
 
       if (!map.getSource(PLAN_LINES_SRC)) {
@@ -219,7 +208,7 @@ export function PlannedRouteLayer({ map, from, to, option }: PlannedRouteLayerPr
             paint: {
               'line-color': '#FFFFFF',
               'line-width': 7.5,
-              'line-opacity': 0.92,
+              'line-opacity': 0.94,
             },
           },
           OVERLAY_ANCHORS.ROUTES,
@@ -236,8 +225,8 @@ export function PlannedRouteLayer({ map, from, to, option }: PlannedRouteLayerPr
             layout: { 'line-cap': 'round', 'line-join': 'round' },
             paint: {
               'line-color': ['get', 'color'] as DataDrivenPropertyValueSpecification<string>,
-              'line-width': 4.4,
-              'line-opacity': 0.96,
+              'line-width': 4.6,
+              'line-opacity': 0.98,
             },
           },
           OVERLAY_ANCHORS.ROUTES,
@@ -285,13 +274,55 @@ export function PlannedRouteLayer({ map, from, to, option }: PlannedRouteLayerPr
           OVERLAY_ANCHORS.ROUTES,
         );
       }
+
+      const lSrc = map.getSource(PLAN_LINES_SRC) as GeoJSONSource | undefined;
+      if (lSrc) lSrc.setData(linesRef.current);
+      const pSrc = map.getSource(PLAN_POINTS_SRC) as GeoJSONSource | undefined;
+      if (pSrc) pSrc.setData(pointsRef.current);
+    } catch {
+      // Style may still be initializing; listeners below handle it
+    }
+  };
+
+  useEffect(() => {
+    const { lines: lFc, points: pFc } = buildPlannedRouteGeoJson(from, to, option);
+    linesRef.current = lFc;
+    pointsRef.current = pFc;
+
+    if ((from || to || option) && map.getStyle() && !map.getLayer(LAYER_MAIN_FILL)) {
+      ensureLayers();
+    } else {
+      const lSrc = map.getSource(PLAN_LINES_SRC) as GeoJSONSource | undefined;
+      if (lSrc) lSrc.setData(lFc);
+      const pSrc = map.getSource(PLAN_POINTS_SRC) as GeoJSONSource | undefined;
+      if (pSrc) pSrc.setData(pFc);
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [map, from, to, option]);
+
+  useEffect(() => {
+    const setup = () => {
+      ensureLayers();
+    };
+    const onIdleEnsure = () => {
+      if (!map.getLayer(LAYER_MAIN_FILL) || !map.getSource(PLAN_LINES_SRC)) {
+        ensureLayers();
+      }
     };
 
-    setup();
+    if (map.getStyle()) {
+      ensureLayers();
+    }
+    map.on('style.load', setup);
     map.on('styledata', setup);
+    map.on('load', setup);
+    map.on('idle', onIdleEnsure);
 
     return () => {
+      map.off('style.load', setup);
       map.off('styledata', setup);
+      map.off('load', setup);
+      map.off('idle', onIdleEnsure);
       safeRemoveLayer(map, LAYER_POINT_LABELS);
       safeRemoveLayer(map, LAYER_POINTS);
       safeRemoveLayer(map, LAYER_MAIN_FILL);
@@ -300,6 +331,7 @@ export function PlannedRouteLayer({ map, from, to, option }: PlannedRouteLayerPr
       safeRemoveSource(map, PLAN_POINTS_SRC);
       safeRemoveSource(map, PLAN_LINES_SRC);
     };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [map]);
 
   return null;

@@ -148,7 +148,7 @@ export function ParkingLayer({
           maxLat: bbox.maxLat.toFixed(4),
           minLon: bbox.minLon.toFixed(4),
           maxLon: bbox.maxLon.toFixed(4),
-          max: '280',
+          max: '90',
         });
 
         const res = await fetch(`${API_HTTP_BASE}/api/parkings/bbox?${params.toString()}`, {
