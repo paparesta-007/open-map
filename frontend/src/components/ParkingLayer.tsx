@@ -1,0 +1,260 @@
+import { useEffect, useRef, useState } from 'react';
+import type { GeoJSONSource, Map as MapLibreMap, SymbolLayerSpecification } from 'maplibre-gl';
+import { API_HTTP_BASE } from '../hooks/useStopArrivals';
+import type { BoundingBox, ParkingRecord, ParkingsResponse } from '../types';
+import {
+  ensureOverlayAnchors,
+  OVERLAY_ANCHORS,
+  safeRemoveLayer,
+  safeRemoveSource,
+} from '../utils/mapStyles';
+import { ensureStaticMapSprites } from '../utils/vehicleIcons';
+
+const PARKING_SOURCE_ID = 'parking-source';
+export const PARKING_PINS_LAYER_ID = 'parking-pins-layer';
+
+const MAX_PARKING_ALTITUDE_M = 85_000;
+const PARKING_LABEL_MAX_ALTITUDE_M = 12_000;
+const EMPTY_FC: GeoJSON.FeatureCollection = { type: 'FeatureCollection', features: [] };
+
+export function buildParkingFeatures(
+  parkings: ParkingRecord[],
+  altitude: number,
+  selectedParkingId?: string | null,
+): GeoJSON.FeatureCollection {
+  if (parkings.length === 0) return EMPTY_FC;
+  const showLabels = altitude <= PARKING_LABEL_MAX_ALTITUDE_M;
+  const baseScale = altitude < 3_500 ? 0.86 : altitude < 12_000 ? 0.76 : 0.62;
+  return {
+    type: 'FeatureCollection',
+    features: parkings.map((p) => {
+      const isSelected = p.id === selectedParkingId;
+      const freeLabel =
+        p.freeSpots !== null
+          ? p.freeSpots === 0
+            ? 'PIENO'
+            : `${p.freeSpots} lib.`
+          : '';
+      const pickId = [
+        'parking',
+        encodeURIComponent(p.id),
+        encodeURIComponent(p.name),
+        encodeURIComponent(p.city),
+        encodeURIComponent(freeLabel),
+      ].join('::');
+
+      const labelText =
+        showLabels || isSelected ? (freeLabel ? `${p.name} · ${freeLabel}` : p.name) : '';
+
+      return {
+        type: 'Feature',
+        geometry: { type: 'Point', coordinates: [p.lon, p.lat] },
+        properties: {
+          pickId,
+          id: p.id,
+          sprite: `parking:${p.availability}`,
+          iconScale: isSelected ? 0.96 : baseScale,
+          isSelected: isSelected ? 1 : 0,
+          labelText,
+        },
+      };
+    }),
+  };
+}
+
+export function buildParkingLayerSpec(): SymbolLayerSpecification {
+  return {
+    id: PARKING_PINS_LAYER_ID,
+    type: 'symbol',
+    source: PARKING_SOURCE_ID,
+    minzoom: 9.5,
+    layout: {
+      'icon-image': ['get', 'sprite'],
+      'icon-size': ['get', 'iconScale'],
+      'icon-allow-overlap': true,
+      'icon-ignore-placement': true,
+      'text-field': ['get', 'labelText'],
+      'text-font': ['Noto Sans Bold'],
+      'text-size': 10.5,
+      'text-offset': [0, 1.35],
+      'text-anchor': 'top',
+      'text-max-width': 14,
+      'text-optional': true,
+      'text-allow-overlap': false,
+      'symbol-sort-key': ['*', -1, ['get', 'isSelected']],
+    },
+    paint: {
+      'text-color': '#1E3A8A',
+      'text-halo-color': '#FFFFFF',
+      'text-halo-width': 1.8,
+    },
+  };
+}
+
+interface ParkingLayerProps {
+  map: MapLibreMap;
+  visible: boolean;
+  bbox: BoundingBox;
+  altitude: number;
+  selectedParkingId?: string | null;
+  onParkingsCache?: (parkings: ParkingRecord[]) => void;
+}
+
+export function ParkingLayer({
+  map,
+  visible,
+  bbox,
+  altitude,
+  selectedParkingId,
+  onParkingsCache,
+}: ParkingLayerProps) {
+  const [parkings, setParkings] = useState<ParkingRecord[]>([]);
+  const [pollTick, setPollTick] = useState(0);
+  const fcRef = useRef<GeoJSON.FeatureCollection>(EMPTY_FC);
+  const onCacheRef = useRef(onParkingsCache);
+  onCacheRef.current = onParkingsCache;
+
+  useEffect(() => {
+    if (!visible || altitude > MAX_PARKING_ALTITUDE_M) return;
+    const intervalMs = parkings.length === 0 ? 3_000 : 60_000;
+    const timer = window.setInterval(() => {
+      setPollTick((t) => t + 1);
+    }, intervalMs);
+    return () => window.clearInterval(timer);
+  }, [visible, altitude, parkings.length]);
+
+  useEffect(() => {
+    if (!visible || altitude > MAX_PARKING_ALTITUDE_M) {
+      setParkings([]);
+      return;
+    }
+
+    if (bbox.maxLat < 35 || bbox.minLat > 47.6 || bbox.maxLon < 6.4 || bbox.minLon > 19.0) {
+      setParkings([]);
+      return;
+    }
+
+    const controller = new AbortController();
+    const timer = window.setTimeout(async () => {
+      try {
+        const params = new URLSearchParams({
+          minLat: bbox.minLat.toFixed(4),
+          maxLat: bbox.maxLat.toFixed(4),
+          minLon: bbox.minLon.toFixed(4),
+          maxLon: bbox.maxLon.toFixed(4),
+          max: '280',
+        });
+
+        const res = await fetch(`${API_HTTP_BASE}/api/parkings/bbox?${params.toString()}`, {
+          signal: controller.signal,
+        });
+        if (!res.ok) return;
+        const json = (await res.json()) as ParkingsResponse;
+        if (!controller.signal.aborted) {
+          const list = json.parkings ?? [];
+          setParkings(list);
+          onCacheRef.current?.(list);
+        }
+      } catch {
+        // Ignore transient or aborted fetch errors
+      }
+    }, 180);
+
+    return () => {
+      controller.abort();
+      window.clearTimeout(timer);
+    };
+  }, [
+    visible,
+    altitude,
+    bbox.minLat,
+    bbox.maxLat,
+    bbox.minLon,
+    bbox.maxLon,
+    pollTick,
+  ]);
+
+  useEffect(() => {
+    fcRef.current = !visible
+      ? EMPTY_FC
+      : buildParkingFeatures(parkings, altitude, selectedParkingId);
+
+    if (visible && parkings.length > 0 && map.getStyle() && !map.getLayer(PARKING_PINS_LAYER_ID)) {
+      try {
+        ensureStaticMapSprites(map);
+        ensureOverlayAnchors(map);
+        if (!map.getSource(PARKING_SOURCE_ID)) {
+          map.addSource(PARKING_SOURCE_ID, {
+            type: 'geojson',
+            data: fcRef.current,
+          });
+        }
+        map.addLayer(buildParkingLayerSpec(), OVERLAY_ANCHORS.AIRPORTS);
+      } catch {
+        // Style may still be initializing; listener below handles it
+      }
+    }
+
+    const src = map.getSource(PARKING_SOURCE_ID) as GeoJSONSource | undefined;
+    if (src) {
+      src.setData(fcRef.current);
+    }
+  }, [map, visible, parkings, altitude, selectedParkingId]);
+
+  useEffect(() => {
+    const syncLayers = () => {
+      try {
+        if (!map.getStyle()) return;
+        ensureStaticMapSprites(map);
+        ensureOverlayAnchors(map);
+
+        if (!map.getSource(PARKING_SOURCE_ID)) {
+          map.addSource(PARKING_SOURCE_ID, {
+            type: 'geojson',
+            data: fcRef.current,
+          });
+        }
+
+        if (!map.getLayer(PARKING_PINS_LAYER_ID)) {
+          map.addLayer(buildParkingLayerSpec(), OVERLAY_ANCHORS.AIRPORTS);
+        }
+
+        if (map.getLayer(PARKING_PINS_LAYER_ID)) {
+          map.setLayoutProperty(PARKING_PINS_LAYER_ID, 'visibility', visible ? 'visible' : 'none');
+        }
+
+        const src = map.getSource(PARKING_SOURCE_ID) as GeoJSONSource | undefined;
+        if (src) {
+          src.setData(fcRef.current);
+        }
+      } catch (err) {
+        console.warn('[ParkingLayer] Errore sincronizzazione layer:', err);
+      }
+    };
+
+    const onIdleEnsure = () => {
+      if (!map.getLayer(PARKING_PINS_LAYER_ID) || !map.getSource(PARKING_SOURCE_ID)) {
+        syncLayers();
+      }
+    };
+
+    if (map.getStyle()) {
+      syncLayers();
+    }
+    map.on('style.load', syncLayers);
+    map.on('styledata', syncLayers);
+    map.on('load', syncLayers);
+    map.on('idle', onIdleEnsure);
+
+    return () => {
+      map.off('style.load', syncLayers);
+      map.off('styledata', syncLayers);
+      map.off('load', syncLayers);
+      map.off('idle', onIdleEnsure);
+      safeRemoveLayer(map, PARKING_PINS_LAYER_ID);
+      safeRemoveSource(map, PARKING_SOURCE_ID);
+    };
+  }, [map, visible]);
+
+  return null;
+}

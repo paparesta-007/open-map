@@ -1,0 +1,209 @@
+import { useState } from 'react';
+import { Clock, ExternalLink, MapPin, RefreshCw, SquareParking, X } from 'lucide-react';
+import { API_HTTP_BASE } from '../hooks/useStopArrivals';
+import type { ParkingRecord } from '../types';
+
+interface ParkingCardProps {
+  parking: ParkingRecord;
+  onUpdateParking?: (updated: ParkingRecord) => void;
+  onClose: () => void;
+}
+
+function formatUpdatedAt(raw?: string): string | null {
+  if (!raw) return null;
+  const parsed = Date.parse(raw);
+  if (!Number.isNaN(parsed)) {
+    return new Date(parsed).toLocaleString('it-IT', {
+      day: '2-digit',
+      month: '2-digit',
+      hour: '2-digit',
+      minute: '2-digit',
+    });
+  }
+  return raw;
+}
+
+export function ParkingCard({ parking, onUpdateParking, onClose }: ParkingCardProps) {
+  const [refreshing, setRefreshing] = useState(false);
+
+  const handleRefresh = async () => {
+    setRefreshing(true);
+    try {
+      const res = await fetch(`${API_HTTP_BASE}/api/parkings/${encodeURIComponent(parking.id)}`);
+      if (res.ok) {
+        const data = (await res.json()) as { parking?: ParkingRecord };
+        if (data.parking) onUpdateParking?.(data.parking);
+      }
+    } catch {
+      // ignore transient error
+    } finally {
+      setRefreshing(false);
+    }
+  };
+
+  const statusMeta =
+    parking.availability === 'full'
+      ? {
+          label: 'Completo',
+          pillClass: 'border-red-300 bg-red-50 text-red-800',
+          barClass: 'bg-red-500',
+          freeClass: 'text-red-600',
+        }
+      : parking.availability === 'low'
+        ? {
+            label: 'Pochi posti',
+            pillClass: 'border-amber-300 bg-amber-50 text-amber-800',
+            barClass: 'bg-amber-500',
+            freeClass: 'text-amber-600',
+          }
+        : {
+            label: 'Disponibile',
+            pillClass: 'border-emerald-300 bg-emerald-50 text-emerald-800',
+            barClass: 'bg-emerald-500',
+            freeClass: 'text-emerald-600',
+          };
+
+  const mapsUrl = `https://www.google.com/maps/search/?api=1&query=${parking.lat},${parking.lon}`;
+  const updatedText = formatUpdatedAt(parking.updatedAt);
+
+  return (
+    <aside className="pointer-events-auto fixed bottom-14 left-4 z-20 w-[364px] max-w-[calc(100vw-2rem)] max-h-[68vh] flex flex-col rounded-2xl border border-neutral-200 bg-[#ffffff] text-neutral-900 shadow-lg shadow-black/5">
+      {/* Header */}
+      <div className="border-b border-neutral-200 px-3.5 py-3">
+        <div className="flex items-start justify-between gap-2">
+          <div className="min-w-0">
+            <div className="flex flex-wrap items-center gap-1.5">
+              <span className="inline-flex items-center gap-1 rounded-full border border-blue-300 bg-blue-50 px-2 py-0.5 text-[10px] font-bold text-blue-900">
+                <SquareParking className="h-3 w-3 text-blue-700" />
+                Parcheggio Live
+              </span>
+              <span className={`rounded-full border px-2 py-0.5 text-[10px] font-semibold ${statusMeta.pillClass}`}>
+                {statusMeta.label}
+              </span>
+            </div>
+            <h3 className="mt-1 truncate text-sm font-semibold text-neutral-900">{parking.name}</h3>
+            <p className="mt-0.5 flex items-center gap-1 text-[11px] text-neutral-500">
+              <MapPin className="h-3 w-3 shrink-0 text-neutral-400" />
+              <span className="truncate">
+                {[parking.city, parking.address].filter(Boolean).join(' · ')}
+              </span>
+            </p>
+          </div>
+          <button
+            type="button"
+            onClick={onClose}
+            aria-label="Chiudi parcheggio"
+            className="rounded-lg p-1 text-neutral-400 transition hover:bg-neutral-100 hover:text-neutral-700 cursor-pointer"
+          >
+            <X className="h-4 w-4" />
+          </button>
+        </div>
+      </div>
+
+      {/* Body */}
+      <div className="flex-1 overflow-y-auto px-3.5 py-3 space-y-3">
+        {/* Live spot counters */}
+        <div className="rounded-xl border border-neutral-200 bg-neutral-50/70 p-3">
+          <div className="grid grid-cols-3 gap-2 text-center">
+            <div>
+              <div className="text-[10px] font-medium uppercase tracking-wide text-neutral-500">
+                Liberi
+              </div>
+              <div className={`font-mono text-xl font-bold ${statusMeta.freeClass}`}>
+                {parking.freeSpots !== null ? parking.freeSpots.toLocaleString('it-IT') : 'N/D'}
+              </div>
+            </div>
+            <div className="border-x border-neutral-200">
+              <div className="text-[10px] font-medium uppercase tracking-wide text-neutral-500">
+                Occupati
+              </div>
+              <div className="font-mono text-xl font-bold text-neutral-800">
+                {parking.occupiedSpots !== null
+                  ? parking.occupiedSpots.toLocaleString('it-IT')
+                  : 'N/D'}
+              </div>
+            </div>
+            <div>
+              <div className="text-[10px] font-medium uppercase tracking-wide text-neutral-500">
+                Totali
+              </div>
+              <div className="font-mono text-xl font-bold text-neutral-700">
+                {parking.totalSpots !== null ? parking.totalSpots.toLocaleString('it-IT') : 'N/D'}
+              </div>
+            </div>
+          </div>
+
+          {parking.occupancyPct !== null && (
+            <div className="mt-2.5">
+              <div className="mb-1 flex items-center justify-between text-[10px] text-neutral-500">
+                <span>Occupazione attuale</span>
+                <span className="font-mono font-semibold text-neutral-700">
+                  {parking.occupancyPct}%
+                </span>
+              </div>
+              <div className="h-2 w-full overflow-hidden rounded-full bg-neutral-200">
+                <div
+                  className={`h-full rounded-full transition-all ${statusMeta.barClass}`}
+                  style={{ width: `${Math.min(100, Math.max(2, parking.occupancyPct))}%` }}
+                />
+              </div>
+            </div>
+          )}
+        </div>
+
+        {/* Details */}
+        <div className="space-y-1.5 text-[11px] text-neutral-600">
+          {parking.operator && (
+            <div className="flex items-center justify-between gap-2">
+              <span className="text-neutral-400">Gestore</span>
+              <span className="font-medium text-neutral-800 text-right">{parking.operator}</span>
+            </div>
+          )}
+          {parking.schedule && (
+            <div className="flex items-start justify-between gap-2">
+              <span className="text-neutral-400 shrink-0">Orario</span>
+              <span className="font-medium text-neutral-700 text-right">{parking.schedule}</span>
+            </div>
+          )}
+          {parking.tariffs && (
+            <div className="flex items-start justify-between gap-2">
+              <span className="text-neutral-400 shrink-0">Tariffe</span>
+              <span className="font-medium text-neutral-700 text-right">{parking.tariffs}</span>
+            </div>
+          )}
+          {updatedText && (
+            <div className="flex items-center justify-between gap-2">
+              <span className="inline-flex items-center gap-1 text-neutral-400">
+                <Clock className="h-3 w-3" />
+                Aggiornato
+              </span>
+              <span className="font-mono text-[10px] text-neutral-600">{updatedText}</span>
+            </div>
+          )}
+        </div>
+
+        {/* Actions */}
+        <div className="flex items-center gap-2 pt-1">
+          <button
+            type="button"
+            onClick={handleRefresh}
+            disabled={refreshing}
+            className="inline-flex flex-1 items-center justify-center gap-1.5 rounded-xl border border-neutral-200 bg-neutral-50 px-3 py-1.5 text-xs font-medium text-neutral-700 transition hover:bg-neutral-100 disabled:opacity-50 cursor-pointer"
+          >
+            <RefreshCw className={`h-3.5 w-3.5 ${refreshing ? 'animate-spin' : ''}`} />
+            <span>Aggiorna</span>
+          </button>
+          <a
+            href={mapsUrl}
+            target="_blank"
+            rel="noopener noreferrer"
+            className="inline-flex flex-1 items-center justify-center gap-1.5 rounded-xl bg-blue-600 px-3 py-1.5 text-xs font-medium text-white transition hover:bg-blue-700"
+          >
+            <ExternalLink className="h-3.5 w-3.5" />
+            <span>Naviga</span>
+          </a>
+        </div>
+      </div>
+    </aside>
+  );
+}
