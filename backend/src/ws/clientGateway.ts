@@ -14,6 +14,8 @@ interface ClientSession {
 }
 
 const VALID_TYPES = new Set<VehicleType>(['aircraft', 'ship', 'train', 'metro', 'tram', 'bus']);
+const MEDIUM_VIEW_URBAN_ALTITUDE_M = 22_000;
+const HIGH_VIEW_RAIL_ALTITUDE_M = 1_800_000;
 
 const DEFAULT_BBOX: BoundingBox = {
   minLat: -85,
@@ -141,24 +143,31 @@ export class ClientGateway {
     if (session.ws.readyState !== WebSocket.OPEN) return;
 
     const maxResults =
-      session.altitude < 30_000
-        ? 1400
-        : session.altitude < 180_000
-          ? 750
-          : session.altitude < 700_000
+      session.altitude < 6_000
+        ? 750
+        : session.altitude < 14_000
+          ? 520
+          : session.altitude < 22_000
             ? 380
-            : session.altitude < 2_500_000
-              ? 240
-              : 160;
+            : session.altitude < 180_000
+              ? 320
+              : session.altitude < 700_000
+                ? 220
+                : 140;
 
-    // Server-side zoom declutter so high-altitude snapshots never serialize thousands of hidden urban buses
+    // Medium/wide view declutter: show only trains & aircraft above 22km unless user isolated urban/ship filters;
+    // zoom in <= 22km to reveal all buses, pullman, trams, metros and ships without bloating snapshots/memory.
     const shouldDeclutter = session.hasSubscribed && !session.search?.trim();
+    const hasMacroFilter =
+      session.filters.includes('aircraft') || session.filters.includes('train');
     const effectiveFilters = shouldDeclutter
       ? session.filters.filter((type) => {
-          if ((type === 'bus' || type === 'tram' || type === 'metro') && session.altitude > 140_000) {
-            return false;
+          if (session.altitude > MEDIUM_VIEW_URBAN_ALTITUDE_M && hasMacroFilter) {
+            if (type === 'bus' || type === 'tram' || type === 'metro' || type === 'ship') {
+              return false;
+            }
           }
-          if (type === 'train' && session.altitude > 320_000) {
+          if (type === 'train' && session.altitude > HIGH_VIEW_RAIL_ALTITUDE_M) {
             return false;
           }
           return true;

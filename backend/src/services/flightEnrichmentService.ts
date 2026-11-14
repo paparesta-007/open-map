@@ -28,6 +28,7 @@ interface RawAirframeData {
   photoThumbUrl?: string;
   photoAuthor?: string;
   photoLink?: string;
+  photos?: Array<{ url: string; thumbUrl?: string; author?: string; link?: string }>;
 }
 
 interface RawCallsignRoute {
@@ -236,6 +237,7 @@ export class FlightEnrichmentService {
       photoThumbUrl: airframe.photoThumbUrl,
       photoAuthor: airframe.photoAuthor,
       photoLink: airframe.photoLink,
+      photos: airframe.photos,
       originAirport: origin,
       destinationAirport: destination,
       totalDistanceKm,
@@ -309,14 +311,34 @@ export class FlightEnrichmentService {
           }>;
         }
       ).photos;
-      const first = Array.isArray(photos) ? photos[0] : undefined;
-      if (first) {
-        const largeSrc = first.thumbnail_large?.src || first.thumbnail?.src;
-        if (largeSrc) {
-          result.photoUrl = largeSrc;
-          result.photoThumbUrl = first.thumbnail?.src || largeSrc;
-          result.photoAuthor = first.photographer;
-          result.photoLink = first.link;
+      if (Array.isArray(photos)) {
+        const collected: NonNullable<RawAirframeData['photos']> = [];
+        for (const item of photos) {
+          const largeSrc = item.thumbnail_large?.src || item.thumbnail?.src;
+          if (!largeSrc) continue;
+          if (collected.some((p) => p.url === largeSrc)) continue;
+          collected.push({
+            url: largeSrc,
+            thumbUrl: item.thumbnail?.src || largeSrc,
+            author: item.photographer,
+            link: item.link,
+          });
+          if (collected.length >= 5) break;
+        }
+        if (result.photoUrl && !collected.some((p) => p.url === result.photoUrl)) {
+          collected.push({
+            url: result.photoUrl,
+            thumbUrl: result.photoThumbUrl || result.photoUrl,
+          });
+        }
+        if (collected.length > 0) {
+          result.photos = collected;
+          if (!result.photoUrl) {
+            result.photoUrl = collected[0].url;
+            result.photoThumbUrl = collected[0].thumbUrl;
+            result.photoAuthor = collected[0].author;
+            result.photoLink = collected[0].link;
+          }
         }
       }
     }

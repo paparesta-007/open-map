@@ -15,7 +15,7 @@ const MAX_SPEED_BY_TYPE: Record<VehicleType, number> = {
   ship: 25,
 };
 
-const CONCURRENCY = 4;
+const CONCURRENCY = 6;
 
 export class TransitWorker {
   private readonly store: InMemorySpatialStore;
@@ -23,6 +23,8 @@ export class TransitWorker {
   private readonly intervalMs: number;
   private readonly feedStopsCache = new Map<string, Map<string, { lat: number; lon: number }>>();
   private readonly loadingStops = new Map<string, Promise<Map<string, { lat: number; lon: number }>>>();
+  private readonly consecutiveFailures = new Map<string, number>();
+  private pollCycle = 0;
   private timer?: NodeJS.Timeout;
   private isPolling = false;
 
@@ -104,10 +106,18 @@ export class TransitWorker {
   async pollAll(): Promise<void> {
     if (this.isPolling) return;
     this.isPolling = true;
+    this.pollCycle++;
 
     try {
-      for (let i = 0; i < this.feeds.length; i += CONCURRENCY) {
-        const chunk = this.feeds.slice(i, i + CONCURRENCY);
+      const dueFeeds = this.feeds.filter((feed) => {
+        const fails = this.consecutiveFailures.get(feed.id) ?? 0;
+        if (fails >= 3) {
+          return this.pollCycle % 4 === 0;
+        }
+        return true;
+      });
+      for (let i = 0; i < dueFeeds.length; i += CONCURRENCY) {
+        const chunk = dueFeeds.slice(i, i + CONCURRENCY);
         await Promise.allSettled(chunk.map((feed) => this.pollFeed(feed)));
       }
     } finally {
@@ -333,9 +343,14 @@ export class TransitWorker {
       if (batch.length > 0) {
         this.store.upsertBatch(batch);
       }
+      this.consecutiveFailures.delete(feedCfg.id);
     } catch (err) {
-      const msg = err instanceof Error ? err.message : String(err);
-      console.warn(`[TransitWorker] Feed ${feedCfg.id} non raggiungibile: ${msg}`);
+      const fails = (this.consecutiveFailures.get(feedCfg.id) ?? 0) + 1;
+      this.consecutiveFailures.set(feedCfg.id, fails);
+      if (fails <= 2 || fails % 5 === 0) {
+        const msg = err instanceof Error ? err.message : String(err);
+        console.warn(`[TransitWorker] Feed ${feedCfg.id} non raggiungibile: ${msg}`);
+      }
     }
   }
 }
