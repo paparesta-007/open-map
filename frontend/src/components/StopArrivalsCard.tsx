@@ -6,6 +6,7 @@ import { formatClockTime, formatCompactMinutes, formatDelayStatus } from '../uti
 import { OperatorBadge, resolveOperatorLogo } from '../utils/operatorLogos';
 import { VehicleGlyph } from '../utils/vehicleIcons';
 import { CardActionBar } from './CardActionBar';
+import { ResponsiveSheet } from './ResponsiveSheet';
 
 interface StopArrivalsCardProps {
   stop: StopSelection;
@@ -90,7 +91,7 @@ export function StopArrivalsCard({
   );
 
   return (
-    <aside className="pointer-events-auto fixed top-0 right-0 bottom-0 z-30 flex h-screen w-[416px] max-w-[100vw] flex-col border-l border-neutral-200/80 bg-white/95 text-[#1D1D1F] shadow-xl backdrop-blur-md">
+    <ResponsiveSheet onClose={onClose} initialSnap="half" ariaLabel="Orari fermata">
       {/* Header */}
       <div className="border-b border-neutral-200/80 px-5 py-4">
         <div className="flex items-start justify-between gap-2">
@@ -397,6 +398,6 @@ export function StopArrivalsCard({
           })
         )}
       </div>
-    </aside>
+    </ResponsiveSheet>
   );
 }

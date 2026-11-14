@@ -38,6 +38,7 @@ import type {
 import { OperatorBadge, resolveTripLegVisual } from '../utils/operatorLogos';
 import { formatClockTime, formatCompactMinutes, formatDelayBadge } from '../utils/routeFormatting';
 import { VehicleGlyph } from '../utils/vehicleIcons';
+import { ResponsiveSheet, type SheetSnap } from './ResponsiveSheet';
 
 type ModeFilter = 'all' | 'transit' | 'train' | 'car' | 'bike' | 'walk' | 'flight';
 type SortBy = 'fastest' | 'cheapest' | 'fewest_transfers' | 'greenest';
@@ -259,6 +260,7 @@ export function TripPlannerPanel({
 }: TripPlannerPanelProps) {
   const [fromQuery, setFromQuery] = useState(from?.name ?? '');
   const [toQuery, setToQuery] = useState(to?.name ?? '');
+  const [sheetSnap, setSheetSnap] = useState<SheetSnap>('half');
   const [activeField, setActiveField] = useState<'from' | 'to' | null>(null);
   const [suggestions, setSuggestions] = useState<AutocompleteCandidate[]>([]);
   const [timingMode, setTimingMode] = useState<TimingMode>('now');
@@ -510,7 +512,15 @@ export function TripPlannerPanel({
   }, [activeOption, filteredAndSortedOptions, selectedOptionId, onSelectOption]);
 
   return (
-    <aside className="pointer-events-auto fixed top-0 right-0 bottom-0 z-30 flex h-screen w-[416px] max-w-[100vw] flex-col border-l border-neutral-200 bg-white text-[#14171C] shadow-[-8px_0_28px_rgba(20,23,28,0.08)]">
+    <ResponsiveSheet
+      onClose={onClose}
+      initialSnap="half"
+      snap={sheetSnap}
+      onSnapChange={setSheetSnap}
+      forcedSnap={mapPickTarget ? 'peek' : null}
+      ariaLabel="Pianifica percorso A->B"
+      desktopClassName="pointer-events-auto fixed top-0 right-0 bottom-0 z-30 flex h-[100dvh] w-[416px] max-w-[100vw] flex-col border-l border-neutral-200 bg-white text-[#14171C] shadow-[-8px_0_28px_rgba(20,23,28,0.08)]"
+    >
       {/* Spacious Apple-style Header */}
       <div className="shrink-0 border-b border-neutral-200 px-5 pt-4 pb-3">
         <div className="flex items-center justify-between gap-2">
@@ -572,13 +582,16 @@ export function TripPlannerPanel({
               <input
                 type="text"
                 value={fromQuery}
-                onFocus={() => setActiveField('from')}
+                onFocus={() => {
+                  setActiveField('from');
+                  setSheetSnap('full');
+                }}
                 onChange={(e) => {
                   setFromQuery(e.target.value);
                   setActiveField('from');
                 }}
                 placeholder="Origine"
-                className="w-full bg-transparent px-2.5 py-2 text-[13px] text-neutral-900 placeholder-neutral-400 outline-none"
+                className="w-full bg-transparent px-2.5 py-2.5 md:py-2 text-[15px] md:text-[13px] text-neutral-900 placeholder-neutral-400 outline-none"
               />
               <button
                 type="button"
@@ -610,13 +623,16 @@ export function TripPlannerPanel({
               <input
                 type="text"
                 value={toQuery}
-                onFocus={() => setActiveField('to')}
+                onFocus={() => {
+                  setActiveField('to');
+                  setSheetSnap('full');
+                }}
                 onChange={(e) => {
                   setToQuery(e.target.value);
                   setActiveField('to');
                 }}
                 placeholder="Destinazione"
-                className="w-full bg-transparent px-2.5 py-2 text-[13px] text-neutral-900 placeholder-neutral-400 outline-none"
+                className="w-full bg-transparent px-2.5 py-2.5 md:py-2 text-[15px] md:text-[13px] text-neutral-900 placeholder-neutral-400 outline-none"
               />
               <button
                 type="button"
@@ -1463,6 +1479,6 @@ export function TripPlannerPanel({
           </div>
         )}
       </div>
-    </aside>
+    </ResponsiveSheet>
   );
 }

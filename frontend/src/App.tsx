@@ -1758,10 +1758,10 @@ export default function App() {
 
       {/* Map Point Pick Banner for A->B Route Planner */}
       {mapPickTarget && (
-        <div className="pointer-events-auto fixed top-4 left-1/2 z-40 flex -translate-x-1/2 items-center gap-2 rounded-full border border-neutral-900 bg-neutral-900 px-4 py-1.5 text-xs font-semibold text-white shadow-lg">
-          <Crosshair className="h-3.5 w-3.5 animate-pulse text-emerald-400" />
-          <span>
-            Clicca sulla mappa per scegliere {mapPickTarget === 'from' ? 'Partenza (A)' : 'Arrivo (B)'}
+        <div className="pointer-events-auto fixed top-[max(4.75rem,calc(env(safe-area-inset-top)+4rem))] left-1/2 z-40 flex max-w-[calc(100vw-1.5rem)] -translate-x-1/2 items-center gap-2 rounded-full border border-neutral-900 bg-neutral-900 px-4 py-2 text-xs font-semibold text-white shadow-lg md:top-4 md:py-1.5">
+          <Crosshair className="h-3.5 w-3.5 shrink-0 animate-pulse text-emerald-400" />
+          <span className="truncate">
+            Tocca la mappa per {mapPickTarget === 'from' ? 'Partenza (A)' : 'Arrivo (B)'}
           </span>
           <button
             type="button"
@@ -1776,7 +1776,7 @@ export default function App() {
 
       {/* Non-overlapping Notification / Reminder Toast */}
       {toastMessage && (
-        <div className="pointer-events-auto fixed top-16 left-1/2 z-40 flex max-w-[90vw] -translate-x-1/2 items-center gap-2 rounded-full border border-neutral-200 bg-[#ffffff] px-4 py-1.5 text-xs font-medium text-neutral-900 shadow-lg">
+        <div className="pointer-events-auto fixed top-[max(7.25rem,calc(env(safe-area-inset-top)+6.75rem))] left-1/2 z-40 flex max-w-[calc(100vw-1.5rem)] -translate-x-1/2 items-center gap-2 rounded-full border border-neutral-200 bg-[#ffffff] px-4 py-1.5 text-xs font-medium text-neutral-900 shadow-lg md:top-16 md:max-w-[90vw]">
           <Bell className="h-3.5 w-3.5 shrink-0 text-indigo-600" />
           <span className="truncate">{toastMessage}</span>
           <button

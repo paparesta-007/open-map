@@ -5,6 +5,13 @@ import { VehicleGlyph } from '../utils/vehicleIcons';
 
 export function HoverTooltip({ info }: { info: HoveredItemInfo | null }) {
   if (!info) return null;
+  if (
+    typeof window !== 'undefined' &&
+    typeof window.matchMedia === 'function' &&
+    !window.matchMedia('(hover: hover)').matches
+  ) {
+    return null;
+  }
 
   const left = `${Math.min(window.innerWidth - 230, info.x + 14)}px`;
   const top = `${Math.max(12, info.y - 16)}px`;

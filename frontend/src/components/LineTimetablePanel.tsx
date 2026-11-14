@@ -25,6 +25,7 @@ import {
   formatDelayBadge,
 } from '../utils/routeFormatting';
 import { VehicleGlyph } from '../utils/vehicleIcons';
+import { ResponsiveSheet, type SheetSnap } from './ResponsiveSheet';
 
 export interface TimetableTarget {
   feedId: string;
@@ -67,6 +68,7 @@ export function LineTimetablePanel({
   const [showFullDay, setShowFullDay] = useState(false);
   const [stopFilterIdx, setStopFilterIdx] = useState<number | null>(null);
   const [refreshNonce, setRefreshNonce] = useState(0);
+  const [sheetSnap, setSheetSnap] = useState<SheetSnap>('half');
 
   // Load lines operating around the current map center when browsing Directory
   useEffect(() => {
@@ -204,7 +206,13 @@ export function LineTimetablePanel({
     : null;
 
   return (
-    <aside className="pointer-events-auto fixed top-0 right-0 bottom-0 z-30 flex h-screen w-[416px] max-w-[100vw] flex-col border-l border-neutral-200/80 bg-white/95 text-[#1D1D1F] shadow-xl backdrop-blur-md">
+    <ResponsiveSheet
+      onClose={onClose}
+      initialSnap="half"
+      snap={sheetSnap}
+      onSnapChange={setSheetSnap}
+      ariaLabel="Orari completi linee"
+    >
       {/* Header */}
       <div className="shrink-0 border-b border-neutral-100 px-5 pt-4 pb-3.5">
         <div className="flex items-start justify-between gap-3">
@@ -264,9 +272,10 @@ export function LineTimetablePanel({
               <input
                 type="text"
                 value={dirSearch}
+                onFocus={() => setSheetSnap('full')}
                 onChange={(e) => setDirSearch(e.target.value)}
                 placeholder="Cerca linea, operatore o tratta (4, 58, M1, RV...)"
-                className="w-full bg-transparent px-2.5 text-[13.5px] text-[#1D1D1F] placeholder-neutral-400 outline-none"
+                className="w-full bg-transparent px-2.5 text-[15px] md:text-[13.5px] text-[#1D1D1F] placeholder-neutral-400 outline-none"
               />
             </div>
 
@@ -736,6 +745,6 @@ export function LineTimetablePanel({
           </>
         )}
       </div>
-    </aside>
+    </ResponsiveSheet>
   );
 }

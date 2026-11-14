@@ -503,13 +503,21 @@ export function GlobeViewer({
       if (lon > maxLon) maxLon = lon;
     }
 
+    const isMobile = typeof window !== 'undefined' && window.innerWidth < 768;
     mapInstance.fitBounds(
       [
         [minLon, minLat],
         [maxLon, maxLat],
       ],
       {
-        padding: { top: 80, bottom: 90, left: 70, right: 420 },
+        padding: isMobile
+          ? {
+              top: 104,
+              bottom: Math.round(window.innerHeight * 0.46),
+              left: 28,
+              right: 28,
+            }
+          : { top: 80, bottom: 90, left: 70, right: 440 },
         maxZoom: 15.6,
         duration: 950,
       },

@@ -2,6 +2,7 @@ import { Fuel, MapPin, X } from 'lucide-react';
 import type { FuelPriceEntry, FuelStationRecord } from '../types';
 import { getFuelBrandBadgeStyle, getFuelBrandLogoPath } from '../utils/vehicleIcons';
 import { CardActionBar } from './CardActionBar';
+import { ResponsiveSheet } from './ResponsiveSheet';
 
 interface FuelStationCardProps {
   station: FuelStationRecord;
@@ -107,7 +108,7 @@ export function FuelStationCard({
   };
 
   return (
-    <aside className="pointer-events-auto fixed top-0 right-0 bottom-0 z-30 flex h-screen w-[416px] max-w-[100vw] flex-col border-l border-neutral-200/80 bg-white/95 text-[#1D1D1F] shadow-xl backdrop-blur-md">
+    <ResponsiveSheet onClose={onClose} initialSnap="half" ariaLabel="Dettagli distributore">
       {/* Header */}
       <div className="border-b border-neutral-100 px-5 py-4">
         <div className="flex items-start justify-between gap-3">
@@ -243,6 +244,6 @@ export function FuelStationCard({
         <span>Fonte MIMIT</span>
         {extractedAt && <span className="tabular-nums">{extractedAt}</span>}
       </div>
-    </aside>
+    </ResponsiveSheet>
   );
 }

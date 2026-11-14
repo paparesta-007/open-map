@@ -447,13 +447,13 @@ export function FilterHUD({
 
   return (
     <>
-      {/* Top-Left Swiss Cartographic Command Strip */}
-      <div className="pointer-events-none fixed top-3.5 left-4 z-20 flex flex-col gap-1.5 max-w-[calc(100vw-2rem)]">
-        <div className="flex flex-wrap items-center gap-2">
+      {/* Top-Left Swiss Cartographic Command Strip (Full-Width Touch Bar on Mobile) */}
+      <div className="pointer-events-none fixed top-[max(0.75rem,env(safe-area-inset-top))] left-3 right-3 z-20 flex flex-col gap-1.5 md:right-auto md:top-3.5 md:left-4 md:max-w-[calc(100vw-2rem)]">
+        <div className="flex items-center gap-2">
           {/* Search Bar + Dropdown */}
-          <div ref={searchBoxContainerRef} className="pointer-events-auto relative flex flex-col gap-1.5">
-            <div className="flex h-9 w-[296px] max-w-full items-center rounded-xl border border-[#E5E7EB] bg-white shadow-xs transition focus-within:border-[#1D4ED8]">
-              <Search className="ml-3 h-3.5 w-3.5 shrink-0 text-[#5C6573]" />
+          <div ref={searchBoxContainerRef} className="pointer-events-auto relative flex flex-1 flex-col gap-1.5 md:flex-none">
+            <div className="flex h-11 w-full items-center rounded-2xl border border-[#E5E7EB] bg-white/95 shadow-sm backdrop-blur-md transition focus-within:border-[#1D4ED8] md:h-9 md:w-[296px] md:rounded-xl md:bg-white md:shadow-xs">
+              <Search className="ml-3.5 h-4 w-4 shrink-0 text-[#5C6573] md:ml-3 md:h-3.5 md:w-3.5" />
               <input
                 ref={inputRef}
                 type="text"
@@ -519,7 +519,7 @@ export function FilterHUD({
                   }
                 }}
                 placeholder="Cerca fermate, linee, targhe, indirizzi..."
-                className="w-full bg-transparent py-2 pr-2 pl-2 text-xs text-[#14171C] placeholder-[#9CA3AF] outline-none"
+                className="w-full bg-transparent py-2 pr-2 pl-2.5 text-[15px] text-[#14171C] placeholder-[#9CA3AF] outline-none md:pl-2 md:text-xs"
               />
               {search ? (
                 <button
@@ -553,7 +553,7 @@ export function FilterHUD({
 
             {/* Empty-focus Quick Access Panel */}
             {searchFocused && !search.trim() && (
-              <div className="w-[320px] max-w-full max-h-[58vh] overflow-y-auto drawer-scroll rounded-xl border border-[#E5E7EB] bg-white p-2.5 shadow-lg">
+              <div className="w-full max-h-[60dvh] overflow-y-auto drawer-scroll rounded-2xl border border-[#E5E7EB] bg-white p-3 shadow-xl md:w-[320px] md:max-h-[58vh] md:rounded-xl md:p-2.5 md:shadow-lg">
                 {(onOpenPlanner || onOpenNearby || onOpenTimetable) && (
                   <div className="flex flex-wrap gap-1.5 pb-2 border-b border-[#E5E7EB]">
                     {onOpenPlanner && (
@@ -713,7 +713,7 @@ export function FilterHUD({
 
             {/* Unified Multi-Category Search Dropdown */}
             {searchFocused && search.trim().length >= 2 && (
-              <div className="w-[340px] max-w-full max-h-[58vh] flex flex-col rounded-xl border border-[#E5E7EB] bg-white shadow-lg overflow-hidden">
+              <div className="flex w-full max-h-[60dvh] flex-col overflow-hidden rounded-2xl border border-[#E5E7EB] bg-white shadow-xl md:w-[340px] md:max-h-[58vh] md:rounded-xl md:shadow-lg">
                 <div className="flex shrink-0 items-center gap-1 overflow-x-auto no-scrollbar border-b border-[#E5E7EB] bg-[#F7F8FA] px-2 py-1.5">
                   {SEARCH_TABS.map((tab) => {
                     const count = tabCounts[tab.id];
@@ -754,7 +754,7 @@ export function FilterHUD({
 
                   {visibleItems.map((entry, idx) => {
                     const isHighlighted = idx === activeResultIdx;
-                    const rowCls = `flex w-full items-center justify-between gap-2 px-3 py-2 text-left transition cursor-pointer ${
+                    const rowCls = `flex w-full items-center justify-between gap-2 px-3 py-2.5 md:py-2 text-left transition cursor-pointer ${
                       isHighlighted ? 'bg-[#F7F8FA]' : 'hover:bg-[#F7F8FA]/70'
                     }`;
 
@@ -961,9 +961,26 @@ export function FilterHUD({
             )}
           </div>
 
-          {/* Primary Action Segmented Control */}
+          {/* Mobile Quick GPS Locate Button */}
+          {onLocateMe && (
+            <button
+              type="button"
+              onClick={onLocateMe}
+              title="Centra sulla mia posizione"
+              aria-label="Centra sulla mia posizione"
+              className={`pointer-events-auto flex h-11 w-11 shrink-0 items-center justify-center rounded-2xl border border-[#E5E7EB] bg-white/95 shadow-sm backdrop-blur-md transition cursor-pointer md:hidden ${
+                locatingUser
+                  ? 'border-[#93C5FD] bg-[#EFF6FF] text-[#1D4ED8] animate-pulse'
+                  : 'text-[#14171C] active:scale-95'
+              }`}
+            >
+              <LocateFixed className="h-4.5 w-4.5" />
+            </button>
+          )}
+
+          {/* Primary Action Segmented Control (Desktop) */}
           {(onOpenPlanner || onOpenNearby || onOpenTimetable) && (
-            <div className="pointer-events-auto inline-flex h-9 items-center gap-0.5 rounded-xl border border-neutral-200/90 bg-white/95 p-0.5 shadow-xs backdrop-blur-md">
+            <div className="pointer-events-auto hidden h-9 items-center gap-0.5 rounded-xl border border-neutral-200/90 bg-white/95 p-0.5 shadow-xs backdrop-blur-md md:inline-flex">
               {onOpenPlanner && (
                 <button
                   type="button"
@@ -1014,7 +1031,7 @@ export function FilterHUD({
         </div>
 
         {/* Compact Single-Line Layer & Mode Strip */}
-        <div className="pointer-events-auto inline-flex w-fit max-w-full items-center gap-0.5 overflow-x-auto no-scrollbar rounded-xl border border-neutral-200/90 bg-white/95 px-1 py-0.5 shadow-xs backdrop-blur-md">
+        <div className="pointer-events-auto inline-flex w-full items-center gap-1 overflow-x-auto no-scrollbar rounded-2xl border border-neutral-200/90 bg-white/95 px-1.5 py-1 shadow-xs backdrop-blur-md md:w-fit md:max-w-full md:gap-0.5 md:rounded-xl md:px-1 md:py-0.5">
           {ALL_VEHICLE_TYPES.map((type) => {
             const theme = CATEGORY_THEMES[type];
             const active = activeFilters.includes(type);
@@ -1023,7 +1040,7 @@ export function FilterHUD({
                 key={type}
                 type="button"
                 onClick={() => onToggleFilter(type)}
-                className={`inline-flex h-6 shrink-0 items-center gap-1 rounded-lg px-1.5 text-[11px] font-medium transition cursor-pointer ${
+                className={`inline-flex h-7 shrink-0 items-center gap-1.5 rounded-xl px-2.5 text-[12px] font-medium transition cursor-pointer md:h-6 md:gap-1 md:rounded-lg md:px-1.5 md:text-[11px] ${
                   active
                     ? 'bg-neutral-100/90 text-[#1D1D1F]'
                     : 'text-neutral-400 hover:text-[#6E6E73]'
@@ -1059,14 +1076,14 @@ export function FilterHUD({
             <button
               type="button"
               onClick={onToggleParkings}
-              className={`inline-flex h-6 shrink-0 items-center gap-1 rounded-lg px-1.5 text-[11px] font-medium transition cursor-pointer ${
+              className={`inline-flex h-7 shrink-0 items-center gap-1.5 rounded-xl px-2.5 text-[12px] font-medium transition cursor-pointer md:h-6 md:gap-1 md:rounded-lg md:px-1.5 md:text-[11px] ${
                 showParkings
                   ? 'bg-[#EFF6FF] text-[#1D4ED8]'
                   : 'text-neutral-400 hover:text-[#6E6E73]'
               }`}
               title="Parcheggi pubblici live"
             >
-              <SquareParking className="h-3 w-3" />
+              <SquareParking className="h-3.5 w-3.5 md:h-3 md:w-3" />
               <span>Park</span>
             </button>
           )}
@@ -1075,14 +1092,14 @@ export function FilterHUD({
             <button
               type="button"
               onClick={onToggleMicromobility}
-              className={`inline-flex h-6 shrink-0 items-center gap-1 rounded-lg px-1.5 text-[11px] font-medium transition cursor-pointer ${
+              className={`inline-flex h-7 shrink-0 items-center gap-1.5 rounded-xl px-2.5 text-[12px] font-medium transition cursor-pointer md:h-6 md:gap-1 md:rounded-lg md:px-1.5 md:text-[11px] ${
                 showMicromobility
                   ? 'bg-[#ECFDF5] text-[#15803D]'
                   : 'text-neutral-400 hover:text-[#6E6E73]'
               }`}
               title="Sharing bici e monopattini"
             >
-              <Bike className="h-3 w-3" />
+              <Bike className="h-3.5 w-3.5 md:h-3 md:w-3" />
               <span>Sharing</span>
             </button>
           )}
@@ -1091,14 +1108,14 @@ export function FilterHUD({
             <button
               type="button"
               onClick={onToggleFuel}
-              className={`inline-flex h-6 shrink-0 items-center gap-1 rounded-lg px-1.5 text-[11px] font-medium transition cursor-pointer ${
+              className={`inline-flex h-7 shrink-0 items-center gap-1.5 rounded-xl px-2.5 text-[12px] font-medium transition cursor-pointer md:h-6 md:gap-1 md:rounded-lg md:px-1.5 md:text-[11px] ${
                 showFuel
                   ? 'bg-[#FEF3C7] text-[#B45309]'
                   : 'text-neutral-400 hover:text-[#6E6E73]'
               }`}
               title="Prezzi carburanti MIMIT"
             >
-              <Fuel className="h-3 w-3" />
+              <Fuel className="h-3.5 w-3.5 md:h-3 md:w-3" />
               <span>Carb.</span>
             </button>
           )}
@@ -1107,14 +1124,14 @@ export function FilterHUD({
             <button
               type="button"
               onClick={onToggleWebcams}
-              className={`inline-flex h-6 shrink-0 items-center gap-1 rounded-lg px-1.5 text-[11px] font-medium transition cursor-pointer ${
+              className={`inline-flex h-7 shrink-0 items-center gap-1.5 rounded-xl px-2.5 text-[12px] font-medium transition cursor-pointer md:h-6 md:gap-1 md:rounded-lg md:px-1.5 md:text-[11px] ${
                 showWebcams
                   ? 'bg-[#F0F9FF] text-[#0369A1]'
                   : 'text-neutral-400 hover:text-[#6E6E73]'
               }`}
               title="Webcam Live"
             >
-              <Camera className="h-3 w-3" />
+              <Camera className="h-3.5 w-3.5 md:h-3 md:w-3" />
               <span>Cam</span>
             </button>
           )}
@@ -1163,9 +1180,9 @@ export function FilterHUD({
         )}
       </div>
 
-      {/* Centered Bottom City & Style Dock */}
+      {/* Centered Bottom City & Style Dock (Desktop) */}
       <div
-        className={`pointer-events-none fixed bottom-4 left-4 z-20 flex flex-col items-center gap-2 transition-all ${
+        className={`pointer-events-none fixed bottom-4 left-4 z-20 hidden flex-col items-center gap-2 transition-all md:flex ${
           hasRightDrawer ? 'right-4 lg:right-[432px]' : 'right-4'
         }`}
       >
@@ -1329,6 +1346,206 @@ export function FilterHUD({
           </button>
         </div>
       </div>
+
+      {/* Dedicated Mobile Bottom Dock & Full-Width Map/City Popover */}
+      {!hasRightDrawer && (
+        <div className="pointer-events-none fixed inset-x-3 bottom-[max(0.75rem,env(safe-area-inset-bottom))] z-20 flex flex-col gap-2 md:hidden">
+          {optionsOpen && (
+            <div className="pointer-events-auto max-h-[62dvh] overflow-y-auto overscroll-contain rounded-2xl border border-neutral-200/90 bg-white/95 p-4 shadow-xl backdrop-blur-xl">
+              <div className="mb-3 flex items-center justify-between">
+                <div>
+                  <div className="text-[14px] font-semibold text-[#1D1D1F]">Città e stile mappa</div>
+                  <div className="text-[11.5px] tabular-nums text-[#6E6E73]">
+                    {vehicles.length.toLocaleString('it-IT')} mezzi live · {totalActiveLayers} livelli attivi
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setOptionsOpen(false)}
+                  aria-label="Chiudi opzioni mappa"
+                  className="flex h-8 w-8 items-center justify-center rounded-full bg-neutral-100 text-[#6E6E73] cursor-pointer"
+                >
+                  <X className="h-4 w-4" />
+                </button>
+              </div>
+
+              {/* Map style switcher */}
+              <div className="mb-3 grid grid-cols-3 gap-1 rounded-xl bg-neutral-100 p-1">
+                {MAP_STYLE_OPTIONS.map((opt) => {
+                  const active = mapStyle === opt.id;
+                  return (
+                    <button
+                      key={opt.id}
+                      type="button"
+                      onClick={() => onMapStyleChange(opt.id)}
+                      className={`min-h-[38px] rounded-lg px-2 py-1.5 text-[12.5px] font-medium transition cursor-pointer ${
+                        active
+                          ? 'bg-white text-[#1D1D1F] shadow-xs font-semibold'
+                          : 'text-[#6E6E73]'
+                      }`}
+                    >
+                      {opt.label}
+                    </button>
+                  );
+                })}
+              </div>
+
+              {/* Quick-jump city pills */}
+              <div className="mb-3">
+                <div className="mb-1.5 text-[11.5px] font-medium text-[#6E6E73]">Vai a una città</div>
+                <div className="grid grid-cols-3 gap-1.5">
+                  {REGION_PRESETS.map((preset) => (
+                    <button
+                      key={preset.label}
+                      type="button"
+                      onClick={() => {
+                        onFlyToPreset(preset);
+                        setOptionsOpen(false);
+                      }}
+                      className="min-h-[36px] rounded-xl border border-neutral-200/80 bg-neutral-50 px-2 py-1.5 text-[12.5px] font-medium text-[#1D1D1F] active:bg-neutral-200/70 cursor-pointer"
+                    >
+                      {preset.label}
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              {/* Toggles */}
+              <div className="space-y-1.5 border-t border-neutral-100 pt-2.5 text-[13px] text-[#1D1D1F]">
+                {onToggle3dModels && (
+                  <button
+                    type="button"
+                    onClick={onToggle3dModels}
+                    className="flex min-h-[40px] w-full items-center justify-between rounded-xl px-2 py-1.5 active:bg-neutral-100 cursor-pointer"
+                  >
+                    <span>Modelli 3D veicoli</span>
+                    <span
+                      className={`inline-flex h-5 w-9 items-center rounded-full p-0.5 transition ${
+                        show3dModels ? 'bg-[#007AFF] justify-end' : 'bg-neutral-300 justify-start'
+                      }`}
+                    >
+                      <span className="h-4 w-4 rounded-full bg-white shadow-xs" />
+                    </span>
+                  </button>
+                )}
+
+                {onToggleMapLabels && (
+                  <button
+                    type="button"
+                    onClick={onToggleMapLabels}
+                    className="flex min-h-[40px] w-full items-center justify-between rounded-xl px-2 py-1.5 active:bg-neutral-100 cursor-pointer"
+                  >
+                    <span>Etichette veicoli</span>
+                    <span
+                      className={`inline-flex h-5 w-9 items-center rounded-full p-0.5 transition ${
+                        showMapLabels ? 'bg-[#007AFF] justify-end' : 'bg-neutral-300 justify-start'
+                      }`}
+                    >
+                      <span className="h-4 w-4 rounded-full bg-white shadow-xs" />
+                    </span>
+                  </button>
+                )}
+
+                <div className="flex items-center gap-2 pt-2">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      onResetFilters();
+                      setOptionsOpen(false);
+                    }}
+                    className="min-h-[40px] flex-1 rounded-xl border border-neutral-200 bg-neutral-50 px-3 text-[12.5px] font-medium text-[#1D1D1F] cursor-pointer"
+                  >
+                    Mostra tutti i mezzi
+                  </button>
+                  {onResetPreferences && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        onResetPreferences();
+                        setOptionsOpen(false);
+                      }}
+                      className="inline-flex min-h-[40px] items-center gap-1.5 rounded-xl border border-neutral-200 px-3 text-[12.5px] font-medium text-[#6E6E73] cursor-pointer"
+                    >
+                      <RotateCcw className="h-3.5 w-3.5" />
+                      Reset
+                    </button>
+                  )}
+                </div>
+              </div>
+            </div>
+          )}
+
+          {/* 4-Action Ergonomic Mobile Dock */}
+          <nav
+            aria-label="Azioni rapide mappa"
+            className="pointer-events-auto grid grid-cols-4 gap-1 rounded-2xl border border-neutral-200/90 bg-white/95 p-1.5 shadow-[0_8px_24px_rgba(15,23,42,0.12)] backdrop-blur-xl"
+          >
+            {onOpenPlanner && (
+              <button
+                type="button"
+                onClick={() => {
+                  setOptionsOpen(false);
+                  onOpenPlanner();
+                }}
+                className={`flex min-h-[46px] flex-col items-center justify-center gap-0.5 rounded-xl px-1 text-[11px] font-medium transition cursor-pointer ${
+                  plannerOpen
+                    ? 'bg-[#007AFF] text-white shadow-xs'
+                    : 'text-[#1D1D1F] active:bg-neutral-100'
+                }`}
+              >
+                <Route className="h-4.5 w-4.5" />
+                <span>Percorsi</span>
+              </button>
+            )}
+            {onOpenNearby && (
+              <button
+                type="button"
+                onClick={() => {
+                  setOptionsOpen(false);
+                  onOpenNearby();
+                }}
+                className={`flex min-h-[46px] flex-col items-center justify-center gap-0.5 rounded-xl px-1 text-[11px] font-medium transition cursor-pointer ${
+                  nearbyOpen
+                    ? 'bg-[#007AFF] text-white shadow-xs'
+                    : 'text-[#1D1D1F] active:bg-neutral-100'
+                }`}
+              >
+                <Compass className="h-4.5 w-4.5" />
+                <span>Vicino</span>
+              </button>
+            )}
+            {onOpenTimetable && (
+              <button
+                type="button"
+                onClick={() => {
+                  setOptionsOpen(false);
+                  onOpenTimetable();
+                }}
+                className={`flex min-h-[46px] flex-col items-center justify-center gap-0.5 rounded-xl px-1 text-[11px] font-medium transition cursor-pointer ${
+                  timetableOpen
+                    ? 'bg-[#007AFF] text-white shadow-xs'
+                    : 'text-[#1D1D1F] active:bg-neutral-100'
+                }`}
+              >
+                <CalendarClock className="h-4.5 w-4.5" />
+                <span>Orari</span>
+              </button>
+            )}
+            <button
+              type="button"
+              onClick={() => setOptionsOpen((prev) => !prev)}
+              className={`flex min-h-[46px] flex-col items-center justify-center gap-0.5 rounded-xl px-1 text-[11px] font-medium transition cursor-pointer ${
+                optionsOpen
+                  ? 'bg-[#1D1D1F] text-white'
+                  : 'text-[#1D1D1F] active:bg-neutral-100'
+              }`}
+            >
+              <SlidersHorizontal className="h-4.5 w-4.5" />
+              <span>Mappa</span>
+            </button>
+          </nav>
+        </div>
+      )}
     </>
   );
 }

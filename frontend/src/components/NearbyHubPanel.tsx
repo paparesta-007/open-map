@@ -24,6 +24,7 @@ import type {
 } from '../types';
 import { formatCompactMinutes } from '../utils/routeFormatting';
 import { VehicleGlyph } from '../utils/vehicleIcons';
+import { ResponsiveSheet } from './ResponsiveSheet';
 
 interface NearbyHubPanelProps {
   center: { lat: number; lon: number };
@@ -91,7 +92,7 @@ export function NearbyHubPanel({
   };
 
   return (
-    <aside className="pointer-events-auto fixed top-0 right-0 bottom-0 z-30 flex h-screen w-[416px] max-w-[100vw] flex-col border-l border-neutral-200/80 bg-white/95 text-[#1D1D1F] shadow-xl backdrop-blur-md">
+    <ResponsiveSheet onClose={onClose} initialSnap="half" ariaLabel="Punti vicini a te">
       {/* Header */}
       <div className="shrink-0 border-b border-neutral-100 px-5 pt-4 pb-3.5">
         <div className="flex items-center justify-between gap-2">
@@ -415,6 +416,6 @@ export function NearbyHubPanel({
           </>
         )}
       </div>
-    </aside>
+    </ResponsiveSheet>
   );
 }

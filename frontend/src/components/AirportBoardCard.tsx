@@ -3,6 +3,7 @@ import { Plane, PlaneLanding, PlaneTakeoff, X } from 'lucide-react';
 import type { AirportBoardFlight, AirportBoardResponse } from '../types';
 import { formatClockTime } from '../utils/routeFormatting';
 import { CardActionBar } from './CardActionBar';
+import { ResponsiveSheet } from './ResponsiveSheet';
 
 interface AirportBoardCardProps {
   airportCode: string;
@@ -43,7 +44,7 @@ export function AirportBoardCard({
   const ap = board?.airport;
 
   return (
-    <aside className="pointer-events-auto fixed top-0 right-0 bottom-0 z-30 flex h-screen w-[416px] max-w-[100vw] flex-col border-l border-neutral-200/80 bg-white/95 text-[#1D1D1F] shadow-xl backdrop-blur-md">
+    <ResponsiveSheet onClose={onClose} initialSnap="half" ariaLabel="Tabellone aeroporto">
       {/* Header */}
       <div className="shrink-0 border-b border-neutral-100 px-5 pt-4 pb-3.5">
         <div className="flex items-start justify-between gap-3">
@@ -185,6 +186,6 @@ export function AirportBoardCard({
           </div>
         )}
       </div>
-    </aside>
+    </ResponsiveSheet>
   );
 }

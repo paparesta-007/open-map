@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import { Camera, ExternalLink, MapPin, Play, RefreshCw, X } from 'lucide-react';
 import { API_HTTP_BASE } from '../hooks/useStopArrivals';
 import type { WebcamRecord } from '../types';
+import { ResponsiveSheet } from './ResponsiveSheet';
 
 interface WebcamCardProps {
   webcam: WebcamRecord;
@@ -50,7 +51,7 @@ export function WebcamCard({ webcam, onUpdateWebcam, onClose }: WebcamCardProps)
         : 'Italia Live';
 
   return (
-    <aside className="pointer-events-auto fixed top-0 right-0 bottom-0 z-30 flex h-screen w-[416px] max-w-[100vw] flex-col border-l border-neutral-200/80 bg-white/95 text-[#1D1D1F] shadow-xl backdrop-blur-md">
+    <ResponsiveSheet onClose={onClose} initialSnap="half" ariaLabel="Webcam live">
       {/* Header */}
       <div className="border-b border-neutral-100 px-5 py-4">
         <div className="flex items-start justify-between gap-3">
@@ -169,6 +170,6 @@ export function WebcamCard({ webcam, onUpdateWebcam, onClose }: WebcamCardProps)
           )}
         </div>
       </div>
-    </aside>
+    </ResponsiveSheet>
   );
 }

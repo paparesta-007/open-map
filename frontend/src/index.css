@@ -17,9 +17,12 @@ body,
 #root {
   width: 100%;
   height: 100%;
+  height: 100dvh;
   margin: 0;
   padding: 0;
   overflow: hidden;
+  overscroll-behavior: none;
+  -webkit-tap-highlight-color: transparent;
   background-color: var(--bg-canvas);
   color: var(--ink-primary);
   font-family: 'Inter', 'Plus Jakarta Sans', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
@@ -73,4 +76,16 @@ body,
   background: rgba(255, 255, 255, 0.85) !important;
   color: #5c6573 !important;
   border-radius: 8px !important;
+}
+
+@media (max-width: 767px) {
+  /* Pinch/drag replaces desktop +/- controls on mobile and avoids overlapping the bottom dock */
+  .maplibregl-ctrl-bottom-left {
+    display: none !important;
+  }
+
+  .maplibregl-ctrl-bottom-right {
+    bottom: calc(4.75rem + env(safe-area-inset-bottom)) !important;
+    right: 0.5rem !important;
+  }
 }
