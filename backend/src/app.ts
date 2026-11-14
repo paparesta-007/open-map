@@ -3,7 +3,11 @@ import Fastify, { type FastifyInstance } from 'fastify';
 import { DEFAULT_TRANSIT_FEEDS, type TransitFeedConfig } from './config/transitFeeds.js';
 import type { FlightEnrichmentService } from './services/flightEnrichmentService.js';
 import { AirportService } from './services/airportService.js';
+import { FuelPriceService } from './services/fuelPriceService.js';
+import { GbfsService } from './services/gbfsService.js';
+import { ParkingService } from './services/parkingService.js';
 import { RouteService } from './services/routeService.js';
+import { WebcamService } from './services/webcamService.js';
 import { InMemorySpatialStore } from './store/spatialStore.js';
 import { ClientGateway } from './ws/clientGateway.js';
 
@@ -13,6 +17,10 @@ export interface AppContext {
   gateway: ClientGateway;
   routeService: RouteService;
   airportService: AirportService;
+  fuelPriceService: FuelPriceService;
+  gbfsService: GbfsService;
+  parkingService: ParkingService;
+  webcamService: WebcamService;
 }
 
 export async function createServerApp(options?: {
@@ -21,8 +29,12 @@ export async function createServerApp(options?: {
   broadcastIntervalMs?: number;
   feeds?: TransitFeedConfig[];
   flightEnrichment?: FlightEnrichmentService;
+  fuelPriceService?: FuelPriceService;
+  gbfsService?: GbfsService;
+  parkingService?: ParkingService;
+  webcamService?: WebcamService;
 }): Promise<AppContext> {
-  const fastify = Fastify({ logger: false });
+  const fastify = Fastify({ logger: false, routerOptions: { maxParamLength: 512 } });
   const corsOrigin = options?.corsOrigin ?? process.env.CORS_ORIGIN ?? 'http://localhost:5173';
 
   await fastify.register(cors, {
@@ -39,6 +51,10 @@ export async function createServerApp(options?: {
     flightEnrichment,
   });
   const airportService = new AirportService(store, flightEnrichment);
+  const fuelPriceService = options?.fuelPriceService ?? new FuelPriceService();
+  const gbfsService = options?.gbfsService ?? new GbfsService();
+  const parkingService = options?.parkingService ?? new ParkingService();
+  const webcamService = options?.webcamService ?? new WebcamService();
 
   fastify.get('/health', async () => {
     const mem = process.memoryUsage();
@@ -167,12 +183,18 @@ export async function createServerApp(options?: {
     const stopId = decodeURIComponent(req.params.stopId);
     const lat = req.query.lat !== undefined ? Number(req.query.lat) : undefined;
     const lon = req.query.lon !== undefined ? Number(req.query.lon) : undefined;
+    const includeSiblings =
+      req.query.includeSiblings === 'true' || req.query.includeSiblings === '1'
+        ? true
+        : req.query.includeSiblings === 'false' || req.query.includeSiblings === '0'
+          ? false
+          : undefined;
     return routeService.getStopArrivals(stopId, {
       feedId: req.query.feedId,
       lat: Number.isFinite(lat) ? lat : undefined,
       lon: Number.isFinite(lon) ? lon : undefined,
       name: req.query.name,
-      includeSiblings: req.query.includeSiblings === 'true' || req.query.includeSiblings === '1',
+      includeSiblings,
     });
   });
 
@@ -206,5 +228,254 @@ export async function createServerApp(options?: {
     return board;
   });
 
-  return { fastify, store, gateway, routeService, airportService };
+  fastify.get<{
+    Querystring: {
+      minLat?: string;
+      maxLat?: string;
+      minLon?: string;
+      maxLon?: string;
+      fuelType?: string;
+      selfOnly?: string;
+      max?: string;
+    };
+  }>('/api/fuel/bbox', async (req) => {
+    const minLat = Number(req.query.minLat);
+    const maxLat = Number(req.query.maxLat);
+    const minLon = Number(req.query.minLon);
+    const maxLon = Number(req.query.maxLon);
+    const maxStations = Number(req.query.max);
+    if (
+      !Number.isFinite(minLat) ||
+      !Number.isFinite(maxLat) ||
+      !Number.isFinite(minLon) ||
+      !Number.isFinite(maxLon)
+    ) {
+      return { extractedAt: fuelPriceService.getExtractedAt(), totalStations: 0, stations: [] };
+    }
+    return fuelPriceService.getStationsInBounds(
+      { minLat, maxLat, minLon, maxLon },
+      {
+        maxStations: Number.isFinite(maxStations) ? maxStations : 240,
+        fuelType: req.query.fuelType,
+        selfOnly: req.query.selfOnly === 'true' || req.query.selfOnly === '1',
+      },
+    );
+  });
+
+  fastify.get<{
+    Querystring: {
+      minLat?: string;
+      maxLat?: string;
+      minLon?: string;
+      maxLon?: string;
+      fuelType?: string;
+      selfOnly?: string;
+      max?: string;
+    };
+  }>('/api/fuel/geojson', async (req) => {
+    const minLat = Number(req.query.minLat);
+    const maxLat = Number(req.query.maxLat);
+    const minLon = Number(req.query.minLon);
+    const maxLon = Number(req.query.maxLon);
+    const maxStations = Number(req.query.max);
+    if (
+      !Number.isFinite(minLat) ||
+      !Number.isFinite(maxLat) ||
+      !Number.isFinite(minLon) ||
+      !Number.isFinite(maxLon)
+    ) {
+      return { type: 'FeatureCollection', features: [] };
+    }
+    const res = fuelPriceService.getStationsInBounds(
+      { minLat, maxLat, minLon, maxLon },
+      {
+        maxStations: Number.isFinite(maxStations) ? maxStations : 240,
+        fuelType: req.query.fuelType,
+        selfOnly: req.query.selfOnly === 'true' || req.query.selfOnly === '1',
+      },
+    );
+    return {
+      type: 'FeatureCollection',
+      extractedAt: res.extractedAt,
+      features: res.stations.map((s) => ({
+        type: 'Feature',
+        geometry: { type: 'Point', coordinates: [s.lon, s.lat] },
+        properties: {
+          pickId: `fuel::${encodeURIComponent(s.id)}`,
+          id: s.id,
+          brand: s.brand,
+          name: s.name,
+          city: s.city,
+          province: s.province,
+          address: s.address,
+          stationType: s.stationType,
+          prices: s.prices,
+        },
+      })),
+    };
+  });
+
+  fastify.get<{
+    Querystring: { q?: string; lat?: string; lon?: string };
+  }>('/api/fuel/search', async (req) => {
+    const q = req.query.q ?? '';
+    const lat = req.query.lat !== undefined ? Number(req.query.lat) : undefined;
+    const lon = req.query.lon !== undefined ? Number(req.query.lon) : undefined;
+    return {
+      stations: fuelPriceService.searchStations(
+        q,
+        Number.isFinite(lat) ? lat : undefined,
+        Number.isFinite(lon) ? lon : undefined,
+        8,
+      ),
+    };
+  });
+
+  fastify.get<{
+    Querystring: { lat?: string; lon?: string; radius?: string };
+  }>('/api/fuel/nearby', async (req, reply) => {
+    const lat = Number(req.query.lat);
+    const lon = Number(req.query.lon);
+    const radius = req.query.radius !== undefined ? Number(req.query.radius) : 140;
+    if (!Number.isFinite(lat) || !Number.isFinite(lon)) {
+      return reply.code(400).send({ error: 'Coordinate non valide' });
+    }
+    const station = fuelPriceService.findNearestStation(
+      lat,
+      lon,
+      Number.isFinite(radius) ? Math.min(450, Math.max(20, radius)) : 140,
+    );
+    if (!station) {
+      return reply.code(404).send({ error: 'Nessun distributore nelle vicinanze' });
+    }
+    return { extractedAt: fuelPriceService.getExtractedAt(), station };
+  });
+
+  fastify.get<{ Params: { id: string } }>('/api/fuel/:id', async (req, reply) => {
+    const station = fuelPriceService.getStationById(decodeURIComponent(req.params.id));
+    if (!station) {
+      return reply.code(404).send({ error: 'Distributore non trovato' });
+    }
+    return { extractedAt: fuelPriceService.getExtractedAt(), station };
+  });
+
+  fastify.get<{
+    Querystring: { minLat?: string; maxLat?: string; minLon?: string; maxLon?: string; max?: string };
+  }>('/api/webcams/bbox', async (req) => {
+    const minLat = Number(req.query.minLat);
+    const maxLat = Number(req.query.maxLat);
+    const minLon = Number(req.query.minLon);
+    const maxLon = Number(req.query.maxLon);
+    const max = Number(req.query.max);
+    if (
+      !Number.isFinite(minLat) ||
+      !Number.isFinite(maxLat) ||
+      !Number.isFinite(minLon) ||
+      !Number.isFinite(maxLon)
+    ) {
+      return { webcams: [] };
+    }
+    return {
+      webcams: await webcamService.getWebcamsInBounds(
+        { minLat, maxLat, minLon, maxLon },
+        Number.isFinite(max) ? Math.min(250, Math.max(10, max)) : 180,
+      ),
+    };
+  });
+
+  fastify.get<{ Params: { id: string } }>('/api/webcams/:id', async (req, reply) => {
+    const cam = await webcamService.getWebcamById(decodeURIComponent(req.params.id));
+    if (!cam) {
+      return reply.code(404).send({ error: 'Webcam non trovata' });
+    }
+    return { webcam: cam };
+  });
+
+  fastify.get<{
+    Querystring: { minLat?: string; maxLat?: string; minLon?: string; maxLon?: string; max?: string };
+  }>('/api/parkings/bbox', async (req) => {
+    const minLat = Number(req.query.minLat);
+    const maxLat = Number(req.query.maxLat);
+    const minLon = Number(req.query.minLon);
+    const maxLon = Number(req.query.maxLon);
+    const max = Number(req.query.max);
+    if (
+      !Number.isFinite(minLat) ||
+      !Number.isFinite(maxLat) ||
+      !Number.isFinite(minLon) ||
+      !Number.isFinite(maxLon)
+    ) {
+      return {
+        total: 0,
+        sources: parkingService.getSummary().sources,
+        parkings: [],
+      };
+    }
+    return parkingService.getParkingsInBounds(
+      { minLat, maxLat, minLon, maxLon },
+      Number.isFinite(max) ? Math.min(400, Math.max(10, max)) : 280,
+    );
+  });
+
+  fastify.get<{
+    Querystring: { q?: string; lat?: string; lon?: string };
+  }>('/api/parkings/search', async (req) => {
+    const q = req.query.q ?? '';
+    const lat = req.query.lat !== undefined ? Number(req.query.lat) : undefined;
+    const lon = req.query.lon !== undefined ? Number(req.query.lon) : undefined;
+    return {
+      parkings: parkingService.searchParkings(
+        q,
+        Number.isFinite(lat) ? lat : undefined,
+        Number.isFinite(lon) ? lon : undefined,
+        8,
+      ),
+    };
+  });
+
+  fastify.get<{ Params: { id: string } }>('/api/parkings/:id', async (req, reply) => {
+    const parking = parkingService.getParkingById(decodeURIComponent(req.params.id));
+    if (!parking) {
+      return reply.code(404).send({ error: 'Parcheggio non trovato' });
+    }
+    return { parking };
+  });
+
+  fastify.get<{
+    Querystring: { minLat?: string; maxLat?: string; minLon?: string; maxLon?: string; max?: string };
+  }>('/api/micromobility/bbox', async (req) => {
+    const minLat = Number(req.query.minLat);
+    const maxLat = Number(req.query.maxLat);
+    const minLon = Number(req.query.minLon);
+    const maxLon = Number(req.query.maxLon);
+    const max = Number(req.query.max ?? 220);
+
+    if (![minLat, maxLat, minLon, maxLon].every(Number.isFinite)) {
+      return { total: 0, systems: [], items: [] };
+    }
+    return gbfsService.getMicromobilityInBounds(
+      { minLat, maxLat, minLon, maxLon },
+      Number.isFinite(max) ? Math.min(400, Math.max(10, max)) : 220,
+    );
+  });
+
+  fastify.get<{ Params: { id: string } }>('/api/micromobility/:id', async (req, reply) => {
+    const item = gbfsService.getItemById(decodeURIComponent(req.params.id));
+    if (!item) {
+      return reply.code(404).send({ error: 'Veicolo o stazione micromobilità non trovato' });
+    }
+    return { item };
+  });
+
+  return {
+    fastify,
+    store,
+    gateway,
+    routeService,
+    airportService,
+    fuelPriceService,
+    gbfsService,
+    parkingService,
+    webcamService,
+  };
 }

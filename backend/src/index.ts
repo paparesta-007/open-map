@@ -3,7 +3,7 @@ import { fileURLToPath } from 'node:url';
 import dotenv from 'dotenv';
 import { createServerApp } from './app.js';
 import { FlightWorker } from './workers/flightWorker.js';
-import { MetroAndMilanoWorker } from './workers/metroAndMilanoWorker.js';
+import { ScheduleWorker } from './workers/scheduleWorker.js';
 import { ShipWorker } from './workers/shipWorker.js';
 import { TransitWorker } from './workers/transitWorker.js';
 
@@ -15,7 +15,8 @@ const VEHICLE_TTL_MS = Number(process.env.VEHICLE_TTL_MS || 120_000);
 const BROADCAST_INTERVAL_MS = Number(process.env.BROADCAST_INTERVAL_MS || 2_000);
 
 async function bootstrap(): Promise<void> {
-  const { fastify, store, gateway, routeService } = await createServerApp({
+  const { fastify, store, gateway, routeService, fuelPriceService, parkingService } =
+    await createServerApp({
     corsOrigin: process.env.CORS_ORIGIN || 'http://localhost:5173',
     ttlMs: VEHICLE_TTL_MS,
     broadcastIntervalMs: BROADCAST_INTERVAL_MS,
@@ -26,12 +27,17 @@ async function bootstrap(): Promise<void> {
   const flightWorker = new FlightWorker(store, {
     getFocusPoints: () => gateway.getActiveFocusPoints(),
   });
-  gateway.setViewportFocusListener((lat, lon) => flightWorker.triggerViewportFetch(lat, lon));
+  const shipWorker = new ShipWorker(store, {
+    getFocusPoints: () => gateway.getActiveFocusPoints(),
+  });
+  gateway.setViewportFocusListener((lat, lon) => {
+    flightWorker.triggerViewportFetch(lat, lon);
+    shipWorker.triggerViewportFetch(lat, lon);
+  });
 
-  const shipWorker = new ShipWorker(store);
   const transitWorker = new TransitWorker(store);
   routeService.registerFeeds(transitWorker.getFeeds());
-  const metroWorker = new MetroAndMilanoWorker(store, routeService);
+  const scheduleWorker = new ScheduleWorker(store, routeService);
 
   await fastify.listen({ port: PORT, host: '0.0.0.0' });
   console.log(`[Server] Backend LiveTracking in ascolto su http://localhost:${PORT} (WS: /ws)`);
@@ -40,13 +46,20 @@ async function bootstrap(): Promise<void> {
   flightWorker.start();
   shipWorker.start();
   transitWorker.start();
-  metroWorker.start();
+  scheduleWorker.start();
+  fuelPriceService.start();
+  parkingService.start();
+  routeService.startBackgroundCacheRefresh();
+  void routeService.prewarmFeeds();
 
   const shutdown = async () => {
     flightWorker.stop();
     shipWorker.stop();
     transitWorker.stop();
-    metroWorker.stop();
+    scheduleWorker.stop();
+    fuelPriceService.stop();
+  parkingService.stop();
+    routeService.stopBackgroundCacheRefresh();
     gateway.stop();
     store.stopCleanup();
     await fastify.close();

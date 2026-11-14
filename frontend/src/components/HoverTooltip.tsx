@@ -1,4 +1,4 @@
-import { MapPin, Plane } from 'lucide-react';
+import { Bike, Camera, Fuel, MapPin, Plane, SquareParking } from 'lucide-react';
 import { CATEGORY_THEMES } from '../config/theme';
 import type { HoveredItemInfo } from '../types';
 import { VehicleGlyph } from '../utils/vehicleIcons';
@@ -39,6 +39,75 @@ export function HoverTooltip({ info }: { info: HoveredItemInfo | null }) {
           {info.etaLabel && (
             <div className="text-[10px] text-neutral-600">{info.etaLabel}</div>
           )}
+        </div>
+      </div>
+    );
+  }
+
+  if (info.kind === 'fuel') {
+    return (
+      <div
+        className="pointer-events-none fixed z-30 flex items-center gap-2 rounded-xl border border-amber-200 bg-[#ffffff] px-2.5 py-1.5 text-neutral-900 shadow-sm"
+        style={{ left, top }}
+      >
+        <Fuel className="h-3.5 w-3.5 shrink-0 text-[#D97706]" />
+        <div className="min-w-0">
+          <div className="truncate text-xs font-semibold text-neutral-900">{info.brand}</div>
+          <div className="truncate font-mono text-[10px] text-neutral-600">
+            {info.priceLabel ? `${info.priceLabel} · ` : ''}
+            {info.name}
+          </div>
+        </div>
+      </div>
+    );
+  }
+
+  if (info.kind === 'webcam') {
+    return (
+      <div
+        className="pointer-events-none fixed z-30 flex items-center gap-2 rounded-xl border border-sky-200 bg-[#ffffff] px-2.5 py-1.5 text-neutral-900 shadow-sm"
+        style={{ left, top }}
+      >
+        <Camera className="h-3.5 w-3.5 shrink-0 text-sky-600" />
+        <div className="min-w-0">
+          <div className="truncate text-xs font-semibold text-neutral-900">{info.title}</div>
+          <div className="truncate text-[10px] text-neutral-600">
+            {info.city ? `${info.city} · ` : ''}Webcam live
+          </div>
+        </div>
+      </div>
+    );
+  }
+
+  if (info.kind === 'parking') {
+    return (
+      <div
+        className="pointer-events-none fixed z-30 flex items-center gap-2 rounded-xl border border-blue-200 bg-[#ffffff] px-2.5 py-1.5 text-neutral-900 shadow-sm"
+        style={{ left, top }}
+      >
+        <SquareParking className="h-3.5 w-3.5 shrink-0 text-blue-600" />
+        <div className="min-w-0">
+          <div className="truncate text-xs font-semibold text-neutral-900">{info.name}</div>
+          <div className="truncate text-[10px] text-neutral-600">
+            {[info.city, info.freeLabel || 'Parcheggio live'].filter(Boolean).join(' · ')}
+          </div>
+        </div>
+      </div>
+    );
+  }
+
+  if (info.kind === 'micromobility') {
+    return (
+      <div
+        className="pointer-events-none fixed z-30 flex items-center gap-2 rounded-xl border border-emerald-200 bg-[#ffffff] px-2.5 py-1.5 text-neutral-900 shadow-sm"
+        style={{ left, top }}
+      >
+        <Bike className="h-3.5 w-3.5 shrink-0 text-emerald-600" />
+        <div className="min-w-0">
+          <div className="truncate text-xs font-semibold text-neutral-900">{info.title}</div>
+          <div className="truncate text-[10px] text-neutral-600">
+            {[info.operator, info.subtitle].filter(Boolean).join(' · ')}
+          </div>
         </div>
       </div>
     );

@@ -1,7 +1,8 @@
 import React from 'react';
 import type { Map as MapLibreMap } from 'maplibre-gl';
 import { CATEGORY_THEMES } from '../config/theme';
-import type { VehicleRecord, VehicleType } from '../types';
+import type { GbfsBrandKey, MicromobilityVehicleCategory, VehicleRecord, VehicleType } from '../types';
+import { OPERATOR_LOGOS, type OperatorLogoKey } from './operatorLogos';
 
 export type IconVariant =
   | 'aircraft'
@@ -22,7 +23,7 @@ function createHiDpiCanvas(draw: (ctx: CanvasRenderingContext2D) => void): HTMLC
   const canvas = document.createElement('canvas');
   canvas.width = ICON_SIZE;
   canvas.height = ICON_SIZE;
-  const ctx = canvas.getContext('2d');
+  const ctx = canvas.getContext('2d', { willReadFrequently: true });
   if (ctx) {
     ctx.clearRect(0, 0, ICON_SIZE, ICON_SIZE);
     ctx.imageSmoothingEnabled = true;
@@ -307,8 +308,9 @@ function drawShipIcon(): HTMLCanvasElement {
  * Top-down articulated 2D sprites rendered when zoomed close in 2D street view,
  * rotating smoothly with heading along streets and railway tracks.
  */
-function draw2dBusSprite(): HTMLCanvasElement {
-  const { hex, strokeHex } = CATEGORY_THEMES.bus;
+function draw2dBusSprite(colorHex?: string): HTMLCanvasElement {
+  const hex = colorHex || CATEGORY_THEMES.bus.hex;
+  const strokeHex = colorHex ? '#1F2937' : CATEGORY_THEMES.bus.strokeHex;
   return createHiDpiCanvas((ctx) => {
     ctx.lineWidth = 4.6;
     ctx.strokeStyle = '#ffffff';
@@ -399,42 +401,118 @@ function draw2dTramSprite(): HTMLCanvasElement {
   return draw2dTramCarSprite(true);
 }
 
-function draw2dTrainSprite(): HTMLCanvasElement {
-  const { hex, strokeHex } = CATEGORY_THEMES.train;
+function draw2dTrainCarSprite(
+  part: 'front' | 'mid' | 'rear',
+  colorHex?: string,
+): HTMLCanvasElement {
+  const hex = colorHex || CATEGORY_THEMES.train.hex;
+  const isWhite = /^#(fff|ffffff|f8fafc)$/i.test(hex.trim());
+  const strokeHex = isWhite ? '#475569' : colorHex ? '#1F2937' : CATEGORY_THEMES.train.strokeHex;
+  const roofRibColor = isWhite ? '#E30613' : 'rgba(255,255,255,0.72)';
+  const outerStroke = isWhite ? '#334155' : '#ffffff';
+
   return createHiDpiCanvas((ctx) => {
-    // Tapered streamlined lead locomotive + coach body facing North (0 deg)
-    const hull = new Path2D(
-      'M32 5 C37 5 40 9.5 40 15.5 V56 C40 57.5 38.8 58.5 37.2 58.5 H26.8 C25.2 58.5 24 57.5 24 56 V15.5 C24 9.5 27 5 32 5 Z',
-    );
-    ctx.lineWidth = 4.5;
-    ctx.strokeStyle = '#ffffff';
+    // Vestibule couplers on adjacent ends
+    ctx.fillStyle = '#334155';
+    if (part === 'mid' || part === 'rear') {
+      ctx.fillRect(27.5, 1.8, 9, 4.2);
+    }
+    if (part === 'front' || part === 'mid') {
+      ctx.fillRect(27.5, 58, 9, 4.2);
+    }
+
+    let hull: Path2D;
+    if (part === 'front') {
+      hull = new Path2D(
+        'M32 4 C38.5 4 41.5 10.5 41.5 19.5 V56.5 C41.5 58.2 40.2 59.2 38.6 59.2 H25.4 C23.8 59.2 22.5 58.2 22.5 56.5 V19.5 C22.5 10.5 25.5 4 32 4 Z',
+      );
+    } else if (part === 'rear') {
+      hull = new Path2D(
+        'M22.5 7.5 C22.5 5.8 23.8 4.8 25.4 4.8 H38.6 C40.2 4.8 41.5 5.8 41.5 7.5 V44.5 C41.5 53.5 38.5 60 32 60 C25.5 60 22.5 53.5 22.5 44.5 Z',
+      );
+    } else {
+      hull = new Path2D(
+        'M25 5.2 H39 C40.5 5.2 41.5 6.2 41.5 7.7 V56.3 C41.5 57.8 40.5 58.8 39 58.8 H25 C23.5 58.8 22.5 57.8 22.5 56.3 V7.7 C22.5 6.2 23.5 5.2 25 5.2 Z',
+      );
+    }
+
+    ctx.lineWidth = 4.6;
+    ctx.strokeStyle = outerStroke;
     ctx.stroke(hull);
 
     ctx.fillStyle = hex;
     ctx.fill(hull);
-    ctx.lineWidth = 1.35;
+    ctx.lineWidth = 1.4;
     ctx.strokeStyle = strokeHex;
     ctx.stroke(hull);
 
-    // Cab windshield
-    ctx.fillStyle = '#1E1B4B';
-    ctx.beginPath();
-    ctx.moveTo(26.2, 13.5);
-    ctx.quadraticCurveTo(32, 8.5, 37.8, 13.5);
-    ctx.lineTo(36.5, 17.8);
-    ctx.lineTo(27.5, 17.8);
-    ctx.closePath();
-    ctx.fill();
+    if (part === 'front') {
+      // Aerodynamic front cab windshield
+      ctx.fillStyle = '#18181B';
+      ctx.beginPath();
+      ctx.moveTo(25.2, 13.8);
+      ctx.quadraticCurveTo(32, 7.8, 38.8, 13.8);
+      ctx.lineTo(37.2, 19);
+      ctx.lineTo(26.8, 19);
+      ctx.closePath();
+      ctx.fill();
 
-    // Coach divider seam + center roof rib
-    ctx.fillStyle = '#4C1D95';
-    ctx.fillRect(24.5, 33.5, 15, 2.4);
-    ctx.fillStyle = 'rgba(255,255,255,0.68)';
-    ctx.beginPath();
-    ctx.roundRect(29, 21.5, 6, 9, 1.5);
-    ctx.roundRect(29, 39, 6, 13, 1.5);
-    ctx.fill();
+      // Pantograph + roof HVAC
+      ctx.strokeStyle = isWhite ? '#475569' : '#ffffff';
+      ctx.lineWidth = 1.5;
+      ctx.beginPath();
+      ctx.moveTo(32, 22.5);
+      ctx.lineTo(36.2, 27.5);
+      ctx.lineTo(32, 32.5);
+      ctx.lineTo(27.8, 27.5);
+      ctx.closePath();
+      ctx.stroke();
+
+      ctx.fillStyle = roofRibColor;
+      ctx.beginPath();
+      ctx.roundRect(28.5, 36.5, 7, 15.5, 2);
+      ctx.fill();
+    } else if (part === 'rear') {
+      ctx.fillStyle = roofRibColor;
+      ctx.beginPath();
+      ctx.roundRect(28.5, 11.5, 7, 15.5, 2);
+      ctx.fill();
+
+      ctx.strokeStyle = isWhite ? '#475569' : '#ffffff';
+      ctx.lineWidth = 1.5;
+      ctx.beginPath();
+      ctx.moveTo(32, 31);
+      ctx.lineTo(36.2, 36);
+      ctx.lineTo(32, 41);
+      ctx.lineTo(27.8, 36);
+      ctx.closePath();
+      ctx.stroke();
+
+      // Rear cab glass + tail lamps
+      ctx.fillStyle = '#18181B';
+      ctx.beginPath();
+      ctx.moveTo(25.2, 50.2);
+      ctx.quadraticCurveTo(32, 56.2, 38.8, 50.2);
+      ctx.lineTo(37.2, 45);
+      ctx.lineTo(26.8, 45);
+      ctx.closePath();
+      ctx.fill();
+    } else {
+      // Mid passenger coach dual HVAC pods + roof spine
+      ctx.fillStyle = roofRibColor;
+      ctx.beginPath();
+      ctx.roundRect(28.5, 11, 7, 16, 2);
+      ctx.roundRect(28.5, 37, 7, 16, 2);
+      ctx.fill();
+
+      ctx.fillStyle = strokeHex;
+      ctx.fillRect(26, 31, 12, 2);
+    }
   });
+}
+
+function draw2dTrainSprite(colorHex?: string): HTMLCanvasElement {
+  return draw2dTrainCarSprite('front', colorHex);
 }
 
 let cachedIconUrls: Record<IconVariant, string> | null = null;
@@ -656,7 +734,7 @@ function registerCanvasSprite(
 ): void {
   try {
     if (map.hasImage(spriteId)) return;
-    const ctx = canvas.getContext('2d');
+    const ctx = canvas.getContext('2d', { willReadFrequently: true });
     if (!ctx) return;
     const imgData = ctx.getImageData(0, 0, canvas.width, canvas.height);
     map.addImage(spriteId, imgData, { pixelRatio });
@@ -665,11 +743,16 @@ function registerCanvasSprite(
   }
 }
 
-const CONE_TYPES: Array<'bus' | 'tram' | 'metro'> = ['bus', 'tram', 'metro'];
+const CONE_TYPES: Array<'bus' | 'tram' | 'metro' | 'train'> = ['bus', 'tram', 'metro', 'train'];
 const STOP_TYPES: VehicleType[] = ['aircraft', 'train', 'tram', 'metro', 'bus', 'ship'];
 
-function buildHeadingConeCanvas(type: 'bus' | 'tram' | 'metro'): HTMLCanvasElement {
-  const { hex } = CATEGORY_THEMES[type];
+function buildHeadingConeCanvas(
+  type: 'bus' | 'tram' | 'metro' | 'train',
+  colorHex?: string,
+): HTMLCanvasElement {
+  const rawHex = colorHex || CATEGORY_THEMES[type].hex;
+  // White liveries (e.g. Trenitalia) use Trenitalia red for directional cone visibility on light maps
+  const hex = /^#(fff|ffffff|f8fafc)$/i.test(rawHex.trim()) ? '#E30613' : rawHex;
   const r = Number.parseInt(hex.slice(1, 3), 16);
   const g = Number.parseInt(hex.slice(3, 5), 16);
   const b = Number.parseInt(hex.slice(5, 7), 16);
@@ -677,11 +760,12 @@ function buildHeadingConeCanvas(type: 'bus' | 'tram' | 'metro'): HTMLCanvasEleme
   return createHiDpiCanvas((ctx) => {
     const cx = 32;
     const cy = 32;
-    const outerRadius = 31;
-    const startAngle = -Math.PI / 2 - (34 * Math.PI) / 180;
-    const endAngle = -Math.PI / 2 + (34 * Math.PI) / 180;
+    const outerRadius = 31.5;
+    const halfAngleRad = (34 * Math.PI) / 180;
+    const startAngle = -Math.PI / 2 - halfAngleRad;
+    const endAngle = -Math.PI / 2 + halfAngleRad;
 
-    const grad = ctx.createRadialGradient(cx, cy, 12, cx, cy, outerRadius);
+    const grad = ctx.createRadialGradient(cx, cy, 10, cx, cy, outerRadius);
     grad.addColorStop(0, `rgba(${r}, ${g}, ${b}, 0.80)`);
     grad.addColorStop(0.55, `rgba(${r}, ${g}, ${b}, 0.38)`);
     grad.addColorStop(1, `rgba(${r}, ${g}, ${b}, 0)`);
@@ -693,6 +777,25 @@ function buildHeadingConeCanvas(type: 'bus' | 'tram' | 'metro'): HTMLCanvasEleme
     ctx.closePath();
     ctx.fill();
   });
+}
+
+export function ensureHeadingConeSprite(
+  map: MapLibreMap,
+  type: 'bus' | 'tram' | 'metro' | 'train',
+  colorHex?: string,
+): string {
+  if (!colorHex || /^#(fff|ffffff|f8fafc)$/i.test(colorHex.trim())) {
+    if (!map.hasImage(`cone:${type}`)) {
+      registerCanvasSprite(map, `cone:${type}`, buildHeadingConeCanvas(type), 3);
+    }
+    return `cone:${type}`;
+  }
+  const cleanHex = colorHex.replace('#', '').toLowerCase();
+  const spriteId = `cone:${type}:${cleanHex}`;
+  if (!map.hasImage(spriteId)) {
+    registerCanvasSprite(map, spriteId, buildHeadingConeCanvas(type, colorHex), 3);
+  }
+  return spriteId;
 }
 
 function buildAirportPinCanvas(): HTMLCanvasElement {
@@ -716,6 +819,507 @@ function buildAirportPinCanvas(): HTMLCanvasElement {
     );
     ctx.fill(plane);
   });
+}
+
+function buildItalianMetroStopCanvas(): HTMLCanvasElement {
+  return createHiDpiCanvas((ctx) => {
+    // Crisp white outer border so the red Italian Metro sign pops on dark/satellite map tiles
+    ctx.fillStyle = '#ffffff';
+    ctx.beginPath();
+    ctx.roundRect(12, 12, 40, 40, 5);
+    ctx.fill();
+
+    // Solid official Italian Metro red square
+    ctx.fillStyle = '#E31E24';
+    ctx.beginPath();
+    ctx.roundRect(14, 14, 36, 36, 3.5);
+    ctx.fill();
+
+    // Map 0..100 coordinates into (14..50, 14..50) (scale 0.36, offset 14)
+    const x = (u: number) => 14 + u * 0.36;
+    const y = (v: number) => 14 + v * 0.36;
+
+    ctx.fillStyle = '#ffffff';
+    ctx.beginPath();
+    ctx.moveTo(x(13), y(81));
+    ctx.lineTo(x(20.5), y(20));
+    ctx.lineTo(x(38.5), y(20));
+    ctx.lineTo(x(50), y(48));
+    ctx.lineTo(x(61.5), y(20));
+    ctx.lineTo(x(79.5), y(20));
+    ctx.lineTo(x(87), y(81));
+    ctx.lineTo(x(73), y(81));
+    ctx.lineTo(x(66.5), y(36));
+    ctx.lineTo(x(50), y(68));
+    ctx.lineTo(x(33.5), y(36));
+    ctx.lineTo(x(27), y(81));
+    ctx.closePath();
+    ctx.fill();
+  });
+}
+
+function buildWebcamPinCanvas(): HTMLCanvasElement {
+  return createHiDpiCanvas((ctx) => {
+    ctx.fillStyle = '#ffffff';
+    ctx.strokeStyle = '#0369A1';
+    ctx.lineWidth = 2.4;
+    ctx.beginPath();
+    ctx.roundRect(14, 14, 36, 36, 10);
+    ctx.fill();
+    ctx.stroke();
+
+    ctx.fillStyle = '#0284C7';
+    ctx.beginPath();
+    ctx.roundRect(18, 18, 28, 28, 7);
+    ctx.fill();
+
+    // Video camera silhouette
+    ctx.fillStyle = '#ffffff';
+    ctx.beginPath();
+    ctx.roundRect(22, 26, 14, 12, 2.2);
+    ctx.fill();
+    ctx.beginPath();
+    ctx.moveTo(36, 30);
+    ctx.lineTo(42, 26.5);
+    ctx.lineTo(42, 37.5);
+    ctx.lineTo(36, 34);
+    ctx.closePath();
+    ctx.fill();
+
+    // Live red recording dot
+    ctx.fillStyle = '#EF4444';
+    ctx.beginPath();
+    ctx.arc(26.5, 30.5, 2.1, 0, Math.PI * 2);
+    ctx.fill();
+  });
+}
+
+function buildFuelPinCanvas(): HTMLCanvasElement {
+  return createHiDpiCanvas((ctx) => {
+    ctx.fillStyle = '#ffffff';
+    ctx.strokeStyle = '#CA8A04';
+    ctx.lineWidth = 2.4;
+    ctx.beginPath();
+    ctx.roundRect(14, 14, 36, 36, 10);
+    ctx.fill();
+    ctx.stroke();
+
+    ctx.fillStyle = '#FACC15';
+    ctx.beginPath();
+    ctx.roundRect(18, 18, 28, 28, 7);
+    ctx.fill();
+
+    // High-contrast dark charcoal gas pump silhouette inside yellow badge
+    ctx.fillStyle = '#1C1917';
+    ctx.beginPath();
+    ctx.roundRect(24, 24, 11, 15.5, 1.8);
+    ctx.fill();
+    ctx.fillStyle = '#FACC15';
+    ctx.beginPath();
+    ctx.roundRect(26, 26, 7, 4.5, 0.8);
+    ctx.fill();
+    ctx.strokeStyle = '#1C1917';
+    ctx.lineWidth = 2.1;
+    ctx.lineCap = 'round';
+    ctx.beginPath();
+    ctx.moveTo(35.5, 28);
+    ctx.lineTo(39, 30.5);
+    ctx.lineTo(39, 37.5);
+    ctx.lineTo(36, 37.5);
+    ctx.stroke();
+  });
+}
+
+export type FuelBrandKey = 'eni' | 'agip' | 'q8' | 'ip' | 'esso' | 'tamoil' | 'shell' | 'repsol' | 'total';
+
+const FUEL_BRAND_PNG_PATHS: Partial<Record<FuelBrandKey, string>> = {
+  eni: '/fuel-brands/eni.png',
+  agip: '/fuel-brands/agip.png',
+  q8: '/fuel-brands/q8.png',
+  ip: '/fuel-brands/ip.png',
+  esso: '/fuel-brands/esso.png',
+  tamoil: '/fuel-brands/tamoil.png',
+};
+
+const FUEL_BRAND_PNG_PIXEL_RATIO = 5.2;
+
+const FUEL_BRAND_STYLES: Record<
+  FuelBrandKey,
+  { bg: string; border: string; text: string; textColor: string; accent?: string }
+> = {
+  eni: { bg: '#FFD100', border: '#111827', text: 'eni', textColor: '#111827', accent: '#E11D48' },
+  agip: { bg: '#FFD100', border: '#111827', text: 'Agip', textColor: '#111827', accent: '#E11D48' },
+  q8: { bg: '#003B71', border: '#F59E0B', text: 'Q8', textColor: '#FFFFFF', accent: '#EF4444' },
+  ip: { bg: '#00529B', border: '#E30613', text: 'IP', textColor: '#FFFFFF', accent: '#E30613' },
+  esso: { bg: '#FFFFFF', border: '#E30613', text: 'Esso', textColor: '#003B71', accent: '#E30613' },
+  tamoil: { bg: '#FFFFFF', border: '#003399', text: 'TAM', textColor: '#E30613', accent: '#003399' },
+  shell: { bg: '#FBCE07', border: '#DD1D21', text: 'Shell', textColor: '#DD1D21' },
+  repsol: { bg: '#FFFFFF', border: '#FF6600', text: 'REP', textColor: '#003366', accent: '#FF6600' },
+  total: { bg: '#FFFFFF', border: '#E11D48', text: 'TOT', textColor: '#0284C7', accent: '#E11D48' },
+};
+
+export function matchFuelBrandKey(brand?: string): FuelBrandKey | null {
+  if (!brand) return null;
+  const b = brand.toLowerCase();
+  if (/\beni\b/.test(b)) return 'eni';
+  if (/\bagip\b/.test(b)) return 'agip';
+  if (/\b(q8|kuwait)\b/.test(b)) return 'q8';
+  if (/\b(ip|api|italiana petroli)\b/.test(b)) return 'ip';
+  if (/\besso\b/.test(b)) return 'esso';
+  if (/\btamoil\b/.test(b)) return 'tamoil';
+  if (/\bshell\b/.test(b)) return 'shell';
+  if (/\brepsol\b/.test(b)) return 'repsol';
+  if (/\btotal\b|totalenergies/.test(b)) return 'total';
+  return null;
+}
+
+export function getFuelBrandLogoPath(key: FuelBrandKey): string | null {
+  return FUEL_BRAND_PNG_PATHS[key] ?? null;
+}
+
+const fuelBrandImageDataCache = new Map<FuelBrandKey, ImageData>();
+const fuelBrandImagePromises = new Map<FuelBrandKey, Promise<ImageData | null>>();
+const fuelBrandFallbackOnlyByMap = new WeakMap<MapLibreMap, Set<string>>();
+
+function getFallbackSet(map: MapLibreMap): Set<string> {
+  let set = fuelBrandFallbackOnlyByMap.get(map);
+  if (!set) {
+    set = new Set();
+    fuelBrandFallbackOnlyByMap.set(map, set);
+  }
+  return set;
+}
+
+function loadFuelBrandImageData(key: FuelBrandKey): Promise<ImageData | null> {
+  const cached = fuelBrandImageDataCache.get(key);
+  if (cached) return Promise.resolve(cached);
+
+  const inFlight = fuelBrandImagePromises.get(key);
+  if (inFlight) return inFlight;
+
+  const url = FUEL_BRAND_PNG_PATHS[key];
+  if (!url || typeof Image === 'undefined' || typeof document === 'undefined') {
+    return Promise.resolve(null);
+  }
+
+  const promise = new Promise<ImageData | null>((resolve) => {
+    const img = new Image();
+    img.crossOrigin = 'anonymous';
+    img.onload = () => {
+      try {
+        const w = img.naturalWidth || img.width;
+        const h = img.naturalHeight || img.height;
+        if (!w || !h) {
+          resolve(null);
+          return;
+        }
+        const canvas = document.createElement('canvas');
+        canvas.width = w;
+        canvas.height = h;
+        const ctx = canvas.getContext('2d', { willReadFrequently: true });
+        if (!ctx) {
+          resolve(null);
+          return;
+        }
+        ctx.drawImage(img, 0, 0, w, h);
+        const imageData = ctx.getImageData(0, 0, w, h);
+        fuelBrandImageDataCache.set(key, imageData);
+        resolve(imageData);
+      } catch {
+        resolve(null);
+      }
+    };
+    img.onerror = () => resolve(null);
+    img.src = url;
+  });
+
+  fuelBrandImagePromises.set(key, promise);
+  return promise;
+}
+
+function registerFuelBrandSprite(map: MapLibreMap, key: FuelBrandKey): string {
+  const spriteId = `fuel:brand:${key}`;
+  const fallbackSet = getFallbackSet(map);
+  const cachedPng = fuelBrandImageDataCache.get(key);
+
+  if (cachedPng) {
+    try {
+      if (!map.hasImage(spriteId) || fallbackSet.has(spriteId)) {
+        if (map.hasImage(spriteId)) map.removeImage(spriteId);
+        // Preserves natural non-square dimensions (e.g. Esso 160x115, Tamoil 160x100)
+        map.addImage(spriteId, cachedPng, { pixelRatio: FUEL_BRAND_PNG_PIXEL_RATIO });
+        fallbackSet.delete(spriteId);
+        map.triggerRepaint();
+      }
+    } catch {
+      // Ignore while style is mid-reload
+    }
+    return spriteId;
+  }
+
+  if (!map.hasImage(spriteId)) {
+    registerCanvasSprite(map, spriteId, buildFuelBrandCanvas(key), 3);
+    if (map.hasImage(spriteId)) {
+      fallbackSet.add(spriteId);
+    }
+  }
+
+  if (FUEL_BRAND_PNG_PATHS[key]) {
+    void loadFuelBrandImageData(key).then((imageData) => {
+      if (!imageData) return;
+      try {
+        if (!map.getStyle()) return;
+        const set = getFallbackSet(map);
+        if (!map.hasImage(spriteId) || set.has(spriteId)) {
+          if (map.hasImage(spriteId)) map.removeImage(spriteId);
+          map.addImage(spriteId, imageData, { pixelRatio: FUEL_BRAND_PNG_PIXEL_RATIO });
+          set.delete(spriteId);
+          map.triggerRepaint();
+        }
+      } catch {
+        // Ignore if map has been destroyed
+      }
+    });
+  }
+
+  return spriteId;
+}
+
+function buildFuelBrandCanvas(key: FuelBrandKey): HTMLCanvasElement {
+  const st = FUEL_BRAND_STYLES[key];
+  return createHiDpiCanvas((ctx) => {
+    ctx.fillStyle = '#ffffff';
+    ctx.beginPath();
+    ctx.roundRect(12, 12, 40, 40, 11);
+    ctx.fill();
+
+    ctx.fillStyle = st.bg;
+    ctx.strokeStyle = st.border;
+    ctx.lineWidth = 2.6;
+    ctx.beginPath();
+    ctx.roundRect(14, 14, 36, 36, 9);
+    ctx.fill();
+    ctx.stroke();
+
+    if (st.accent) {
+      ctx.fillStyle = st.accent;
+      ctx.beginPath();
+      ctx.roundRect(18, 42, 28, 3.5, 1.5);
+      ctx.fill();
+    }
+
+    ctx.fillStyle = st.textColor;
+    const fontSize = st.text.length >= 4 ? 11 : 14;
+    ctx.font = `900 ${fontSize}px "Inter", "Segoe UI", system-ui, sans-serif`;
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText(st.text, 32, st.accent ? 30.5 : 32.5);
+  });
+}
+
+export function getFuelBrandBadgeStyle(
+  brand?: string,
+): { key: FuelBrandKey; bg: string; border: string; text: string; textColor: string; accent?: string } | null {
+  const key = matchFuelBrandKey(brand);
+  if (!key) return null;
+  return { key, ...FUEL_BRAND_STYLES[key] };
+}
+
+export function resolveFuelBrandSpriteId(brand?: string): string {
+  const key = matchFuelBrandKey(brand);
+  return key ? `fuel:brand:${key}` : 'fuel:pin';
+}
+
+export function ensureFuelBrandSprite(map: MapLibreMap, brand?: string): string {
+  const key = matchFuelBrandKey(brand);
+  if (!key) return 'fuel:pin';
+  return map.isStyleLoaded() ? registerFuelBrandSprite(map, key) : `fuel:brand:${key}`;
+}
+
+function buildParkingPinCanvas(availability: 'ok' | 'low' | 'full'): HTMLCanvasElement {
+  const palette =
+    availability === 'full'
+      ? { bg: '#DC2626', border: '#991B1B', accent: '#FECACA' }
+      : availability === 'low'
+        ? { bg: '#D97706', border: '#92400E', accent: '#FEF08A' }
+        : { bg: '#1D4ED8', border: '#1E3A8A', accent: '#34D399' };
+
+  return createHiDpiCanvas((ctx) => {
+    ctx.fillStyle = '#ffffff';
+    ctx.beginPath();
+    ctx.roundRect(12, 12, 40, 40, 11);
+    ctx.fill();
+
+    ctx.fillStyle = palette.bg;
+    ctx.strokeStyle = palette.border;
+    ctx.lineWidth = 2.6;
+    ctx.beginPath();
+    ctx.roundRect(14, 14, 36, 36, 9);
+    ctx.fill();
+    ctx.stroke();
+
+    // Small bottom status bar indicating live free / low / full occupancy
+    ctx.fillStyle = palette.accent;
+    ctx.beginPath();
+    ctx.roundRect(19, 43.5, 26, 3.2, 1.6);
+    ctx.fill();
+
+    ctx.fillStyle = '#ffffff';
+    ctx.font = '900 22px "Inter", "Segoe UI", system-ui, sans-serif';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText('P', 32, 31.5);
+  });
+}
+
+const MICROMOBILITY_BRAND_PALETTE: Record<
+  GbfsBrandKey,
+  { bg: string; border: string; fg: string; badge: string }
+> = {
+  lime: { bg: '#00DD00', border: '#065F46', fg: '#052E16', badge: 'L' },
+  dott: { bg: '#0EA5E9', border: '#0369A1', fg: '#FFFFFF', badge: 'D' },
+  bird: { bg: '#0F172A', border: '#14B8A6', fg: '#FFFFFF', badge: 'B' },
+  cooltra: { bg: '#0284C7', border: '#E0F2FE', fg: '#FFFFFF', badge: 'C' },
+  bikemi: { bg: '#FACC15', border: '#DC2626', fg: '#991B1B', badge: 'BM' },
+  nextbike: { bg: '#005BBB', border: '#DBEAFE', fg: '#FFFFFF', badge: 'N' },
+  veronabike: { bg: '#16A34A', border: '#DCFCE7', fg: '#FFFFFF', badge: 'VB' },
+  zeus: { bg: '#F59E0B', border: '#78350F', fg: '#111827', badge: 'Z' },
+};
+
+function drawMicromobilityGlyph(
+  ctx: CanvasRenderingContext2D,
+  category: MicromobilityVehicleCategory,
+  fg: string,
+): void {
+  ctx.strokeStyle = fg;
+  ctx.fillStyle = fg;
+  ctx.lineCap = 'round';
+  ctx.lineJoin = 'round';
+
+  if (category === 'station') {
+    // Docked station badge ("B" + tiny rack bar)
+    ctx.font = '900 17px "Inter", "Segoe UI", system-ui, sans-serif';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText('B', 32, 29.5);
+    ctx.fillRect(22, 41, 20, 2.5);
+    return;
+  }
+
+  if (category === 'bike' || category === 'ebike') {
+    // Clean minimal bicycle silhouette
+    ctx.lineWidth = 2.2;
+    ctx.beginPath();
+    ctx.arc(24, 37, 4.5, 0, Math.PI * 2);
+    ctx.stroke();
+    ctx.beginPath();
+    ctx.arc(40, 37, 4.5, 0, Math.PI * 2);
+    ctx.stroke();
+    ctx.beginPath();
+    ctx.moveTo(24, 37);
+    ctx.lineTo(31, 28);
+    ctx.lineTo(38, 28);
+    ctx.lineTo(40, 37);
+    ctx.moveTo(31, 28);
+    ctx.lineTo(31.5, 37);
+    ctx.stroke();
+    return;
+  }
+
+  if (category === 'moped') {
+    // Scooter / moped silhouette
+    ctx.lineWidth = 2.4;
+    ctx.beginPath();
+    ctx.arc(24, 38, 4.2, 0, Math.PI * 2);
+    ctx.arc(40, 38, 4.2, 0, Math.PI * 2);
+    ctx.stroke();
+    ctx.beginPath();
+    ctx.moveTo(24, 36);
+    ctx.lineTo(29, 29);
+    ctx.lineTo(36, 29);
+    ctx.lineTo(39, 36);
+    ctx.moveTo(36, 29);
+    ctx.lineTo(38, 23.5);
+    ctx.stroke();
+    return;
+  }
+
+  // Kick scooter (monopattino)
+  ctx.lineWidth = 2.4;
+  ctx.beginPath();
+  ctx.arc(23.5, 39.5, 3.2, 0, Math.PI * 2);
+  ctx.arc(40.5, 39.5, 3.2, 0, Math.PI * 2);
+  ctx.stroke();
+  ctx.beginPath();
+  ctx.moveTo(25, 38);
+  ctx.lineTo(38.5, 38);
+  ctx.lineTo(35.5, 22.5);
+  ctx.lineTo(31.5, 22.5);
+  ctx.stroke();
+}
+
+function buildMicromobilityPinCanvas(
+  brand: GbfsBrandKey,
+  category: MicromobilityVehicleCategory,
+): HTMLCanvasElement {
+  const palette = MICROMOBILITY_BRAND_PALETTE[brand] ?? MICROMOBILITY_BRAND_PALETTE.lime;
+  return createHiDpiCanvas((ctx) => {
+    const isStation = category === 'station';
+    ctx.fillStyle = 'rgba(15, 23, 42, 0.22)';
+    ctx.beginPath();
+    if (isStation) {
+      ctx.roundRect(12, 13, 40, 40, 12);
+    } else {
+      ctx.arc(32, 33, 18.5, 0, Math.PI * 2);
+    }
+    ctx.fill();
+
+    ctx.fillStyle = palette.bg;
+    ctx.strokeStyle = palette.border;
+    ctx.lineWidth = 2.4;
+    ctx.beginPath();
+    if (isStation) {
+      ctx.roundRect(14, 14, 36, 36, 10);
+    } else {
+      ctx.arc(32, 32, 17, 0, Math.PI * 2);
+    }
+    ctx.fill();
+    ctx.stroke();
+
+    drawMicromobilityGlyph(ctx, category, palette.fg);
+  });
+}
+
+export function resolveMicromobilitySpriteId(
+  brandKey: GbfsBrandKey,
+  category: MicromobilityVehicleCategory,
+): string {
+  const normCategory: MicromobilityVehicleCategory =
+    category === 'ebike' ? 'bike' : category;
+  return `micro:${brandKey}:${normCategory}`;
+}
+
+export function ensureMicromobilitySprite(
+  map: MapLibreMap,
+  brandKey: GbfsBrandKey,
+  category: MicromobilityVehicleCategory,
+): string {
+  const spriteId = resolveMicromobilitySpriteId(brandKey, category);
+  if (map.isStyleLoaded() && !map.hasImage(spriteId)) {
+    const normCategory: MicromobilityVehicleCategory =
+      category === 'ebike' ? 'bike' : category;
+    registerCanvasSprite(map, spriteId, buildMicromobilityPinCanvas(brandKey, normCategory), 3);
+  }
+  return spriteId;
+}
+
+export function getMicromobilityBrandAccent(brandKey: GbfsBrandKey): {
+  bg: string;
+  border: string;
+  fg: string;
+} {
+  const p = MICROMOBILITY_BRAND_PALETTE[brandKey] ?? MICROMOBILITY_BRAND_PALETTE.lime;
+  return { bg: p.bg, border: p.border, fg: p.fg };
 }
 
 function buildStopPinCanvas(t: VehicleType): HTMLCanvasElement {
@@ -779,6 +1383,9 @@ export function ensureStaticMapSprites(map: MapLibreMap): void {
   registerCanvasSprite(map, 'veh:bus', drawBusIcon());
   registerCanvasSprite(map, 'veh:ship', drawShipIcon());
   registerCanvasSprite(map, 'veh2d:train', draw2dTrainSprite());
+  registerCanvasSprite(map, 'veh2d:train_front', draw2dTrainCarSprite('front'));
+  registerCanvasSprite(map, 'veh2d:train_mid', draw2dTrainCarSprite('mid'));
+  registerCanvasSprite(map, 'veh2d:train_rear', draw2dTrainCarSprite('rear'));
   registerCanvasSprite(map, 'veh2d:tram', draw2dTramSprite());
   registerCanvasSprite(map, 'veh2d:tram_front', draw2dTramCarSprite(true));
   registerCanvasSprite(map, 'veh2d:tram_rear', draw2dTramCarSprite(false));
@@ -790,12 +1397,30 @@ export function ensureStaticMapSprites(map: MapLibreMap): void {
   for (const t of STOP_TYPES) {
     registerCanvasSprite(map, `stop:${t}`, buildStopPinCanvas(t));
   }
+  registerCanvasSprite(map, 'stop:metro_it', buildItalianMetroStopCanvas());
   registerCanvasSprite(map, 'airport:pin', buildAirportPinCanvas());
+  registerCanvasSprite(map, 'fuel:pin', buildFuelPinCanvas());
+  for (const key of Object.keys(FUEL_BRAND_STYLES) as FuelBrandKey[]) {
+    registerFuelBrandSprite(map, key);
+  }
+  registerCanvasSprite(map, 'webcam:pin', buildWebcamPinCanvas());
+  registerCanvasSprite(map, 'parking:ok', buildParkingPinCanvas('ok'));
+  registerCanvasSprite(map, 'parking:low', buildParkingPinCanvas('low'));
+  registerCanvasSprite(map, 'parking:full', buildParkingPinCanvas('full'));
+  for (const brand of Object.keys(MICROMOBILITY_BRAND_PALETTE) as GbfsBrandKey[]) {
+    registerCanvasSprite(map, `micro:${brand}:scooter`, buildMicromobilityPinCanvas(brand, 'scooter'));
+    registerCanvasSprite(map, `micro:${brand}:bike`, buildMicromobilityPinCanvas(brand, 'bike'));
+    registerCanvasSprite(map, `micro:${brand}:moped`, buildMicromobilityPinCanvas(brand, 'moped'));
+    registerCanvasSprite(map, `micro:${brand}:station`, buildMicromobilityPinCanvas(brand, 'station'));
+  }
 }
 
 /**
  * Lazily registers a razor-sharp 3x HiDPI circular line badge (e.g. "4", "15", "M1") in MapLibre's sprite atlas.
  */
+const MAX_DYNAMIC_BADGES_PER_MAP = 220;
+const dynamicBadgeLruByMap = new WeakMap<MapLibreMap, string[]>();
+
 export function ensureNumberedCircleSprite(
   map: MapLibreMap,
   type: 'bus' | 'tram' | 'metro',
@@ -803,8 +1428,261 @@ export function ensureNumberedCircleSprite(
 ): string {
   const cleanLabel = label.trim().slice(0, 5) || (type === 'metro' ? 'M' : type === 'tram' ? 'T' : 'B');
   const spriteId = `badge:${type}:${cleanLabel}`;
+
+  let queue = dynamicBadgeLruByMap.get(map);
+  if (!queue) {
+    queue = [];
+    dynamicBadgeLruByMap.set(map, queue);
+  }
+
+  const existingIdx = queue.indexOf(spriteId);
+  if (existingIdx !== -1) {
+    queue.splice(existingIdx, 1);
+  }
+  queue.push(spriteId);
+
+  if (queue.length > MAX_DYNAMIC_BADGES_PER_MAP) {
+    const oldest = queue.shift();
+    if (oldest && oldest !== spriteId) {
+      try {
+        if (map.hasImage(oldest)) map.removeImage(oldest);
+      } catch {
+        // Style might be reloading
+      }
+    }
+  }
+
   registerCanvasSprite(map, spriteId, drawCleanCircleBadge(type, cleanLabel), 3);
   return spriteId;
+}
+
+export function ensureCustom2dSprite(
+  map: MapLibreMap,
+  type: 'bus' | 'train',
+  colorHex?: string,
+): string {
+  if (!colorHex) return `veh2d:${type}`;
+  const cleanHex = colorHex.replace('#', '').toLowerCase();
+  const spriteId = `veh2d:${type}:${cleanHex}`;
+  if (!map.hasImage(spriteId)) {
+    const canvas = type === 'bus' ? draw2dBusSprite(colorHex) : draw2dTrainSprite(colorHex);
+    registerCanvasSprite(map, spriteId, canvas, 3);
+  }
+  return spriteId;
+}
+
+export function ensureCustom2dTrainCarSprite(
+  map: MapLibreMap,
+  part: 'front' | 'mid' | 'rear',
+  colorHex?: string,
+): string {
+  if (!colorHex) return `veh2d:train_${part}`;
+  const cleanHex = colorHex.replace('#', '').toLowerCase();
+  const spriteId = `veh2d:train_${part}:${cleanHex}`;
+  if (!map.hasImage(spriteId)) {
+    registerCanvasSprite(map, spriteId, draw2dTrainCarSprite(part, colorHex), 3);
+  }
+  return spriteId;
+}
+
+let cachedMetroImg: HTMLImageElement | null = null;
+let loadingMetroImg = false;
+const metroImgListeners = new Set<MapLibreMap>();
+
+/**
+ * Registers the pasted Italian Metro "M" icon sprite (`veh:metro_it`) on MapLibre.
+ */
+export function ensureMetroIconSprite(map: MapLibreMap): string {
+  const spriteId = 'veh:metro_it';
+  const drawMetroCanvas = (img?: HTMLImageElement) =>
+    createHiDpiCanvas((ctx) => {
+      const cx = 32;
+      const cy = 32;
+      const r = 15.5;
+      ctx.fillStyle = '#ffffff';
+      ctx.beginPath();
+      ctx.arc(cx, cy, r + 2.2, 0, Math.PI * 2);
+      ctx.fill();
+
+      ctx.strokeStyle = '#E31E24';
+      ctx.lineWidth = 2.6;
+      ctx.beginPath();
+      ctx.arc(cx, cy, r, 0, Math.PI * 2);
+      ctx.stroke();
+
+      if (img && img.naturalWidth > 0 && img.naturalHeight > 0) {
+        ctx.save();
+        ctx.beginPath();
+        ctx.arc(cx, cy, r - 1.5, 0, Math.PI * 2);
+        ctx.clip();
+        ctx.drawImage(img, cx - 14, cy - 14, 28, 28);
+        ctx.restore();
+      } else {
+        ctx.fillStyle = '#E31E24';
+        ctx.beginPath();
+        ctx.arc(cx, cy, r - 1.5, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.fillStyle = '#ffffff';
+        ctx.font = '900 14px "Inter", "Segoe UI", system-ui, sans-serif';
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'middle';
+        ctx.fillText('M', cx, cy + 0.6);
+      }
+    });
+
+  if (!map.hasImage(spriteId)) {
+    registerCanvasSprite(map, spriteId, drawMetroCanvas(cachedMetroImg ?? undefined), 3);
+  }
+  if (cachedMetroImg) return spriteId;
+
+  metroImgListeners.add(map);
+  if (!loadingMetroImg && typeof Image !== 'undefined') {
+    loadingMetroImg = true;
+    const img = new Image();
+    img.crossOrigin = 'anonymous';
+    img.onload = () => {
+      cachedMetroImg = img;
+      loadingMetroImg = false;
+      const canvas = drawMetroCanvas(img);
+      const ctx = canvas.getContext('2d', { willReadFrequently: true });
+      if (!ctx) return;
+      const imgData = ctx.getImageData(0, 0, canvas.width, canvas.height);
+      for (const m of metroImgListeners) {
+        try {
+          if (m.hasImage(spriteId)) m.updateImage(spriteId, imgData);
+          else m.addImage(spriteId, imgData, { pixelRatio: 3 });
+          m.triggerRepaint();
+        } catch {
+          // Ignore map unmount
+        }
+      }
+    };
+    img.onerror = () => {
+      loadingMetroImg = false;
+    };
+    img.src = '/icons/operators/metro_it.png';
+  }
+  return spriteId;
+}
+
+const loadedOperatorImages = new Map<OperatorLogoKey, HTMLImageElement>();
+const loadingOperatorImages = new Set<OperatorLogoKey>();
+const listenersByOperatorKey = new Map<OperatorLogoKey, Set<MapLibreMap>>();
+
+function drawOperatorMedallionCanvas(
+  key: OperatorLogoKey,
+  loadedImage?: HTMLImageElement,
+): HTMLCanvasElement {
+  const info = OPERATOR_LOGOS[key];
+  return createHiDpiCanvas((ctx) => {
+    const cx = 32;
+    const cy = 32;
+    const outerRadius = 16.5;
+
+    ctx.fillStyle = '#ffffff';
+    ctx.beginPath();
+    ctx.arc(cx, cy, outerRadius + 1.8, 0, Math.PI * 2);
+    ctx.fill();
+
+    if (loadedImage && loadedImage.naturalWidth > 0 && loadedImage.naturalHeight > 0) {
+      ctx.save();
+      ctx.beginPath();
+      ctx.arc(cx, cy, outerRadius, 0, Math.PI * 2);
+      ctx.clip();
+      const targetDia = outerRadius * 2;
+      const aspect = loadedImage.naturalWidth / loadedImage.naturalHeight;
+      const ratio =
+        aspect >= 0.85 && aspect <= 1.18
+          ? Math.max(targetDia / loadedImage.naturalWidth, targetDia / loadedImage.naturalHeight)
+          : Math.min(
+              (targetDia * 0.86) / loadedImage.naturalWidth,
+              (targetDia * 0.86) / loadedImage.naturalHeight,
+            );
+      const drawW = loadedImage.naturalWidth * ratio;
+      const drawH = loadedImage.naturalHeight * ratio;
+      ctx.drawImage(loadedImage, cx - drawW / 2, cy - drawH / 2, drawW, drawH);
+      ctx.restore();
+    } else {
+      ctx.fillStyle = info.ringColor;
+      ctx.beginPath();
+      ctx.arc(cx, cy, outerRadius, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.fillStyle = '#ffffff';
+      ctx.font = '800 9.5px "Inter", "Segoe UI", system-ui, sans-serif';
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillText(info.shortCode, cx, cy + 0.5);
+    }
+  });
+}
+
+/**
+ * Registers an upright official operator medallion sprite (`op:<key>`) in MapLibre,
+ * showing a crisp fallback code immediately and hot-swapping in the PNG logo once decoded.
+ */
+export function ensureOperatorSprite(map: MapLibreMap, key: OperatorLogoKey): string {
+  const spriteId = `op:${key}`;
+  const cachedImg = loadedOperatorImages.get(key);
+
+  if (!map.hasImage(spriteId)) {
+    registerCanvasSprite(map, spriteId, drawOperatorMedallionCanvas(key, cachedImg), 3);
+  }
+
+  if (cachedImg) return spriteId;
+
+  let mapSet = listenersByOperatorKey.get(key);
+  if (!mapSet) {
+    mapSet = new Set<MapLibreMap>();
+    listenersByOperatorKey.set(key, mapSet);
+  }
+  mapSet.add(map);
+
+  if (!loadingOperatorImages.has(key) && typeof Image !== 'undefined') {
+    loadingOperatorImages.add(key);
+    const info = OPERATOR_LOGOS[key];
+    const img = new Image();
+    img.crossOrigin = 'anonymous';
+    img.onload = () => {
+      loadedOperatorImages.set(key, img);
+      loadingOperatorImages.delete(key);
+      const canvas = drawOperatorMedallionCanvas(key, img);
+      const ctx = canvas.getContext('2d', { willReadFrequently: true });
+      if (!ctx) return;
+      const imgData = ctx.getImageData(0, 0, canvas.width, canvas.height);
+      const targets = listenersByOperatorKey.get(key);
+      if (!targets) return;
+      for (const m of targets) {
+        try {
+          if (m.hasImage(spriteId)) {
+            m.updateImage(spriteId, imgData);
+          } else {
+            m.addImage(spriteId, imgData, { pixelRatio: 3 });
+          }
+          m.triggerRepaint();
+        } catch {
+          // Ignore unmounted/reloading map instances
+        }
+      }
+    };
+    img.onerror = () => {
+      loadingOperatorImages.delete(key);
+    };
+    img.src = info.iconUrl;
+  }
+
+  return spriteId;
+}
+
+export function ItalianMetroBadge({ className = 'w-4 h-4' }: { className?: string }) {
+  return (
+    <svg viewBox="0 0 100 100" className={className} fill="none" shapeRendering="geometricPrecision">
+      <rect x="2" y="2" width="96" height="96" rx="10" fill="#E31E24" />
+      <path
+        d="M13 81 L20.5 20 H38.5 L50 48 L61.5 20 H79.5 L87 81 H73 L66.5 36 L50 68 L33.5 36 L27 81 Z"
+        fill="#ffffff"
+      />
+    </svg>
+  );
 }
 
 /**

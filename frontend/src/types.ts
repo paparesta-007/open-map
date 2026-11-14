@@ -19,6 +19,9 @@ export interface VehicleMeta {
   origin?: string;
   destination?: string;
   mmsi?: string;
+  shipSize?: 'small' | 'yacht' | 'large';
+  shipType?: number;
+  shipLengthM?: number;
   registration?: string;
   aircraftType?: string;
   aircraftSize?: AircraftSizeCategory;
@@ -90,6 +93,13 @@ export interface FlightAirportInfo {
   lon: number;
 }
 
+export interface MediaPhoto {
+  url: string;
+  thumbUrl?: string;
+  author?: string;
+  link?: string;
+}
+
 export interface AircraftFlightInfo {
   airline?: string;
   callsignIata?: string;
@@ -103,6 +113,7 @@ export interface AircraftFlightInfo {
   photoThumbUrl?: string;
   photoAuthor?: string;
   photoLink?: string;
+  photos?: MediaPhoto[];
   originAirport?: FlightAirportInfo;
   destinationAirport?: FlightAirportInfo;
   totalDistanceKm?: number;
@@ -110,6 +121,25 @@ export interface AircraftFlightInfo {
   remainingDistanceKm?: number;
   progressPct?: number;
   estimatedArrivalMs?: number;
+}
+
+export interface ShipInfo {
+  mmsi?: string;
+  imo?: number;
+  callsign?: string;
+  destination?: string;
+  eta?: string;
+  flag?: string;
+  shipTypeName?: string;
+  lengthM?: number;
+  beamM?: number;
+  draughtM?: number;
+  photoUrl?: string;
+  photoThumbUrl?: string;
+  photoAuthor?: string;
+  photoLink?: string;
+  photos?: MediaPhoto[];
+  operator?: string;
 }
 
 export interface VehicleRouteDetails {
@@ -127,6 +157,7 @@ export interface VehicleRouteDetails {
   delaySec?: number;
   isCancelled?: boolean;
   flightInfo?: AircraftFlightInfo;
+  shipInfo?: ShipInfo;
   source: 'gtfs' | 'trail' | 'flight';
 }
 
@@ -149,6 +180,41 @@ export type HoveredItemInfo =
       iata: string;
       name: string;
       city: string;
+      x: number;
+      y: number;
+    }
+  | {
+      kind: 'fuel';
+      id: string;
+      brand: string;
+      name: string;
+      priceLabel?: string;
+      x: number;
+      y: number;
+    }
+  | {
+      kind: 'webcam';
+      id: string;
+      title: string;
+      city?: string;
+      x: number;
+      y: number;
+    }
+  | {
+      kind: 'parking';
+      id: string;
+      name: string;
+      city: string;
+      freeLabel?: string;
+      x: number;
+      y: number;
+    }
+  | {
+      kind: 'micromobility';
+      id: string;
+      operator: string;
+      title: string;
+      subtitle?: string;
       x: number;
       y: number;
     };
@@ -277,4 +343,125 @@ export interface AirportBoardResponse {
   departures: AirportBoardFlight[];
   arrivals: AirportBoardFlight[];
   updatedAt: number;
+}
+
+export interface FuelPriceEntry {
+  fuel: string;
+  price: number;
+  isSelf: boolean;
+  updatedAt?: string;
+}
+
+export interface FuelStationRecord {
+  id: string;
+  operator: string;
+  brand: string;
+  stationType: string;
+  name: string;
+  address: string;
+  city: string;
+  province: string;
+  lat: number;
+  lon: number;
+  prices: FuelPriceEntry[];
+}
+
+export interface FuelStationsResponse {
+  extractedAt?: string;
+  totalStations: number;
+  stations: FuelStationRecord[];
+}
+
+export interface WebcamRecord {
+  id: string;
+  title: string;
+  city?: string;
+  region?: string;
+  country: string;
+  category: string;
+  lat: number;
+  lon: number;
+  previewUrl?: string;
+  playerUrl?: string;
+  externalUrl?: string;
+  source: 'windy' | 'live-streams' | 'italy-public';
+  updatedAt: number;
+}
+
+export interface WebcamsResponse {
+  total: number;
+  windyEnabled: boolean;
+  webcams: WebcamRecord[];
+}
+
+export type ParkingSourceId =
+  | 'torino-5t'
+  | 'firenze-opendata'
+  | 'bologna-ods'
+  | 'verona-amt3'
+  | 'altoadige-odh';
+
+export type ParkingAvailabilityLevel = 'ok' | 'low' | 'full';
+
+export interface ParkingRecord {
+  id: string;
+  source: ParkingSourceId;
+  name: string;
+  city: string;
+  operator?: string;
+  address?: string;
+  lat: number;
+  lon: number;
+  freeSpots: number | null;
+  occupiedSpots: number | null;
+  totalSpots: number | null;
+  occupancyPct: number | null;
+  availability: ParkingAvailabilityLevel;
+  schedule?: string;
+  tariffs?: string;
+  updatedAt?: string;
+}
+
+export interface ParkingsResponse {
+  total: number;
+  sources: Record<ParkingSourceId, number>;
+  parkings: ParkingRecord[];
+}
+
+export type MicromobilityVehicleCategory = 'scooter' | 'bike' | 'ebike' | 'moped' | 'station';
+
+export type GbfsBrandKey =
+  | 'lime'
+  | 'dott'
+  | 'bird'
+  | 'cooltra'
+  | 'bikemi'
+  | 'nextbike'
+  | 'veronabike'
+  | 'zeus';
+
+export interface MicromobilityRecord {
+  id: string;
+  systemId: string;
+  operator: string;
+  brandKey: GbfsBrandKey;
+  city: string;
+  category: MicromobilityVehicleCategory;
+  name?: string;
+  lat: number;
+  lon: number;
+  batteryPct: number | null;
+  rangeMeters: number | null;
+  freeBikes: number | null;
+  freeDocks: number | null;
+  capacity: number | null;
+  isRenting?: boolean;
+  rentalUrl?: string;
+  updatedAt?: string;
+}
+
+export interface MicromobilityResponse {
+  total: number;
+  systems: Array<{ id: string; operator: string; brandKey: GbfsBrandKey; city: string; count: number }>;
+  items: MicromobilityRecord[];
 }

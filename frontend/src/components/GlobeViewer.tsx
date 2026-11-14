@@ -43,6 +43,11 @@ interface GlobeViewerProps {
   onSelectVehicle: (vehicleId: string | null) => void;
   onSelectStop?: (stop: StopSelection | null) => void;
   onSelectAirport?: (code: string | null) => void;
+  onSelectFuelStation?: (stationId: string | null) => void;
+  onSelectParking?: (parkingId: string | null) => void;
+  onSelectMicromobility?: (itemId: string | null) => void;
+  onSelectWebcam?: (webcamId: string | null) => void;
+  onFuelCoordinateClick?: (lat: number, lon: number) => void;
   onMapCoordinateClick?: (query: MapCoordinateClickQuery) => void;
   onHoverPick: (pick: HoverPickEvent | null) => void;
   onUserPanStart?: () => void;
@@ -61,6 +66,11 @@ const INTERACTIVE_LAYER_IDS = [
   'airports-labels-layer',
   'stops-icons-layer',
   'stops-labels-layer',
+  'fuel-pins-layer',
+  'fuel-labels-layer',
+  'parking-pins-layer',
+  'micromobility-pins-symbol',
+  'webcam-pins-layer',
   'route-stops-layer',
 ];
 
@@ -92,6 +102,11 @@ export function GlobeViewer({
   onSelectVehicle,
   onSelectStop,
   onSelectAirport,
+  onSelectFuelStation,
+  onSelectParking,
+  onSelectMicromobility,
+  onSelectWebcam,
+  onFuelCoordinateClick,
   onMapCoordinateClick,
   onHoverPick,
   onUserPanStart,
@@ -107,6 +122,11 @@ export function GlobeViewer({
   const onSelectVehicleRef = useRef(onSelectVehicle);
   const onSelectStopRef = useRef(onSelectStop);
   const onSelectAirportRef = useRef(onSelectAirport);
+  const onSelectFuelStationRef = useRef(onSelectFuelStation);
+  const onSelectParkingRef = useRef(onSelectParking);
+  const onSelectMicromobilityRef = useRef(onSelectMicromobility);
+  const onSelectWebcamRef = useRef(onSelectWebcam);
+  const onFuelCoordinateClickRef = useRef(onFuelCoordinateClick);
   const onMapCoordinateClickRef = useRef(onMapCoordinateClick);
   const onHoverPickRef = useRef(onHoverPick);
   const onUserPanStartRef = useRef(onUserPanStart);
@@ -115,6 +135,11 @@ export function GlobeViewer({
   onSelectVehicleRef.current = onSelectVehicle;
   onSelectStopRef.current = onSelectStop;
   onSelectAirportRef.current = onSelectAirport;
+  onSelectFuelStationRef.current = onSelectFuelStation;
+  onSelectParkingRef.current = onSelectParking;
+  onSelectMicromobilityRef.current = onSelectMicromobility;
+  onSelectWebcamRef.current = onSelectWebcam;
+  onFuelCoordinateClickRef.current = onFuelCoordinateClick;
   onMapCoordinateClickRef.current = onMapCoordinateClick;
   onHoverPickRef.current = onHoverPick;
   onUserPanStartRef.current = onUserPanStart;
@@ -217,10 +242,61 @@ export function GlobeViewer({
           if (rawCode) {
             onSelectVehicleRef.current(null);
             onSelectStopRef.current?.(null);
+            onSelectFuelStationRef.current?.(null);
+            onSelectParkingRef.current?.(null);
+            onSelectMicromobilityRef.current?.(null);
             onSelectAirportRef.current?.(decodeURIComponent(rawCode).toUpperCase());
+          }
+        } else if (pickId.startsWith('fuel::')) {
+          const [, rawStationId = ''] = pickId.split('::');
+          if (rawStationId) {
+            onSelectVehicleRef.current(null);
+            onSelectStopRef.current?.(null);
+            onSelectAirportRef.current?.(null);
+            onSelectParkingRef.current?.(null);
+            onSelectMicromobilityRef.current?.(null);
+            onSelectWebcamRef.current?.(null);
+            onSelectFuelStationRef.current?.(decodeURIComponent(rawStationId));
+          }
+        } else if (pickId.startsWith('parking::')) {
+          const [, rawParkingId = ''] = pickId.split('::');
+          if (rawParkingId) {
+            onSelectVehicleRef.current(null);
+            onSelectStopRef.current?.(null);
+            onSelectAirportRef.current?.(null);
+            onSelectFuelStationRef.current?.(null);
+            onSelectMicromobilityRef.current?.(null);
+            onSelectWebcamRef.current?.(null);
+            onSelectParkingRef.current?.(decodeURIComponent(rawParkingId));
+          }
+        } else if (pickId.startsWith('micro::')) {
+          const [, rawMicroId = ''] = pickId.split('::');
+          if (rawMicroId) {
+            onSelectVehicleRef.current(null);
+            onSelectStopRef.current?.(null);
+            onSelectAirportRef.current?.(null);
+            onSelectFuelStationRef.current?.(null);
+            onSelectParkingRef.current?.(null);
+            onSelectWebcamRef.current?.(null);
+            onSelectMicromobilityRef.current?.(decodeURIComponent(rawMicroId));
+          }
+        } else if (pickId.startsWith('webcam::')) {
+          const [, rawWebcamId = ''] = pickId.split('::');
+          if (rawWebcamId) {
+            onSelectVehicleRef.current(null);
+            onSelectStopRef.current?.(null);
+            onSelectAirportRef.current?.(null);
+            onSelectFuelStationRef.current?.(null);
+            onSelectParkingRef.current?.(null);
+            onSelectMicromobilityRef.current?.(null);
+            onSelectWebcamRef.current?.(decodeURIComponent(rawWebcamId));
           }
         } else {
           onSelectAirportRef.current?.(null);
+          onSelectFuelStationRef.current?.(null);
+          onSelectParkingRef.current?.(null);
+          onSelectMicromobilityRef.current?.(null);
+          onSelectWebcamRef.current?.(null);
           onSelectVehicleRef.current(pickId);
         }
         return;
@@ -228,6 +304,10 @@ export function GlobeViewer({
 
       onSelectVehicleRef.current(null);
       onSelectAirportRef.current?.(null);
+      onSelectFuelStationRef.current?.(null);
+      onSelectParkingRef.current?.(null);
+      onSelectMicromobilityRef.current?.(null);
+      onSelectWebcamRef.current?.(null);
 
       const { altitude } = computeCameraBounds(map);
       if (altitude < 65_000 && onMapCoordinateClickRef.current) {
@@ -249,6 +329,8 @@ export function GlobeViewer({
             layerId.includes('station');
           if (!inPoiLayer) return false;
           return (
+            cls === 'fuel' ||
+            sub === 'fuel' ||
             cls === 'railway' ||
             cls === 'rail' ||
             cls === 'bus' ||
@@ -268,6 +350,16 @@ export function GlobeViewer({
           const props = poiFeat.properties ?? {};
           const cls = String(props.class || '').toLowerCase();
           const sub = String(props.subclass || '').toLowerCase();
+          const [lng, lat] =
+            poiFeat.geometry?.type === 'Point'
+              ? (poiFeat.geometry.coordinates as [number, number])
+              : [e.lngLat.lng, e.lngLat.lat];
+
+          if ((cls === 'fuel' || sub === 'fuel') && onFuelCoordinateClickRef.current) {
+            onFuelCoordinateClickRef.current(lat, lng);
+            return;
+          }
+
           const isRailPoi =
             cls === 'railway' ||
             cls === 'rail' ||
@@ -284,10 +376,6 @@ export function GlobeViewer({
           const poiName = String(
             props.name || props['name:it'] || props['name:en'] || props['name:latin'] || '',
           ).trim();
-          const [lng, lat] =
-            poiFeat.geometry?.type === 'Point'
-              ? (poiFeat.geometry.coordinates as [number, number])
-              : [e.lngLat.lng, e.lngLat.lat];
 
           onMapCoordinateClickRef.current({
             lat,
@@ -315,8 +403,9 @@ export function GlobeViewer({
     let lastHoverMs = 0;
     map.on('mousemove', (e) => {
       if (destroyed) return;
+      if ((e.originalEvent && e.originalEvent.buttons !== 0) || map.isMoving()) return;
       const now = performance.now();
-      if (now - lastHoverMs < 40) return;
+      if (now - lastHoverMs < 65) return;
       lastHoverMs = now;
 
       const pickId = queryTopInteractivePickId(map, e.point, 3);
