@@ -264,6 +264,8 @@ export interface StopArrivalInfo {
   vehicleId?: string;
   vehicleType: VehicleType;
   line: string;
+  operator?: string;
+  source?: string;
   destination?: string;
   stopId?: string;
   stopCode?: string;

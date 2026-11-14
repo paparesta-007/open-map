@@ -951,6 +951,8 @@ export class ScheduleWorker {
           vehicleId: isActive ? vid : undefined,
           vehicleType: trip.vehicleType,
           line: trip.shortName || (trip.vehicleType === 'metro' ? 'M1' : 'Linea'),
+          operator: feed.cfg.operator,
+          source: feed.cfg.id,
           destination: trip.headsign || undefined,
           stopId,
           scheduledTimeMs: schedMs,

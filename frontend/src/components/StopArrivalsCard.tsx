@@ -228,9 +228,10 @@ export function StopArrivalsCard({
               arr.vehicleType === 'train'
                 ? resolveOperatorLogo({
                     vehicleType: arr.vehicleType,
+                    operator: arr.operator,
                     line: arr.line,
                     feedId: data?.feedId || stop.feedId,
-                    source: arr.vehicleId?.split(':')[0] || data?.feedId || stop.feedId,
+                    source: arr.source || arr.vehicleId?.split(':')[0],
                   })
                 : null;
             const clickable = Boolean(arr.vehicleId);

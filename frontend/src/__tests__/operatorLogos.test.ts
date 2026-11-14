@@ -38,6 +38,71 @@ describe('theme & operator logo resolution', () => {
     expect(resolveRailServiceLabel({ vehicleType: 'train', source: 'de-db-fv', callsign: 'ICE 70' })).toBe('ICE');
   });
 
+  it('does not leak cross-border station feedId (e.g. Torino Porta Nuova fr-sncf) onto Italian trains', () => {
+    expect(
+      resolveOperatorLogo({
+        vehicleType: 'train',
+        operator: 'Trenitalia',
+        source: 'italia-trenitalia',
+        feedId: 'fr-sncf',
+        line: 'RV',
+      })?.key,
+    ).toBe('regionale');
+    expect(
+      resolveOperatorLogo({
+        vehicleType: 'train',
+        feedId: 'fr-sncf',
+        line: 'SFM',
+      })?.key,
+    ).toBe('regionale');
+    expect(
+      resolveOperatorLogo({
+        vehicleType: 'train',
+        feedId: 'fr-sncf',
+        line: 'SFM3',
+      })?.key,
+    ).toBe('regionale');
+    expect(
+      resolveOperatorLogo({
+        vehicleType: 'train',
+        feedId: 'fr-sncf',
+        line: 'ICN',
+      })?.key,
+    ).toBe('intercity');
+    expect(
+      resolveOperatorLogo({
+        vehicleType: 'train',
+        feedId: 'fr-sncf',
+        line: 'FR',
+      })?.key,
+    ).toBe('frecciarossa');
+    expect(
+      resolveOperatorLogo({
+        vehicleType: 'train',
+        operator: 'Trenitalia',
+        source: 'italia-trenitalia',
+        feedId: 'fr-sncf',
+        line: '9999',
+      })?.key,
+    ).toBe('trenitalia');
+    expect(
+      resolveOperatorLogo({
+        vehicleType: 'train',
+        operator: 'SNCF',
+        source: 'fr-sncf',
+        feedId: 'fr-sncf',
+        line: 'TGV',
+      })?.key,
+    ).toBe('tgv');
+    expect(
+      resolveOperatorLogo({
+        vehicleType: 'train',
+        feedId: 'fr-sncf',
+        line: '9240',
+      })?.key,
+    ).toBe('sncf');
+  });
+
   it('resolves official fuel brand logo paths for uploaded PNG badges', () => {
     expect(matchFuelBrandKey('Agip Eni')).toBe('eni');
     expect(matchFuelBrandKey('Agip')).toBe('agip');

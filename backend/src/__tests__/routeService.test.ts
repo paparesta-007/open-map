@@ -606,6 +606,13 @@ describe('RouteService & TransitFeed Classifiers', () => {
     expect(board.servingVehicleIds).toContain('italia-italo:9912');
     expect(board.servingVehicleIds).not.toContain('torino-gtt:68');
     expect(board.lineShapes.length).toBeGreaterThanOrEqual(1);
+
+    const fsArrival = board.arrivals.find((a) => a.vehicleId === 'italia-trenitalia:train1');
+    const italoArrival = board.arrivals.find((a) => a.vehicleId === 'italia-italo:9912');
+    expect(fsArrival?.operator).toBe('Trenitalia');
+    expect(fsArrival?.source).toBe('italia-trenitalia');
+    expect(italoArrival?.operator).toBe('Italo AV');
+    expect(italoArrival?.source).toBe('italia-italo');
   });
 
   it('isolates surface tram/bus stops from nearby metro stations and deduplicates twin metro pins', async () => {

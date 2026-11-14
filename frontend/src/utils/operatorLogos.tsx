@@ -268,86 +268,118 @@ export interface ResolveOperatorQuery {
   feedId?: string;
 }
 
-export function resolveOperatorLogo(q: ResolveOperatorQuery): OperatorLogoInfo | null {
-  const haystack = [q.operator, q.callsign, q.line, q.routeId, q.source, q.feedId]
-    .filter(Boolean)
-    .join(' ')
-    .trim();
-  const upperLine = (q.line || q.routeId || q.callsign || '').trim().toUpperCase();
+function matchOperatorInText(
+  text: string,
+  lineCandidates: string[],
+  vehicleType?: string,
+): OperatorLogoInfo | null {
+  if (!text && lineCandidates.length === 0) return null;
+  const isRailLike =
+    vehicleType === 'train' ||
+    (vehicleType !== 'bus' && vehicleType !== 'tram' && vehicleType !== 'metro');
 
-  if (!haystack && q.vehicleType !== 'train') return null;
-
-  if (/\bitalo\b|ntv|italia-italo/i.test(haystack)) {
+  if (/\bitalo\b|ntv|italia-italo/i.test(text)) {
     return OPERATOR_LOGOS.italo;
   }
-  if (/ouigo/i.test(haystack)) {
+  if (/ouigo/i.test(text)) {
     return OPERATOR_LOGOS.ouigo;
   }
-  if (/lyria/i.test(haystack)) {
+  if (/lyria/i.test(text)) {
     return OPERATOR_LOGOS.lyria;
   }
-  if (/\btgv\b|inoui|inoüi/i.test(haystack)) {
+  if (/\btgv\b|inoui|inoüi/i.test(text)) {
     return OPERATOR_LOGOS.tgv;
   }
-  if (/eurostar|thalys|eu-eurostar/i.test(haystack)) {
+  if (/eurostar|thalys|eu-eurostar/i.test(text)) {
     return OPERATOR_LOGOS.eurostar;
   }
   if (
-    /frecciarossa|frecciargento|frecciabianca|fr-trenitalia|\b(fr|fa|fb)\s+\d/i.test(haystack) ||
-    /^(FR|FA|FB)(?:\s+\d|$)/i.test(upperLine)
+    /frecciarossa|frecciargento|frecciabianca|fr-trenitalia|\b(fr|fa|fb)\s+\d/i.test(text) ||
+    (isRailLike && lineCandidates.some((c) => /^(FR|FA|FB)(?:\s+\d|$)/i.test(c)))
   ) {
     return OPERATOR_LOGOS.frecciarossa;
   }
-  if (/transilien|fr-transilien|\brer\b/i.test(haystack)) {
+  if (/transilien|fr-transilien|\brer\b/i.test(text)) {
     return OPERATOR_LOGOS.rer;
   }
-  if (/\brenfe\b|es-renfe|cercan[ií]as|\b(ave|avlo|avant|alvia)\b/i.test(haystack)) {
+  if (/\brenfe\b|es-renfe|cercan[ií]as|\b(ave|avlo|avant|alvia)\b/i.test(text)) {
     return OPERATOR_LOGOS.renfe;
   }
-  if (/\b(sncb|nmbs)\b|be-sncb/i.test(haystack)) {
+  if (/\b(sncb|nmbs)\b|be-sncb/i.test(text)) {
     return OPERATOR_LOGOS.sncb;
   }
-  if (/\bvr\b|vr\s*group|fi-vr|pendolino/i.test(haystack)) {
+  if (/\bvr\b|vr\s*group|fi-vr/i.test(text)) {
     return OPERATOR_LOGOS.vr;
   }
-  if (/\bsncf\b|fr-sncf|\bter\b|intercit[eé]s/i.test(haystack)) {
+  if (/\bsncf\b|fr-sncf|\bter\b|intercit[eé]s/i.test(text)) {
     return OPERATOR_LOGOS.sncf;
   }
-  if (/trenord|malpensa\s*express|\b(mxp|mpx)\b/i.test(haystack)) {
+  if (/trenord|malpensa\s*express|\b(mxp|mpx)\b/i.test(text)) {
     return OPERATOR_LOGOS.trenord;
   }
-  if (/flixbus|europa-flixbus/i.test(haystack)) {
+  if (/flixbus|europa-flixbus/i.test(text)) {
     return OPERATOR_LOGOS.flixbus;
   }
-  if (/\b(sbb|cff|ffs)\b/i.test(haystack)) {
+  if (/\b(sbb|cff|ffs)\b/i.test(text)) {
     return OPERATOR_LOGOS.sbb;
   }
-  if (/deutsche\s*bahn|\bdb\b|\b(ice|ece)\b|de-db-fv/i.test(haystack)) {
+  if (/deutsche\s*bahn|\bdb\b|\b(ice|ece)\b|de-db-fv/i.test(text)) {
     return OPERATOR_LOGOS.db;
   }
-  if (/\b(obb|oebb|öbb|railjet|rjx?)\b/i.test(haystack)) {
+  if (/\b(obb|oebb|öbb|railjet|rjx?)\b/i.test(text)) {
     return OPERATOR_LOGOS.obb;
   }
-  if (/intercity|eurocity|euronight|\b(ic|icn|ec|en)\s*\d|\b(ic|icn|ec|en)\b/i.test(haystack)) {
+  if (/intercity|eurocity|euronight|\b(ic|icn|ec|en)\s*\d|\b(ic|icn|ec|en)\b/i.test(text)) {
     return OPERATOR_LOGOS.intercity;
   }
   if (
-    q.vehicleType === 'train' &&
-    (/\b(reg|rv|sfm|met|re|r)\b/i.test(upperLine) || /regionale/i.test(haystack))
+    vehicleType === 'train' &&
+    (/regionale/i.test(text) ||
+      lineCandidates.some((c) => /^(REG|RV|SFM\d*[A-Z]?|MET|RE|R)(?:\s+\d|$)/i.test(c)) ||
+      /\b(REG|RV|SFM\d*[A-Z]?)\b/i.test(lineCandidates.join(' ')))
   ) {
     return OPERATOR_LOGOS.regionale;
   }
-  if (/trenitalia|italia-trenitalia|ferrovie|\brfi\b/i.test(haystack) || q.vehicleType === 'train') {
+  if (/trenitalia|italia-trenitalia|ferrovie|\brfi\b/i.test(text)) {
     return OPERATOR_LOGOS.trenitalia;
   }
-  if (/\bgtt\b|torino-gtt|torino-metro/i.test(haystack)) {
+  if (/\bgtt\b|torino-gtt|torino-metro/i.test(text)) {
     return OPERATOR_LOGOS.gtt;
   }
-  if (/\batm\b|milano-atm/i.test(haystack)) {
+  if (/\batm\b|milano-atm/i.test(text)) {
     return OPERATOR_LOGOS.atm;
   }
-  if (/\batac\b|roma-atac|roma-metro/i.test(haystack)) {
+  if (/\batac\b|roma-atac|roma-metro/i.test(text)) {
     return OPERATOR_LOGOS.atac;
+  }
+
+  return null;
+}
+
+export function resolveOperatorLogo(q: ResolveOperatorQuery): OperatorLogoInfo | null {
+  // Resolve vehicle/service identity first so a shared station feedId (e.g. Torino Porta Nuova
+  // tagged under fr-sncf for TGV stops) never overrides Trenitalia/Italo/Regional trains.
+  const identityText = [q.operator, q.callsign, q.line, q.routeId, q.source]
+    .filter(Boolean)
+    .join(' ')
+    .trim();
+  const lineCandidates = [q.line, q.routeId, q.callsign]
+    .map((v) => v?.trim() || '')
+    .filter(Boolean);
+  const fallbackFeedText = (q.feedId || '').trim();
+
+  if (!identityText && !fallbackFeedText && q.vehicleType !== 'train') return null;
+
+  const directMatch = matchOperatorInText(identityText, lineCandidates, q.vehicleType);
+  if (directMatch) return directMatch;
+
+  if (fallbackFeedText) {
+    const feedMatch = matchOperatorInText(fallbackFeedText, [], q.vehicleType);
+    if (feedMatch) return feedMatch;
+  }
+
+  if (q.vehicleType === 'train') {
+    return OPERATOR_LOGOS.trenitalia;
   }
 
   return null;

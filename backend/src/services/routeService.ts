@@ -1225,6 +1225,8 @@ export class RouteService {
       }
     }
 
+    const loadedFeedIdSet = new Set(loadedFeeds.map((f) => f.feedId));
+
     // Helper that collects arrivals + direction summary for any given single pole (targetStopId)
     const collectForPole = (
       targetStopId: string,
@@ -1347,6 +1349,8 @@ export class RouteService {
             vehicleId: liveVehicle?.id,
             vehicleType,
             line,
+            operator: liveVehicle?.meta?.operator || cfg.operator,
+            source: liveVehicle?.meta?.source || feedId,
             destination: dest || undefined,
             stopId: targetStopId,
             stopCode: targetStopCode,
@@ -1366,6 +1370,8 @@ export class RouteService {
         // Also check live vehicles currently reporting this exact stopId
         for (const v of candidateVehicles) {
           if (v.meta?.stopId !== targetStopId) continue;
+          const vSrc = v.meta?.source || v.id.split(':')[0];
+          if (vSrc !== feedId && loadedFeedIdSet.has(vSrc)) continue;
           if (seenKeys.has(v.id)) continue;
           seenKeys.add(v.id);
           const tripMeta = v.meta?.tripId ? staticIdx?.trips.get(v.meta.tripId) : undefined;
@@ -1381,6 +1387,8 @@ export class RouteService {
             vehicleId: v.id,
             vehicleType: v.type,
             line,
+            operator: v.meta?.operator || cfg.operator,
+            source: v.meta?.source || feedId,
             destination: dest,
             stopId: targetStopId,
             stopCode: targetStopCode,
@@ -1756,6 +1764,8 @@ export class RouteService {
               vehicleId: liveVehicle?.id,
               vehicleType: liveVehicle?.type ?? vType,
               line,
+              operator: liveVehicle?.meta?.operator || cfg.operator,
+              source: liveVehicle?.meta?.source || feedId,
               destination: tripMeta?.headsign?.trim() || routeMeta?.longName || undefined,
               stopId: sid,
               stopCode: stopMeta?.code,
