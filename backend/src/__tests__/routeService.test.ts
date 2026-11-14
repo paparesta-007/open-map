@@ -1102,4 +1102,132 @@ describe('RouteService & TransitFeed Classifiers', () => {
       [45.13, 7.78],
     ]);
   });
+
+  it('keeps surface static timetables and A->B transit routing working when metro overlay provider returns [] for surface stops', async () => {
+    const store = new InMemorySpatialStore(60_000);
+    const routeService = new RouteService(
+      store,
+      [
+        {
+          id: 'torino-gtt',
+          operator: 'GTT Torino',
+          city: 'Torino',
+          url: 'http://localhost/vp.pb',
+          staticGtfsUrl: 'https://mock.test/gtt.zip',
+          defaultType: 'bus',
+        },
+      ],
+      {
+        maxStaticFeeds: 4,
+        routeGeometry: new RouteGeometryService({ enabled: false }),
+      },
+    );
+
+    const staticIdx = buildCompactGtfsIndex(
+      new Map([
+        [
+          'routes.txt',
+          [
+            'route_id,route_short_name,route_long_name,route_type',
+            'R_M1,M1,Fermi - Bengasi,1',
+            'R_58,58,Linea 58,3',
+          ].join('\n'),
+        ],
+        [
+          'stops.txt',
+          [
+            'stop_id,stop_code,stop_name,stop_lat,stop_lon',
+            'M_PN,8200,METRO PORTA NUOVA,45.0628,7.6788',
+            'BUS_PN,252,PORTA NUOVA,45.0622,7.6782',
+            'BUS_CAS,471,CASTELLO,45.0710,7.6860',
+          ].join('\n'),
+        ],
+        [
+          'trips.txt',
+          [
+            'route_id,service_id,trip_id,trip_headsign,direction_id',
+            'R_58,W,T_58_1,BERTHOLLET,0',
+            'R_58,W,T_58_2,BERTHOLLET,0',
+          ].join('\n'),
+        ],
+      ]),
+    );
+    routeService.seedStaticIndex('torino-gtt', staticIdx);
+
+    const now = Date.now();
+    const romeParts = new Intl.DateTimeFormat('en-GB', {
+      timeZone: 'Europe/Rome',
+      hour: '2-digit',
+      minute: '2-digit',
+      second: '2-digit',
+      hour12: false,
+    }).formatToParts(new Date(now));
+    const partVal = (t: string) => Number(romeParts.find((p) => p.type === t)?.value ?? '0');
+    const nowRomeSec = partVal('hour') * 3600 + partVal('minute') * 60 + partVal('second');
+
+    // Overlay provider covers ONLY metro stop M_PN and returns [] for surface stops BUS_PN / BUS_CAS.
+    routeService.registerScheduledStopProvider('torino-gtt', (stopId) => {
+      if (stopId !== 'M_PN') return [];
+      return [
+        {
+          tripId: 'M1_T1',
+          vehicleId: 'torino-metro:M1_T1',
+          vehicleType: 'metro',
+          line: 'M1',
+          destination: 'BENGASI',
+          stopId: 'M_PN',
+          scheduledTimeMs: now + 120_000,
+          realTimeMs: now + 120_000,
+          delaySec: 0,
+          isLive: true,
+          isPassed: false,
+        },
+      ];
+    });
+
+    const caches = routeService as unknown as {
+      stopScheduleCache: Map<
+        string,
+        { createdAt: number; byTrip: Map<string, { sec: number; seq?: number }> }
+      >;
+    };
+    caches.stopScheduleCache.set('torino-gtt:BUS_PN', {
+      createdAt: now,
+      byTrip: new Map([
+        ['T_58_1', { sec: nowRomeSec + 300, seq: 1 }],
+        ['T_58_2', { sec: nowRomeSec + 900, seq: 1 }],
+      ]),
+    });
+    caches.stopScheduleCache.set('torino-gtt:BUS_CAS', {
+      createdAt: now,
+      byTrip: new Map([
+        ['T_58_1', { sec: nowRomeSec + 720, seq: 6 }],
+        ['T_58_2', { sec: nowRomeSec + 1320, seq: 6 }],
+      ]),
+    });
+
+    const surfaceBoard = await routeService.getStopArrivals('BUS_PN', {
+      feedId: 'torino-gtt',
+      lat: 45.0622,
+      lon: 7.6782,
+      includeSiblings: false,
+    });
+    expect(surfaceBoard.arrivals.length).toBe(2);
+    expect(surfaceBoard.arrivals.every((a) => a.line === '58' && !a.isLive)).toBe(true);
+
+    const metroBoard = await routeService.getStopArrivals('M_PN', {
+      feedId: 'torino-gtt',
+      lat: 45.0628,
+      lon: 7.6788,
+      includeSiblings: false,
+    });
+    expect(metroBoard.arrivals.some((a) => a.line === 'M1' && a.isLive)).toBe(true);
+
+    const itineraries = await routeService.queryTransitItineraries(
+      { lat: 45.0621, lon: 7.6781, label: 'Porta Nuova' },
+      { lat: 45.0711, lon: 7.6861, label: 'Castello' },
+      now,
+    );
+    expect(itineraries.some((opt) => opt.legs.some((leg) => leg.line === '58'))).toBe(true);
+  });
 });

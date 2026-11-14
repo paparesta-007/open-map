@@ -1039,7 +1039,9 @@ export class RouteService {
 
         if (lat !== undefined && lon !== undefined && !hasExplicitCityMatch) {
           const distKm = haversineDistanceMeters(lat, lon, meta.lat, meta.lon) / 1000;
-          score -= Math.min(25, distKm * 0.4);
+          if (distKm < 12) score += 24;
+          else if (distKm < 35) score += 10;
+          score -= Math.min(48, distKm * 0.45);
         }
 
         matches.push({
@@ -1074,7 +1076,9 @@ export class RouteService {
           let fuzzyScore = sim * 75;
           if (lat !== undefined && lon !== undefined) {
             const distKm = haversineDistanceMeters(lat, lon, meta.lat, meta.lon) / 1000;
-            fuzzyScore -= Math.min(20, distKm * 0.3);
+            if (distKm < 12) fuzzyScore += 24;
+            else if (distKm < 35) fuzzyScore += 10;
+            fuzzyScore -= Math.min(48, distKm * 0.45);
           }
           matches.push({
             pin: {
@@ -1438,9 +1442,13 @@ export class RouteService {
         const seenFeedTripStop = new Set<string>();
 
         const schedProvider = this.scheduledStopProviders.get(feedId);
+        const schedProviderCovered = new Set<string>();
         if (schedProvider) {
           for (const st of stopList) {
             const rows = schedProvider(st.stopId, feedId, departureMs);
+            if (rows.length > 0) {
+              schedProviderCovered.add(st.stopId);
+            }
             for (const row of rows) {
               const tMs = row.realTimeMs ?? row.scheduledTimeMs;
               if (tMs === undefined || tMs < minMs || tMs > maxMs) continue;
@@ -1469,7 +1477,6 @@ export class RouteService {
               });
             }
           }
-          return;
         }
 
         const vehiclesByTrip = new Map<string, VehicleRecord>();
@@ -1483,9 +1490,11 @@ export class RouteService {
           }
         }
 
-        // Static stop_times + RT overlay
-        const stopSet = new Set(stopList.map((s) => s.stopId));
-        if (cfg.staticGtfsUrl && !cfg.staticGtfsUrl.startsWith('http://localhost')) {
+        // Static stop_times + RT overlay (for all stops not exclusively covered by a synthetic schedProvider)
+        const stopSet = new Set(
+          stopList.filter((s) => !schedProviderCovered.has(s.stopId)).map((s) => s.stopId),
+        );
+        if (stopSet.size > 0 && cfg.staticGtfsUrl && !cfg.staticGtfsUrl.startsWith('http://localhost')) {
           const schedByStop = await this.loadStaticStopTimesForStops(cfg, stopSet);
           const dayInfo = getZonedDayInfo(idx?.agencyTimezone, departureMs);
           const activeToday = idx
@@ -2310,6 +2319,7 @@ export class RouteService {
     }
 
     const loadedFeedIdSet = new Set(loadedFeeds.map((f) => f.feedId));
+    const schedProviderCoveredStops = new Set<string>();
 
     // Helper that collects arrivals + direction summary for any given single pole (targetStopId)
     const collectForPole = (
@@ -2485,6 +2495,9 @@ export class RouteService {
         const schedProvider = this.scheduledStopProviders.get(feedId);
         if (schedProvider) {
           const scheduled = schedProvider(targetStopId, feedId, now);
+          if (scheduled.length > 0) {
+            schedProviderCoveredStops.add(`${feedId}:${targetStopId}`);
+          }
           for (const sa of scheduled) {
             const key = sa.tripId ? `trip:${sa.tripId}` : `${sa.line}:${sa.scheduledTimeMs}`;
             if (seenKeys.has(key)) continue;
@@ -2724,10 +2737,10 @@ export class RouteService {
 
       for (const { feedId, cfg, staticIdx, tuFeed } of loadedFeeds) {
         if (!cfg.staticGtfsUrl || cfg.staticGtfsUrl.startsWith('http://localhost')) continue;
-        if (this.scheduledStopProviders.has(feedId)) continue;
 
         const matchingStopsForFeed = new Set<string>();
         for (const pid of poleIdsToResolve) {
+          if (schedProviderCoveredStops.has(`${feedId}:${pid}`)) continue;
           if (staticIdx?.stops.has(pid)) matchingStopsForFeed.add(pid);
         }
         if (matchingStopsForFeed.size === 0) continue;
