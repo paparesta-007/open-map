@@ -91,42 +91,35 @@ export function NearbyHubPanel({
   };
 
   return (
-    <aside className="pointer-events-auto fixed top-0 right-0 bottom-0 z-30 flex h-screen w-[392px] max-w-[100vw] flex-col border-l border-neutral-200 bg-[#ffffff] text-neutral-900 shadow-2xl shadow-black/10">
+    <aside className="pointer-events-auto fixed top-0 right-0 bottom-0 z-30 flex h-screen w-[368px] max-w-[100vw] flex-col border-l border-[#E5E7EB] bg-white text-[#14171C] shadow-[-8px_0_24px_rgba(20,23,28,0.06)]">
       {/* Header */}
-      <div className="shrink-0 border-b border-neutral-200 px-4 pt-3.5 pb-3">
+      <div className="shrink-0 border-b border-[#E5E7EB] px-4 pt-3 pb-2.5">
         <div className="flex items-center justify-between gap-2">
           <div className="flex items-center gap-2">
-            <span className="inline-flex h-7 w-7 items-center justify-center rounded-full bg-sky-600 text-white">
-              <Compass className="h-3.5 w-3.5" />
-            </span>
-            <div>
-              <h2 className="text-sm font-bold text-neutral-900 leading-tight">
-                Intorno a te
-              </h2>
-              <p className="text-[10px] text-neutral-500">
-                Mezzi in arrivo, benzina più economica, parcheggi e sharing vicini
-              </p>
-            </div>
+            <Compass className="h-4 w-4 text-[#1D4ED8]" />
+            <h2 className="text-[15px] font-semibold tracking-tight text-[#14171C]">
+              Vicino a te
+            </h2>
           </div>
           <button
             type="button"
             onClick={onClose}
             aria-label="Chiudi pannello intorno a te"
-            className="rounded-full p-1.5 text-neutral-500 hover:bg-neutral-100 hover:text-neutral-900 cursor-pointer"
+            className="rounded-lg p-1.5 text-[#5C6573] hover:bg-[#F7F8FA] hover:text-[#14171C] cursor-pointer"
           >
             <X className="h-4 w-4" />
           </button>
         </div>
 
-        <div className="mt-2.5 flex flex-wrap items-center justify-between gap-1.5 text-[10px]">
-          <div className="flex items-center gap-1">
+        <div className="mt-2.5 flex items-center justify-between gap-1.5 text-[11px]">
+          <div className="flex items-center gap-1 rounded-lg bg-[#F7F8FA] p-0.5">
             <button
               type="button"
               onClick={() => setSourceMode('map')}
-              className={`rounded-full px-2.5 py-0.5 font-semibold cursor-pointer ${
+              className={`rounded-md px-2 py-1 font-medium cursor-pointer transition ${
                 sourceMode === 'map'
-                  ? 'bg-neutral-900 text-white'
-                  : 'border border-neutral-200 text-neutral-600 hover:bg-neutral-100'
+                  ? 'bg-white text-[#14171C] shadow-2xs'
+                  : 'text-[#5C6573] hover:text-[#14171C]'
               }`}
             >
               Centro mappa
@@ -134,13 +127,13 @@ export function NearbyHubPanel({
             <button
               type="button"
               onClick={handleUseGps}
-              className={`inline-flex items-center gap-1 rounded-full px-2.5 py-0.5 font-semibold cursor-pointer ${
+              className={`inline-flex items-center gap-1 rounded-md px-2 py-1 font-medium cursor-pointer transition ${
                 sourceMode === 'gps'
-                  ? 'bg-sky-600 text-white'
-                  : 'border border-neutral-200 text-neutral-600 hover:bg-neutral-100'
+                  ? 'bg-[#1D4ED8] text-white'
+                  : 'text-[#5C6573] hover:text-[#14171C]'
               }`}
             >
-              <LocateFixed className="h-2.5 w-2.5" />
+              <LocateFixed className="h-3 w-3" />
               GPS
             </button>
           </div>
@@ -151,22 +144,22 @@ export function NearbyHubPanel({
                 key={r}
                 type="button"
                 onClick={() => setRadiusMeters(r)}
-                className={`rounded-md px-1.5 py-0.5 font-mono font-medium cursor-pointer ${
+                className={`tnum rounded-lg px-2 py-1 font-medium cursor-pointer ${
                   radiusMeters === r
-                    ? 'bg-neutral-200 text-neutral-900 font-bold'
-                    : 'text-neutral-500 hover:bg-neutral-100'
+                    ? 'bg-[#14171C] text-white'
+                    : 'text-[#5C6573] hover:bg-[#F7F8FA]'
                 }`}
               >
-                {r >= 1000 ? `${r / 1000}km` : `${r}m`}
+                {r >= 1000 ? `${r / 1000} km` : `${r} m`}
               </button>
             ))}
             <button
               type="button"
               onClick={() => void fetchNearby(activeCoords, radiusMeters)}
               title="Aggiorna"
-              className="rounded-md p-1 text-neutral-500 hover:bg-neutral-100 cursor-pointer"
+              className="rounded-lg p-1.5 text-[#5C6573] hover:bg-[#F7F8FA] cursor-pointer"
             >
-              <RefreshCw className={`h-3 w-3 ${loading ? 'animate-spin' : ''}`} />
+              <RefreshCw className={`h-3.5 w-3.5 ${loading ? 'animate-spin' : ''}`} />
             </button>
           </div>
         </div>

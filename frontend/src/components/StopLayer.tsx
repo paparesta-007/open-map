@@ -20,8 +20,8 @@ const HTTP_BASE =
 
 const STOP_LAYER_MAX_ALTITUDE_M = 8_500;
 const RAIL_STATION_MAX_ALTITUDE_M = 55_000;
-const STOP_LABEL_MAX_ALTITUDE_M = 2_400;
-const RAIL_LABEL_MAX_ALTITUDE_M = 12_000;
+const STOP_LABEL_MAX_ALTITUDE_M = 1_750;
+const RAIL_LABEL_MAX_ALTITUDE_M = 8_500;
 
 const STOPS_SOURCE_ID = 'stops-source';
 const STOPS_ICONS_LAYER_ID = 'stops-icons-layer';
@@ -92,12 +92,12 @@ export function StopLayer({ map, bbox, altitude, selectedStopId }: StopLayerProp
       const pickId = `stop::${encodeURIComponent(s.stopId)}::${encodeURIComponent(s.stopName)}::${encodeURIComponent(s.stopCode || '')}::${encodeURIComponent(s.feedId)}::${s.lat}::${s.lon}`;
       const wantsLabel =
         isSelected ||
-        (showStreetLabels && i < 45) ||
-        (s.vehicleType === 'train' && showRailLabels && i < 25);
-      const rawLabel = s.stopCode ? `${s.stopName} (#${s.stopCode})` : s.stopName;
+        (showStreetLabels && i < 20) ||
+        (s.vehicleType === 'train' && showRailLabels && i < 16);
+      const rawLabel = s.stopName;
       const label = wantsLabel
-        ? rawLabel.length > 26
-          ? `${rawLabel.slice(0, 25)}…`
+        ? rawLabel.length > 22
+          ? `${rawLabel.slice(0, 21)}…`
           : rawLabel
         : '';
 
@@ -168,16 +168,17 @@ export function StopLayer({ map, bbox, altitude, selectedStopId }: StopLayerProp
             id: STOPS_LABELS_LAYER_ID,
             type: 'symbol',
             source: STOPS_SOURCE_ID,
+            minzoom: 12.2,
             filter: ['!=', ['get', 'label'], ''],
             layout: {
               'text-field': ['get', 'label'],
               'text-font': ['Noto Sans Bold'],
-              'text-size': 11,
+              'text-size': 10.2,
               'text-offset': [0, 1.35],
               'text-anchor': 'top',
               'text-optional': true,
               'text-allow-overlap': false,
-              'text-padding': 4,
+              'text-padding': 8,
             },
             paint: {
               'text-color': '#171717',

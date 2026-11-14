@@ -204,46 +204,40 @@ export function LineTimetablePanel({
     : null;
 
   return (
-    <aside className="pointer-events-auto fixed top-0 right-0 bottom-0 z-30 flex h-screen w-[404px] max-w-[100vw] flex-col border-l border-neutral-200 bg-[#ffffff] text-neutral-900 shadow-2xl shadow-black/10">
+    <aside className="pointer-events-auto fixed top-0 right-0 bottom-0 z-30 flex h-screen w-[368px] max-w-[100vw] flex-col border-l border-[#E5E7EB] bg-white text-[#14171C] shadow-[-8px_0_24px_rgba(20,23,28,0.06)]">
       {/* Header */}
-      <div className="shrink-0 border-b border-neutral-200 px-4 pt-3.5 pb-3">
+      <div className="shrink-0 border-b border-[#E5E7EB] px-4 pt-3 pb-2.5">
         <div className="flex items-center justify-between gap-2">
           <div className="flex items-center gap-2 min-w-0">
             {target && (
               <button
                 type="button"
                 onClick={() => onSelectTarget(null)}
-                title="Torna all'elenco di tutti i mezzi"
-                className="rounded-full border border-neutral-200 p-1.5 text-neutral-600 hover:bg-neutral-100 hover:text-neutral-900 cursor-pointer"
+                title="Tutte le linee della zona"
+                className="rounded-lg border border-[#E5E7EB] p-1.5 text-[#5C6573] hover:bg-[#F7F8FA] hover:text-[#14171C] cursor-pointer"
               >
                 <ArrowLeft className="h-3.5 w-3.5" />
               </button>
             )}
-            <span className="inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-full bg-emerald-700 text-white">
-              <CalendarClock className="h-3.5 w-3.5" />
-            </span>
             <div className="min-w-0">
-              <h2 className="truncate text-sm font-bold text-neutral-900 leading-tight">
-                {target ? `Orari Linea ${target.line}` : 'Orari Completi & Timetable'}
+              <h2 className="truncate text-[15px] font-semibold tracking-tight text-[#14171C]">
+                {target ? `Linea ${target.line}` : 'Orari linee'}
               </h2>
-              <p className="truncate text-[10px] text-neutral-500">
-                {timetable
-                  ? `${timetable.city} · ${timetable.operator}${
-                      timetable.liveVehiclesCount > 0
-                        ? ` · ${timetable.liveVehiclesCount} live`
-                        : ''
-                    }`
-                  : 'Tutti i mezzi nella zona (Bus, Tram, Metro, Treni, Vaporetti)'}
-              </p>
+              {timetable && (
+                <p className="truncate text-[11px] text-[#5C6573]">
+                  {timetable.city} ({timetable.operator}
+                  {timetable.liveVehiclesCount > 0 ? `, ${timetable.liveVehiclesCount} attivi` : ''})
+                </p>
+              )}
             </div>
           </div>
 
-          <div className="flex items-center gap-1">
+          <div className="flex items-center gap-0.5">
             <button
               type="button"
               onClick={() => setRefreshNonce((n) => n + 1)}
               title="Aggiorna orari live"
-              className="rounded-full p-1.5 text-neutral-500 hover:bg-neutral-100 hover:text-neutral-900 cursor-pointer"
+              className="rounded-lg p-1.5 text-[#5C6573] hover:bg-[#F7F8FA] hover:text-[#14171C] cursor-pointer"
             >
               <RefreshCw className={`h-3.5 w-3.5 ${ttLoading || areaLoading ? 'animate-spin' : ''}`} />
             </button>
@@ -251,7 +245,7 @@ export function LineTimetablePanel({
               type="button"
               onClick={onClose}
               aria-label="Chiudi orari"
-              className="rounded-full p-1.5 text-neutral-500 hover:bg-neutral-100 hover:text-neutral-900 cursor-pointer"
+              className="rounded-lg p-1.5 text-[#5C6573] hover:bg-[#F7F8FA] hover:text-[#14171C] cursor-pointer"
             >
               <X className="h-4 w-4" />
             </button>

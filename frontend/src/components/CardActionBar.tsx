@@ -27,35 +27,35 @@ export function CardActionBar({
         <button
           type="button"
           onClick={onPlanTo}
-          className="inline-flex items-center gap-1 rounded-full border border-neutral-900 bg-neutral-900 px-2.5 py-0.5 text-[10px] font-semibold text-white transition hover:bg-neutral-800 cursor-pointer"
-          title="Calcola percorso A→B fino a questo punto"
+          className="inline-flex items-center gap-1 rounded-lg bg-[#1D4ED8] px-2.5 py-1 text-[11px] font-medium text-white transition hover:bg-[#1E40AF] cursor-pointer"
+          title="Calcola percorso fino a questo punto"
         >
-          <Navigation className="h-2.5 w-2.5" />
-          Indicazioni → B
+          <Navigation className="h-3 w-3" />
+          Indicazioni
         </button>
       )}
       {onPlanFrom && (
         <button
           type="button"
           onClick={onPlanFrom}
-          className="inline-flex items-center gap-1 rounded-full border border-neutral-200 bg-neutral-50 px-2.5 py-0.5 text-[10px] font-semibold text-neutral-700 transition hover:border-neutral-400 hover:bg-white cursor-pointer"
-          title="Usa questo punto come partenza (A)"
+          className="inline-flex items-center gap-1 rounded-lg border border-[#E5E7EB] bg-[#F7F8FA] px-2.5 py-1 text-[11px] font-medium text-[#14171C] transition hover:bg-white cursor-pointer"
+          title="Imposta come partenza"
         >
-          Parti da A
+          Parti da qui
         </button>
       )}
       {onToggleFavorite && (
         <button
           type="button"
           onClick={onToggleFavorite}
-          className={`inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-[10px] font-semibold transition cursor-pointer ${
+          className={`inline-flex items-center gap-1 rounded-lg border px-2 py-1 text-[11px] font-medium transition cursor-pointer ${
             isFavorite
-              ? 'border-amber-400 bg-amber-50 text-amber-800'
-              : 'border-neutral-200 bg-white text-neutral-600 hover:border-neutral-300 hover:text-neutral-900'
+              ? 'border-amber-300 bg-amber-50 text-amber-800'
+              : 'border-[#E5E7EB] bg-white text-[#5C6573] hover:text-[#14171C]'
           }`}
           title={isFavorite ? 'Rimuovi dai preferiti' : 'Salva nei preferiti'}
         >
-          <Star className={`h-2.5 w-2.5 ${isFavorite ? 'fill-amber-400 text-amber-500' : ''}`} />
+          <Star className={`h-3 w-3 ${isFavorite ? 'fill-amber-400 text-amber-500' : ''}`} />
           {isFavorite ? 'Salvato' : 'Salva'}
         </button>
       )}
@@ -63,10 +63,10 @@ export function CardActionBar({
         <button
           type="button"
           onClick={onShare}
-          className="inline-flex items-center gap-1 rounded-full border border-neutral-200 bg-white px-2 py-0.5 text-[10px] font-medium text-neutral-600 transition hover:border-neutral-300 hover:text-neutral-900 cursor-pointer"
+          className="inline-flex items-center gap-1 rounded-lg border border-[#E5E7EB] bg-white px-2 py-1 text-[11px] font-medium text-[#5C6573] transition hover:text-[#14171C] cursor-pointer"
           title="Copia link diretto"
         >
-          <Share2 className="h-2.5 w-2.5" />
+          <Share2 className="h-3 w-3" />
           Condividi
         </button>
       )}

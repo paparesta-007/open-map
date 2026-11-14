@@ -14,7 +14,7 @@ const PARKING_SOURCE_ID = 'parking-source';
 export const PARKING_PINS_LAYER_ID = 'parking-pins-layer';
 
 const MAX_PARKING_ALTITUDE_M = 85_000;
-const PARKING_LABEL_MAX_ALTITUDE_M = 12_000;
+const PARKING_LABEL_MAX_ALTITUDE_M = 2_600;
 const EMPTY_FC: GeoJSON.FeatureCollection = { type: 'FeatureCollection', features: [] };
 
 export function buildParkingFeatures(
@@ -24,17 +24,18 @@ export function buildParkingFeatures(
 ): GeoJSON.FeatureCollection {
   if (parkings.length === 0) return EMPTY_FC;
   const showLabels = altitude <= PARKING_LABEL_MAX_ALTITUDE_M;
-  const baseScale = altitude < 3_500 ? 0.86 : altitude < 12_000 ? 0.76 : 0.62;
+  const baseScale = altitude < 3_500 ? 0.84 : altitude < 12_000 ? 0.72 : 0.58;
   return {
     type: 'FeatureCollection',
-    features: parkings.map((p) => {
+    features: parkings.map((p, idx) => {
       const isSelected = p.id === selectedParkingId;
       const freeLabel =
         p.freeSpots !== null
           ? p.freeSpots === 0
-            ? 'PIENO'
+            ? 'Pieno'
             : `${p.freeSpots} lib.`
           : '';
+      const shortName = p.name.length > 18 ? `${p.name.slice(0, 17)}…` : p.name;
       const pickId = [
         'parking',
         encodeURIComponent(p.id),
@@ -44,7 +45,11 @@ export function buildParkingFeatures(
       ].join('::');
 
       const labelText =
-        showLabels || isSelected ? (freeLabel ? `${p.name} · ${freeLabel}` : p.name) : '';
+        isSelected || (showLabels && idx < 24)
+          ? freeLabel
+            ? `${shortName} (${freeLabel})`
+            : shortName
+          : '';
 
       return {
         type: 'Feature',
@@ -75,10 +80,11 @@ export function buildParkingLayerSpec(): SymbolLayerSpecification {
       'icon-ignore-placement': true,
       'text-field': ['get', 'labelText'],
       'text-font': ['Noto Sans Bold'],
-      'text-size': 10.5,
+      'text-size': 10,
       'text-offset': [0, 1.35],
       'text-anchor': 'top',
-      'text-max-width': 14,
+      'text-max-width': 12,
+      'text-padding': 8,
       'text-optional': true,
       'text-allow-overlap': false,
       'symbol-sort-key': ['*', -1, ['get', 'isSelected']],

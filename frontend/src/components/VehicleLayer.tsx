@@ -352,12 +352,12 @@ export function VehicleLayer({
             layout: {
               'text-field': ['get', 'label'],
               'text-font': ['Noto Sans Bold'],
-              'text-size': 10.5,
+              'text-size': 10,
               'text-offset': [0, 1.55],
               'text-anchor': 'top',
               'text-allow-overlap': false,
               'text-optional': true,
-              'text-padding': 4,
+              'text-padding': 8,
             },
             paint: {
               'text-color': '#171717',

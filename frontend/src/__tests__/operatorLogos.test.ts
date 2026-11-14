@@ -1,6 +1,10 @@
 import { describe, expect, it } from 'vitest';
 import { CATEGORY_THEMES } from '../config/theme';
-import { resolveOperatorLogo, resolveRailServiceLabel } from '../utils/operatorLogos';
+import {
+  resolveOperatorLogo,
+  resolveRailServiceLabel,
+  resolveTripLegVisual,
+} from '../utils/operatorLogos';
 import {
   getFuelBrandLogoPath,
   matchFuelBrandKey,
@@ -118,5 +122,46 @@ describe('theme & operator logo resolution', () => {
       expect(getFuelBrandLogoPath(key)).toBe(`/fuel-brands/${key}.png`);
     }
     expect(getFuelBrandLogoPath('shell')).toBeNull();
+  });
+
+  it('resolves A->B leg operator logos, metro line colors, and sharing brands', () => {
+    const fr = resolveTripLegVisual({
+      mode: 'transit',
+      vehicleType: 'train',
+      operator: 'Trenitalia',
+      line: 'Frecciarossa',
+      source: 'italia-trenitalia',
+    });
+    expect(fr.logo?.key).toBe('frecciarossa');
+    expect(fr.lineCode).toBe('Frecciarossa');
+
+    const atmM1 = resolveTripLegVisual({
+      mode: 'transit',
+      vehicleType: 'metro',
+      operator: 'ATM Milano',
+      line: '1',
+      source: 'milano-atm',
+    });
+    expect(atmM1.logo?.key).toBe('atm');
+    expect(atmM1.lineCode).toBe('M1');
+    expect(atmM1.lineBg).toBe('#E11D48');
+
+    const flix = resolveTripLegVisual({
+      mode: 'transit',
+      vehicleType: 'bus',
+      operator: 'FlixBus',
+      line: 'FlixBus 7410',
+      source: 'europa-flixbus',
+    });
+    expect(flix.logo?.key).toBe('flixbus');
+    expect(flix.lineCode).toBe('7410');
+
+    const lime = resolveTripLegVisual({
+      mode: 'micromobility',
+      operator: 'Lime',
+      line: 'E-Bike Lime',
+    });
+    expect(lime.sharingBrand?.name).toBe('Lime');
+    expect(lime.lineCode).toBe('Lime');
   });
 });

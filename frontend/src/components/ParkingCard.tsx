@@ -82,9 +82,9 @@ export function ParkingCard({
   const updatedText = formatUpdatedAt(parking.updatedAt);
 
   return (
-    <aside className="pointer-events-auto fixed bottom-14 left-4 z-20 w-[364px] max-w-[calc(100vw-2rem)] max-h-[68vh] flex flex-col rounded-2xl border border-neutral-200 bg-[#ffffff] text-neutral-900 shadow-lg shadow-black/5">
+    <aside className="pointer-events-auto fixed bottom-16 left-4 z-20 w-[364px] max-w-[calc(100vw-2rem)] max-h-[68vh] flex flex-col rounded-xl border border-[#E5E7EB] bg-white text-[#14171C] shadow-lg">
       {/* Header */}
-      <div className="border-b border-neutral-200 px-3.5 py-3">
+      <div className="border-b border-[#E5E7EB] px-4 py-3">
         <div className="flex items-start justify-between gap-2">
           <div className="min-w-0">
             <div className="flex flex-wrap items-center gap-1.5">

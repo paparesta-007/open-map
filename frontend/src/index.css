@@ -1,5 +1,17 @@
 @import "tailwindcss";
 
+:root {
+  --bg-canvas: #ffffff;
+  --bg-subtle: #f7f8fa;
+  --ink-primary: #14171c;
+  --ink-secondary: #5c6573;
+  --border-hairline: #e5e7eb;
+  --accent-primary: #1d4ed8;
+  --status-ok: #15803d;
+  --status-warn: #b45309;
+  --status-err: #dc2626;
+}
+
 html,
 body,
 #root {
@@ -8,8 +20,41 @@ body,
   margin: 0;
   padding: 0;
   overflow: hidden;
-  background-color: #ffffff;
-  color: #171717;
+  background-color: var(--bg-canvas);
+  color: var(--ink-primary);
+  font-family: 'Inter', 'Plus Jakarta Sans', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+  font-feature-settings: 'cv02', 'cv03', 'cv04', 'cv11';
+}
+
+.tnum {
+  font-variant-numeric: tabular-nums;
+}
+
+.drawer-scroll::-webkit-scrollbar {
+  width: 5px;
+  height: 5px;
+}
+
+.drawer-scroll::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+.drawer-scroll::-webkit-scrollbar-thumb {
+  background: #d1d5db;
+  border-radius: 999px;
+}
+
+.drawer-scroll::-webkit-scrollbar-thumb:hover {
+  background: #9ca3af;
+}
+
+.no-scrollbar::-webkit-scrollbar {
+  display: none;
+}
+
+.no-scrollbar {
+  -ms-overflow-style: none;
+  scrollbar-width: none;
 }
 
 .maplibregl-ctrl-bottom-right,
@@ -26,6 +71,6 @@ body,
 .maplibregl-ctrl-attrib {
   font-size: 10px !important;
   background: rgba(255, 255, 255, 0.85) !important;
-  color: #525252 !important;
+  color: #5c6573 !important;
   border-radius: 8px !important;
 }

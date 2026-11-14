@@ -208,7 +208,7 @@ export function FuelLayer({
       const pickId = `fuel::${encodeURIComponent(s.id)}::${encodeURIComponent(s.brand)}::${encodeURIComponent(s.name)}::${encodeURIComponent(parts.hoverSummary)}`;
       const iconImage = resolveFuelBrandSpriteId(s.brand);
 
-      const wantsLabel = isSelected || hasAnyPrice;
+      const wantsLabel = isSelected || (hasAnyPrice && altitude <= 5_200);
 
       features.push({
         type: 'Feature',
@@ -284,12 +284,13 @@ export function FuelLayer({
                 ],
                 '',
               ],
-              'text-size': 10.5,
+              'text-size': 10,
               'text-font': ['Noto Sans Bold'],
               'text-anchor': 'top',
               'text-offset': [0, 1.48],
-              'text-allow-overlap': ['step', ['zoom'], false, 15.2, true],
-              'text-optional': false,
+              'text-padding': 7,
+              'text-allow-overlap': ['step', ['zoom'], false, 16.0, true],
+              'text-optional': true,
               'symbol-sort-key': ['*', -1, ['get', 'isSelected']],
             },
             paint: {

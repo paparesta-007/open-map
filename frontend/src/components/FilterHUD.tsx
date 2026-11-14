@@ -438,500 +438,554 @@ export function FilterHUD({
     }
   };
 
+  const totalActiveLayers =
+    activeFilters.length +
+    (showFuel ? 1 : 0) +
+    (showParkings ? 1 : 0) +
+    (showMicromobility ? 1 : 0) +
+    (showWebcams ? 1 : 0);
+
   return (
     <>
-      {/* Minimal Top-Left Search & Category Strip */}
-      <div className="pointer-events-none fixed top-4 left-4 z-20 flex flex-col gap-2 max-w-[calc(100vw-2rem)]">
-        {/* Search Bar + Dropdown Container */}
-        <div ref={searchBoxContainerRef} className="pointer-events-auto relative flex flex-col gap-2">
-          <div className="flex w-[340px] max-w-full items-center rounded-2xl border border-neutral-200 bg-[#ffffff] shadow-sm transition focus-within:border-neutral-400">
-            <Search className="ml-3.5 h-3.5 w-3.5 shrink-0 text-neutral-400" />
-            <input
-              ref={inputRef}
-              type="text"
-              value={search}
-              onFocus={() => setSearchFocused(true)}
-              onChange={(e) => {
-                onSearchChange(e.target.value);
-                setSearchFocused(true);
-              }}
-              onKeyDown={(e) => {
-                if (e.key === 'ArrowDown' && visibleItems.length > 0) {
-                  e.preventDefault();
-                  setActiveResultIdx((idx) => (idx + 1) % visibleItems.length);
-                } else if (e.key === 'ArrowUp' && visibleItems.length > 0) {
-                  e.preventDefault();
-                  setActiveResultIdx((idx) => (idx - 1 + visibleItems.length) % visibleItems.length);
-                } else if (e.key === 'Enter' && visibleItems[activeResultIdx]) {
-                  e.preventDefault();
-                  triggerItem(visibleItems[activeResultIdx]);
-                } else if (e.key === 'Escape') {
-                  setSearchFocused(false);
-                  if (search) onSearchChange('');
-                  inputRef.current?.blur();
-                }
-              }}
-              placeholder="Cerca fermate, linee, targhe, indirizzi... (Ctrl+K)"
-              className="w-full bg-transparent py-2.5 pr-2 pl-2.5 text-xs text-neutral-900 placeholder-neutral-400 outline-none"
-            />
-            {search ? (
-              <button
-                type="button"
-                onClick={() => {
-                  onSearchChange('');
-                  setSearchTab('all');
-                  inputRef.current?.focus();
+      {/* Top-Left Swiss Cartographic Command Strip */}
+      <div className="pointer-events-none fixed top-3.5 left-4 z-20 flex flex-col gap-1.5 max-w-[calc(100vw-2rem)]">
+        <div className="flex flex-wrap items-center gap-2">
+          {/* Search Bar + Dropdown */}
+          <div ref={searchBoxContainerRef} className="pointer-events-auto relative flex flex-col gap-1.5">
+            <div className="flex h-9 w-[296px] max-w-full items-center rounded-xl border border-[#E5E7EB] bg-white shadow-xs transition focus-within:border-[#1D4ED8]">
+              <Search className="ml-3 h-3.5 w-3.5 shrink-0 text-[#5C6573]" />
+              <input
+                ref={inputRef}
+                type="text"
+                value={search}
+                onFocus={() => setSearchFocused(true)}
+                onChange={(e) => {
+                  onSearchChange(e.target.value);
+                  setSearchFocused(true);
                 }}
-                className="mr-2.5 rounded-full p-1 text-neutral-400 hover:bg-neutral-100 hover:text-neutral-800 cursor-pointer"
-                aria-label="Cancella ricerca"
-              >
-                <X className="h-3.5 w-3.5" />
-              </button>
-            ) : (
-              <div
-                className="mr-3 flex shrink-0 items-center gap-1.5 text-[11px] text-neutral-500"
-                title={`${stats.total.toLocaleString('it-IT')} mezzi attivi totali`}
-              >
-                <span
-                  className={`h-1.5 w-1.5 rounded-full ${
-                    status === 'connected' ? 'bg-emerald-500' : 'bg-amber-500 animate-pulse'
-                  }`}
-                />
-                <span className="font-mono text-[10px] text-neutral-600">
-                  {vehicles.length.toLocaleString('it-IT')}
-                </span>
+                onKeyDown={(e) => {
+                  if (e.key === 'ArrowDown' && visibleItems.length > 0) {
+                    e.preventDefault();
+                    setActiveResultIdx((idx) => (idx + 1) % visibleItems.length);
+                  } else if (e.key === 'ArrowUp' && visibleItems.length > 0) {
+                    e.preventDefault();
+                    setActiveResultIdx((idx) => (idx - 1 + visibleItems.length) % visibleItems.length);
+                  } else if (e.key === 'Enter' && visibleItems[activeResultIdx]) {
+                    e.preventDefault();
+                    triggerItem(visibleItems[activeResultIdx]);
+                  } else if (e.key === 'Escape') {
+                    setSearchFocused(false);
+                    if (search) onSearchChange('');
+                    inputRef.current?.blur();
+                  }
+                }}
+                placeholder="Cerca fermate, linee, targhe, indirizzi..."
+                className="w-full bg-transparent py-2 pr-2 pl-2 text-xs text-[#14171C] placeholder-[#9CA3AF] outline-none"
+              />
+              {search ? (
+                <button
+                  type="button"
+                  onClick={() => {
+                    onSearchChange('');
+                    setSearchTab('all');
+                    inputRef.current?.focus();
+                  }}
+                  className="mr-2 rounded-lg p-1 text-[#5C6573] hover:bg-[#F7F8FA] hover:text-[#14171C] cursor-pointer"
+                  aria-label="Cancella ricerca"
+                >
+                  <X className="h-3.5 w-3.5" />
+                </button>
+              ) : (
+                <div
+                  className="mr-3 flex shrink-0 items-center gap-1.5 text-[11px] text-[#5C6573]"
+                  title={`${stats.total.toLocaleString('it-IT')} mezzi attivi totali`}
+                >
+                  <span
+                    className={`h-1.5 w-1.5 rounded-full ${
+                      status === 'connected' ? 'bg-[#15803D]' : 'bg-[#B45309] animate-pulse'
+                    }`}
+                  />
+                  <span className="tnum text-[11px] font-medium text-[#14171C]">
+                    {vehicles.length.toLocaleString('it-IT')}
+                  </span>
+                </div>
+              )}
+            </div>
+
+            {/* Empty-focus Quick Access Panel */}
+            {searchFocused && !search.trim() && (
+              <div className="w-[320px] max-w-full max-h-[58vh] overflow-y-auto drawer-scroll rounded-xl border border-[#E5E7EB] bg-white p-2.5 shadow-lg">
+                {(onOpenPlanner || onOpenNearby || onOpenTimetable) && (
+                  <div className="flex flex-wrap gap-1.5 pb-2 border-b border-[#E5E7EB]">
+                    {onOpenPlanner && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setSearchFocused(false);
+                          onOpenPlanner();
+                        }}
+                        className="flex flex-1 min-w-[92px] items-center justify-center gap-1.5 rounded-lg bg-[#14171C] px-2.5 py-1.5 text-[11px] font-medium text-white transition hover:bg-[#1D4ED8] cursor-pointer"
+                      >
+                        <Navigation className="h-3 w-3" />
+                        Percorsi
+                      </button>
+                    )}
+                    {onOpenNearby && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setSearchFocused(false);
+                          onOpenNearby();
+                        }}
+                        className="flex flex-1 min-w-[92px] items-center justify-center gap-1.5 rounded-lg border border-[#E5E7EB] bg-[#F7F8FA] px-2.5 py-1.5 text-[11px] font-medium text-[#14171C] transition hover:bg-white cursor-pointer"
+                      >
+                        <Compass className="h-3 w-3 text-[#1D4ED8]" />
+                        Vicino a te
+                      </button>
+                    )}
+                    {onOpenTimetable && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setSearchFocused(false);
+                          onOpenTimetable();
+                        }}
+                        className="flex flex-1 min-w-[92px] items-center justify-center gap-1.5 rounded-lg border border-[#E5E7EB] bg-[#F7F8FA] px-2.5 py-1.5 text-[11px] font-medium text-[#14171C] transition hover:bg-white cursor-pointer"
+                      >
+                        <CalendarClock className="h-3 w-3 text-[#5C6573]" />
+                        Orari linee
+                      </button>
+                    )}
+                  </div>
+                )}
+
+                {(homePlace || workPlace) && (
+                  <div className="mt-2 flex flex-wrap gap-1.5">
+                    {homePlace && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setSearchFocused(false);
+                          onSelectSavedPlace?.(homePlace);
+                        }}
+                        className="inline-flex items-center gap-1 rounded-lg border border-[#E5E7EB] bg-[#F7F8FA] px-2.5 py-1 text-[11px] font-medium text-[#14171C] hover:bg-white cursor-pointer"
+                      >
+                        <Home className="h-3 w-3 text-[#15803D]" />
+                        Casa
+                      </button>
+                    )}
+                    {workPlace && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setSearchFocused(false);
+                          onSelectSavedPlace?.(workPlace);
+                        }}
+                        className="inline-flex items-center gap-1 rounded-lg border border-[#E5E7EB] bg-[#F7F8FA] px-2.5 py-1 text-[11px] font-medium text-[#14171C] hover:bg-white cursor-pointer"
+                      >
+                        <Briefcase className="h-3 w-3 text-[#1D4ED8]" />
+                        Lavoro
+                      </button>
+                    )}
+                  </div>
+                )}
+
+                {favorites.length > 0 && (
+                  <div className="mt-2.5">
+                    <div className="px-1 text-[11px] font-medium text-[#5C6573]">
+                      Preferiti ({favorites.length})
+                    </div>
+                    <div className="mt-1 divide-y divide-[#E5E7EB]/60">
+                      {favorites.slice(0, 5).map((fav) => (
+                        <button
+                          key={fav.id}
+                          type="button"
+                          onClick={() => {
+                            setSearchFocused(false);
+                            onSelectFavorite?.(fav);
+                          }}
+                          className="flex w-full items-center justify-between gap-2 px-1.5 py-1.5 text-left hover:bg-[#F7F8FA] cursor-pointer"
+                        >
+                          <div className="flex items-center gap-2 min-w-0">
+                            <Star className="h-3 w-3 shrink-0 fill-amber-400 text-amber-500" />
+                            <span className="truncate text-xs font-medium text-[#14171C]">
+                              {fav.title}
+                            </span>
+                          </div>
+                          {fav.subtitle && (
+                            <span className="shrink-0 text-[11px] text-[#5C6573] truncate max-w-[100px]">
+                              {fav.subtitle}
+                            </span>
+                          )}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                )}
+
+                {recentSearches.length > 0 && (
+                  <div className="mt-2.5">
+                    <div className="flex items-center justify-between px-1">
+                      <span className="text-[11px] font-medium text-[#5C6573]">Recenti</span>
+                      {onClearRecentSearches && (
+                        <button
+                          type="button"
+                          onClick={onClearRecentSearches}
+                          className="inline-flex items-center gap-0.5 text-[11px] text-[#5C6573] hover:text-[#14171C] cursor-pointer"
+                        >
+                          <Trash2 className="h-2.5 w-2.5" />
+                          Cancella
+                        </button>
+                      )}
+                    </div>
+                    <div className="mt-1 divide-y divide-[#E5E7EB]/60">
+                      {recentSearches.slice(0, 5).map((rec) => (
+                        <button
+                          key={rec.id}
+                          type="button"
+                          onClick={() => {
+                            setSearchFocused(false);
+                            onSelectFavorite?.(rec);
+                          }}
+                          className="flex w-full items-center justify-between gap-2 px-1.5 py-1.5 text-left hover:bg-[#F7F8FA] cursor-pointer"
+                        >
+                          <div className="flex items-center gap-2 min-w-0">
+                            <Clock className="h-3 w-3 shrink-0 text-[#9CA3AF]" />
+                            <span className="truncate text-xs text-[#14171C]">{rec.title}</span>
+                          </div>
+                          {rec.subtitle && (
+                            <span className="shrink-0 text-[11px] text-[#5C6573] truncate max-w-[100px]">
+                              {rec.subtitle}
+                            </span>
+                          )}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                )}
+
+                {favorites.length === 0 && recentSearches.length === 0 && !homePlace && !workPlace && (
+                  <p className="mt-2 px-1 text-[11px] text-[#5C6573]">
+                    Digita almeno 2 caratteri per cercare fermate, linee, voli, targhe, parcheggi o indirizzi.
+                  </p>
+                )}
+              </div>
+            )}
+
+            {/* Unified Multi-Category Search Dropdown */}
+            {searchFocused && search.trim().length >= 2 && (
+              <div className="w-[340px] max-w-full max-h-[58vh] flex flex-col rounded-xl border border-[#E5E7EB] bg-white shadow-lg overflow-hidden">
+                <div className="flex shrink-0 items-center gap-1 overflow-x-auto no-scrollbar border-b border-[#E5E7EB] bg-[#F7F8FA] px-2 py-1.5">
+                  {SEARCH_TABS.map((tab) => {
+                    const count = tabCounts[tab.id];
+                    if (tab.id !== 'all' && count === 0) return null;
+                    const active = searchTab === tab.id;
+                    return (
+                      <button
+                        key={tab.id}
+                        type="button"
+                        onClick={() => {
+                          setSearchTab(tab.id);
+                          setActiveResultIdx(0);
+                        }}
+                        className={`shrink-0 rounded-lg px-2 py-0.5 text-[11px] font-medium transition cursor-pointer ${
+                          active
+                            ? 'bg-[#14171C] text-white'
+                            : 'text-[#5C6573] hover:bg-white hover:text-[#14171C]'
+                        }`}
+                      >
+                        {tab.label} <span className="tnum opacity-75">({count})</span>
+                      </button>
+                    );
+                  })}
+                </div>
+
+                <div className="overflow-y-auto drawer-scroll divide-y divide-[#E5E7EB]">
+                  {searchLoading && visibleItems.length === 0 && (
+                    <div className="px-3 py-4 text-center text-xs text-[#5C6573]">
+                      Ricerca in corso...
+                    </div>
+                  )}
+
+                  {!searchLoading && visibleItems.length === 0 && (
+                    <div className="px-3 py-4 text-center text-xs text-[#5C6573]">
+                      Nessun risultato per «{search.trim()}».
+                    </div>
+                  )}
+
+                  {visibleItems.map((entry, idx) => {
+                    const isHighlighted = idx === activeResultIdx;
+                    const rowCls = `flex w-full items-center justify-between gap-2 px-3 py-2 text-left transition cursor-pointer ${
+                      isHighlighted ? 'bg-[#F7F8FA]' : 'hover:bg-[#F7F8FA]/70'
+                    }`;
+
+                    if (entry.kind === 'airport') {
+                      const ap = entry.item;
+                      return (
+                        <button key={entry.key} type="button" onClick={() => triggerItem(entry)} className={rowCls}>
+                          <div className="flex items-center gap-2 min-w-0">
+                            <Plane className="h-3.5 w-3.5 shrink-0 text-[#E11D48]" />
+                            <span className="truncate text-xs font-medium text-[#14171C]">{ap.name}</span>
+                          </div>
+                          <span className="shrink-0 tnum text-[11px] font-medium text-[#5C6573]">
+                            {ap.iata}
+                          </span>
+                        </button>
+                      );
+                    }
+
+                    if (entry.kind === 'route') {
+                      const rt = entry.item;
+                      return (
+                        <button key={entry.key} type="button" onClick={() => triggerItem(entry)} className={rowCls}>
+                          <div className="flex items-center gap-2 min-w-0">
+                            <span
+                              className={`inline-flex shrink-0 items-center rounded px-1.5 py-0.5 text-[10px] font-semibold border ${CATEGORY_THEMES[rt.vehicleType].badgeClass}`}
+                            >
+                              {rt.line}
+                            </span>
+                            <span className="truncate text-xs font-medium text-[#14171C]">
+                              {rt.longName || `${rt.operator} ${rt.line}`}
+                            </span>
+                          </div>
+                          <span className="shrink-0 text-[11px] text-[#5C6573]">
+                            {rt.city}
+                            {rt.liveCount > 0 ? ` (${rt.liveCount} live)` : ''}
+                          </span>
+                        </button>
+                      );
+                    }
+
+                    if (entry.kind === 'stop') {
+                      const s = entry.item;
+                      return (
+                        <button key={entry.key} type="button" onClick={() => triggerItem(entry)} className={rowCls}>
+                          <div className="flex items-center gap-2 min-w-0">
+                            {s.vehicleType === 'metro' &&
+                            s.lat >= 36.4 &&
+                            s.lat <= 47.2 &&
+                            s.lon >= 6.5 &&
+                            s.lon <= 18.8 ? (
+                              <ItalianMetroBadge className="h-3.5 w-3.5 shrink-0" />
+                            ) : (
+                              <MapPin className="h-3.5 w-3.5 shrink-0 text-[#EA580C]" />
+                            )}
+                            <span className="truncate text-xs font-medium text-[#14171C]">{s.stopName}</span>
+                          </div>
+                          <span className="shrink-0 text-[11px] text-[#5C6573]">
+                            {formatStopCityLabel(s.feedId)}
+                            {s.stopCode ? ` #${s.stopCode}` : ''}
+                          </span>
+                        </button>
+                      );
+                    }
+
+                    if (entry.kind === 'place') {
+                      const pl = entry.item;
+                      return (
+                        <button key={entry.key} type="button" onClick={() => triggerItem(entry)} className={rowCls}>
+                          <div className="flex items-center gap-2 min-w-0">
+                            <MapPin className="h-3.5 w-3.5 shrink-0 text-[#1D4ED8]" />
+                            <div className="min-w-0">
+                              <div className="truncate text-xs font-medium text-[#14171C]">{pl.name}</div>
+                              {pl.subtitle && (
+                                <div className="truncate text-[11px] text-[#5C6573]">{pl.subtitle}</div>
+                              )}
+                            </div>
+                          </div>
+                          <span className="shrink-0 text-[11px] text-[#5C6573]">Luogo</span>
+                        </button>
+                      );
+                    }
+
+                    if (entry.kind === 'fuel') {
+                      const st = entry.item;
+                      const best =
+                        st.prices.find((p) =>
+                          p.fuel.toLowerCase().includes((fuelType || 'benzina').toLowerCase()),
+                        ) ?? st.prices[0];
+                      return (
+                        <button key={entry.key} type="button" onClick={() => triggerItem(entry)} className={rowCls}>
+                          <div className="flex items-center gap-2 min-w-0">
+                            <Fuel className="h-3.5 w-3.5 shrink-0 text-[#B45309]" />
+                            <span className="truncate text-xs font-medium text-[#14171C]">
+                              {st.brand} ({st.city || st.name})
+                            </span>
+                          </div>
+                          {best && (
+                            <span className="shrink-0 tnum text-[11px] font-semibold text-[#B45309]">
+                              {best.price.toFixed(3)} €
+                            </span>
+                          )}
+                        </button>
+                      );
+                    }
+
+                    if (entry.kind === 'parking') {
+                      const pk = entry.item;
+                      return (
+                        <button key={entry.key} type="button" onClick={() => triggerItem(entry)} className={rowCls}>
+                          <div className="flex items-center gap-2 min-w-0">
+                            <SquareParking className="h-3.5 w-3.5 shrink-0 text-[#1D4ED8]" />
+                            <span className="truncate text-xs font-medium text-[#14171C]">
+                              {pk.name} ({pk.city})
+                            </span>
+                          </div>
+                          {pk.freeSpots !== null && (
+                            <span
+                              className={`shrink-0 tnum text-[11px] font-semibold ${
+                                pk.availability === 'full'
+                                  ? 'text-[#DC2626]'
+                                  : pk.availability === 'low'
+                                    ? 'text-[#B45309]'
+                                    : 'text-[#15803D]'
+                              }`}
+                            >
+                              {pk.freeSpots} liberi
+                            </span>
+                          )}
+                        </button>
+                      );
+                    }
+
+                    if (entry.kind === 'micromobility') {
+                      const mm = entry.item;
+                      return (
+                        <button key={entry.key} type="button" onClick={() => triggerItem(entry)} className={rowCls}>
+                          <div className="flex items-center gap-2 min-w-0">
+                            <Bike className="h-3.5 w-3.5 shrink-0 text-[#15803D]" />
+                            <span className="truncate text-xs font-medium text-[#14171C]">
+                              {mm.operator} {mm.name || mm.city}
+                            </span>
+                          </div>
+                          <span className="shrink-0 tnum text-[11px] font-medium text-[#15803D]">
+                            {mm.batteryPct !== null ? `${mm.batteryPct}%` : mm.city}
+                          </span>
+                        </button>
+                      );
+                    }
+
+                    if (entry.kind === 'webcam') {
+                      const wc = entry.item;
+                      return (
+                        <button key={entry.key} type="button" onClick={() => triggerItem(entry)} className={rowCls}>
+                          <div className="flex items-center gap-2 min-w-0">
+                            <Camera className="h-3.5 w-3.5 shrink-0 text-[#1D4ED8]" />
+                            <span className="truncate text-xs font-medium text-[#14171C]">{wc.title}</span>
+                          </div>
+                          <span className="shrink-0 text-[11px] text-[#5C6573]">{wc.city}</span>
+                        </button>
+                      );
+                    }
+
+                    const v = entry.item;
+                    const opLogo = resolveOperatorLogo({
+                      vehicleType: v.type,
+                      operator: v.meta?.operator,
+                      callsign: v.callsign,
+                      line: v.meta?.routeId,
+                      routeId: v.meta?.rawRouteId,
+                      source: v.meta?.source,
+                    });
+                    return (
+                      <button key={entry.key} type="button" onClick={() => triggerItem(entry)} className={rowCls}>
+                        <div className="flex items-center gap-2 min-w-0">
+                          {opLogo ? (
+                            <OperatorBadge info={opLogo} size="xs" />
+                          ) : (
+                            <VehicleGlyph
+                              type={v.type}
+                              isHelicopter={v.meta?.isHelicopter}
+                              className="h-3.5 w-3.5 shrink-0"
+                            />
+                          )}
+                          <span className="truncate text-xs font-medium text-[#14171C]">{v.callsign}</span>
+                        </div>
+                        <span className="shrink-0 text-[11px] text-[#5C6573]">
+                          {v.meta?.city || v.meta?.operator || SHORT_LABELS[v.type]}
+                        </span>
+                      </button>
+                    );
+                  })}
+                </div>
               </div>
             )}
           </div>
 
-          {/* Empty-focus Quick Access Panel (A->B, Nearby, Timetable, Casa/Lavoro, Favorites, Recents) */}
-          {searchFocused && !search.trim() && (
-            <div className="w-[340px] max-w-full max-h-[58vh] overflow-y-auto rounded-2xl border border-neutral-200 bg-[#ffffff] p-2.5 shadow-lg">
-              {(onOpenPlanner || onOpenNearby || onOpenTimetable) && (
-                <div className="flex flex-wrap gap-1.5 pb-2 border-b border-neutral-100">
-                  {onOpenPlanner && (
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setSearchFocused(false);
-                        onOpenPlanner();
-                      }}
-                      className="flex flex-1 min-w-[100px] items-center justify-center gap-1.5 rounded-xl bg-neutral-900 px-2.5 py-2 text-[11px] font-semibold text-white transition hover:bg-neutral-800 cursor-pointer"
-                    >
-                      <Navigation className="h-3 w-3" />
-                      Percorso A → B
-                    </button>
-                  )}
-                  {onOpenNearby && (
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setSearchFocused(false);
-                        onOpenNearby();
-                      }}
-                      className="flex flex-1 min-w-[95px] items-center justify-center gap-1.5 rounded-xl border border-indigo-200 bg-indigo-50 px-2.5 py-2 text-[11px] font-semibold text-indigo-800 transition hover:bg-indigo-100 cursor-pointer"
-                    >
-                      <Compass className="h-3 w-3" />
-                      Vicino a te
-                    </button>
-                  )}
-                  {onOpenTimetable && (
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setSearchFocused(false);
-                        onOpenTimetable();
-                      }}
-                      className="flex flex-1 min-w-[95px] items-center justify-center gap-1.5 rounded-xl border border-amber-200 bg-amber-50 px-2.5 py-2 text-[11px] font-semibold text-amber-900 transition hover:bg-amber-100 cursor-pointer"
-                    >
-                      <CalendarClock className="h-3 w-3" />
-                      Orari linee
-                    </button>
-                  )}
-                </div>
+          {/* Primary Action Segmented Control */}
+          {(onOpenPlanner || onOpenNearby || onOpenTimetable) && (
+            <div className="pointer-events-auto inline-flex h-9 items-center gap-0.5 rounded-xl border border-[#E5E7EB] bg-white p-1 shadow-xs">
+              {onOpenPlanner && (
+                <button
+                  type="button"
+                  onClick={onOpenPlanner}
+                  className={`inline-flex h-7 items-center gap-1.5 rounded-lg px-2.5 text-xs font-medium transition cursor-pointer ${
+                    plannerOpen
+                      ? 'bg-[#1D4ED8] text-white'
+                      : 'text-[#14171C] hover:bg-[#F7F8FA]'
+                  }`}
+                  title="Pianifica percorso (Tasto P)"
+                >
+                  <Route className="h-3.5 w-3.5" />
+                  <span>Percorsi</span>
+                </button>
               )}
-
-              {(homePlace || workPlace) && (
-                <div className="mt-2 flex flex-wrap gap-1.5">
-                  {homePlace && (
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setSearchFocused(false);
-                        onSelectSavedPlace?.(homePlace);
-                      }}
-                      className="inline-flex items-center gap-1 rounded-full border border-neutral-200 bg-neutral-50 px-2.5 py-1 text-[10px] font-semibold text-neutral-700 hover:bg-neutral-100 cursor-pointer"
-                    >
-                      <Home className="h-3 w-3 text-emerald-600" />
-                      Casa
-                    </button>
-                  )}
-                  {workPlace && (
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setSearchFocused(false);
-                        onSelectSavedPlace?.(workPlace);
-                      }}
-                      className="inline-flex items-center gap-1 rounded-full border border-neutral-200 bg-neutral-50 px-2.5 py-1 text-[10px] font-semibold text-neutral-700 hover:bg-neutral-100 cursor-pointer"
-                    >
-                      <Briefcase className="h-3 w-3 text-blue-600" />
-                      Lavoro
-                    </button>
-                  )}
-                </div>
+              {onOpenNearby && (
+                <button
+                  type="button"
+                  onClick={onOpenNearby}
+                  className={`inline-flex h-7 items-center gap-1.5 rounded-lg px-2.5 text-xs font-medium transition cursor-pointer ${
+                    nearbyOpen
+                      ? 'bg-[#1D4ED8] text-white'
+                      : 'text-[#5C6573] hover:bg-[#F7F8FA] hover:text-[#14171C]'
+                  }`}
+                  title="Vicino a te (Tasto N)"
+                >
+                  <Compass className="h-3.5 w-3.5" />
+                  <span>Vicino</span>
+                </button>
               )}
-
-              {favorites.length > 0 && (
-                <div className="mt-2.5">
-                  <div className="px-1 text-[10px] font-semibold uppercase tracking-wide text-neutral-400">
-                    Preferiti ({favorites.length})
-                  </div>
-                  <div className="mt-1 space-y-0.5">
-                    {favorites.slice(0, 5).map((fav) => (
-                      <button
-                        key={fav.id}
-                        type="button"
-                        onClick={() => {
-                          setSearchFocused(false);
-                          onSelectFavorite?.(fav);
-                        }}
-                        className="flex w-full items-center justify-between gap-2 rounded-lg px-2 py-1.5 text-left hover:bg-neutral-50 cursor-pointer"
-                      >
-                        <div className="flex items-center gap-2 min-w-0">
-                          <Star className="h-3 w-3 shrink-0 fill-amber-400 text-amber-500" />
-                          <span className="truncate text-xs font-medium text-neutral-800">
-                            {fav.title}
-                          </span>
-                        </div>
-                        {fav.subtitle && (
-                          <span className="shrink-0 text-[10px] text-neutral-400 truncate max-w-[100px]">
-                            {fav.subtitle}
-                          </span>
-                        )}
-                      </button>
-                    ))}
-                  </div>
-                </div>
+              {onOpenTimetable && (
+                <button
+                  type="button"
+                  onClick={onOpenTimetable}
+                  className={`inline-flex h-7 items-center gap-1.5 rounded-lg px-2.5 text-xs font-medium transition cursor-pointer ${
+                    timetableOpen
+                      ? 'bg-[#1D4ED8] text-white'
+                      : 'text-[#5C6573] hover:bg-[#F7F8FA] hover:text-[#14171C]'
+                  }`}
+                  title="Orari completi linee (Tasto O)"
+                >
+                  <CalendarClock className="h-3.5 w-3.5" />
+                  <span>Orari</span>
+                </button>
               )}
-
-              {recentSearches.length > 0 && (
-                <div className="mt-2.5">
-                  <div className="flex items-center justify-between px-1">
-                    <span className="text-[10px] font-semibold uppercase tracking-wide text-neutral-400">
-                      Recenti
-                    </span>
-                    {onClearRecentSearches && (
-                      <button
-                        type="button"
-                        onClick={onClearRecentSearches}
-                        className="inline-flex items-center gap-0.5 text-[10px] text-neutral-400 hover:text-neutral-700 cursor-pointer"
-                      >
-                        <Trash2 className="h-2.5 w-2.5" />
-                        Cancella
-                      </button>
-                    )}
-                  </div>
-                  <div className="mt-1 space-y-0.5">
-                    {recentSearches.slice(0, 5).map((rec) => (
-                      <button
-                        key={rec.id}
-                        type="button"
-                        onClick={() => {
-                          setSearchFocused(false);
-                          onSelectFavorite?.(rec);
-                        }}
-                        className="flex w-full items-center justify-between gap-2 rounded-lg px-2 py-1.5 text-left hover:bg-neutral-50 cursor-pointer"
-                      >
-                        <div className="flex items-center gap-2 min-w-0">
-                          <Clock className="h-3 w-3 shrink-0 text-neutral-400" />
-                          <span className="truncate text-xs text-neutral-700">{rec.title}</span>
-                        </div>
-                        {rec.subtitle && (
-                          <span className="shrink-0 text-[10px] text-neutral-400 truncate max-w-[100px]">
-                            {rec.subtitle}
-                          </span>
-                        )}
-                      </button>
-                    ))}
-                  </div>
-                </div>
-              )}
-
-              {favorites.length === 0 && recentSearches.length === 0 && !homePlace && !workPlace && (
-                <p className="mt-2 px-1 text-[11px] text-neutral-500">
-                  Digita almeno 2 caratteri per cercare fermate, linee GTFS, voli, targhe, parcheggi, distributori o indirizzi.
-                </p>
-              )}
-            </div>
-          )}
-
-          {/* Unified Multi-Category Search Dropdown */}
-          {searchFocused && search.trim().length >= 2 && (
-            <div className="w-[340px] max-w-full max-h-[58vh] flex flex-col rounded-2xl border border-neutral-200 bg-[#ffffff] shadow-lg overflow-hidden">
-              {/* Filter Tabs */}
-              <div className="flex shrink-0 items-center gap-1 overflow-x-auto border-b border-neutral-100 bg-neutral-50/70 px-2 py-1.5">
-                {SEARCH_TABS.map((tab) => {
-                  const count = tabCounts[tab.id];
-                  if (tab.id !== 'all' && count === 0) return null;
-                  const active = searchTab === tab.id;
-                  return (
-                    <button
-                      key={tab.id}
-                      type="button"
-                      onClick={() => {
-                        setSearchTab(tab.id);
-                        setActiveResultIdx(0);
-                      }}
-                      className={`shrink-0 rounded-full px-2 py-0.5 text-[10px] font-semibold transition cursor-pointer ${
-                        active
-                          ? 'bg-neutral-900 text-white'
-                          : 'bg-white text-neutral-600 border border-neutral-200 hover:bg-neutral-100'
-                      }`}
-                    >
-                      {tab.label} ({count})
-                    </button>
-                  );
-                })}
-              </div>
-
-              {/* Results List */}
-              <div className="overflow-y-auto divide-y divide-neutral-100">
-                {searchLoading && visibleItems.length === 0 && (
-                  <div className="px-3 py-4 text-center text-xs text-neutral-500">
-                    Ricerca globale in corso...
-                  </div>
-                )}
-
-                {!searchLoading && visibleItems.length === 0 && (
-                  <div className="px-3 py-4 text-center text-xs text-neutral-500">
-                    Nessun risultato trovato per «{search.trim()}».
-                  </div>
-                )}
-
-                {visibleItems.map((entry, idx) => {
-                  const isHighlighted = idx === activeResultIdx;
-                  const rowCls = `flex w-full items-center justify-between gap-2 px-3 py-2 text-left transition cursor-pointer ${
-                    isHighlighted ? 'bg-neutral-100' : 'hover:bg-neutral-50'
-                  }`;
-
-                  if (entry.kind === 'airport') {
-                    const ap = entry.item;
-                    return (
-                      <button key={entry.key} type="button" onClick={() => triggerItem(entry)} className={rowCls}>
-                        <div className="flex items-center gap-2 min-w-0">
-                          <Plane className="h-3.5 w-3.5 shrink-0 text-[#E11D48]" />
-                          <span className="truncate text-xs font-medium text-neutral-900">{ap.name}</span>
-                        </div>
-                        <span className="shrink-0 font-mono text-[10px] font-semibold text-neutral-500">
-                          {ap.iata}
-                        </span>
-                      </button>
-                    );
-                  }
-
-                  if (entry.kind === 'route') {
-                    const rt = entry.item;
-                    return (
-                      <button key={entry.key} type="button" onClick={() => triggerItem(entry)} className={rowCls}>
-                        <div className="flex items-center gap-2 min-w-0">
-                          <span
-                            className={`inline-flex shrink-0 items-center rounded px-1.5 py-0.5 text-[10px] font-bold border ${CATEGORY_THEMES[rt.vehicleType].badgeClass}`}
-                          >
-                            {rt.line}
-                          </span>
-                          <span className="truncate text-xs font-medium text-neutral-900">
-                            {rt.longName || `${rt.operator} ${rt.line}`}
-                          </span>
-                        </div>
-                        <span className="shrink-0 text-[10px] text-neutral-500">
-                          {rt.city}
-                          {rt.liveCount > 0 ? ` · ${rt.liveCount} live` : ''}
-                        </span>
-                      </button>
-                    );
-                  }
-
-                  if (entry.kind === 'stop') {
-                    const s = entry.item;
-                    return (
-                      <button key={entry.key} type="button" onClick={() => triggerItem(entry)} className={rowCls}>
-                        <div className="flex items-center gap-2 min-w-0">
-                          {s.vehicleType === 'metro' &&
-                          s.lat >= 36.4 &&
-                          s.lat <= 47.2 &&
-                          s.lon >= 6.5 &&
-                          s.lon <= 18.8 ? (
-                            <ItalianMetroBadge className="h-3.5 w-3.5 shrink-0" />
-                          ) : (
-                            <MapPin className="h-3.5 w-3.5 shrink-0 text-[#EA580C]" />
-                          )}
-                          <span className="truncate text-xs font-medium text-neutral-900">{s.stopName}</span>
-                        </div>
-                        <span className="shrink-0 text-[10px] text-neutral-500">
-                          {formatStopCityLabel(s.feedId)}
-                          {s.stopCode ? ` · #${s.stopCode}` : ''}
-                        </span>
-                      </button>
-                    );
-                  }
-
-                  if (entry.kind === 'place') {
-                    const pl = entry.item;
-                    return (
-                      <button key={entry.key} type="button" onClick={() => triggerItem(entry)} className={rowCls}>
-                        <div className="flex items-center gap-2 min-w-0">
-                          <MapPin className="h-3.5 w-3.5 shrink-0 text-indigo-600" />
-                          <div className="min-w-0">
-                            <div className="truncate text-xs font-medium text-neutral-900">{pl.name}</div>
-                            {pl.subtitle && (
-                              <div className="truncate text-[10px] text-neutral-400">{pl.subtitle}</div>
-                            )}
-                          </div>
-                        </div>
-                        <span className="shrink-0 rounded-full bg-indigo-50 px-1.5 py-0.5 text-[9px] font-semibold text-indigo-700">
-                          Luogo
-                        </span>
-                      </button>
-                    );
-                  }
-
-                  if (entry.kind === 'fuel') {
-                    const st = entry.item;
-                    const best =
-                      st.prices.find((p) =>
-                        p.fuel.toLowerCase().includes((fuelType || 'benzina').toLowerCase()),
-                      ) ?? st.prices[0];
-                    return (
-                      <button key={entry.key} type="button" onClick={() => triggerItem(entry)} className={rowCls}>
-                        <div className="flex items-center gap-2 min-w-0">
-                          <Fuel className="h-3.5 w-3.5 shrink-0 text-[#D97706]" />
-                          <span className="truncate text-xs font-medium text-neutral-900">
-                            {st.brand} · {st.city || st.name}
-                          </span>
-                        </div>
-                        {best && (
-                          <span className="shrink-0 font-mono text-[10px] font-bold text-amber-800">
-                            {best.price.toFixed(3)}€
-                          </span>
-                        )}
-                      </button>
-                    );
-                  }
-
-                  if (entry.kind === 'parking') {
-                    const pk = entry.item;
-                    return (
-                      <button key={entry.key} type="button" onClick={() => triggerItem(entry)} className={rowCls}>
-                        <div className="flex items-center gap-2 min-w-0">
-                          <SquareParking className="h-3.5 w-3.5 shrink-0 text-blue-600" />
-                          <span className="truncate text-xs font-medium text-neutral-900">
-                            {pk.name} · {pk.city}
-                          </span>
-                        </div>
-                        {pk.freeSpots !== null && (
-                          <span
-                            className={`shrink-0 font-mono text-[10px] font-bold ${
-                              pk.availability === 'full'
-                                ? 'text-red-600'
-                                : pk.availability === 'low'
-                                  ? 'text-amber-700'
-                                  : 'text-emerald-700'
-                            }`}
-                          >
-                            {pk.freeSpots} liberi
-                          </span>
-                        )}
-                      </button>
-                    );
-                  }
-
-                  if (entry.kind === 'micromobility') {
-                    const mm = entry.item;
-                    return (
-                      <button key={entry.key} type="button" onClick={() => triggerItem(entry)} className={rowCls}>
-                        <div className="flex items-center gap-2 min-w-0">
-                          <Bike className="h-3.5 w-3.5 shrink-0 text-emerald-600" />
-                          <span className="truncate text-xs font-medium text-neutral-900">
-                            {mm.operator} · {mm.name || mm.city}
-                          </span>
-                        </div>
-                        <span className="shrink-0 text-[10px] font-medium text-emerald-700">
-                          {mm.batteryPct !== null ? `${mm.batteryPct}%` : mm.city}
-                        </span>
-                      </button>
-                    );
-                  }
-
-                  if (entry.kind === 'webcam') {
-                    const wc = entry.item;
-                    return (
-                      <button key={entry.key} type="button" onClick={() => triggerItem(entry)} className={rowCls}>
-                        <div className="flex items-center gap-2 min-w-0">
-                          <Camera className="h-3.5 w-3.5 shrink-0 text-sky-600" />
-                          <span className="truncate text-xs font-medium text-neutral-900">{wc.title}</span>
-                        </div>
-                        <span className="shrink-0 text-[10px] text-neutral-500">{wc.city}</span>
-                      </button>
-                    );
-                  }
-
-                  // Live vehicle
-                  const v = entry.item;
-                  const opLogo = resolveOperatorLogo({
-                    vehicleType: v.type,
-                    operator: v.meta?.operator,
-                    callsign: v.callsign,
-                    line: v.meta?.routeId,
-                    routeId: v.meta?.rawRouteId,
-                    source: v.meta?.source,
-                  });
-                  return (
-                    <button key={entry.key} type="button" onClick={() => triggerItem(entry)} className={rowCls}>
-                      <div className="flex items-center gap-2 min-w-0">
-                        {opLogo ? (
-                          <OperatorBadge info={opLogo} size="xs" />
-                        ) : (
-                          <VehicleGlyph
-                            type={v.type}
-                            isHelicopter={v.meta?.isHelicopter}
-                            className="h-3.5 w-3.5 shrink-0"
-                          />
-                        )}
-                        <span className="truncate text-xs font-medium text-neutral-900">{v.callsign}</span>
-                      </div>
-                      <span className="shrink-0 text-[10px] text-neutral-500">
-                        {v.meta?.city || v.meta?.operator || SHORT_LABELS[v.type]}
-                      </span>
-                    </button>
-                  );
-                })}
-              </div>
             </div>
           )}
         </div>
 
-        {/* Minimal Horizontal Category Chips */}
-        <div className="pointer-events-auto flex flex-wrap items-center gap-1.5">
+        {/* Quiet Single-Line Layer & Mode Strip */}
+        <div className="pointer-events-auto inline-flex w-fit max-w-full items-center gap-0.5 overflow-x-auto no-scrollbar rounded-xl border border-[#E5E7EB] bg-white/95 px-1.5 py-1 shadow-xs backdrop-blur-xs">
           {ALL_VEHICLE_TYPES.map((type) => {
             const theme = CATEGORY_THEMES[type];
             const active = activeFilters.includes(type);
-
             return (
               <button
                 key={type}
                 type="button"
                 onClick={() => onToggleFilter(type)}
-                className={`inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1 text-[11px] font-medium shadow-2xs transition cursor-pointer ${
+                className={`inline-flex shrink-0 items-center gap-1.5 rounded-lg px-2 py-1 text-[11px] font-medium transition cursor-pointer ${
                   active
-                    ? theme.pillActiveClass
-                    : 'border-neutral-200 bg-[#ffffff] text-neutral-500 hover:bg-neutral-50 hover:text-neutral-800'
+                    ? 'bg-[#F7F8FA] text-[#14171C]'
+                    : 'text-[#9CA3AF] hover:text-[#5C6573]'
                 }`}
               >
-                <VehicleGlyph
-                  type={type}
-                  inverted={active}
-                  className="h-3.5 w-3.5 shrink-0"
+                <span
+                  className="h-2 w-2 rounded-full transition-opacity"
+                  style={{
+                    backgroundColor: theme.hex,
+                    opacity: active ? 1 : 0.28,
+                  }}
                 />
                 <span>{SHORT_LABELS[type]}</span>
               </button>
@@ -942,40 +996,28 @@ export function FilterHUD({
             <button
               type="button"
               onClick={onResetFilters}
-              className="rounded-full border border-neutral-200 bg-[#ffffff] px-2.5 py-1 text-[11px] font-medium text-neutral-600 hover:text-neutral-900 cursor-pointer"
+              className="ml-0.5 shrink-0 rounded-lg px-2 py-1 text-[11px] font-medium text-[#1D4ED8] hover:bg-[#F7F8FA] cursor-pointer"
             >
               Tutti
             </button>
           )}
 
-          {onToggleFuel && (
-            <button
-              type="button"
-              onClick={onToggleFuel}
-              className={`inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1 text-[11px] font-medium shadow-2xs transition cursor-pointer ${
-                showFuel
-                  ? 'border-[#CA8A04] bg-[#FACC15] text-neutral-950 font-semibold'
-                  : 'border-neutral-200 bg-[#ffffff] text-neutral-500 hover:bg-neutral-50 hover:text-neutral-800'
-              }`}
-              title="Prezzi carburanti MIMIT (zoom città)"
-            >
-              <Fuel className="h-3.5 w-3.5 shrink-0" />
-              <span>Benzina</span>
-            </button>
+          {(onToggleFuel || onToggleParkings || onToggleMicromobility || onToggleWebcams) && (
+            <div className="mx-1 h-4 w-px shrink-0 bg-[#E5E7EB]" />
           )}
 
           {onToggleParkings && (
             <button
               type="button"
               onClick={onToggleParkings}
-              className={`inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1 text-[11px] font-medium shadow-2xs transition cursor-pointer ${
+              className={`inline-flex shrink-0 items-center gap-1 rounded-lg px-2 py-1 text-[11px] font-medium transition cursor-pointer ${
                 showParkings
-                  ? 'border-blue-700 bg-blue-600 text-white font-semibold'
-                  : 'border-neutral-200 bg-[#ffffff] text-neutral-500 hover:bg-neutral-50 hover:text-neutral-800'
+                  ? 'bg-[#EFF6FF] text-[#1D4ED8]'
+                  : 'text-[#9CA3AF] hover:text-[#5C6573]'
               }`}
-              title="Parcheggi pubblici live (posti liberi e occupati)"
+              title="Parcheggi pubblici live"
             >
-              <SquareParking className="h-3.5 w-3.5 shrink-0" />
+              <SquareParking className="h-3 w-3" />
               <span>Parcheggi</span>
             </button>
           )}
@@ -984,15 +1026,31 @@ export function FilterHUD({
             <button
               type="button"
               onClick={onToggleMicromobility}
-              className={`inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1 text-[11px] font-medium shadow-2xs transition cursor-pointer ${
+              className={`inline-flex shrink-0 items-center gap-1 rounded-lg px-2 py-1 text-[11px] font-medium transition cursor-pointer ${
                 showMicromobility
-                  ? 'border-emerald-700 bg-emerald-600 text-white font-semibold'
-                  : 'border-neutral-200 bg-[#ffffff] text-neutral-500 hover:bg-neutral-50 hover:text-neutral-800'
+                  ? 'bg-[#ECFDF5] text-[#15803D]'
+                  : 'text-[#9CA3AF] hover:text-[#5C6573]'
               }`}
-              title="Monopattini e bici in sharing live (GBFS: Lime, Dott, Bird, Cooltra, BikeMi)"
+              title="Sharing bici e monopattini"
             >
-              <Bike className="h-3.5 w-3.5 shrink-0" />
+              <Bike className="h-3 w-3" />
               <span>Sharing</span>
+            </button>
+          )}
+
+          {onToggleFuel && (
+            <button
+              type="button"
+              onClick={onToggleFuel}
+              className={`inline-flex shrink-0 items-center gap-1 rounded-lg px-2 py-1 text-[11px] font-medium transition cursor-pointer ${
+                showFuel
+                  ? 'bg-[#FEF3C7] text-[#B45309]'
+                  : 'text-[#9CA3AF] hover:text-[#5C6573]'
+              }`}
+              title="Prezzi carburanti MIMIT"
+            >
+              <Fuel className="h-3 w-3" />
+              <span>Carburanti</span>
             </button>
           )}
 
@@ -1000,137 +1058,88 @@ export function FilterHUD({
             <button
               type="button"
               onClick={onToggleWebcams}
-              className={`inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1 text-[11px] font-medium shadow-2xs transition cursor-pointer ${
+              className={`inline-flex shrink-0 items-center gap-1 rounded-lg px-2 py-1 text-[11px] font-medium transition cursor-pointer ${
                 showWebcams
-                  ? 'border-sky-600 bg-sky-600 text-white font-semibold'
-                  : 'border-neutral-200 bg-[#ffffff] text-neutral-500 hover:bg-neutral-50 hover:text-neutral-800'
+                  ? 'bg-[#F0F9FF] text-[#0369A1]'
+                  : 'text-[#9CA3AF] hover:text-[#5C6573]'
               }`}
-              title="Webcam Live Italia & Mondo"
+              title="Webcam Live"
             >
-              <Camera className="h-3.5 w-3.5 shrink-0" />
+              <Camera className="h-3 w-3" />
               <span>Webcam</span>
-            </button>
-          )}
-
-          {onOpenPlanner && (
-            <button
-              type="button"
-              onClick={onOpenPlanner}
-              className={`inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1 text-[11px] font-semibold shadow-2xs transition cursor-pointer ${
-                plannerOpen
-                  ? 'border-neutral-900 bg-neutral-900 text-white'
-                  : 'border-neutral-300 bg-[#ffffff] text-neutral-800 hover:border-neutral-500 hover:bg-neutral-50'
-              }`}
-              title="Pianifica percorso A→B con mezzi, auto, bici, sharing e aerei (Tasto P)"
-            >
-              <Route className="h-3.5 w-3.5 shrink-0" />
-              <span>Percorso A→B</span>
-            </button>
-          )}
-
-          {onOpenNearby && (
-            <button
-              type="button"
-              onClick={onOpenNearby}
-              className={`inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1 text-[11px] font-semibold shadow-2xs transition cursor-pointer ${
-                nearbyOpen
-                  ? 'border-indigo-700 bg-indigo-600 text-white'
-                  : 'border-neutral-200 bg-[#ffffff] text-neutral-700 hover:bg-neutral-50 hover:text-indigo-700'
-              }`}
-              title="Fermate, parcheggi, distributori e sharing intorno al centro mappa (Tasto N)"
-            >
-              <Compass className="h-3.5 w-3.5 shrink-0" />
-              <span>Vicino a te</span>
-            </button>
-          )}
-
-          {onOpenTimetable && (
-            <button
-              type="button"
-              onClick={onOpenTimetable}
-              className={`inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1 text-[11px] font-semibold shadow-2xs transition cursor-pointer ${
-                timetableOpen
-                  ? 'border-amber-700 bg-amber-600 text-white'
-                  : 'border-neutral-200 bg-[#ffffff] text-neutral-700 hover:bg-neutral-50 hover:text-amber-800'
-              }`}
-              title="Orari completi di tutti i mezzi: Bus, Tram, Metro, Treni e Navi (Tasto O)"
-            >
-              <CalendarClock className="h-3.5 w-3.5 shrink-0" />
-              <span>Orari mezzi</span>
             </button>
           )}
         </div>
 
-        {cameraAltitude > 22_000 && (
-          <div className="pointer-events-none inline-flex w-fit items-center rounded-full border border-neutral-200/80 bg-[#ffffff]/90 px-2.5 py-0.5 text-[10px] font-medium text-neutral-500 shadow-2xs backdrop-blur-xs">
-            Vista media: Aerei e Treni · Zooma per Bus, Navi e Benzina
+        {/* Fuel Sub-selector only when Fuel layer enabled */}
+        {showFuel && onFuelTypeChange && (
+          <div className="pointer-events-auto inline-flex w-fit items-center gap-1 rounded-xl border border-[#E5E7EB] bg-white/95 px-2 py-1 shadow-xs">
+            {(['Benzina', 'Gasolio', 'GPL', 'Metano'] as const).map((ft) => (
+              <button
+                key={ft}
+                type="button"
+                onClick={() => onFuelTypeChange(ft)}
+                className={`rounded-lg px-2 py-0.5 text-[11px] font-medium transition cursor-pointer ${
+                  fuelType === ft
+                    ? 'bg-[#FEF3C7] text-[#92400E]'
+                    : 'text-[#5C6573] hover:text-[#14171C]'
+                }`}
+              >
+                {ft}
+              </button>
+            ))}
+            {onToggleFuelSelf && (
+              <>
+                <div className="mx-0.5 h-3.5 w-px bg-[#E5E7EB]" />
+                <button
+                  type="button"
+                  onClick={onToggleFuelSelf}
+                  className={`rounded-lg px-2 py-0.5 text-[11px] font-medium transition cursor-pointer ${
+                    fuelSelfOnly
+                      ? 'bg-[#ECFDF5] text-[#15803D]'
+                      : 'text-[#5C6573] hover:text-[#14171C]'
+                  }`}
+                >
+                  Self
+                </button>
+              </>
+            )}
           </div>
         )}
 
-        {showFuel && onFuelTypeChange && (
-          <div className="pointer-events-auto flex flex-wrap items-center gap-1">
-            {(['Benzina', 'Gasolio', 'GPL', 'Metano'] as const).map((ft) => {
-              const selected = fuelType === ft;
-              return (
-                <button
-                  key={ft}
-                  type="button"
-                  onClick={() => onFuelTypeChange(ft)}
-                  className={`rounded-full border px-2 py-0.5 text-[10px] font-semibold transition cursor-pointer ${
-                    selected
-                      ? 'border-yellow-600 bg-yellow-100 text-yellow-950'
-                      : 'border-neutral-200 bg-[#ffffff]/95 text-neutral-600 hover:bg-neutral-50'
-                  }`}
-                >
-                  {ft}
-                </button>
-              );
-            })}
-            {onToggleFuelSelf && (
-              <button
-                type="button"
-                onClick={onToggleFuelSelf}
-                className={`rounded-full border px-2 py-0.5 text-[10px] font-semibold transition cursor-pointer ${
-                  fuelSelfOnly
-                    ? 'border-emerald-700 bg-emerald-100 text-emerald-900'
-                    : 'border-neutral-200 bg-[#ffffff]/95 text-neutral-600 hover:bg-neutral-50'
-                }`}
-              >
-                Self
-              </button>
-            )}
+        {cameraAltitude > 65_000 && (
+          <div className="pointer-events-none inline-flex w-fit items-center rounded-lg border border-[#E5E7EB] bg-white/90 px-2.5 py-0.5 text-[11px] text-[#5C6573]">
+            Avvicina la mappa per vedere bus urbani, fermate e carburanti
           </div>
         )}
       </div>
 
-      {/* Minimal Centered Bottom City & Layer Dock */}
+      {/* Centered Bottom City & Style Dock */}
       <div
         className={`pointer-events-none fixed bottom-4 left-4 z-20 flex flex-col items-center gap-2 transition-all ${
-          hasRightDrawer ? 'right-4 lg:right-[392px]' : 'right-4'
+          hasRightDrawer ? 'right-4 lg:right-[384px]' : 'right-4'
         }`}
       >
         {optionsOpen && (
-          <div className="pointer-events-auto w-72 rounded-2xl border border-neutral-200 bg-[#ffffff] p-3 shadow-md">
-            <div className="mb-2 flex items-center justify-between">
-              <span className="text-[11px] font-semibold uppercase tracking-wide text-neutral-500">
-                Opzioni mappa
-              </span>
-              <span className="font-mono text-[10px] font-medium text-neutral-500">
-                {vehicles.length.toLocaleString('it-IT')} live
+          <div className="pointer-events-auto w-72 rounded-xl border border-[#E5E7EB] bg-white p-3 shadow-lg">
+            <div className="mb-2 flex items-center justify-between border-b border-[#E5E7EB] pb-2">
+              <span className="text-xs font-semibold text-[#14171C]">Impostazioni mappa</span>
+              <span className="tnum text-[11px] text-[#5C6573]">
+                {vehicles.length.toLocaleString('it-IT')} live ({totalActiveLayers} livelli)
               </span>
             </div>
 
-            <div className="space-y-1.5 text-xs text-neutral-800">
+            <div className="space-y-1 text-xs text-[#14171C]">
               {onToggle3dModels && (
                 <button
                   type="button"
                   onClick={onToggle3dModels}
-                  className="flex w-full items-center justify-between rounded-xl px-2.5 py-1.5 hover:bg-neutral-50 transition cursor-pointer"
+                  className="flex w-full items-center justify-between rounded-lg px-2 py-1.5 hover:bg-[#F7F8FA] transition cursor-pointer"
                 >
                   <span>Modelli 3D veicoli</span>
                   <span
                     className={`inline-flex h-4 w-7 items-center rounded-full p-0.5 transition ${
-                      show3dModels ? 'bg-neutral-900 justify-end' : 'bg-neutral-300 justify-start'
+                      show3dModels ? 'bg-[#1D4ED8] justify-end' : 'bg-[#D1D5DB] justify-start'
                     }`}
                   >
                     <span className="h-3 w-3 rounded-full bg-white shadow-2xs" />
@@ -1142,12 +1151,12 @@ export function FilterHUD({
                 <button
                   type="button"
                   onClick={onToggleMapLabels}
-                  className="flex w-full items-center justify-between rounded-xl px-2.5 py-1.5 hover:bg-neutral-50 transition cursor-pointer"
+                  className="flex w-full items-center justify-between rounded-lg px-2 py-1.5 hover:bg-[#F7F8FA] transition cursor-pointer"
                 >
                   <span>Etichette veicoli</span>
                   <span
                     className={`inline-flex h-4 w-7 items-center rounded-full p-0.5 transition ${
-                      showMapLabels ? 'bg-neutral-900 justify-end' : 'bg-neutral-300 justify-start'
+                      showMapLabels ? 'bg-[#1D4ED8] justify-end' : 'bg-[#D1D5DB] justify-start'
                     }`}
                   >
                     <span className="h-3 w-3 rounded-full bg-white shadow-2xs" />
@@ -1155,16 +1164,16 @@ export function FilterHUD({
                 </button>
               )}
 
-              <div className="pt-1 flex items-center justify-between gap-2 border-t border-neutral-100">
+              <div className="pt-2 flex items-center justify-between gap-2 border-t border-[#E5E7EB]">
                 <button
                   type="button"
                   onClick={() => {
                     onResetFilters();
                     setOptionsOpen(false);
                   }}
-                  className="flex-1 rounded-lg border border-neutral-200 px-2.5 py-1 text-[11px] font-medium text-neutral-700 hover:bg-neutral-100 cursor-pointer"
+                  className="flex-1 rounded-lg border border-[#E5E7EB] px-2.5 py-1 text-[11px] font-medium text-[#14171C] hover:bg-[#F7F8FA] cursor-pointer"
                 >
-                  Mostra tutti ({ALL_VEHICLE_TYPES.length})
+                  Attiva tutti ({ALL_VEHICLE_TYPES.length})
                 </button>
                 {onResetPreferences && (
                   <button
@@ -1173,7 +1182,7 @@ export function FilterHUD({
                       onResetPreferences();
                       setOptionsOpen(false);
                     }}
-                    className="inline-flex items-center gap-1 rounded-lg border border-neutral-200 px-2 py-1 text-[11px] font-medium text-neutral-500 hover:bg-neutral-100 hover:text-neutral-800 cursor-pointer"
+                    className="inline-flex items-center gap-1 rounded-lg border border-[#E5E7EB] px-2.5 py-1 text-[11px] font-medium text-[#5C6573] hover:bg-[#F7F8FA] hover:text-[#14171C] cursor-pointer"
                     title="Cancella preferiti, recenti e Casa/Lavoro"
                   >
                     <RotateCcw className="h-3 w-3" />
@@ -1182,40 +1191,40 @@ export function FilterHUD({
                 )}
               </div>
 
-              <div className="mt-2 rounded-xl border border-neutral-100 bg-neutral-50/80 p-2 text-[10px] text-neutral-600">
-                <div className="mb-1 flex items-center gap-1 font-semibold text-neutral-700">
+              <div className="mt-2 rounded-lg bg-[#F7F8FA] p-2 text-[11px] text-[#5C6573]">
+                <div className="mb-1 flex items-center gap-1 font-medium text-[#14171C]">
                   <Keyboard className="h-3 w-3" />
                   Scorciatoie tastiera
                 </div>
-                <div className="grid grid-cols-2 gap-x-2 gap-y-0.5 font-mono text-[9.5px]">
-                  <span>Ctrl+K / / · Cerca</span>
-                  <span>P · Percorso A→B</span>
-                  <span>N · Vicino a te</span>
-                  <span>L · Mia posizione</span>
-                  <span>3 · Modelli 3D</span>
-                  <span>Esc · Chiudi tutto</span>
+                <div className="grid grid-cols-2 gap-x-2 gap-y-0.5 text-[11px]">
+                  <span>Ctrl+K / Cerca</span>
+                  <span>P / Percorsi</span>
+                  <span>N / Vicino</span>
+                  <span>L / Posizione</span>
+                  <span>3 / Vista 3D</span>
+                  <span>Esc / Chiudi</span>
                 </div>
               </div>
             </div>
           </div>
         )}
 
-        <div className="pointer-events-auto flex max-w-full items-center gap-1 overflow-x-auto rounded-full border border-neutral-200 bg-[#ffffff] px-2 py-1 shadow-sm">
+        <div className="pointer-events-auto flex max-w-full items-center gap-1 overflow-x-auto no-scrollbar rounded-xl border border-[#E5E7EB] bg-white px-2 py-1 shadow-xs">
           {REGION_PRESETS.map((preset) => (
             <button
               key={preset.label}
               type="button"
               onClick={() => onFlyToPreset(preset)}
-              className="shrink-0 rounded-full px-2.5 py-1 text-[11px] font-medium text-neutral-700 transition hover:bg-neutral-100 hover:text-neutral-950 cursor-pointer"
+              className="shrink-0 rounded-lg px-2 py-1 text-[11px] font-medium text-[#5C6573] transition hover:bg-[#F7F8FA] hover:text-[#14171C] cursor-pointer"
             >
               {preset.label}
             </button>
           ))}
 
-          <div className="mx-1 h-3.5 w-px shrink-0 bg-neutral-200" />
+          <div className="mx-1 h-4 w-px shrink-0 bg-[#E5E7EB]" />
 
           <div
-            className="flex shrink-0 items-center gap-0.5 rounded-full bg-neutral-100 p-0.5"
+            className="flex shrink-0 items-center gap-0.5 rounded-lg bg-[#F7F8FA] p-0.5"
             role="group"
             aria-label="Stile mappa"
           >
@@ -1226,13 +1235,13 @@ export function FilterHUD({
                   key={opt.id}
                   type="button"
                   onClick={() => onMapStyleChange(opt.id)}
-                  className={`inline-flex shrink-0 items-center gap-1 rounded-full px-2.5 py-0.5 text-[11px] font-medium transition cursor-pointer ${
+                  className={`inline-flex shrink-0 items-center gap-1 rounded-md px-2 py-0.5 text-[11px] font-medium transition cursor-pointer ${
                     active
-                      ? 'bg-[#ffffff] text-neutral-900 shadow-2xs'
-                      : 'text-neutral-600 hover:text-neutral-900'
+                      ? 'bg-white text-[#14171C] shadow-2xs'
+                      : 'text-[#5C6573] hover:text-[#14171C]'
                   }`}
                 >
-                  {opt.id === '3d' && <Layers className="h-3 w-3 text-neutral-500" />}
+                  {opt.id === '3d' && <Layers className="h-3 w-3 text-[#5C6573]" />}
                   {opt.label}
                 </button>
               );
@@ -1245,10 +1254,10 @@ export function FilterHUD({
               onClick={onLocateMe}
               title="Centra sulla mia posizione"
               aria-label="Centra sulla mia posizione"
-              className={`ml-0.5 inline-flex shrink-0 items-center gap-1 rounded-full border border-neutral-200 px-2 py-1 text-[11px] font-medium transition cursor-pointer ${
+              className={`ml-0.5 inline-flex shrink-0 items-center gap-1 rounded-lg border border-[#E5E7EB] px-2 py-1 text-[11px] font-medium transition cursor-pointer ${
                 locatingUser
-                  ? 'bg-sky-50 text-sky-700 border-sky-300 animate-pulse'
-                  : 'text-neutral-700 hover:bg-neutral-100 hover:text-neutral-950'
+                  ? 'bg-[#EFF6FF] text-[#1D4ED8] border-[#93C5FD] animate-pulse'
+                  : 'text-[#5C6573] hover:bg-[#F7F8FA] hover:text-[#14171C]'
               }`}
             >
               <LocateFixed className="h-3.5 w-3.5" />
@@ -1260,10 +1269,10 @@ export function FilterHUD({
             onClick={() => setOptionsOpen((prev) => !prev)}
             title="Opzioni mappa"
             aria-label="Opzioni mappa"
-            className={`inline-flex shrink-0 items-center gap-1 rounded-full px-2.5 py-1 text-[11px] font-medium transition cursor-pointer ${
+            className={`inline-flex shrink-0 items-center gap-1 rounded-lg px-2 py-1 text-[11px] font-medium transition cursor-pointer ${
               optionsOpen
-                ? 'bg-neutral-900 text-white'
-                : 'text-neutral-700 hover:bg-neutral-100 hover:text-neutral-950'
+                ? 'bg-[#14171C] text-white'
+                : 'text-[#5C6573] hover:bg-[#F7F8FA] hover:text-[#14171C]'
             }`}
           >
             <SlidersHorizontal className="h-3.5 w-3.5" />

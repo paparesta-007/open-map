@@ -43,9 +43,9 @@ export function AirportBoardCard({
   const ap = board?.airport;
 
   return (
-    <aside className="pointer-events-auto fixed top-0 right-0 bottom-0 z-30 flex h-screen w-[388px] max-w-[100vw] flex-col border-l border-neutral-200 bg-[#ffffff] text-neutral-900 shadow-2xl shadow-black/10">
+    <aside className="pointer-events-auto fixed top-0 right-0 bottom-0 z-30 flex h-screen w-[368px] max-w-[100vw] flex-col border-l border-[#E5E7EB] bg-white text-[#14171C] shadow-[-8px_0_24px_rgba(20,23,28,0.06)]">
       {/* Header */}
-      <div className="shrink-0 border-b border-neutral-200 bg-[#ffffff] px-5 pt-4 pb-3.5">
+      <div className="shrink-0 border-b border-[#E5E7EB] bg-white px-4 pt-3.5 pb-3">
         <div className="flex items-start justify-between gap-3">
           <div className="min-w-0">
             <div className="flex items-center gap-1.5">

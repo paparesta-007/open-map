@@ -77,22 +77,43 @@ describe('ParkingLayer MapLibre style spec & features', () => {
           availability: 'full',
         },
       ],
-      2_800,
+      2_200,
       'torino:51',
     );
 
     expect(fc.features).toHaveLength(2);
     expect(fc.features[0].properties).toMatchObject({
       sprite: 'parking:ok',
-      iconScale: 0.86,
+      iconScale: 0.84,
       isSelected: 0,
-      labelText: 'LINGOTTO · 2312 lib.',
+      labelText: 'LINGOTTO (2312 lib.)',
     });
     expect(fc.features[1].properties).toMatchObject({
       sprite: 'parking:full',
       iconScale: 0.96,
       isSelected: 1,
-      labelText: 'PORTA NUOVA FS · PIENO',
+      labelText: 'PORTA NUOVA FS (Pieno)',
     });
+
+    const cityFc = buildParkingFeatures(
+      [
+        {
+          id: 'torino:7',
+          source: 'torino-5t',
+          name: 'LINGOTTO',
+          city: 'Torino',
+          lat: 45.0316,
+          lon: 7.6626,
+          freeSpots: 2312,
+          occupiedSpots: 788,
+          totalSpots: 3100,
+          occupancyPct: 25,
+          availability: 'ok',
+        },
+      ],
+      8_000,
+      null,
+    );
+    expect(cityFc.features[0].properties?.labelText).toBe('');
   });
 });

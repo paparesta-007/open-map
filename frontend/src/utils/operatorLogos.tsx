@@ -22,7 +22,8 @@ export type OperatorLogoKey =
   | 'vr'
   | 'gtt'
   | 'atm'
-  | 'atac';
+  | 'atac'
+  | 'metro_it';
 
 export interface OperatorLogoInfo {
   key: OperatorLogoKey;
@@ -256,6 +257,16 @@ export const OPERATOR_LOGOS: Record<OperatorLogoKey, OperatorLogoInfo> = {
     iconUrl: '/icons/operators/atac.png',
     isRailOrCoach: false,
   },
+  metro_it: {
+    key: 'metro_it',
+    label: 'Metropolitana',
+    shortCode: 'M',
+    ringColor: '#E31E24',
+    mainColor: '#E31E24',
+    crownColor: '#B91C1C',
+    iconUrl: '/icons/operators/metro_it.png',
+    isRailOrCoach: false,
+  },
 };
 
 export interface ResolveOperatorQuery {
@@ -352,6 +363,9 @@ function matchOperatorInText(
   if (/\batac\b|roma-atac|roma-metro/i.test(text)) {
     return OPERATOR_LOGOS.atac;
   }
+  if (vehicleType === 'metro') {
+    return OPERATOR_LOGOS.metro_it;
+  }
 
   return null;
 }
@@ -447,7 +461,7 @@ export function OperatorBadge({
 
   return (
     <span
-      className={`inline-flex shrink-0 items-center justify-center overflow-hidden border border-neutral-200 bg-white shadow-2xs ${boxCls} ${className}`}
+      className={`inline-flex shrink-0 items-center justify-center overflow-hidden border border-[#E5E7EB] bg-white ${boxCls} ${className}`}
       title={info.label}
     >
       <img
@@ -458,4 +472,140 @@ export function OperatorBadge({
       />
     </span>
   );
+}
+
+const METRO_LINE_COLORS: Record<string, string> = {
+  M1: '#E11D48',
+  '1': '#E11D48',
+  M2: '#15803D',
+  '2': '#15803D',
+  M3: '#CA8A04',
+  '3': '#CA8A04',
+  M4: '#1D4ED8',
+  '4': '#1D4ED8',
+  M5: '#7E22CE',
+  '5': '#7E22CE',
+  MEA: '#EA580C',
+  MEB: '#1D4ED8',
+  MEC: '#15803D',
+};
+
+const SHARING_BRAND_PILLS: Array<{ match: RegExp; name: string; short: string; bg: string; fg: string }> = [
+  { match: /\blime\b/i, name: 'Lime', short: 'LIME', bg: '#65A30D', fg: '#FFFFFF' },
+  { match: /\bdott\b/i, name: 'Dott', short: 'DOTT', bg: '#0EA5E9', fg: '#FFFFFF' },
+  { match: /\bbird\b/i, name: 'Bird', short: 'BIRD', bg: '#0F172A', fg: '#FFFFFF' },
+  { match: /\bcooltra\b/i, name: 'Cooltra', short: 'COOL', bg: '#059669', fg: '#FFFFFF' },
+  { match: /\bbikemi\b/i, name: 'BikeMi', short: 'BMi', bg: '#E11D48', fg: '#FFFFFF' },
+  { match: /\bvoi\b/i, name: 'Voi', short: 'VOI', bg: '#EA580C', fg: '#FFFFFF' },
+  { match: /\btier\b/i, name: 'TIER', short: 'TIER', bg: '#0F766E', fg: '#FFFFFF' },
+  { match: /\bhelbiz\b/i, name: 'Helbiz', short: 'HLB', bg: '#111827', fg: '#FFFFFF' },
+  { match: /\bridemovi\b/i, name: 'RideMovi', short: 'RMV', bg: '#EA580C', fg: '#FFFFFF' },
+];
+
+export interface TripLegVisual {
+  logo: OperatorLogoInfo | null;
+  lineCode: string;
+  lineBg: string;
+  lineFg: string;
+  sharingBrand?: { name: string; short: string; bg: string; fg: string };
+}
+
+export function resolveTripLegVisual(leg: {
+  mode: string;
+  vehicleType?: VehicleType;
+  operator?: string;
+  line?: string;
+  source?: string;
+}): TripLegVisual {
+  const rawLine = (leg.line || '').trim();
+  const normalizedLine = rawLine.replace(/^(FlixBus|Italo|Frecciarossa|Intercity)\s+/i, '').trim() || rawLine;
+
+  if (leg.mode === 'micromobility') {
+    const hay = `${leg.operator || ''} ${leg.line || ''}`;
+    const brand = SHARING_BRAND_PILLS.find((b) => b.match.test(hay));
+    return {
+      logo: null,
+      lineCode: brand?.name || leg.operator || 'Sharing',
+      lineBg: brand?.bg || '#15803D',
+      lineFg: brand?.fg || '#FFFFFF',
+      sharingBrand: brand,
+    };
+  }
+
+  const logo =
+    leg.mode === 'transit'
+      ? resolveOperatorLogo({
+          vehicleType: leg.vehicleType,
+          operator: leg.operator,
+          callsign: leg.line,
+          line: leg.line,
+          source: leg.source,
+          feedId: leg.source,
+        })
+      : null;
+
+  if (leg.vehicleType === 'metro') {
+    const code = /^[1-5]$/.test(rawLine) ? `M${rawLine}` : rawLine.toUpperCase() || 'M';
+    const metroBg = METRO_LINE_COLORS[rawLine.toUpperCase()] || METRO_LINE_COLORS[code] || '#DB2777';
+    return {
+      logo,
+      lineCode: code,
+      lineBg: metroBg,
+      lineFg: '#FFFFFF',
+    };
+  }
+
+  if (leg.vehicleType === 'tram') {
+    return {
+      logo,
+      lineCode: normalizedLine || 'Tram',
+      lineBg: '#15803D',
+      lineFg: '#FFFFFF',
+    };
+  }
+
+  if (leg.vehicleType === 'bus') {
+    const isFlix = logo?.key === 'flixbus';
+    return {
+      logo,
+      lineCode: isFlix ? (normalizedLine && !/flixbus/i.test(normalizedLine) ? normalizedLine : 'FlixBus') : normalizedLine || 'Bus',
+      lineBg: isFlix ? '#65A30D' : '#EA580C',
+      lineFg: '#FFFFFF',
+    };
+  }
+
+  if (leg.vehicleType === 'train') {
+    const railBg =
+      logo?.key === 'italo'
+        ? '#7F1D1D'
+        : logo?.key === 'frecciarossa'
+          ? '#D90429'
+          : logo?.key === 'trenord'
+            ? '#15803D'
+            : logo?.key === 'regionale'
+              ? '#0F766E'
+              : '#14171C';
+    return {
+      logo,
+      lineCode: rawLine || logo?.shortCode || 'Treno',
+      lineBg: railBg,
+      lineFg: '#FFFFFF',
+    };
+  }
+
+  if (leg.vehicleType === 'ship') {
+    return {
+      logo,
+      lineCode: rawLine || 'Nave',
+      lineBg: '#B45309',
+      lineFg: '#FFFFFF',
+    };
+  }
+
+  return {
+    logo,
+    lineCode: rawLine,
+    lineBg: '#1D4ED8',
+    lineFg: '#FFFFFF',
+  };
 }
