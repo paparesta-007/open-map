@@ -296,6 +296,21 @@ function decodeLong(val: unknown): number | undefined {
   return undefined;
 }
 
+function estimateWalkMetrics(
+  fromLat: number,
+  fromLon: number,
+  toLat: number,
+  toLon: number,
+): { airMeters: number; distanceMeters: number; durationSec: number } {
+  const airM = haversineDistanceMeters(fromLat, fromLon, toLat, toLon);
+  if (airM < 18) {
+    return { airMeters: Math.round(airM), distanceMeters: 0, durationSec: 0 };
+  }
+  const distanceMeters = Math.round(airM * 1.24);
+  const durationSec = Math.max(45, Math.round(distanceMeters / 1.22) + 15);
+  return { airMeters: Math.round(airM), distanceMeters, durationSec };
+}
+
 export type LiveRouteProvider = (
   vehicle: VehicleRecord,
   trail: Array<[number, number]>,
@@ -306,6 +321,17 @@ export type ScheduledStopProvider = (
   feedId: string,
   nowMs: number,
 ) => StopArrivalInfo[];
+
+export interface ScheduledTripStopTime {
+  stopId: string;
+  sequence: number;
+  arrivalSec?: number;
+}
+
+export type ScheduledTripStopTimesProvider = (
+  tripId: string,
+  feedId: string,
+) => ScheduledTripStopTime[] | null | undefined;
 
 interface StaticStopTimeEntry {
   stopId: string;
@@ -329,6 +355,7 @@ export class RouteService {
   private readonly feedsById = new Map<string, TransitFeedConfig>();
   private readonly liveProviders = new Map<string, LiveRouteProvider>();
   private readonly scheduledStopProviders = new Map<string, ScheduledStopProvider>();
+  private readonly scheduledTripProviders = new Map<string, ScheduledTripStopTimesProvider>();
 
   private readonly staticCache = new Map<string, CompactGtfsIndex>();
   private readonly tripUpdatesCache = new Map<string, CachedTripUpdatesFeed>();
@@ -496,6 +523,13 @@ export class RouteService {
 
   registerScheduledStopProvider(sourceId: string, provider: ScheduledStopProvider): void {
     this.scheduledStopProviders.set(sourceId, provider);
+  }
+
+  registerScheduledTripProvider(
+    sourceId: string,
+    provider: ScheduledTripStopTimesProvider,
+  ): void {
+    this.scheduledTripProviders.set(sourceId, provider);
   }
 
   registerStopTypeOverrides(feedId: string, overrides: Map<string, VehicleType>): void {
@@ -1895,8 +1929,8 @@ export class RouteService {
       toLon: number,
       toName: string,
     ): TripLeg | null => {
-      const dist = haversineDistanceMeters(fromLat, fromLon, toLat, toLon);
-      if (dist < 45) return null;
+      const walk = estimateWalkMetrics(fromLat, fromLon, toLat, toLon);
+      if (walk.distanceMeters <= 0 || walk.durationSec <= 0) return null;
       return {
         mode: 'walk',
         fromName,
@@ -1905,8 +1939,8 @@ export class RouteService {
         fromLon,
         toLat,
         toLon,
-        distanceMeters: Math.round(dist),
-        durationSec: Math.max(60, Math.round(dist / 1.28)),
+        distanceMeters: walk.distanceMeters,
+        durationSec: walk.durationSec,
         shape: [
           [fromLat, fromLon],
           [toLat, toLon],
@@ -1928,6 +1962,7 @@ export class RouteService {
     interface CandidatePlan {
       key: string;
       totalArrMs: number;
+      walkSecTotal?: number;
       transfers: number;
       isDirect: boolean;
       oHit: SchedStopHit;
@@ -1962,9 +1997,11 @@ export class RouteService {
     // 1. Direct rides (checking both live catchability AND early departures that already slipped away)
     const directCandidates: CandidatePlan[] = [];
     for (const o of originHits) {
-      const walkStartSec = Math.round(o.stop.distanceMeters / 1.28);
+      const walkStart = estimateWalkMetrics(from.lat, from.lon, o.stop.lat, o.stop.lon);
+      const walkStartSec = walkStart.durationSec;
       const minCatchMs = effectiveDepMs + walkStartSec * 1000;
-      const slackBoardMs = effectiveDepMs + Math.max(0, walkStartSec - 90) * 1000;
+      const slackBoardMs =
+        effectiveDepMs + Math.max(0, walkStartSec - (walkStartSec >= 90 ? 15 : 0)) * 1000;
 
       if (o.timeMs < slackBoardMs) {
         if (o.scheduledMs >= minCatchMs - 30_000 && (o.delaySec ?? 0) <= -45) {
@@ -1980,15 +2017,16 @@ export class RouteService {
       for (const d of dList) {
         if (d.timeMs <= o.timeMs + 45_000) continue;
         if (o.seq !== undefined && d.seq !== undefined && d.seq <= o.seq) continue;
-        if (arriveByMs !== undefined && d.timeMs + Math.round(d.stop.distanceMeters / 1.28) * 1000 > arriveByMs + 60_000) {
+        const walkEnd = estimateWalkMetrics(d.stop.lat, d.stop.lon, to.lat, to.lon);
+        const walkEndSec = walkEnd.durationSec;
+        if (arriveByMs !== undefined && d.timeMs + walkEndSec * 1000 > arriveByMs + 60_000) {
           continue;
         }
-        const walkEndSec = Math.round(d.stop.distanceMeters / 1.28);
         const totalArrMs = d.timeMs + walkEndSec * 1000;
 
         let boardingNote: string | undefined;
         let coincidenceSummary: CoincidenceSummary | undefined;
-        if (o.scheduledMs < minCatchMs && o.timeMs >= minCatchMs - 30_000 && (o.delaySec ?? 0) >= 60) {
+        if (o.scheduledMs < minCatchMs && o.timeMs >= slackBoardMs && (o.delaySec ?? 0) >= 60) {
           const dMin = Math.round((o.delaySec ?? 0) / 60);
           boardingNote = `In ritardo +${dMin} min → riesci a prenderlo!`;
           coincidenceSummary = {
@@ -2008,6 +2046,7 @@ export class RouteService {
         directCandidates.push({
           key: `dir|${o.feedId}|${o.line}`,
           totalArrMs,
+          walkSecTotal: walkStartSec + walkEndSec,
           transfers: 0,
           isDirect: true,
           oHit: o,
@@ -2021,7 +2060,11 @@ export class RouteService {
     if (arriveByMs !== undefined) {
       directCandidates.sort((a, b) => b.oHit.timeMs - a.oHit.timeMs || a.totalArrMs - b.totalArrMs);
     } else {
-      directCandidates.sort((a, b) => a.totalArrMs - b.totalArrMs);
+      directCandidates.sort((a, b) => {
+        const aPen = (a.walkSecTotal ?? 0) > 1080 ? ((a.walkSecTotal ?? 0) - 1080) * 3_500 : 0;
+        const bPen = (b.walkSecTotal ?? 0) > 1080 ? ((b.walkSecTotal ?? 0) - 1080) * 3_500 : 0;
+        return a.totalArrMs + aPen - (b.totalArrMs + bPen);
+      });
     }
 
     const bestDirectByLine = new Map<string, CandidatePlan>();
@@ -2043,11 +2086,11 @@ export class RouteService {
     // Helper: pick mode-balanced hits so dense bus frequencies never push out trains or metro
     const pickBalancedHits = (pool: SchedStopHit[], isOut: boolean): SchedStopHit[] => {
       const filtered = isOut
-        ? pool.filter(
-            (o) =>
-              o.timeMs >=
-              effectiveDepMs + Math.max(0, Math.round(o.stop.distanceMeters / 1.28) - 90) * 1000,
-          )
+        ? pool.filter((o) => {
+            const wStartSec = estimateWalkMetrics(from.lat, from.lon, o.stop.lat, o.stop.lon).durationSec;
+            const slack = effectiveDepMs + Math.max(0, wStartSec - (wStartSec >= 90 ? 15 : 0)) * 1000;
+            return o.timeMs >= slack;
+          })
         : pool;
 
       // When a single trip passes multiple stops inside the search circle, keep the stop
@@ -2069,20 +2112,42 @@ export class RouteService {
       const metroHits: SchedStopHit[] = [];
       const surfaceHits: SchedStopHit[] = [];
       const seen = new Set<string>();
+      const metroWindowSeen = new Set<string>();
+
+      const railCap = 20;
+      const metroCap = isLongTrip ? 36 : 12;
+      const surfaceCap = isLongTrip ? 32 : 20;
 
       for (const h of sorted) {
-        // Keep multiple distinct trips per line so backup runs exist if a transfer breaks
         const k = `${h.feedId}|${h.line}|${h.tripId}`;
         if (seen.has(k)) continue;
         seen.add(k);
         if (h.vehicleType === 'train') {
-          if (railHits.length < 10) railHits.push(h);
+          if (railHits.length < railCap) railHits.push(h);
         } else if (h.vehicleType === 'metro') {
-          if (metroHits.length < 8) metroHits.push(h);
-        } else if (surfaceHits.length < 16) {
+          if (!isOut && isLongTrip) {
+            const winBucket = Math.floor(h.timeMs / (18 * 60_000));
+            const mk = `${h.feedId}|${h.line}|${h.headsign}|${winBucket}`;
+            if (metroWindowSeen.has(mk)) continue;
+            metroWindowSeen.add(mk);
+          }
+          if (metroHits.length < metroCap) metroHits.push(h);
+        } else if (surfaceHits.length < surfaceCap) {
+          if (!isOut && isLongTrip) {
+            const winBucket = Math.floor(h.timeMs / (20 * 60_000));
+            const sk = `${h.feedId}|${h.line}|${h.headsign}|${winBucket}`;
+            if (metroWindowSeen.has(sk)) continue;
+            metroWindowSeen.add(sk);
+          }
           surfaceHits.push(h);
         }
-        if (railHits.length >= 10 && metroHits.length >= 8 && surfaceHits.length >= 16) break;
+        if (
+          railHits.length >= railCap &&
+          metroHits.length >= metroCap &&
+          surfaceHits.length >= surfaceCap
+        ) {
+          break;
+        }
       }
 
       return [...railHits, ...metroHits, ...surfaceHits];
@@ -2228,7 +2293,8 @@ export class RouteService {
               outNode.stopId === row.stopId && outNode.oHit.feedId === dHit.feedId
                 ? 0
                 : haversineDistanceMeters(outNode.lat, outNode.lon, sm.lat, sm.lon);
-            if (transferDistM > 420) continue;
+            const isRailConn = outNode.oHit.vehicleType === 'train' || dHit.vehicleType === 'train';
+            if (transferDistM > (isRailConn ? 580 : 420)) continue;
 
             const transferWalkSec = transferDistM > 0 ? Math.round(transferDistM / 1.25) + 20 : 30;
             const transferWalkMs = transferWalkSec * 1000;
@@ -2277,9 +2343,16 @@ export class RouteService {
 
             if (liveMarginSec > 55 * 60) continue;
 
-            const walkEndSec = Math.round(dHit.stop.distanceMeters / 1.28);
+            const walkEnd = estimateWalkMetrics(dHit.stop.lat, dHit.stop.lon, to.lat, to.lon);
+            const walkEndSec = walkEnd.durationSec;
             const totalArrMs = dHit.timeMs + walkEndSec * 1000;
             if (arriveByMs !== undefined && totalArrMs > arriveByMs + 60_000) continue;
+            const walkStartSec = estimateWalkMetrics(
+              from.lat,
+              from.lon,
+              outNode.oHit.stop.lat,
+              outNode.oHit.stop.lon,
+            ).durationSec;
 
             let status: TransferSyncStatus = 'safe';
             let note: string | undefined;
@@ -2320,6 +2393,7 @@ export class RouteService {
               bestTransferByCombo.set(comboKey, {
                 key: comboKey,
                 totalArrMs,
+                walkSecTotal: walkStartSec + transferWalkSec + walkEndSec,
                 transfers: 1,
                 isDirect: false,
                 oHit: outNode.oHit,
@@ -2521,13 +2595,15 @@ export class RouteService {
                   ? 'tight'
                   : 'safe';
 
-          const endWalkSec = Math.round(bestE.dHit.stop.distanceMeters / 1.28);
+          const endWalkSec = estimateWalkMetrics(bestE.dHit.stop.lat, bestE.dHit.stop.lon, to.lat, to.lon).durationSec;
+          const startWalkSec = estimateWalkMetrics(from.lat, from.lon, bestF.oHit.stop.lat, bestF.oHit.stop.lon).durationSec;
           const totArrMs = bestE.dHit.timeMs + endWalkSec * 1000;
           if (arriveByMs !== undefined && totArrMs > arriveByMs + 60_000) continue;
 
           transferPlans.push({
             key: bridgeKey,
             totalArrMs: totArrMs,
+            walkSecTotal: startWalkSec + w1Sec + w2Sec + endWalkSec,
             transfers: 2,
             isDirect: false,
             oHit: bestF.oHit,
@@ -2597,17 +2673,30 @@ export class RouteService {
       }
     }
 
-    const chosen = [
+    const allCandidates = [
       ...Array.from(bestDirectByLine.values()),
       ...transferPlans,
-    ]
+    ];
+    const hasReasonableWalk = allCandidates.some((c) => (c.walkSecTotal ?? 0) <= 1350);
+    const filteredCandidates = hasReasonableWalk
+      ? allCandidates.filter((c) => (c.walkSecTotal ?? 0) <= 1800)
+      : allCandidates;
+
+    const chosen = filteredCandidates
       .sort((a, b) => {
+        const aWalkPen = (a.walkSecTotal ?? 0) > 960 ? ((a.walkSecTotal ?? 0) - 960) * 3_500 : 0;
+        const bWalkPen = (b.walkSecTotal ?? 0) > 960 ? ((b.walkSecTotal ?? 0) - 960) * 3_500 : 0;
         if (arriveByMs !== undefined) {
-          const aScore = (arriveByMs - a.totalArrMs) + a.transfers * 180_000;
-          const bScore = (arriveByMs - b.totalArrMs) + b.transfers * 180_000;
+          const aScore = arriveByMs - a.totalArrMs + a.transfers * 180_000 + aWalkPen;
+          const bScore = arriveByMs - b.totalArrMs + b.transfers * 180_000 + bWalkPen;
           return aScore - bScore;
         }
-        return a.totalArrMs + a.transfers * 180_000 - (b.totalArrMs + b.transfers * 180_000);
+        return (
+          a.totalArrMs +
+          a.transfers * 180_000 +
+          aWalkPen -
+          (b.totalArrMs + b.transfers * 180_000 + bWalkPen)
+        );
       })
       .slice(0, options?.maxOptions ?? 8);
 
@@ -2625,7 +2714,7 @@ export class RouteService {
       );
       const startWalkMs = (firstWalk?.durationSec ?? 0) * 1000;
       if (firstWalk) {
-        firstWalk.departureMs = Math.max(effectiveDepMs, c.oHit.timeMs - startWalkMs);
+        firstWalk.departureMs = c.oHit.timeMs - startWalkMs;
         firstWalk.arrivalMs = c.oHit.timeMs;
         legs.push(firstWalk);
       }
@@ -5006,12 +5095,21 @@ export class RouteService {
 
     const missing = new Set<string>();
     const inflightWait: Array<Promise<void>> = [];
+    const tripProv = this.scheduledTripProviders.get(feedCfg.id);
     for (const tid of tripIds) {
       const cacheKey = `${feedCfg.id}:${tid}`;
       const cached = this.tripStopTimesCache.get(cacheKey);
       if (cached) {
         result.set(tid, cached);
         continue;
+      }
+      if (tripProv) {
+        const synth = tripProv(tid, feedCfg.id);
+        if (synth && synth.length > 0) {
+          setBoundedLru(this.tripStopTimesCache, cacheKey, synth, 400);
+          result.set(tid, synth);
+          continue;
+        }
       }
       const existing = this.inFlightStopTimes.get(cacheKey);
       if (existing) {

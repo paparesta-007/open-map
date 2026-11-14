@@ -50,6 +50,7 @@ interface LoadedScheduleFeed {
   cfg: TransitFeedConfig;
   idx: CompactGtfsIndex;
   trips: CompactScheduledTrip[];
+  tripsById: Map<string, CompactScheduledTrip>;
   stopArrivals: Map<string, Array<{ tripIdx: number; sec: number }>>;
   rtUpdates: Map<string, ScheduledRtUpdate>;
 }
@@ -341,10 +342,16 @@ export class ScheduleWorker {
       this.routeService.registerScheduledStopProvider(src.id, (stopId, _feedId, nowMs) =>
         this.getScheduledStopArrivals(src.id, stopId, nowMs),
       );
+      this.routeService.registerScheduledTripProvider(src.id, (tripId) =>
+        this.getScheduledTripStopTimes(src.id, tripId),
+      );
       if (src.schedule?.overlayFeedId) {
         const targetId = src.schedule.overlayFeedId;
         this.routeService.registerScheduledStopProvider(targetId, (stopId, _feedId, nowMs) =>
           this.getScheduledStopArrivals(src.id, stopId, nowMs),
+        );
+        this.routeService.registerScheduledTripProvider(targetId, (tripId) =>
+          this.getScheduledTripStopTimes(src.id, tripId),
         );
       }
     }
@@ -890,10 +897,15 @@ export class ScheduleWorker {
         console.warn(`[ScheduleWorker] ${src.id}: 0 corse ricostruite da stop_times`);
       }
       if (compactTrips.length > 0 && !this.stopped) {
+        const tripsById = new Map<string, CompactScheduledTrip>();
+        for (const t of compactTrips) {
+          tripsById.set(t.tripId, t);
+        }
         const loadedFeed: LoadedScheduleFeed = {
           cfg: src,
           idx,
           trips: compactTrips,
+          tripsById,
           stopArrivals,
           rtUpdates: new Map(),
         };
@@ -910,6 +922,21 @@ export class ScheduleWorker {
       const msg = err instanceof Error ? err.message : String(err);
       console.warn(`[ScheduleWorker] Impossibile caricare ${src.id}: ${msg}`);
     }
+  }
+
+  private getScheduledTripStopTimes(sourceId: string, tripId: string) {
+    const feed = this.scheduleFeeds.find((f) => f.cfg.id === sourceId);
+    const trip = feed?.tripsById.get(tripId);
+    if (!trip) return null;
+    const rows: Array<{ stopId: string; sequence: number; arrivalSec?: number }> = [];
+    for (let i = 0; i < trip.stopIds.length; i++) {
+      rows.push({
+        stopId: trip.stopIds[i],
+        sequence: i + 1,
+        arrivalSec: trip.stopSecs[i],
+      });
+    }
+    return rows;
   }
 
   private getScheduledStopArrivals(

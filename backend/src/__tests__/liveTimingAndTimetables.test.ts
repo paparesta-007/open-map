@@ -584,4 +584,124 @@ describe('Live Timing, Coincidence Recovery, Rail Sync & Complete Timetables', (
     expect(liveTrip!.isLive).toBe(true);
     expect(liveTrip!.delaySec).toBe(180);
   });
+
+  it('accurately counts 5+ min door-to-door walks to/from stops and bridges synthetic scheduled trips', async () => {
+    const store = new InMemorySpatialStore(60_000);
+    const rs = new RouteService(store, [createBaseFeeds()[0]], {
+      maxStaticFeeds: 2,
+      routeGeometry: new RouteGeometryService({ enabled: false }),
+    });
+
+    const gttIdx = buildCompactGtfsIndex(
+      new Map([
+        ['routes.txt', 'route_id,route_short_name,route_long_name,route_type\nR15,15,Corsa Sintetica,0\n'],
+        [
+          'stops.txt',
+          [
+            'stop_id,stop_code,stop_name,stop_lat,stop_lon',
+            // ~340m straight line north of origin (~420m street / ~6 min walk)
+            'ST_A,401,FERMATA PARTENZA,45.0650,7.6780',
+            // ~300m straight line south of dest (~370m street / ~5 min walk)
+            'ST_B,402,FERMATA ARRIVO,45.0750,7.6880',
+          ].join('\n'),
+        ],
+        [
+          'trips.txt',
+          [
+            'route_id,service_id,trip_id,trip_headsign,direction_id',
+            'R15,W,SYNTH_UNREACHABLE,BRISSOGNE,0',
+            'R15,W,SYNTH_VALID,BRISSOGNE,0',
+          ].join('\n'),
+        ],
+      ]),
+    );
+    rs.seedStaticIndex('torino-gtt', gttIdx);
+
+    const dayInfo = getZonedDayInfo(gttIdx.agencyTimezone, TEST_BASE_MS);
+    const baseSec = Math.round((TEST_BASE_MS - dayInfo.midnightEpochMs) / 1000);
+
+    rs.registerScheduledStopProvider('torino-gtt', (stopId) => {
+      if (stopId === 'ST_A') {
+        return [
+          // Leaves in 3.5 min — UNREACHABLE because walk takes ~6 min!
+          {
+            tripId: 'SYNTH_UNREACHABLE',
+            vehicleType: 'tram',
+            line: '15',
+            destination: 'BRISSOGNE',
+            stopId: 'ST_A',
+            scheduledTimeMs: TEST_BASE_MS + 210_000,
+            realTimeMs: TEST_BASE_MS + 210_000,
+            isLive: true,
+          },
+          // Leaves in 10 min — REACHABLE after ~6 min walk!
+          {
+            tripId: 'SYNTH_VALID',
+            vehicleType: 'tram',
+            line: '15',
+            destination: 'BRISSOGNE',
+            stopId: 'ST_A',
+            scheduledTimeMs: TEST_BASE_MS + 600_000,
+            realTimeMs: TEST_BASE_MS + 600_000,
+            isLive: true,
+          },
+        ];
+      }
+      if (stopId === 'ST_B') {
+        return [
+          {
+            tripId: 'SYNTH_UNREACHABLE',
+            vehicleType: 'tram',
+            line: '15',
+            destination: 'BRISSOGNE',
+            stopId: 'ST_B',
+            scheduledTimeMs: TEST_BASE_MS + 690_000,
+            realTimeMs: TEST_BASE_MS + 690_000,
+            isLive: true,
+          },
+          {
+            tripId: 'SYNTH_VALID',
+            vehicleType: 'tram',
+            line: '15',
+            destination: 'BRISSOGNE',
+            stopId: 'ST_B',
+            scheduledTimeMs: TEST_BASE_MS + 1080_000,
+            realTimeMs: TEST_BASE_MS + 1080_000,
+            isLive: true,
+          },
+        ];
+      }
+      return [];
+    });
+
+    rs.registerScheduledTripProvider('torino-gtt', (tripId) => {
+      if (tripId === 'SYNTH_VALID') {
+        return [
+          { stopId: 'ST_A', sequence: 1, arrivalSec: baseSec + 600 },
+          { stopId: 'ST_B', sequence: 2, arrivalSec: baseSec + 1080 },
+        ];
+      }
+      return null;
+    });
+
+    const opts = await rs.queryTransitItineraries(
+      { lat: 45.0620, lon: 7.6780, label: 'Casa Mia' },
+      { lat: 45.0777, lon: 7.6880, label: 'Ufficio' },
+      TEST_BASE_MS,
+    );
+
+    expect(opts.length).toBeGreaterThanOrEqual(1);
+    const opt = opts[0];
+    // Must pick SYNTH_VALID (10:00 ride) rather than impossible SYNTH_UNREACHABLE (3.5 min)
+    expect(opt.legs[0].mode).toBe('walk');
+    expect(opt.legs[1].mode).toBe('transit');
+    expect(opt.legs[2].mode).toBe('walk');
+    expect(opt.legs[0].durationSec).toBeGreaterThanOrEqual(300); // ~6 min walk counted!
+    expect(opt.legs[2].durationSec).toBeGreaterThanOrEqual(240); // ~5 min final walk counted!
+    // Door-to-door total duration must equal walk1 + tram(8m) + walk2, NOT just tram(8m)!
+    expect(opt.departureMs).toBe(TEST_BASE_MS + 600_000 - opt.legs[0].durationSec * 1000);
+    expect(opt.arrivalMs).toBe(TEST_BASE_MS + 1080_000 + opt.legs[2].durationSec * 1000);
+    expect(opt.totalDurationSec).toBe(Math.round((opt.arrivalMs - opt.departureMs) / 1000));
+    expect(opt.totalDurationSec).toBeGreaterThanOrEqual(1020);
+  });
 });
