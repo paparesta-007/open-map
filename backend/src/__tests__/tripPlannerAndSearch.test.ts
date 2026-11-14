@@ -221,8 +221,37 @@ describe('Unified Search, Nearby Hub & Multi-Modal Trip Planner A->B', () => {
     const transitOpt = plan.options.find((o: any) => o.modeSummary === 'transit');
     expect(transitOpt.title).toContain('4');
     expect(transitOpt.tags).toContain('direct');
+    expect(typeof plan.computedAtMs).toBe('number');
 
-    // 3. Nearby hub aggregates stops + next arrivals, cheapest fuel, free parking, and sharing
+    // 2b. Arrival-deadline planning (?arriveByMs=...)
+    const arriveByTarget = now + 20 * 60_000;
+    const arrivePlanRes = await ctx.fastify.inject({
+      method: 'GET',
+      url: `/api/plan?fromLat=45.0621&fromLon=7.6781&toLat=45.0708&toLon=7.6870&arriveByMs=${arriveByTarget}`,
+    });
+    expect(arrivePlanRes.statusCode).toBe(200);
+    expect(arrivePlanRes.json().arriveByMs).toBe(arriveByTarget);
+
+    // 3. All-modes area directory + full line timetable HTTP endpoints
+    const areaLinesRes = await ctx.fastify.inject({
+      method: 'GET',
+      url: '/api/lines/area?minLat=45.05&maxLat=45.08&minLon=7.67&maxLon=7.70&limit=30',
+    });
+    expect(areaLinesRes.statusCode).toBe(200);
+    expect(areaLinesRes.json().lines.some((l: any) => l.feedId === 'torino-gtt' && l.line === '4')).toBe(
+      true,
+    );
+
+    const timetableRes = await ctx.fastify.inject({
+      method: 'GET',
+      url: '/api/lines/timetable?feedId=torino-gtt&line=4',
+    });
+    expect(timetableRes.statusCode).toBe(200);
+    const ttJson = timetableRes.json();
+    expect(ttJson.line).toBe('4');
+    expect(ttJson.directions.length).toBeGreaterThanOrEqual(1);
+
+    // 4. Nearby hub aggregates stops + next arrivals, cheapest fuel, free parking, and sharing
     const nearbyRes = await ctx.fastify.inject({
       method: 'GET',
       url: '/api/nearby?lat=45.062&lon=7.678&radius=1200',
