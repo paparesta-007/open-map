@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
   formatClockTime,
+  formatCompactMinutes,
   formatDelayBadge,
   formatDelayStatus,
   formatEtaLabel,
@@ -25,6 +26,9 @@ describe('routeFormatting & polyline splitting', () => {
     expect(formatEtaLabel(now + 20_000, now)).toBe('In arrivo');
     expect(formatEtaLabel(now + 4 * 60_000, now)).toBe('tra 4 min');
     expect(formatEtaLabel(now - 120_000, now)).toBeNull();
+    expect(formatCompactMinutes(now + 20_000, now)).toBe('Ora');
+    expect(formatCompactMinutes(now + 4 * 60_000, now)).toBe('4 min');
+    expect(formatCompactMinutes(now - 120_000, now)).toBeNull();
   });
 
   it('splits a route shape at the live vehicle position into passed and remaining segments', () => {

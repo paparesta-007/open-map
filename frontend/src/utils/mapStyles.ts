@@ -96,6 +96,7 @@ export async function resolveMapLibreStyle(mode: MapStyle): Promise<StyleSpecifi
 
   if (mode === 'satellite') {
     const labelAndTransitLayers = base.layers.filter((layer) => {
+      if (layer.id === 'poi_transit') return false;
       if (layer.type === 'symbol') return true;
       if (layer.id.includes('boundary')) return true;
       return false;
@@ -140,7 +141,8 @@ export async function resolveMapLibreStyle(mode: MapStyle): Promise<StyleSpecifi
     };
   }
 
-  // 'normal' or '3d': keep building-3d layer styled & toggleable on pitch without reloading style
+  // 'normal' or '3d': suppress base map poi_transit icons (our StopLayer/AirportLayer handles stops cleanly without 50m duplicates)
+  base.layers = base.layers.filter((l) => l.id !== 'poi_transit');
   const has3dLayer = base.layers.some(
     (l) => l.type === 'fill-extrusion' || l.id === 'building-3d',
   );

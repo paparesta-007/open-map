@@ -101,6 +101,14 @@ export function StopLayer({ map, bbox, altitude, selectedStopId }: StopLayerProp
           : rawLabel
         : '';
 
+      const isValidType = s.vehicleType in { aircraft: 1, train: 1, tram: 1, metro: 1, bus: 1, ship: 1 };
+      const isItalianMetro =
+        s.vehicleType === 'metro' &&
+        (s.lat >= 36.4 && s.lat <= 47.2 && s.lon >= 6.5 && s.lon <= 18.8);
+      const iconId = isItalianMetro
+        ? 'stop:metro_it'
+        : `stop:${isValidType ? s.vehicleType : 'bus'}`;
+
       features.push({
         type: 'Feature',
         geometry: {
@@ -109,8 +117,8 @@ export function StopLayer({ map, bbox, altitude, selectedStopId }: StopLayerProp
         },
         properties: {
           pickId,
-          iconId: `stop:${s.vehicleType in { aircraft: 1, train: 1, tram: 1, metro: 1, bus: 1, ship: 1 } ? s.vehicleType : 'bus'}`,
-          iconScale: isSelected ? 0.66 : s.vehicleType === 'train' ? 0.56 : 0.48,
+          iconId,
+          iconScale: isSelected ? 0.72 : isItalianMetro ? 0.58 : s.vehicleType === 'train' ? 0.56 : 0.48,
           label,
           isSelected: isSelected ? 1 : 0,
         },

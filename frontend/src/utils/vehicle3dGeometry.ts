@@ -8,10 +8,10 @@ const METERS_PER_DEG_LAT = 111_320;
 
 /**
  * Exclude metro systems because they run underground; render 3D models
- * only for above-ground rail/transit vehicles when in tilted 3D close-up view.
+ * for above-ground transit vehicles and marine vessels in tilted 3D view.
  */
 export function supports3dExtrusionModel(type: VehicleType): boolean {
-  return type === 'train' || type === 'tram' || type === 'bus';
+  return type === 'train' || type === 'tram' || type === 'bus' || type === 'ship';
 }
 
 export function normalizeSignedDegrees(deg: number): number {
@@ -260,6 +260,9 @@ export interface Vehicle3dBuildInput {
   rearHeading?: number;
   isSelected: boolean;
   isHovered: boolean;
+  shipSize?: 'small' | 'yacht' | 'large';
+  mainColor?: string;
+  crownColor?: string;
 }
 
 function lerpDeg(a: number, b: number, t: number): number {
@@ -275,11 +278,92 @@ export function buildVehicle3dFeatures(input: Vehicle3dBuildInput): GeoJSON.Feat
 
   const rearHeading = input.rearHeading ?? heading;
 
+  if (type === 'ship') {
+    const shipSize = input.shipSize ?? 'yacht';
+
+    if (shipSize === 'small') {
+      // Small boat / tender / fishing / tug (~12m): compact hull + teak foredeck + cabin + mast
+      const hullColor = isSelected ? '#14B8A6' : isHovered ? '#0D9488' : '#0F766E';
+      const keelRing = buildChamferedBoxRing(lat, lon, heading, 6.2, -5.6, 2.05, 3.6, 0.7, 0.08, 0.8);
+      const hullRing = buildChamferedBoxRing(lat, lon, heading, 6.8, -5.8, 2.35, 4.1, 0.8, 0.06, 0.82);
+      const deckRing = buildChamferedBoxRing(lat, lon, heading, 5.7, -5.2, 1.95, 3.4, 0.6, 0.1, 0.82);
+      const cabinRing = buildChamferedBoxRing(lat, lon, heading, 1.4, -3.4, 1.45, 0.7, 0.4, 0.82, 0.92);
+      const glassRing = buildChamferedBoxRing(lat, lon, heading, 1.6, -1.6, 1.52, 0.5, 0.25, 0.84, 0.96);
+      const roofRing = buildChamferedBoxRing(lat, lon, heading, 1.5, -3.6, 1.58, 0.6, 0.3, 0.84, 0.94);
+      const mastRing = buildOrientedBoxRing(lat, lon, heading, -0.2, -1.2, 0.35);
+
+      return [
+        { type: 'Feature', geometry: { type: 'Polygon', coordinates: [keelRing] }, properties: { pickId: id, color: '#0F172A', height: 0.65, baseHeight: 0 } },
+        { type: 'Feature', geometry: { type: 'Polygon', coordinates: [hullRing] }, properties: { pickId: id, color: hullColor, height: 1.75, baseHeight: 0.65 } },
+        { type: 'Feature', geometry: { type: 'Polygon', coordinates: [deckRing] }, properties: { pickId: id, color: '#FDE68A', height: 2.05, baseHeight: 1.75 } },
+        { type: 'Feature', geometry: { type: 'Polygon', coordinates: [cabinRing] }, properties: { pickId: id, color: '#FFFFFF', height: 3.1, baseHeight: 2.05 } },
+        { type: 'Feature', geometry: { type: 'Polygon', coordinates: [glassRing] }, properties: { pickId: id, color: '#18181B', height: 3.55, baseHeight: 3.1 } },
+        { type: 'Feature', geometry: { type: 'Polygon', coordinates: [roofRing] }, properties: { pickId: id, color: '#F8FAFC', height: 3.85, baseHeight: 3.55 } },
+        { type: 'Feature', geometry: { type: 'Polygon', coordinates: [mastRing] }, properties: { pickId: id, color: '#94A3B8', height: 5.2, baseHeight: 3.85 } },
+      ];
+    }
+
+    if (shipSize === 'large') {
+      // Large ferry / cargo / cruise ship (~58m): bulbous bow, multi-tier superstructure, bridge wings & twin-band funnel
+      const hullLower = isSelected ? '#0F766E' : isHovered ? '#115E59' : '#134E4A';
+      const hullUpper = isSelected ? '#14B8A6' : isHovered ? '#0D9488' : '#0F766E';
+      const funnelColor = isSelected ? '#EF4444' : '#DC2626';
+
+      const keelRing = buildChamferedBoxRing(lat, lon, heading, 28.5, -27.5, 6.8, 13.5, 2.8, 0.08, 0.78);
+      const hullRing = buildChamferedBoxRing(lat, lon, heading, 30.2, -28.0, 7.4, 15.0, 3.0, 0.06, 0.8);
+      const mainDeckRing = buildChamferedBoxRing(lat, lon, heading, 27.5, -26.5, 6.6, 13.2, 2.5, 0.08, 0.8);
+      const cargoOrLowerDeck = buildChamferedBoxRing(lat, lon, heading, 16.0, -22.5, 5.8, 2.4, 1.4, 0.76, 0.9);
+      const upperDeckRing = buildChamferedBoxRing(lat, lon, heading, 12.5, -21.0, 5.4, 2.0, 1.2, 0.82, 0.9);
+      const bridgeRing = buildChamferedBoxRing(lat, lon, heading, 13.8, 6.2, 6.3, 1.4, 0.5, 0.88, 0.96);
+      const wheelhouseTop = buildChamferedBoxRing(lat, lon, heading, 14.4, 4.5, 6.4, 1.4, 0.6, 0.88, 0.96);
+      const funnelRing = buildChamferedBoxRing(lat, lon, heading, -11.5, -18.5, 2.1, 1.0, 1.0, 0.78, 0.78);
+      const funnelCap = buildChamferedBoxRing(lat, lon, heading, -11.8, -18.2, 1.9, 0.8, 0.8, 0.78, 0.78);
+
+      return [
+        { type: 'Feature', geometry: { type: 'Polygon', coordinates: [keelRing] }, properties: { pickId: id, color: '#0F172A', height: 1.4, baseHeight: 0 } },
+        { type: 'Feature', geometry: { type: 'Polygon', coordinates: [hullRing] }, properties: { pickId: id, color: hullLower, height: 3.6, baseHeight: 1.4 } },
+        { type: 'Feature', geometry: { type: 'Polygon', coordinates: [hullRing] }, properties: { pickId: id, color: hullUpper, height: 5.2, baseHeight: 3.6 } },
+        { type: 'Feature', geometry: { type: 'Polygon', coordinates: [mainDeckRing] }, properties: { pickId: id, color: '#E2E8F0', height: 5.9, baseHeight: 5.2 } },
+        { type: 'Feature', geometry: { type: 'Polygon', coordinates: [cargoOrLowerDeck] }, properties: { pickId: id, color: '#F8FAFC', height: 8.6, baseHeight: 5.9 } },
+        { type: 'Feature', geometry: { type: 'Polygon', coordinates: [upperDeckRing] }, properties: { pickId: id, color: '#FFFFFF', height: 10.9, baseHeight: 8.6 } },
+        { type: 'Feature', geometry: { type: 'Polygon', coordinates: [bridgeRing] }, properties: { pickId: id, color: '#18181B', height: 12.2, baseHeight: 10.9 } },
+        { type: 'Feature', geometry: { type: 'Polygon', coordinates: [wheelhouseTop] }, properties: { pickId: id, color: '#FFFFFF', height: 13.0, baseHeight: 12.2 } },
+        { type: 'Feature', geometry: { type: 'Polygon', coordinates: [funnelRing] }, properties: { pickId: id, color: funnelColor, height: 15.2, baseHeight: 10.9 } },
+        { type: 'Feature', geometry: { type: 'Polygon', coordinates: [funnelCap] }, properties: { pickId: id, color: '#18181B', height: 16.0, baseHeight: 15.2 } },
+      ];
+    }
+
+    // Yacht / medium pleasure craft (~28m): sleek white hull, teak deck, wrap-around glass & flybridge
+    const accentStripe = isSelected ? '#14B8A6' : isHovered ? '#0D9488' : '#0F766E';
+    const keelRing = buildChamferedBoxRing(lat, lon, heading, 14.5, -13.0, 3.6, 8.8, 1.4, 0.06, 0.8);
+    const hullRing = buildChamferedBoxRing(lat, lon, heading, 15.6, -13.4, 4.0, 9.5, 1.6, 0.05, 0.82);
+    const foredeckRing = buildChamferedBoxRing(lat, lon, heading, 13.8, -12.6, 3.4, 8.2, 1.2, 0.08, 0.82);
+    const saloonRing = buildChamferedBoxRing(lat, lon, heading, 3.8, -9.8, 2.9, 2.2, 0.9, 0.72, 0.9);
+    const saloonGlassRing = buildChamferedBoxRing(lat, lon, heading, 4.6, -7.8, 2.8, 2.1, 0.6, 0.74, 0.92);
+    const flybridgeRing = buildChamferedBoxRing(lat, lon, heading, 2.5, -8.5, 2.5, 1.6, 0.7, 0.78, 0.92);
+    const radarArchRing = buildOrientedBoxRing(lat, lon, heading, -1.8, -3.8, 2.3);
+
+    return [
+      { type: 'Feature', geometry: { type: 'Polygon', coordinates: [keelRing] }, properties: { pickId: id, color: '#0F172A', height: 0.9, baseHeight: 0 } },
+      { type: 'Feature', geometry: { type: 'Polygon', coordinates: [hullRing] }, properties: { pickId: id, color: accentStripe, height: 1.7, baseHeight: 0.9 } },
+      { type: 'Feature', geometry: { type: 'Polygon', coordinates: [hullRing] }, properties: { pickId: id, color: '#FFFFFF', height: 3.1, baseHeight: 1.7 } },
+      { type: 'Feature', geometry: { type: 'Polygon', coordinates: [foredeckRing] }, properties: { pickId: id, color: '#FDE68A', height: 3.45, baseHeight: 3.1 } },
+      { type: 'Feature', geometry: { type: 'Polygon', coordinates: [saloonRing] }, properties: { pickId: id, color: '#F8FAFC', height: 5.0, baseHeight: 3.45 } },
+      { type: 'Feature', geometry: { type: 'Polygon', coordinates: [saloonGlassRing] }, properties: { pickId: id, color: '#18181B', height: 5.9, baseHeight: 5.0 } },
+      { type: 'Feature', geometry: { type: 'Polygon', coordinates: [flybridgeRing] }, properties: { pickId: id, color: '#FFFFFF', height: 6.7, baseHeight: 5.9 } },
+      { type: 'Feature', geometry: { type: 'Polygon', coordinates: [radarArchRing] }, properties: { pickId: id, color: '#E2E8F0', height: 7.9, baseHeight: 6.7 } },
+    ];
+  }
+
   if (type === 'train') {
-    const cabBody = isSelected ? '#7C3AED' : isHovered ? '#6D28D9' : '#4C1D95';
-    const coachBody = isSelected ? '#9333EA' : isHovered ? '#7C3AED' : '#6D28D9';
-    const crownColor = isSelected ? '#A855F7' : '#8B5CF6';
-    const roofPodColor = isSelected ? '#F5F3FF' : '#E5E5E5';
+    const cabBody = input.mainColor || (isSelected ? '#DC2626' : isHovered ? '#B91C1C' : '#991B1B');
+    const isWhiteLivery = /^#(fff|ffffff|f8fafc)$/i.test(cabBody);
+    const coachBody = isWhiteLivery
+      ? '#F8FAFC'
+      : input.mainColor || (isSelected ? '#EF4444' : isHovered ? '#DC2626' : '#B91C1C');
+    const crownColor = input.crownColor || (isSelected ? '#FCA5A5' : '#991B1B');
+    const crownLayerColor = isWhiteLivery ? '#FFFFFF' : crownColor;
+    const roofPodColor = isWhiteLivery ? crownColor : isSelected ? '#FEF2F2' : '#E5E5E5';
 
     // Progressive articulation along hinge joints: lead loco -> coach 1 -> coach 2 -> coach 3
     const h0 = heading;
@@ -352,7 +436,7 @@ export function buildVehicle3dFeatures(input: Vehicle3dBuildInput): GeoJSON.Feat
       {
         type: 'Feature',
         geometry: { type: 'MultiPolygon', coordinates: crownRings.map((r) => [r]) },
-        properties: { pickId: id, color: crownColor, height: 3.35, baseHeight: 2.65 },
+        properties: { pickId: id, color: crownLayerColor, height: 3.35, baseHeight: 2.65 },
       },
       {
         type: 'Feature',
@@ -426,8 +510,8 @@ export function buildVehicle3dFeatures(input: Vehicle3dBuildInput): GeoJSON.Feat
   }
 
   // Bus: sleeker lane-accurate width + dark tinted window belt + cream rooftop HVAC pod
-  const busLower = isSelected ? '#F97316' : isHovered ? '#FB923C' : '#EA580C';
-  const busCrown = isSelected ? '#FB923C' : '#F97316';
+  const busLower = input.mainColor || (isSelected ? '#F97316' : isHovered ? '#FB923C' : '#EA580C');
+  const busCrown = input.crownColor || (isSelected ? '#FB923C' : '#F97316');
   return [
     {
       type: 'Feature',

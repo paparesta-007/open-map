@@ -107,7 +107,7 @@ export function RouteLayer({
     if (stationRouteShapes && stationRouteShapes.length > 0) {
       for (const item of stationRouteShapes) {
         if (item.shape.length < 2) continue;
-        const baseHex = CATEGORY_THEMES[item.vehicleType]?.hex || '#7C3AED';
+        const baseHex = CATEGORY_THEMES[item.vehicleType]?.hex || '#DC2626';
         const color = hasFocusedStopLine ? '#E11D48' : baseHex;
 
         lineFeatures.push({

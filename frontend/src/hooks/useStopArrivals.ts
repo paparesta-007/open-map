@@ -49,7 +49,7 @@ export async function fetchLineShape(
 
 export function useStopArrivals(
   stop: StopSelection | null,
-  includeSiblings = false,
+  includeSiblings?: boolean,
 ): {
   data: StopArrivalsResponse | null;
   loading: boolean;
@@ -75,7 +75,7 @@ export function useStopArrivals(
         if (stop.lat !== undefined) params.set('lat', String(stop.lat));
         if (stop.lon !== undefined) params.set('lon', String(stop.lon));
         if (stop.stopName) params.set('name', stop.stopName);
-        if (includeSiblings) params.set('includeSiblings', 'true');
+        if (includeSiblings !== undefined) params.set('includeSiblings', String(includeSiblings));
 
         const url = `${API_HTTP_BASE}/api/stops/${encodeURIComponent(stop.stopId)}/arrivals?${params.toString()}`;
         const res = await fetch(url, { signal: controller.signal });

@@ -1,7 +1,9 @@
+import { useEffect, useMemo, useState } from 'react';
 import { ArrowRight, MapPin, X } from 'lucide-react';
 import { CATEGORY_THEMES } from '../config/theme';
 import type { StopArrivalsResponse, StopSelection } from '../types';
 import { formatClockTime, formatDelayStatus, formatEtaLabel } from '../utils/routeFormatting';
+import { OperatorBadge, resolveOperatorLogo } from '../utils/operatorLogos';
 import { VehicleGlyph } from '../utils/vehicleIcons';
 
 interface StopArrivalsCardProps {
@@ -10,6 +12,7 @@ interface StopArrivalsCardProps {
   loading: boolean;
   selectedLine: string | null;
   onSelectLine: (line: string | null, feedId?: string) => void;
+  onSelectStop?: (stop: StopSelection) => void;
   onSelectVehicle: (vehicleId: string) => void;
   onClose: () => void;
 }
@@ -20,17 +23,47 @@ export function StopArrivalsCard({
   loading,
   selectedLine,
   onSelectLine,
+  onSelectStop,
   onSelectVehicle,
   onClose,
 }: StopArrivalsCardProps) {
+  const [showFullDay, setShowFullDay] = useState(false);
+
+  useEffect(() => {
+    setShowFullDay(false);
+  }, [stop.stopId]);
+
   const allArrivals = data?.arrivals ?? [];
-  const arrivals = selectedLine
-    ? allArrivals.filter((a) => a.line.toUpperCase() === selectedLine.toUpperCase())
-    : allArrivals;
+  const lineFiltered = useMemo(
+    () =>
+      selectedLine
+        ? allArrivals.filter((a) => a.line.toUpperCase() === selectedLine.toUpperCase())
+        : allArrivals,
+    [allArrivals, selectedLine],
+  );
+  const upcomingArrivals = useMemo(
+    () => lineFiltered.filter((a) => !a.isPassed),
+    [lineFiltered],
+  );
+  const passedCount = lineFiltered.length - upcomingArrivals.length;
+  const fullDaySorted = useMemo(() => {
+    return [...lineFiltered].sort(
+      (a, b) =>
+        (a.scheduledTimeMs ?? a.realTimeMs ?? Number.MAX_SAFE_INTEGER) -
+        (b.scheduledTimeMs ?? b.realTimeMs ?? Number.MAX_SAFE_INTEGER),
+    );
+  }, [lineFiltered]);
+
+  const arrivals =
+    showFullDay || upcomingArrivals.length === 0 ? fullDaySorted : upcomingArrivals;
 
   const title = data?.stopName || stop.stopName;
   const rawCode = data?.stopCode || stop.stopCode || stop.stopId;
-  const cleanCode = rawCode.replace(/:platform:.*$/i, '').trim() || rawCode;
+  const cleanCode =
+    rawCode
+      .replace(/^(?:StopArea|StopPoint):OCE(?:[^-]+-)?/i, '')
+      .replace(/:(?:station|platform:.*|p:.*)$/i, '')
+      .trim() || rawCode;
   const lines = data?.lines ?? [];
 
   return (
@@ -44,10 +77,41 @@ export function StopArrivalsCard({
                 <MapPin className="h-3 w-3 text-neutral-500" />
                 #{cleanCode}
               </span>
+              {data?.directionLabel && (
+                <span className="inline-flex items-center rounded-full bg-neutral-100 px-2 py-0.5 text-[10px] font-medium text-neutral-600">
+                  {data.directionLabel}
+                </span>
+              )}
             </div>
             <h3 className="mt-1 truncate text-sm font-semibold text-neutral-900">{title}</h3>
             {data?.desc && (
               <p className="truncate text-[10px] text-neutral-500">{data.desc}</p>
+            )}
+            {onSelectStop && (data?.siblingStops?.length ?? 0) > 0 && (
+              <div className="mt-1.5 flex items-center gap-1 overflow-x-auto pb-0.5">
+                <span className="shrink-0 text-[10px] text-neutral-400">Vicine:</span>
+                {data!.siblingStops.slice(0, 4).map((sib) => (
+                  <button
+                    key={`${sib.feedId}:${sib.stopId}`}
+                    type="button"
+                    onClick={() =>
+                      onSelectStop({
+                        stopId: sib.stopId,
+                        stopName: sib.stopName,
+                        stopCode: sib.stopCode,
+                        feedId: sib.feedId,
+                        lat: sib.lat,
+                        lon: sib.lon,
+                      })
+                    }
+                    title={`${sib.stopName}${sib.lines.length ? ` (${sib.lines.slice(0, 4).join(', ')})` : ''}`}
+                    className="shrink-0 rounded-full border border-neutral-200 bg-neutral-50 px-2 py-0.5 text-[10px] font-medium text-neutral-600 transition hover:border-neutral-400 hover:bg-white hover:text-neutral-900 cursor-pointer"
+                  >
+                    #{sib.stopCode || sib.stopId}
+                    {sib.directionLabel ? ` · ${sib.directionLabel.replace(/^Dir\.\s*/i, '')}` : ''}
+                  </button>
+                ))}
+              </div>
             )}
           </div>
 
@@ -96,6 +160,41 @@ export function StopArrivalsCard({
             })}
           </div>
         )}
+
+        {/* Schedule scope pills: upcoming rest-of-day vs complete 00:00-24:00 timetable */}
+        {lineFiltered.length > 0 && (
+          <div className="mt-2 flex items-center justify-between gap-2 text-[10px]">
+            <div className="flex items-center gap-1">
+              <button
+                type="button"
+                onClick={() => setShowFullDay(false)}
+                className={`rounded-full border px-2 py-0.5 font-semibold transition cursor-pointer ${
+                  !showFullDay && upcomingArrivals.length > 0
+                    ? 'border-neutral-900 bg-neutral-900 text-white'
+                    : 'border-neutral-200 bg-white text-neutral-600 hover:bg-neutral-50'
+                }`}
+              >
+                Da adesso ({upcomingArrivals.length})
+              </button>
+              {passedCount > 0 && (
+                <button
+                  type="button"
+                  onClick={() => setShowFullDay(true)}
+                  className={`rounded-full border px-2 py-0.5 font-semibold transition cursor-pointer ${
+                    showFullDay || upcomingArrivals.length === 0
+                      ? 'border-neutral-900 bg-neutral-900 text-white'
+                      : 'border-neutral-200 bg-white text-neutral-600 hover:bg-neutral-50'
+                  }`}
+                >
+                  Tutta la giornata ({lineFiltered.length})
+                </button>
+              )}
+            </div>
+            <span className="text-neutral-400">
+              {showFullDay ? '00:00 → fine servizio' : 'Fino a fine giornata'}
+            </span>
+          </div>
+        )}
       </div>
 
       {/* Arrivals list */}
@@ -125,6 +224,15 @@ export function StopArrivalsCard({
                 arr.realTimeMs - arr.scheduledTimeMs > 45_000);
             const isGenericTrain =
               arr.vehicleType === 'train' && arr.line.trim().toLowerCase() === 'treno';
+            const opLogo =
+              arr.vehicleType === 'train'
+                ? resolveOperatorLogo({
+                    vehicleType: arr.vehicleType,
+                    line: arr.line,
+                    feedId: data?.feedId || stop.feedId,
+                    source: arr.vehicleId?.split(':')[0] || data?.feedId || stop.feedId,
+                  })
+                : null;
             const clickable = Boolean(arr.vehicleId);
 
             return (
@@ -141,6 +249,7 @@ export function StopArrivalsCard({
               >
                 <div className="flex items-center justify-between gap-2">
                   <div className="flex min-w-0 items-center gap-2">
+                    {opLogo && <OperatorBadge info={opLogo} size="xs" />}
                     <span
                       className={`inline-flex shrink-0 items-center gap-1 rounded-md border px-1.5 py-0.5 text-[11px] font-bold ${theme.badgeClass}`}
                       title={isGenericTrain ? 'Treno' : arr.line}
@@ -184,6 +293,11 @@ export function StopArrivalsCard({
                         {rta ?? eta ?? '--:--'}
                       </span>
                     </span>
+                    {arr.platformLabel && (
+                      <span className="rounded bg-neutral-200/70 px-1 py-0.2 text-[9px] font-semibold text-neutral-700">
+                        {arr.platformLabel}
+                      </span>
+                    )}
                     {arr.isPassed && <span className="text-neutral-400">Passato</span>}
                   </div>
                   <span

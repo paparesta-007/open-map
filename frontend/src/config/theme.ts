@@ -36,11 +36,11 @@ export const CATEGORY_THEMES: Record<VehicleType, CategoryTheme> = {
     type: 'train',
     label: 'Treni',
     singularLabel: 'Treno Ferroviario',
-    hex: '#7C3AED',
-    strokeHex: '#4C1D95',
-    pillActiveClass: 'bg-[#7C3AED] text-white border-[#5B21B6]',
-    badgeClass: 'bg-[#7C3AED] text-white border-[#5B21B6]',
-    dotClass: 'bg-[#7C3AED]',
+    hex: '#DC2626',
+    strokeHex: '#7F1D1D',
+    pillActiveClass: 'bg-[#DC2626] text-white border-[#991B1B]',
+    badgeClass: 'bg-[#DC2626] text-white border-[#991B1B]',
+    dotClass: 'bg-[#DC2626]',
   },
   tram: {
     type: 'tram',
@@ -86,6 +86,7 @@ export const CATEGORY_THEMES: Record<VehicleType, CategoryTheme> = {
 
 export const REGION_PRESETS: RegionPreset[] = [
   { label: 'Torino', lat: 45.0703, lon: 7.6869, altitude: 18_000 },
+  { label: 'Genova', lat: 44.4056, lon: 8.9463, altitude: 18_000 },
   { label: 'Milano', lat: 45.4642, lon: 9.19, altitude: 32_000 },
   { label: 'Roma', lat: 41.8967, lon: 12.4822, altitude: 22_000 },
   { label: 'Napoli', lat: 40.8518, lon: 14.2681, altitude: 22_000 },

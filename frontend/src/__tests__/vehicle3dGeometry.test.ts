@@ -9,10 +9,10 @@ import {
 } from '../utils/vehicle3dGeometry';
 
 describe('vehicle3dGeometry', () => {
-  it('excludes underground metro systems from 3D surface extrusions', () => {
+  it('excludes underground metro systems and aircraft from 3D surface extrusions while enabling ships', () => {
     expect(supports3dExtrusionModel('metro')).toBe(false);
     expect(supports3dExtrusionModel('aircraft')).toBe(false);
-    expect(supports3dExtrusionModel('ship')).toBe(false);
+    expect(supports3dExtrusionModel('ship')).toBe(true);
     expect(supports3dExtrusionModel('train')).toBe(true);
     expect(supports3dExtrusionModel('tram')).toBe(true);
     expect(supports3dExtrusionModel('bus')).toBe(true);
@@ -27,6 +27,19 @@ describe('vehicle3dGeometry', () => {
       isHovered: false,
     });
     expect(metroFeatures).toHaveLength(0);
+
+    const shipFeatures = buildVehicle3dFeatures({
+      id: 'ship:248159000',
+      type: 'ship',
+      lat: 44.405,
+      lon: 8.912,
+      heading: 210,
+      isSelected: true,
+      isHovered: false,
+    });
+    expect(shipFeatures).toHaveLength(8);
+    expect(shipFeatures[0].properties?.pickId).toBe('ship:248159000');
+    expect(shipFeatures[7].properties?.height).toBeGreaterThan(7);
   });
 
   it('builds a sculpted multi-tier 4-car 3D train with panoramic glass and roof pods', () => {
@@ -133,5 +146,81 @@ describe('vehicle3dGeometry', () => {
     };
     expect(isWithinViewportBounds(45.05, 7.68, bounds)).toBe(true);
     expect(isWithinViewportBounds(45.5, 7.68, bounds)).toBe(false);
+  });
+
+  it('builds 3 distinct 3D ship models (small, yacht, large) and applies mainColor on trains & buses', () => {
+    const smallShip = buildVehicle3dFeatures({
+      id: 'ship:small',
+      type: 'ship',
+      lat: 44.4,
+      lon: 8.9,
+      heading: 0,
+      isSelected: false,
+      isHovered: false,
+      shipSize: 'small',
+    });
+    const yachtShip = buildVehicle3dFeatures({
+      id: 'ship:yacht',
+      type: 'ship',
+      lat: 44.4,
+      lon: 8.9,
+      heading: 0,
+      isSelected: false,
+      isHovered: false,
+      shipSize: 'yacht',
+    });
+    const largeShip = buildVehicle3dFeatures({
+      id: 'ship:large',
+      type: 'ship',
+      lat: 44.4,
+      lon: 8.9,
+      heading: 0,
+      isSelected: false,
+      isHovered: false,
+      shipSize: 'large',
+    });
+
+    expect(smallShip).toHaveLength(7);
+    expect(yachtShip).toHaveLength(8);
+    expect(largeShip).toHaveLength(10);
+    expect(largeShip[9].properties?.height).toBeGreaterThan(yachtShip[7].properties?.height as number);
+    expect(yachtShip[7].properties?.height).toBeGreaterThan(smallShip[6].properties?.height as number);
+
+    // Default train color is red (#991B1B unselected), not violet
+    const defaultTrain = buildVehicle3dFeatures({
+      id: 'train:default',
+      type: 'train',
+      lat: 45.0,
+      lon: 7.6,
+      heading: 0,
+      isSelected: false,
+      isHovered: false,
+    });
+    expect(defaultTrain[1].properties?.color).toBe('#991B1B');
+
+    // Custom operator mainColor overrides train & bus body colors
+    const customTrain = buildVehicle3dFeatures({
+      id: 'train:trenord',
+      type: 'train',
+      lat: 45.0,
+      lon: 7.6,
+      heading: 0,
+      isSelected: false,
+      isHovered: false,
+      mainColor: '#006B6B',
+    });
+    expect(customTrain[1].properties?.color).toBe('#006B6B');
+
+    const flixBus = buildVehicle3dFeatures({
+      id: 'bus:flixbus',
+      type: 'bus',
+      lat: 45.0,
+      lon: 7.6,
+      heading: 0,
+      isSelected: false,
+      isHovered: false,
+      mainColor: '#73D700',
+    });
+    expect(flixBus[1].properties?.color).toBe('#73D700');
   });
 });

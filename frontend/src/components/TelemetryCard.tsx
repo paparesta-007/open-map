@@ -2,6 +2,8 @@ import { useEffect, useState } from 'react';
 import {
   ArrowRight,
   ChevronDown,
+  ChevronLeft,
+  ChevronRight,
   ChevronUp,
   Crosshair,
   ExternalLink,
@@ -12,6 +14,7 @@ import {
 } from 'lucide-react';
 import { CATEGORY_THEMES } from '../config/theme';
 import type {
+  MediaPhoto,
   RouteStopInfo,
   StopSelection,
   VehicleRecord,
@@ -21,8 +24,8 @@ import { formatCardinalDirection } from '../utils/interpolation';
 import {
   formatClockTime,
   formatDelayStatus,
-  formatEtaLabel,
 } from '../utils/routeFormatting';
+import { OperatorBadge, resolveOperatorLogo, resolveRailServiceLabel } from '../utils/operatorLogos';
 import { VehicleGlyph } from '../utils/vehicleIcons';
 
 interface TelemetryCardProps {
@@ -37,7 +40,7 @@ interface TelemetryCardProps {
   onClose: () => void;
 }
 
-function StopTimesRow({
+function StopScheduleTime({
   stop,
   mode,
   isCancelled,
@@ -48,10 +51,9 @@ function StopTimesRow({
   isCancelled?: boolean;
   routeDelaySec?: number;
 }) {
-  const etaStr = formatClockTime(stop.scheduledTimeMs ?? stop.arrivalTimeMs ?? stop.realTimeMs);
-  const rtaStr = formatClockTime(stop.realTimeMs ?? stop.arrivalTimeMs ?? stop.scheduledTimeMs);
-  const countdown = mode === 'upcoming' ? formatEtaLabel(stop.realTimeMs ?? stop.arrivalTimeMs) : null;
-  const isDelayedRta =
+  const scheduledStr = formatClockTime(stop.scheduledTimeMs ?? stop.arrivalTimeMs ?? stop.realTimeMs);
+  const actualStr = formatClockTime(stop.realTimeMs ?? stop.arrivalTimeMs ?? stop.scheduledTimeMs);
+  const isDelayed =
     Boolean(isCancelled) ||
     (stop.delaySec ?? 0) > 45 ||
     (stop.realTimeMs != null &&
@@ -62,28 +64,98 @@ function StopTimesRow({
       (routeDelaySec ?? 0) > 45);
 
   return (
-    <div className="mt-0.5 flex flex-wrap items-center gap-x-2.5 gap-y-0.5 text-[11px] font-mono text-neutral-600">
-      <span>
-        ETA <span className="font-medium text-neutral-800">{etaStr ?? '--:--'}</span>
-      </span>
-      <span>
-        RTA{' '}
+    <span className="shrink-0 flex items-center gap-1.5 font-mono text-[11px]">
+      {isDelayed && scheduledStr && actualStr && scheduledStr !== actualStr ? (
+        <>
+          <span className="line-through text-neutral-400">{scheduledStr}</span>
+          <span className="font-bold text-[#DC2626]">{actualStr}</span>
+        </>
+      ) : isDelayed ? (
+        <span className="font-bold text-[#DC2626]">{actualStr ?? scheduledStr ?? '--:--'}</span>
+      ) : (
         <span
           className={
-            isDelayedRta
-              ? 'font-bold text-[#DC2626]'
-              : mode === 'upcoming'
-                ? 'font-normal text-neutral-900'
-                : 'font-normal text-neutral-700'
+            mode === 'upcoming' ? 'font-medium text-neutral-800' : 'text-neutral-500'
           }
         >
-          {rtaStr ?? '--:--'}
+          {scheduledStr ?? '--:--'}
         </span>
-      </span>
-      {countdown && (
-        <span className="ml-auto font-sans text-[11px] font-bold text-neutral-800">
-          {countdown}
-        </span>
+      )}
+    </span>
+  );
+}
+
+function PhotoCarousel({
+  photos,
+  alt,
+  fallbackAuthor,
+  resetKey,
+}: {
+  photos: MediaPhoto[];
+  alt: string;
+  fallbackAuthor: string;
+  resetKey: string;
+}) {
+  const [idx, setIdx] = useState(0);
+
+  useEffect(() => {
+    setIdx(0);
+  }, [resetKey]);
+
+  if (photos.length === 0) return null;
+  const safeIdx = Math.min(idx, photos.length - 1);
+  const current = photos[safeIdx];
+
+  return (
+    <div className="relative overflow-hidden rounded-xl border border-neutral-200 bg-neutral-100 group">
+      <img
+        src={current.url || current.thumbUrl}
+        alt={`${alt} (${safeIdx + 1}/${photos.length})`}
+        className="h-44 w-full object-cover transition-opacity"
+        loading="lazy"
+      />
+
+      {photos.length > 1 && (
+        <>
+          <button
+            type="button"
+            onClick={() => setIdx((safeIdx - 1 + photos.length) % photos.length)}
+            className="absolute left-2 top-1/2 -translate-y-1/2 flex h-7 w-7 items-center justify-center rounded-full bg-black/65 text-white backdrop-blur-xs transition hover:bg-black/85 cursor-pointer"
+            aria-label="Foto precedente"
+          >
+            <ChevronLeft className="h-4 w-4" />
+          </button>
+          <button
+            type="button"
+            onClick={() => setIdx((safeIdx + 1) % photos.length)}
+            className="absolute right-2 top-1/2 -translate-y-1/2 flex h-7 w-7 items-center justify-center rounded-full bg-black/65 text-white backdrop-blur-xs transition hover:bg-black/85 cursor-pointer"
+            aria-label="Foto successiva"
+          >
+            <ChevronRight className="h-4 w-4" />
+          </button>
+          <div className="absolute bottom-2 left-2 flex items-center gap-1 rounded-full bg-black/65 px-2 py-0.5 text-[10px] font-mono text-white backdrop-blur-xs">
+            <span>
+              {safeIdx + 1}/{photos.length}
+            </span>
+          </div>
+        </>
+      )}
+
+      {(current.author || current.link || fallbackAuthor) && (
+        <div className="absolute bottom-2 right-2 flex items-center gap-1 rounded-full bg-black/75 px-2.5 py-0.5 text-[10px] text-white backdrop-blur-xs max-w-[65%]">
+          <span className="truncate">{current.author || fallbackAuthor}</span>
+          {current.link && (
+            <a
+              href={current.link}
+              target="_blank"
+              rel="noreferrer"
+              className="shrink-0 hover:text-sky-300"
+              aria-label="Apri foto originale"
+            >
+              <ExternalLink className="h-2.5 w-2.5" />
+            </a>
+          )}
+        </div>
       )}
     </div>
   );
@@ -114,6 +186,22 @@ export function TelemetryCard({
   };
 
   const theme = CATEGORY_THEMES[vehicle.type];
+  const opLogo = resolveOperatorLogo({
+    vehicleType: vehicle.type,
+    operator: vehicle.meta?.operator,
+    callsign: vehicle.callsign,
+    line: vehicle.meta?.routeId,
+    routeId: vehicle.meta?.rawRouteId,
+    source: vehicle.meta?.source,
+  });
+  const railServiceLabel = resolveRailServiceLabel({
+    vehicleType: vehicle.type,
+    operator: vehicle.meta?.operator,
+    callsign: vehicle.callsign,
+    line: route?.routeShortName || vehicle.meta?.routeId,
+    routeId: vehicle.meta?.rawRouteId,
+    source: vehicle.meta?.source,
+  });
   const isAviationOrMarine = vehicle.type === 'aircraft' || vehicle.type === 'ship';
   const isSurfaceTransit =
     vehicle.type === 'bus' ||
@@ -143,13 +231,13 @@ export function TelemetryCard({
     hiddenPreviousCount > 0 && !showAllPrevious ? previousStops.slice(-1) : previousStops;
   const nextStopInfo = upcomingPreview[0] ?? null;
 
-  const statusBadgeClasses = !delayStatus
+  const statusTextClasses = !delayStatus
     ? ''
     : delayStatus.tone === 'cancelled' || delayStatus.tone === 'late'
-      ? 'bg-[#DC2626] text-white'
+      ? 'text-[#DC2626]'
       : delayStatus.tone === 'early'
-        ? 'bg-[#7C3AED] text-white'
-        : 'bg-[#15803D] text-white';
+        ? 'text-[#0284C7]'
+        : 'text-[#15803D]';
 
   const canFitRoute = Boolean(
     route && (route.shape.length >= 2 || route.trail.length >= 2),
@@ -159,41 +247,47 @@ export function TelemetryCard({
     <aside className="pointer-events-auto fixed top-0 right-0 bottom-0 z-30 flex h-screen w-[376px] max-w-[100vw] flex-col border-l border-neutral-200 bg-[#ffffff] text-neutral-900 shadow-2xl shadow-black/10">
       {/* Pinned Drawer Header */}
       <div className="shrink-0 border-b border-neutral-200 bg-[#ffffff] px-5 pt-4 pb-3.5">
-        <div className="flex items-start justify-between gap-3">
-          <div className="min-w-0">
-            <div className="flex flex-wrap items-center gap-1.5">
+        <div className="flex items-center justify-between gap-3">
+          <div className="flex min-w-0 items-center gap-3">
+            {opLogo ? (
+              <OperatorBadge info={opLogo} size="circle" />
+            ) : (
               <span
-                className={`inline-flex items-center gap-1.5 rounded-full border px-2.5 py-0.5 text-[11px] font-semibold ${theme.badgeClass}`}
+                className={`inline-flex h-10 w-10 shrink-0 items-center justify-center rounded-full border ${theme.badgeClass}`}
               >
                 <VehicleGlyph
                   type={vehicle.type}
                   isHelicopter={vehicle.meta?.isHelicopter}
                   inverted
-                  className="h-3.5 w-3.5"
+                  className="h-5 w-5"
                 />
-                {vehicle.meta?.isHelicopter ? 'Elicottero' : theme.singularLabel}
               </span>
+            )}
 
-              {delayStatus && (
-                <span className={`rounded-full px-2.5 py-0.5 text-[11px] font-semibold ${statusBadgeClasses}`}>
-                  {delayStatus.label}
-                </span>
+            <div className="min-w-0">
+              <h2 className="truncate text-lg font-semibold leading-tight tracking-tight text-neutral-900">
+                {vehicle.callsign}
+              </h2>
+              {(railServiceLabel || delayStatus) && (
+                <div className="mt-0.5 flex flex-wrap items-center gap-1.5 text-xs font-semibold">
+                  {railServiceLabel && (
+                    <span className="text-neutral-600">{railServiceLabel}</span>
+                  )}
+                  {railServiceLabel && delayStatus && (
+                    <span className="text-neutral-400">·</span>
+                  )}
+                  {delayStatus && (
+                    <span className={statusTextClasses}>{delayStatus.label}</span>
+                  )}
+                </div>
               )}
             </div>
-
-            <h2 className="mt-2 truncate text-lg font-semibold tracking-tight text-neutral-900">
-              {vehicle.callsign}
-            </h2>
-            <p className="truncate text-xs text-neutral-600">
-              {vehicle.meta?.operator || 'Live'}
-              {vehicle.meta?.city ? ` · ${vehicle.meta.city}` : ''}
-            </p>
           </div>
 
           <button
             type="button"
             onClick={onClose}
-            className="rounded-full p-1.5 text-neutral-500 transition hover:bg-neutral-100 hover:text-neutral-900 cursor-pointer"
+            className="shrink-0 rounded-full p-1.5 text-neutral-500 transition hover:bg-neutral-100 hover:text-neutral-900 cursor-pointer"
             aria-label="Chiudi scheda"
           >
             <X className="h-4 w-4" />
@@ -290,7 +384,6 @@ export function TelemetryCard({
                   <div className="border-t border-neutral-200 pt-2.5">
                     <div className="mb-2.5 flex items-center justify-between text-[11px] font-semibold uppercase tracking-wider text-neutral-600">
                       <span>Percorso e fermate ({previousStops.length + upcomingPreview.length})</span>
-                      <span className="font-normal normal-case text-neutral-500">ETA · RTA</span>
                     </div>
 
                     <div className="relative ml-2">
@@ -338,13 +431,13 @@ export function TelemetryCard({
                               <button
                                 type="button"
                                 onClick={() => handleStopClick(stop)}
-                                className="w-full rounded-lg px-2 py-1 text-left opacity-75 transition hover:bg-white hover:opacity-100 cursor-pointer"
+                                className="flex w-full items-center justify-between gap-2 rounded-lg px-2 py-1 text-left opacity-75 transition hover:bg-white hover:opacity-100 cursor-pointer"
                                 title="Clicca per vedere tutti i mezzi e le rotte"
                               >
-                                <div className="truncate text-xs font-medium text-neutral-600">
+                                <span className="truncate text-xs font-medium text-neutral-600">
                                   {stop.name}
-                                </div>
-                                <StopTimesRow
+                                </span>
+                                <StopScheduleTime
                                   stop={stop}
                                   mode="passed"
                                   isCancelled={route.isCancelled}
@@ -396,12 +489,12 @@ export function TelemetryCard({
                               <button
                                 type="button"
                                 onClick={() => handleStopClick(stop)}
-                                className={`w-full rounded-lg px-2 py-1 text-left transition hover:bg-white cursor-pointer ${
+                                className={`flex w-full items-center justify-between gap-2 rounded-lg px-2 py-1 text-left transition hover:bg-white cursor-pointer ${
                                   idx === 0 ? 'bg-white shadow-2xs ring-1 ring-neutral-200' : ''
                                 }`}
                                 title="Clicca per vedere tutti i mezzi e le rotte"
                               >
-                                <div
+                                <span
                                   className={`truncate text-xs ${
                                     idx === 0
                                       ? 'font-bold text-neutral-950'
@@ -409,8 +502,16 @@ export function TelemetryCard({
                                   }`}
                                 >
                                   {stop.name}
-                                </div>
-                                <StopTimesRow
+                                  {(() => {
+                                    const plat = /:(?:platform|p):([A-Za-z0-9]+)/i.exec(stop.id)?.[1];
+                                    return plat ? (
+                                      <span className="ml-1.5 rounded bg-neutral-100 px-1 py-0.2 font-mono text-[10px] font-semibold text-neutral-700">
+                                        Bin. {plat}
+                                      </span>
+                                    ) : null;
+                                  })()}
+                                </span>
+                                <StopScheduleTime
                                   stop={stop}
                                   mode="upcoming"
                                   isCancelled={route.isCancelled}
@@ -454,32 +555,30 @@ export function TelemetryCard({
             ) : (
               route?.flightInfo && (
                 <>
-                  {(route.flightInfo.photoUrl || route.flightInfo.photoThumbUrl) && (
-                    <div className="relative overflow-hidden rounded-xl border border-neutral-200 bg-neutral-100">
-                      <img
-                        src={route.flightInfo.photoUrl || route.flightInfo.photoThumbUrl}
+                  {(() => {
+                    const fi = route.flightInfo;
+                    const photos: MediaPhoto[] =
+                      fi.photos && fi.photos.length > 0
+                        ? fi.photos
+                        : fi.photoUrl || fi.photoThumbUrl
+                          ? [
+                              {
+                                url: (fi.photoUrl || fi.photoThumbUrl)!,
+                                thumbUrl: fi.photoThumbUrl,
+                                author: fi.photoAuthor,
+                                link: fi.photoLink,
+                              },
+                            ]
+                          : [];
+                    return (
+                      <PhotoCarousel
+                        photos={photos}
                         alt={vehicle.callsign}
-                        className="h-44 w-full object-cover"
-                        loading="lazy"
+                        fallbackAuthor="Planespotters"
+                        resetKey={vehicle.id}
                       />
-                      {(route.flightInfo.photoAuthor || route.flightInfo.photoLink) && (
-                        <div className="absolute bottom-2 right-2 flex items-center gap-1 rounded-full bg-black/75 px-2.5 py-0.5 text-[10px] text-white backdrop-blur-xs">
-                          <span>{route.flightInfo.photoAuthor || 'Planespotters'}</span>
-                          {route.flightInfo.photoLink && (
-                            <a
-                              href={route.flightInfo.photoLink}
-                              target="_blank"
-                              rel="noreferrer"
-                              className="hover:text-rose-300"
-                              aria-label="Apri foto originale"
-                            >
-                              <ExternalLink className="h-2.5 w-2.5" />
-                            </a>
-                          )}
-                        </div>
-                      )}
-                    </div>
-                  )}
+                    );
+                  })()}
 
                   {route.flightInfo.originAirport && route.flightInfo.destinationAirport && (
                     <div className="rounded-xl border border-neutral-200 bg-neutral-50 p-3.5">
@@ -604,11 +703,103 @@ export function TelemetryCard({
           </div>
         )}
 
-        {/* Marine compact metadata line */}
-        {vehicle.type === 'ship' && vehicle.meta?.mmsi && (
-          <div className="rounded-xl border border-neutral-200 bg-neutral-50 px-3.5 py-2.5 flex items-center justify-between text-xs text-neutral-600">
-            <span>Identificativo MMSI</span>
-            <strong className="font-mono text-neutral-900">{vehicle.meta.mmsi}</strong>
+        {/* Marine vessel photo + technical AIS telemetry card */}
+        {vehicle.type === 'ship' && (
+          <div className="space-y-3">
+            {routeLoading && !route?.shipInfo && (
+              <div className="rounded-xl border border-neutral-200 bg-neutral-50 p-3.5 flex items-center gap-2 text-xs text-neutral-500 animate-pulse">
+                <span className="h-2 w-2 rounded-full bg-neutral-400" />
+                Caricamento foto e dati AIS nave...
+              </div>
+            )}
+
+            {(() => {
+              const si = route?.shipInfo;
+              if (!si) return null;
+              const photos: MediaPhoto[] =
+                si.photos && si.photos.length > 0
+                  ? si.photos
+                  : si.photoUrl || si.photoThumbUrl
+                    ? [
+                        {
+                          url: (si.photoUrl || si.photoThumbUrl)!,
+                          thumbUrl: si.photoThumbUrl,
+                          author: si.photoAuthor,
+                          link: si.photoLink,
+                        },
+                      ]
+                    : [];
+              return (
+                <PhotoCarousel
+                  photos={photos}
+                  alt={vehicle.callsign}
+                  fallbackAuthor="Wikimedia Commons"
+                  resetKey={vehicle.id}
+                />
+              );
+            })()}
+
+            {(vehicle.meta?.mmsi ||
+              vehicle.meta?.destination ||
+              route?.shipInfo?.imo ||
+              route?.shipInfo?.shipTypeName ||
+              route?.shipInfo?.lengthM) && (
+              <div className="rounded-xl border border-neutral-200 bg-neutral-50 px-3.5 py-2.5 space-y-1.5 text-xs text-neutral-600">
+                {(route?.shipInfo?.destination || vehicle.meta?.destination) && (
+                  <div className="flex items-center justify-between gap-2">
+                    <span>Destinazione AIS</span>
+                    <strong className="truncate font-medium text-neutral-900">
+                      {route?.shipInfo?.destination || vehicle.meta?.destination}
+                    </strong>
+                  </div>
+                )}
+                {route?.shipInfo?.eta && (
+                  <div className="flex items-center justify-between gap-2">
+                    <span>ETA porto</span>
+                    <span className="font-mono text-neutral-900">{route.shipInfo.eta}</span>
+                  </div>
+                )}
+                {route?.shipInfo?.shipTypeName && (
+                  <div className="flex items-center justify-between gap-2">
+                    <span>Tipologia</span>
+                    <span className="font-medium text-neutral-900">
+                      {route.shipInfo.shipTypeName}
+                    </span>
+                  </div>
+                )}
+                {(route?.shipInfo?.lengthM || route?.shipInfo?.beamM) && (
+                  <div className="flex items-center justify-between gap-2">
+                    <span>Dimensioni</span>
+                    <span className="font-mono text-neutral-900">
+                      {route.shipInfo.lengthM ?? '?'} × {route.shipInfo.beamM ?? '?'} m
+                      {route.shipInfo.draughtM ? ` · pesc. ${route.shipInfo.draughtM} m` : ''}
+                    </span>
+                  </div>
+                )}
+                {(route?.shipInfo?.flag || route?.shipInfo?.callsign) && (
+                  <div className="flex items-center justify-between gap-2">
+                    <span>Bandiera / Callsign</span>
+                    <span className="font-mono text-neutral-900">
+                      {[route.shipInfo.flag, route.shipInfo.callsign].filter(Boolean).join(' · ')}
+                    </span>
+                  </div>
+                )}
+                {(route?.shipInfo?.mmsi || vehicle.meta?.mmsi || route?.shipInfo?.imo) && (
+                  <div className="flex items-center justify-between gap-2">
+                    <span>Identificativo</span>
+                    <strong className="font-mono text-neutral-900">
+                      {[
+                        (route?.shipInfo?.mmsi || vehicle.meta?.mmsi) &&
+                          `MMSI ${route?.shipInfo?.mmsi || vehicle.meta?.mmsi}`,
+                        route?.shipInfo?.imo && `IMO ${route.shipInfo.imo}`,
+                      ]
+                        .filter(Boolean)
+                        .join(' · ')}
+                    </strong>
+                  </div>
+                )}
+              </div>
+            )}
           </div>
         )}
       </div>

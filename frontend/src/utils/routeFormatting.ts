@@ -58,6 +58,23 @@ export function formatEtaLabel(arrivalTimeMs?: number, nowMs = Date.now()): stri
   return date.toLocaleTimeString('it-IT', { hour: '2-digit', minute: '2-digit' });
 }
 
+export function formatCompactMinutes(arrivalTimeMs?: number, nowMs = Date.now()): string | null {
+  if (typeof arrivalTimeMs !== 'number' || !Number.isFinite(arrivalTimeMs)) return null;
+  const diffSec = Math.round((arrivalTimeMs - nowMs) / 1000);
+  if (diffSec <= 45 && diffSec >= -60) {
+    return 'Ora';
+  }
+  if (diffSec < -60) {
+    return null;
+  }
+  const mins = Math.round(diffSec / 60);
+  if (mins < 60) {
+    return `${mins} min`;
+  }
+  const date = new Date(arrivalTimeMs);
+  return date.toLocaleTimeString('it-IT', { hour: '2-digit', minute: '2-digit' });
+}
+
 /**
  * Splits a full route polyline [[lat, lon], ...] at the vertex closest to (vehicleLat, vehicleLon)
  * into { passed, remaining } so the map highlights the upcoming path to the destination.
