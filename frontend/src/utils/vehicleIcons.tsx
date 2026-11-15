@@ -17,7 +17,7 @@ export type IconVariant =
   | 'bus'
   | 'ship';
 
-const ICON_SIZE = 150;
+const ICON_SIZE = 128;
 
 function createHiDpiCanvas(draw: (ctx: CanvasRenderingContext2D) => void): HTMLCanvasElement {
   const canvas = document.createElement('canvas');
@@ -28,7 +28,7 @@ function createHiDpiCanvas(draw: (ctx: CanvasRenderingContext2D) => void): HTMLC
     ctx.clearRect(0, 0, ICON_SIZE, ICON_SIZE);
     ctx.imageSmoothingEnabled = true;
     ctx.imageSmoothingQuality = 'high';
-    ctx.scale(150 / 64, 150 / 64); // 150x150 canvas over 64x64 coordinate space (@ pixelRatio 3.4 = exact 44pt compact HiDPI pin)
+    ctx.scale(2, 2); // 2x supersampling over 64x64 space (128x128 @ pixelRatio 3 = razor sharp)
     ctx.lineJoin = 'round';
     ctx.lineCap = 'round';
     draw(ctx);
@@ -257,30 +257,49 @@ function drawCleanCircleBadge(
   return createHiDpiCanvas((ctx) => {
     const cx = 32;
     const cy = 32;
-    const radius = 21.5;
+    const radius = 23;
 
     ctx.beginPath();
     ctx.arc(cx, cy, radius, 0, Math.PI * 2);
-    ctx.lineWidth = 4.6;
+    ctx.lineWidth = 4.2;
     ctx.strokeStyle = '#ffffff';
     ctx.stroke();
 
     ctx.fillStyle = hex;
     ctx.fill();
 
-    ctx.lineWidth = 1.4;
+    ctx.lineWidth = 1.2;
     ctx.strokeStyle = customHex ? 'rgba(0, 0, 0, 0.25)' : strokeHex;
     ctx.stroke();
 
-    const cleanText = text.trim().slice(0, 5) || (type === 'metro' ? 'M' : type === 'tram' ? 'T' : 'B');
-    const fontSize =
-      cleanText.length <= 2 ? 17.5 : cleanText.length === 3 ? 14 : cleanText.length === 4 ? 11.5 : 9.8;
+    const cleanText = text.trim().slice(0, 6) || (type === 'metro' ? 'M' : type === 'tram' ? 'T' : 'B');
+    let fontSize =
+      cleanText.length === 1
+        ? 23.5
+        : cleanText.length === 2
+          ? 20.0
+          : cleanText.length === 3
+            ? 16.5
+            : cleanText.length === 4
+              ? 13.5
+              : cleanText.length === 5
+                ? 11.2
+                : 9.6;
+
+    // Minimal padding: maximize readable text area up to 96% of inner circle width
+    const maxInnerWidth = (radius - 1.8) * 2 * 0.96;
+    ctx.font = `800 ${fontSize}px -apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif`;
+    let measured = ctx.measureText(cleanText).width;
+    while (measured > maxInnerWidth && fontSize > 7.5) {
+      fontSize -= 0.4;
+      ctx.font = `800 ${fontSize}px -apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif`;
+      measured = ctx.measureText(cleanText).width;
+    }
 
     ctx.fillStyle = fgHex;
-    ctx.font = `800 ${fontSize}px -apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif`;
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
-    ctx.fillText(cleanText, cx, cy + 0.8);
+    ctx.fillText(cleanText, cx, cy + 0.6);
   });
 }
 
@@ -734,7 +753,7 @@ function registerCanvasSprite(
   map: MapLibreMap,
   spriteId: string,
   canvas: HTMLCanvasElement,
-  pixelRatio = 3.4,
+  pixelRatio = 3,
 ): void {
   try {
     if (map.hasImage(spriteId)) return;
@@ -1471,7 +1490,7 @@ export function ensureNumberedCircleSprite(
   customHex?: string,
   customFgHex?: string,
 ): string {
-  const cleanLabel = label.trim().slice(0, 5) || (type === 'metro' ? 'M' : type === 'tram' ? 'T' : 'B');
+  const cleanLabel = label.trim().slice(0, 6) || (type === 'metro' ? 'M' : type === 'tram' ? 'T' : 'B');
   const hexTag = customHex ? `:${customHex.replace('#', '').toLowerCase()}` : '';
   const spriteId = `badge:${type}:${cleanLabel}${hexTag}`;
 
@@ -1502,7 +1521,7 @@ export function ensureNumberedCircleSprite(
     map,
     spriteId,
     drawCleanCircleBadge(type, cleanLabel, customHex, customFgHex),
-    3.4,
+    3,
   );
   return spriteId;
 }
@@ -1517,7 +1536,7 @@ export function ensureCustom2dSprite(
   const spriteId = `veh2d:${type}:${cleanHex}`;
   if (!map.hasImage(spriteId)) {
     const canvas = type === 'bus' ? draw2dBusSprite(colorHex) : draw2dTrainSprite(colorHex);
-    registerCanvasSprite(map, spriteId, canvas, 3.4);
+    registerCanvasSprite(map, spriteId, canvas, 3);
   }
   return spriteId;
 }
@@ -1531,7 +1550,7 @@ export function ensureCustom2dTrainCarSprite(
   const cleanHex = colorHex.replace('#', '').toLowerCase();
   const spriteId = `veh2d:train_${part}:${cleanHex}`;
   if (!map.hasImage(spriteId)) {
-    registerCanvasSprite(map, spriteId, draw2dTrainCarSprite(part, colorHex), 3.4);
+    registerCanvasSprite(map, spriteId, draw2dTrainCarSprite(part, colorHex), 3);
   }
   return spriteId;
 }
@@ -1582,7 +1601,7 @@ export function ensureMetroIconSprite(map: MapLibreMap): string {
     });
 
   if (!map.hasImage(spriteId)) {
-    registerCanvasSprite(map, spriteId, drawMetroCanvas(cachedMetroImg ?? undefined), 3.4);
+    registerCanvasSprite(map, spriteId, drawMetroCanvas(cachedMetroImg ?? undefined), 3);
   }
   if (cachedMetroImg) return spriteId;
 
@@ -1601,7 +1620,7 @@ export function ensureMetroIconSprite(map: MapLibreMap): string {
       for (const m of metroImgListeners) {
         try {
           if (m.hasImage(spriteId)) m.updateImage(spriteId, imgData);
-          else m.addImage(spriteId, imgData, { pixelRatio: 3.4 });
+          else m.addImage(spriteId, imgData, { pixelRatio: 3 });
           m.triggerRepaint();
         } catch {
           // Ignore map unmount
@@ -1676,7 +1695,7 @@ export function ensureOperatorSprite(map: MapLibreMap, key: OperatorLogoKey): st
   const cachedImg = loadedOperatorImages.get(key);
 
   if (!map.hasImage(spriteId)) {
-    registerCanvasSprite(map, spriteId, drawOperatorMedallionCanvas(key, cachedImg), 3.4);
+    registerCanvasSprite(map, spriteId, drawOperatorMedallionCanvas(key, cachedImg), 3);
   }
 
   if (cachedImg) return spriteId;
