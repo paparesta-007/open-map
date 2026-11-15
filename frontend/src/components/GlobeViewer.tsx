@@ -198,7 +198,7 @@ export function GlobeViewer({
       pitch: appliedMapStyleRef.current === '3d' ? 48 : 0,
       bearing: 0,
       maxPitch: isInitialSatellite ? 0 : 75,
-      pixelRatio: Math.min(window.devicePixelRatio || 1, 3),
+      pixelRatio: Math.min(window.devicePixelRatio || 1, 2),
       attributionControl: { compact: true },
     });
 

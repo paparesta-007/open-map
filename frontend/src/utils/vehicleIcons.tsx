@@ -17,7 +17,7 @@ export type IconVariant =
   | 'bus'
   | 'ship';
 
-const ICON_SIZE = 192;
+const ICON_SIZE = 150;
 
 function createHiDpiCanvas(draw: (ctx: CanvasRenderingContext2D) => void): HTMLCanvasElement {
   const canvas = document.createElement('canvas');
@@ -28,7 +28,7 @@ function createHiDpiCanvas(draw: (ctx: CanvasRenderingContext2D) => void): HTMLC
     ctx.clearRect(0, 0, ICON_SIZE, ICON_SIZE);
     ctx.imageSmoothingEnabled = true;
     ctx.imageSmoothingQuality = 'high';
-    ctx.scale(3, 3); // 3x supersampling over 64x64 space (192x192 @ pixelRatio 3 = true razor-sharp HiDPI)
+    ctx.scale(150 / 64, 150 / 64); // 150x150 canvas over 64x64 coordinate space (@ pixelRatio 3.4 = exact 44pt compact HiDPI pin)
     ctx.lineJoin = 'round';
     ctx.lineCap = 'round';
     draw(ctx);
@@ -734,7 +734,7 @@ function registerCanvasSprite(
   map: MapLibreMap,
   spriteId: string,
   canvas: HTMLCanvasElement,
-  pixelRatio = 3,
+  pixelRatio = 3.4,
 ): void {
   try {
     if (map.hasImage(spriteId)) return;
@@ -1502,7 +1502,7 @@ export function ensureNumberedCircleSprite(
     map,
     spriteId,
     drawCleanCircleBadge(type, cleanLabel, customHex, customFgHex),
-    3,
+    3.4,
   );
   return spriteId;
 }
@@ -1517,7 +1517,7 @@ export function ensureCustom2dSprite(
   const spriteId = `veh2d:${type}:${cleanHex}`;
   if (!map.hasImage(spriteId)) {
     const canvas = type === 'bus' ? draw2dBusSprite(colorHex) : draw2dTrainSprite(colorHex);
-    registerCanvasSprite(map, spriteId, canvas, 3);
+    registerCanvasSprite(map, spriteId, canvas, 3.4);
   }
   return spriteId;
 }
@@ -1531,7 +1531,7 @@ export function ensureCustom2dTrainCarSprite(
   const cleanHex = colorHex.replace('#', '').toLowerCase();
   const spriteId = `veh2d:train_${part}:${cleanHex}`;
   if (!map.hasImage(spriteId)) {
-    registerCanvasSprite(map, spriteId, draw2dTrainCarSprite(part, colorHex), 3);
+    registerCanvasSprite(map, spriteId, draw2dTrainCarSprite(part, colorHex), 3.4);
   }
   return spriteId;
 }
@@ -1582,7 +1582,7 @@ export function ensureMetroIconSprite(map: MapLibreMap): string {
     });
 
   if (!map.hasImage(spriteId)) {
-    registerCanvasSprite(map, spriteId, drawMetroCanvas(cachedMetroImg ?? undefined), 3);
+    registerCanvasSprite(map, spriteId, drawMetroCanvas(cachedMetroImg ?? undefined), 3.4);
   }
   if (cachedMetroImg) return spriteId;
 
@@ -1601,7 +1601,7 @@ export function ensureMetroIconSprite(map: MapLibreMap): string {
       for (const m of metroImgListeners) {
         try {
           if (m.hasImage(spriteId)) m.updateImage(spriteId, imgData);
-          else m.addImage(spriteId, imgData, { pixelRatio: 3 });
+          else m.addImage(spriteId, imgData, { pixelRatio: 3.4 });
           m.triggerRepaint();
         } catch {
           // Ignore map unmount
@@ -1676,7 +1676,7 @@ export function ensureOperatorSprite(map: MapLibreMap, key: OperatorLogoKey): st
   const cachedImg = loadedOperatorImages.get(key);
 
   if (!map.hasImage(spriteId)) {
-    registerCanvasSprite(map, spriteId, drawOperatorMedallionCanvas(key, cachedImg), 3);
+    registerCanvasSprite(map, spriteId, drawOperatorMedallionCanvas(key, cachedImg), 3.4);
   }
 
   if (cachedImg) return spriteId;

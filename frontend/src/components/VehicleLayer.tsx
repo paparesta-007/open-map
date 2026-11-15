@@ -63,10 +63,10 @@ const LONG_RANGE_LABEL_ALTITUDE_M = 150_000;
 const URBAN_LABEL_ALTITUDE_M = 36_000;
 const MAX_VISIBLE_LABELS = 45;
 const SYNC_BLEND_MS = 850;
-const FRAME_THROTTLE_MS = 50;
-const WIDE_FRAME_THROTTLE_MS = 140;
-const MOBILE_FRAME_THROTTLE_MS = 95;
-const MOBILE_WIDE_THROTTLE_MS = 220;
+const FRAME_THROTTLE_MS = 75;
+const WIDE_FRAME_THROTTLE_MS = 180;
+const MOBILE_FRAME_THROTTLE_MS = 105;
+const MOBILE_WIDE_THROTTLE_MS = 240;
 
 const VEHICLES_SRC = 'vehicles-source';
 const CONES_SRC = 'vehicle-cones-source';
@@ -721,7 +721,7 @@ export function VehicleLayer({
           simEnabled &&
           !simEntry &&
           apiHttpBaseRef.current &&
-          altitude <= 120_000 &&
+          (altitude <= 24_000 || isSelected) &&
           (rec.type === 'bus' || rec.type === 'tram' || rec.type === 'train') &&
           (isSelected ||
             rec.speed > 0.5 ||
