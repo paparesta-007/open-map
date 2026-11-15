@@ -1,8 +1,10 @@
 import { describe, expect, it } from 'vitest';
 import { CATEGORY_THEMES } from '../config/theme';
+import { resolveMetroLineVisual } from '../utils/metroIcons';
 import {
   resolveOperatorLogo,
   resolveRailServiceLabel,
+  resolveRoadmapColor,
   resolveTripLegVisual,
 } from '../utils/operatorLogos';
 import {
@@ -163,5 +165,123 @@ describe('theme & operator logo resolution', () => {
     });
     expect(lime.sharingBrand?.name).toBe('Lime');
     expect(lime.lineCode).toBe('Lime');
+    expect(flix.lineBg).toBe('#68C700');
+  });
+
+  it('resolves country/city metro SVG icons and company-branded roadmap colors', () => {
+    expect(resolveMetroLineVisual({ line: 'M2', feedId: 'milano-atm' })?.iconUrl).toBe(
+      '/metroIcons/it/milano-m2.svg',
+    );
+    expect(resolveMetroLineVisual({ line: 'MEA', feedId: 'roma-metro' })?.iconUrl).toBe(
+      '/metroIcons/it/roma-a.svg',
+    );
+    expect(resolveMetroLineVisual({ line: 'MEB1', feedId: 'roma-metro' })?.iconUrl).toBe(
+      '/metroIcons/it/roma-b1.svg',
+    );
+    expect(resolveMetroLineVisual({ line: 'M1', feedId: 'torino-metro' })?.iconUrl).toBe(
+      '/metroIcons/it/torino-m1.svg',
+    );
+    expect(
+      resolveMetroLineVisual({ line: 'L6', vehicleType: 'metro', feedId: 'napoli-anm' })?.iconUrl,
+    ).toBe('/metroIcons/it/napoli-l6.svg');
+    expect(
+      resolveMetroLineVisual({ line: 'MM', vehicleType: 'metro', feedId: 'genova-amt' })?.iconUrl,
+    ).toBe('/metroIcons/it/genova-m.svg');
+
+    // Operator roadmap branding: SNCF purple, FlixBus green, Regionale teal, M3 yellow with dark text
+    expect(
+      resolveRoadmapColor({
+        vehicleType: 'train',
+        operator: 'SNCF',
+        source: 'fr-sncf',
+        callsign: 'TER 86019',
+      }),
+    ).toEqual({ hex: '#82005E', fgHex: '#FFFFFF' });
+
+    expect(
+      resolveRoadmapColor({
+        vehicleType: 'bus',
+        operator: 'FlixBus',
+        source: 'europa-flixbus',
+      }),
+    ).toEqual({ hex: '#68C700', fgHex: '#111827' });
+
+    expect(
+      resolveRoadmapColor({
+        vehicleType: 'metro',
+        line: 'M3',
+        feedId: 'milano-atm',
+      }),
+    ).toEqual({ hex: '#F5B301', fgHex: '#111827' });
+
+    // Torino has only Line 1 -> always red (#D92027) whether tagged 1, M1, METRO or 1U
+    expect(
+      resolveRoadmapColor({
+        vehicleType: 'metro',
+        line: 'METRO',
+        feedId: 'torino-metro',
+      }),
+    ).toEqual({ hex: '#D92027', fgHex: '#FFFFFF' });
+    expect(
+      resolveRoadmapColor({
+        vehicleType: 'metro',
+        line: '1U',
+        feedId: 'torino-metro',
+      }),
+    ).toEqual({ hex: '#D92027', fgHex: '#FFFFFF' });
+  });
+
+  it('resolves Italian & European city bus/tram operator logos and brand roadmap colors', () => {
+    const gtt = resolveOperatorLogo({
+      vehicleType: 'bus',
+      feedId: 'torino-gtt',
+      line: '63',
+    });
+    expect(gtt?.key).toBe('gtt');
+    expect(gtt?.iconUrl).toBe('/icons/operators/gtt.svg');
+    expect(
+      resolveRoadmapColor({ vehicleType: 'bus', feedId: 'torino-gtt', line: '63' }),
+    ).toEqual({ hex: '#00529F', fgHex: '#FFFFFF' });
+
+    const tper = resolveOperatorLogo({
+      vehicleType: 'bus',
+      feedId: 'bologna-tper',
+      line: '20',
+    });
+    expect(tper?.key).toBe('tper');
+    expect(tper?.iconUrl).toBe('/icons/operators/tper.svg');
+    expect(
+      resolveRoadmapColor({ vehicleType: 'tram', feedId: 'bologna-tper', line: '20' }),
+    ).toEqual({ hex: '#ED192D', fgHex: '#FFFFFF' });
+
+    const toscana = resolveOperatorLogo({
+      vehicleType: 'bus',
+      feedId: 'firenze-toscana',
+      line: '17',
+    });
+    expect(toscana?.key).toBe('autolinee_toscane');
+    expect(toscana?.iconUrl).toBe('/icons/operators/autolinee-toscane.svg');
+    expect(
+      resolveRoadmapColor({ vehicleType: 'bus', feedId: 'firenze-toscana', line: '17' }),
+    ).toEqual({ hex: '#149B7A', fgHex: '#FFFFFF' });
+
+    expect(
+      resolveRoadmapColor({ vehicleType: 'tram', feedId: 'venezia-actv-terra', line: 'T1' }),
+    ).toEqual({ hex: '#0058A5', fgHex: '#FFFFFF' });
+
+    expect(
+      resolveRoadmapColor({ vehicleType: 'tram', feedId: 'helsinki-hsl', line: '4' }),
+    ).toEqual({ hex: '#00985F', fgHex: '#FFFFFF' });
+
+    const seta = resolveOperatorLogo({
+      vehicleType: 'bus',
+      feedId: 'modena-seta',
+      line: '7',
+    });
+    expect(seta?.key).toBe('seta');
+    expect(seta?.iconUrl).toBe('');
+    expect(
+      resolveRoadmapColor({ vehicleType: 'bus', feedId: 'modena-seta', line: '7' }),
+    ).toEqual({ hex: '#005CA9', fgHex: '#FFFFFF' });
   });
 });

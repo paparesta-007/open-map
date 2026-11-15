@@ -1,4 +1,6 @@
+import { CATEGORY_THEMES } from '../config/theme';
 import type { VehicleType } from '../types';
+import { resolveMetroLineVisual, type MetroLineVisual } from './metroIcons';
 
 export type OperatorLogoKey =
   | 'italo'
@@ -23,6 +25,36 @@ export type OperatorLogoKey =
   | 'gtt'
   | 'atm'
   | 'atac'
+  | 'tper'
+  | 'autolinee_toscane'
+  | 'actv'
+  | 'anm'
+  | 'amt'
+  | 'cotral'
+  | 'trentino_trasporti'
+  | 'amtab'
+  | 'arriva'
+  | 'tplfvg'
+  | 'tep'
+  | 'busitalia'
+  | 'amts'
+  | 'atm_messina'
+  | 'seta'
+  | 'start_romagna'
+  | 'autoguidovie'
+  | 'brescia_trasporti'
+  | 'ctm'
+  | 'atv'
+  | 'asf'
+  | 'apam'
+  | 'sta'
+  | 'contram'
+  | 'grandabus'
+  | 'miccolis'
+  | 'calabria_tpl'
+  | 'hsl'
+  | 'mbta'
+  | 'tfl'
   | 'metro_it';
 
 export interface OperatorLogoInfo {
@@ -32,6 +64,8 @@ export interface OperatorLogoInfo {
   ringColor: string;
   mainColor: string;
   crownColor: string;
+  roadmapColor: string;
+  roadmapTextColor: string;
   iconUrl: string;
   isRailOrCoach: boolean;
 }
@@ -44,6 +78,8 @@ export const OPERATOR_LOGOS: Record<OperatorLogoKey, OperatorLogoInfo> = {
     ringColor: '#7F1D1D',
     mainColor: '#7F1D1D',
     crownColor: '#991B1B',
+    roadmapColor: '#8B1538',
+    roadmapTextColor: '#FFFFFF',
     iconUrl: '/icons/operators/italo.png',
     isRailOrCoach: true,
   },
@@ -54,6 +90,8 @@ export const OPERATOR_LOGOS: Record<OperatorLogoKey, OperatorLogoInfo> = {
     ringColor: '#E30613',
     mainColor: '#E30613',
     crownColor: '#B91C1C',
+    roadmapColor: '#E30613',
+    roadmapTextColor: '#FFFFFF',
     iconUrl: '/icons/operators/frecciarossa.png',
     isRailOrCoach: true,
   },
@@ -64,6 +102,8 @@ export const OPERATOR_LOGOS: Record<OperatorLogoKey, OperatorLogoInfo> = {
     ringColor: '#18181B',
     mainColor: '#18181B',
     crownColor: '#3F3F46',
+    roadmapColor: '#27272A',
+    roadmapTextColor: '#FFFFFF',
     iconUrl: '/icons/operators/intercity.png',
     isRailOrCoach: true,
   },
@@ -74,6 +114,8 @@ export const OPERATOR_LOGOS: Record<OperatorLogoKey, OperatorLogoInfo> = {
     ringColor: '#15803D',
     mainColor: '#15803D',
     crownColor: '#166534',
+    roadmapColor: '#15803D',
+    roadmapTextColor: '#FFFFFF',
     iconUrl: '/icons/operators/trenord.png',
     isRailOrCoach: true,
   },
@@ -84,6 +126,8 @@ export const OPERATOR_LOGOS: Record<OperatorLogoKey, OperatorLogoInfo> = {
     ringColor: '#006B6B',
     mainColor: '#FFFFFF',
     crownColor: '#E30613',
+    roadmapColor: '#006B6B',
+    roadmapTextColor: '#FFFFFF',
     iconUrl: '/icons/operators/regionale.png',
     isRailOrCoach: true,
   },
@@ -94,6 +138,8 @@ export const OPERATOR_LOGOS: Record<OperatorLogoKey, OperatorLogoInfo> = {
     ringColor: '#006B6B',
     mainColor: '#FFFFFF',
     crownColor: '#E30613',
+    roadmapColor: '#006B6B',
+    roadmapTextColor: '#FFFFFF',
     iconUrl: '/icons/operators/trenitalia.png',
     isRailOrCoach: true,
   },
@@ -104,6 +150,8 @@ export const OPERATOR_LOGOS: Record<OperatorLogoKey, OperatorLogoInfo> = {
     ringColor: '#73D700',
     mainColor: '#73D700',
     crownColor: '#84CC16',
+    roadmapColor: '#68C700',
+    roadmapTextColor: '#111827',
     iconUrl: '/icons/operators/flixbus.png',
     isRailOrCoach: true,
   },
@@ -114,6 +162,8 @@ export const OPERATOR_LOGOS: Record<OperatorLogoKey, OperatorLogoInfo> = {
     ringColor: '#DC2626',
     mainColor: '#DC2626',
     crownColor: '#EF4444',
+    roadmapColor: '#EB0000',
+    roadmapTextColor: '#FFFFFF',
     iconUrl: '/icons/operators/sbb.png',
     isRailOrCoach: true,
   },
@@ -124,6 +174,8 @@ export const OPERATOR_LOGOS: Record<OperatorLogoKey, OperatorLogoInfo> = {
     ringColor: '#DC2626',
     mainColor: '#DC2626',
     crownColor: '#EF4444',
+    roadmapColor: '#EC0016',
+    roadmapTextColor: '#FFFFFF',
     iconUrl: '/icons/operators/db.png',
     isRailOrCoach: true,
   },
@@ -134,6 +186,8 @@ export const OPERATOR_LOGOS: Record<OperatorLogoKey, OperatorLogoInfo> = {
     ringColor: '#B91C1C',
     mainColor: '#B91C1C',
     crownColor: '#DC2626',
+    roadmapColor: '#B91C1C',
+    roadmapTextColor: '#FFFFFF',
     iconUrl: '/icons/operators/obb.png',
     isRailOrCoach: true,
   },
@@ -144,6 +198,8 @@ export const OPERATOR_LOGOS: Record<OperatorLogoKey, OperatorLogoInfo> = {
     ringColor: '#8B0042',
     mainColor: '#8B0042',
     crownColor: '#A61C58',
+    roadmapColor: '#8B0042',
+    roadmapTextColor: '#FFFFFF',
     iconUrl: '/icons/operators/tgv.png',
     isRailOrCoach: true,
   },
@@ -154,6 +210,8 @@ export const OPERATOR_LOGOS: Record<OperatorLogoKey, OperatorLogoInfo> = {
     ringColor: '#E5006D',
     mainColor: '#00A1DE',
     crownColor: '#E5006D',
+    roadmapColor: '#009CDE',
+    roadmapTextColor: '#FFFFFF',
     iconUrl: '/icons/operators/ouigo.png',
     isRailOrCoach: true,
   },
@@ -164,6 +222,8 @@ export const OPERATOR_LOGOS: Record<OperatorLogoKey, OperatorLogoInfo> = {
     ringColor: '#E30613',
     mainColor: '#E30613',
     crownColor: '#B91C1C',
+    roadmapColor: '#C8102E',
+    roadmapTextColor: '#FFFFFF',
     iconUrl: '/icons/operators/lyria.png',
     isRailOrCoach: true,
   },
@@ -174,6 +234,8 @@ export const OPERATOR_LOGOS: Record<OperatorLogoKey, OperatorLogoInfo> = {
     ringColor: '#00286A',
     mainColor: '#00286A',
     crownColor: '#1D4ED8',
+    roadmapColor: '#00286A',
+    roadmapTextColor: '#FFFFFF',
     iconUrl: '/icons/operators/eurostar.png',
     isRailOrCoach: true,
   },
@@ -184,6 +246,8 @@ export const OPERATOR_LOGOS: Record<OperatorLogoKey, OperatorLogoInfo> = {
     ringColor: '#82005E',
     mainColor: '#C9003C',
     crownColor: '#82005E',
+    roadmapColor: '#82005E',
+    roadmapTextColor: '#FFFFFF',
     iconUrl: '/icons/operators/sncf.png',
     isRailOrCoach: true,
   },
@@ -194,6 +258,8 @@ export const OPERATOR_LOGOS: Record<OperatorLogoKey, OperatorLogoInfo> = {
     ringColor: '#1B3C73',
     mainColor: '#1B3C73',
     crownColor: '#2563EB',
+    roadmapColor: '#1B3C73',
+    roadmapTextColor: '#FFFFFF',
     iconUrl: '/icons/operators/rer.png',
     isRailOrCoach: true,
   },
@@ -204,6 +270,8 @@ export const OPERATOR_LOGOS: Record<OperatorLogoKey, OperatorLogoInfo> = {
     ringColor: '#7E1B6E',
     mainColor: '#7E1B6E',
     crownColor: '#9D174D',
+    roadmapColor: '#7E1B6E',
+    roadmapTextColor: '#FFFFFF',
     iconUrl: '/icons/operators/renfe.png',
     isRailOrCoach: true,
   },
@@ -214,6 +282,8 @@ export const OPERATOR_LOGOS: Record<OperatorLogoKey, OperatorLogoInfo> = {
     ringColor: '#005CA9',
     mainColor: '#005CA9',
     crownColor: '#0284C7',
+    roadmapColor: '#005CA9',
+    roadmapTextColor: '#FFFFFF',
     iconUrl: '/icons/operators/sncb.png',
     isRailOrCoach: true,
   },
@@ -224,6 +294,8 @@ export const OPERATOR_LOGOS: Record<OperatorLogoKey, OperatorLogoInfo> = {
     ringColor: '#46A518',
     mainColor: '#46A518',
     crownColor: '#16A34A',
+    roadmapColor: '#46A518',
+    roadmapTextColor: '#FFFFFF',
     iconUrl: '/icons/operators/vr.png',
     isRailOrCoach: true,
   },
@@ -231,10 +303,12 @@ export const OPERATOR_LOGOS: Record<OperatorLogoKey, OperatorLogoInfo> = {
     key: 'gtt',
     label: 'GTT Torino',
     shortCode: 'GTT',
-    ringColor: '#15803D',
-    mainColor: '#15803D',
-    crownColor: '#22C55E',
-    iconUrl: '/icons/operators/gtt.png',
+    ringColor: '#00529F',
+    mainColor: '#00529F',
+    crownColor: '#FFF608',
+    roadmapColor: '#00529F',
+    roadmapTextColor: '#FFFFFF',
+    iconUrl: '/icons/operators/gtt.svg',
     isRailOrCoach: false,
   },
   atm: {
@@ -244,6 +318,8 @@ export const OPERATOR_LOGOS: Record<OperatorLogoKey, OperatorLogoInfo> = {
     ringColor: '#EA580C',
     mainColor: '#EA580C',
     crownColor: '#F97316',
+    roadmapColor: '#EA580C',
+    roadmapTextColor: '#FFFFFF',
     iconUrl: '/icons/operators/atm.png',
     isRailOrCoach: false,
   },
@@ -254,7 +330,369 @@ export const OPERATOR_LOGOS: Record<OperatorLogoKey, OperatorLogoInfo> = {
     ringColor: '#B91C1C',
     mainColor: '#B91C1C',
     crownColor: '#DC2626',
+    roadmapColor: '#9B1C1C',
+    roadmapTextColor: '#FFFFFF',
     iconUrl: '/icons/operators/atac.png',
+    isRailOrCoach: false,
+  },
+  tper: {
+    key: 'tper',
+    label: 'TPER Bologna',
+    shortCode: 'TPER',
+    ringColor: '#ED192D',
+    mainColor: '#ED192D',
+    crownColor: '#B91C1C',
+    roadmapColor: '#ED192D',
+    roadmapTextColor: '#FFFFFF',
+    iconUrl: '/icons/operators/tper.svg',
+    isRailOrCoach: false,
+  },
+  autolinee_toscane: {
+    key: 'autolinee_toscane',
+    label: 'Autolinee Toscane',
+    shortCode: 'AT',
+    ringColor: '#149B7A',
+    mainColor: '#24B492',
+    crownColor: '#2745A1',
+    roadmapColor: '#149B7A',
+    roadmapTextColor: '#FFFFFF',
+    iconUrl: '/icons/operators/autolinee-toscane.svg',
+    isRailOrCoach: false,
+  },
+  actv: {
+    key: 'actv',
+    label: 'ACTV Venezia',
+    shortCode: 'ACTV',
+    ringColor: '#0058A5',
+    mainColor: '#0058A5',
+    crownColor: '#009B66',
+    roadmapColor: '#0058A5',
+    roadmapTextColor: '#FFFFFF',
+    iconUrl: '/icons/operators/actv.svg',
+    isRailOrCoach: false,
+  },
+  anm: {
+    key: 'anm',
+    label: 'ANM Napoli',
+    shortCode: 'ANM',
+    ringColor: '#292767',
+    mainColor: '#292767',
+    crownColor: '#F89A29',
+    roadmapColor: '#292767',
+    roadmapTextColor: '#FFFFFF',
+    iconUrl: '/icons/operators/anm.svg',
+    isRailOrCoach: false,
+  },
+  amt: {
+    key: 'amt',
+    label: 'AMT Genova',
+    shortCode: 'AMT',
+    ringColor: '#0079C2',
+    mainColor: '#0079C2',
+    crownColor: '#F78F1E',
+    roadmapColor: '#0079C2',
+    roadmapTextColor: '#FFFFFF',
+    iconUrl: '/icons/operators/amt.svg',
+    isRailOrCoach: false,
+  },
+  cotral: {
+    key: 'cotral',
+    label: 'Cotral Lazio',
+    shortCode: 'COTRAL',
+    ringColor: '#0077B3',
+    mainColor: '#0077B3',
+    crownColor: '#F28E00',
+    roadmapColor: '#0077B3',
+    roadmapTextColor: '#FFFFFF',
+    iconUrl: '/icons/operators/cotral.svg',
+    isRailOrCoach: false,
+  },
+  trentino_trasporti: {
+    key: 'trentino_trasporti',
+    label: 'Trentino Trasporti',
+    shortCode: 'TT',
+    ringColor: '#0072A8',
+    mainColor: '#0092D0',
+    crownColor: '#83B81A',
+    roadmapColor: '#0072A8',
+    roadmapTextColor: '#FFFFFF',
+    iconUrl: '/icons/operators/trentino-trasporti.svg',
+    isRailOrCoach: false,
+  },
+  amtab: {
+    key: 'amtab',
+    label: 'AMTAB Bari',
+    shortCode: 'AMTAB',
+    ringColor: '#203472',
+    mainColor: '#203472',
+    crownColor: '#1E40AF',
+    roadmapColor: '#203472',
+    roadmapTextColor: '#FFFFFF',
+    iconUrl: '/icons/operators/amtab.svg',
+    isRailOrCoach: false,
+  },
+  arriva: {
+    key: 'arriva',
+    label: 'Arriva Italia',
+    shortCode: 'ARRIVA',
+    ringColor: '#007A87',
+    mainColor: '#007A87',
+    crownColor: '#0F766E',
+    roadmapColor: '#007A87',
+    roadmapTextColor: '#FFFFFF',
+    iconUrl: '/icons/operators/arriva.svg',
+    isRailOrCoach: false,
+  },
+  tplfvg: {
+    key: 'tplfvg',
+    label: 'TPL FVG',
+    shortCode: 'FVG',
+    ringColor: '#008896',
+    mainColor: '#008896',
+    crownColor: '#0E7490',
+    roadmapColor: '#008896',
+    roadmapTextColor: '#FFFFFF',
+    iconUrl: '/icons/operators/tplfvg.svg',
+    isRailOrCoach: false,
+  },
+  tep: {
+    key: 'tep',
+    label: 'TEP Parma',
+    shortCode: 'TEP',
+    ringColor: '#1152BA',
+    mainColor: '#1152BA',
+    crownColor: '#1D4ED8',
+    roadmapColor: '#1152BA',
+    roadmapTextColor: '#FFFFFF',
+    iconUrl: '/icons/operators/tep.svg',
+    isRailOrCoach: false,
+  },
+  busitalia: {
+    key: 'busitalia',
+    label: 'Busitalia',
+    shortCode: 'BUSIT',
+    ringColor: '#006664',
+    mainColor: '#006664',
+    crownColor: '#DD052B',
+    roadmapColor: '#006664',
+    roadmapTextColor: '#FFFFFF',
+    iconUrl: '/icons/operators/busitalia.svg',
+    isRailOrCoach: false,
+  },
+  amts: {
+    key: 'amts',
+    label: 'AMTS Catania',
+    shortCode: 'AMTS',
+    ringColor: '#D42427',
+    mainColor: '#D42427',
+    crownColor: '#266295',
+    roadmapColor: '#D42427',
+    roadmapTextColor: '#FFFFFF',
+    iconUrl: '/icons/operators/amts.svg',
+    isRailOrCoach: false,
+  },
+  atm_messina: {
+    key: 'atm_messina',
+    label: 'ATM Messina',
+    shortCode: 'ATM ME',
+    ringColor: '#E54F43',
+    mainColor: '#E54F43',
+    crownColor: '#F0E830',
+    roadmapColor: '#E54F43',
+    roadmapTextColor: '#FFFFFF',
+    iconUrl: '/icons/operators/atm-messina.svg',
+    isRailOrCoach: false,
+  },
+  seta: {
+    key: 'seta',
+    label: 'SETA Emilia',
+    shortCode: 'SETA',
+    ringColor: '#005CA9',
+    mainColor: '#005CA9',
+    crownColor: '#0284C7',
+    roadmapColor: '#005CA9',
+    roadmapTextColor: '#FFFFFF',
+    iconUrl: '',
+    isRailOrCoach: false,
+  },
+  start_romagna: {
+    key: 'start_romagna',
+    label: 'Start Romagna',
+    shortCode: 'START',
+    ringColor: '#005CA9',
+    mainColor: '#005CA9',
+    crownColor: '#2563EB',
+    roadmapColor: '#005CA9',
+    roadmapTextColor: '#FFFFFF',
+    iconUrl: '',
+    isRailOrCoach: false,
+  },
+  autoguidovie: {
+    key: 'autoguidovie',
+    label: 'Autoguidovie',
+    shortCode: 'AGI',
+    ringColor: '#005CA9',
+    mainColor: '#005CA9',
+    crownColor: '#1D4ED8',
+    roadmapColor: '#005CA9',
+    roadmapTextColor: '#FFFFFF',
+    iconUrl: '',
+    isRailOrCoach: false,
+  },
+  brescia_trasporti: {
+    key: 'brescia_trasporti',
+    label: 'Brescia Trasporti',
+    shortCode: 'BS',
+    ringColor: '#0072CE',
+    mainColor: '#0072CE',
+    crownColor: '#0284C7',
+    roadmapColor: '#0072CE',
+    roadmapTextColor: '#FFFFFF',
+    iconUrl: '',
+    isRailOrCoach: false,
+  },
+  ctm: {
+    key: 'ctm',
+    label: 'CTM Cagliari',
+    shortCode: 'CTM',
+    ringColor: '#0072CE',
+    mainColor: '#0072CE',
+    crownColor: '#F59E0B',
+    roadmapColor: '#0072CE',
+    roadmapTextColor: '#FFFFFF',
+    iconUrl: '',
+    isRailOrCoach: false,
+  },
+  atv: {
+    key: 'atv',
+    label: 'ATV Verona',
+    shortCode: 'ATV',
+    ringColor: '#006847',
+    mainColor: '#006847',
+    crownColor: '#15803D',
+    roadmapColor: '#006847',
+    roadmapTextColor: '#FFFFFF',
+    iconUrl: '',
+    isRailOrCoach: false,
+  },
+  asf: {
+    key: 'asf',
+    label: 'ASF Como',
+    shortCode: 'ASF',
+    ringColor: '#0066B3',
+    mainColor: '#0066B3',
+    crownColor: '#0284C7',
+    roadmapColor: '#0066B3',
+    roadmapTextColor: '#FFFFFF',
+    iconUrl: '',
+    isRailOrCoach: false,
+  },
+  apam: {
+    key: 'apam',
+    label: 'APAM Mantova',
+    shortCode: 'APAM',
+    ringColor: '#D92027',
+    mainColor: '#D92027',
+    crownColor: '#B91C1C',
+    roadmapColor: '#D92027',
+    roadmapTextColor: '#FFFFFF',
+    iconUrl: '',
+    isRailOrCoach: false,
+  },
+  sta: {
+    key: 'sta',
+    label: 'Südtirolmobil',
+    shortCode: 'STA',
+    ringColor: '#1D3557',
+    mainColor: '#1D3557',
+    crownColor: '#D52B1E',
+    roadmapColor: '#1D3557',
+    roadmapTextColor: '#FFFFFF',
+    iconUrl: '',
+    isRailOrCoach: false,
+  },
+  contram: {
+    key: 'contram',
+    label: 'Contram Marche',
+    shortCode: 'CONTRAM',
+    ringColor: '#005B9A',
+    mainColor: '#005B9A',
+    crownColor: '#0284C7',
+    roadmapColor: '#005B9A',
+    roadmapTextColor: '#FFFFFF',
+    iconUrl: '',
+    isRailOrCoach: false,
+  },
+  grandabus: {
+    key: 'grandabus',
+    label: 'GrandaBus',
+    shortCode: 'GB',
+    ringColor: '#005CA9',
+    mainColor: '#005CA9',
+    crownColor: '#E30613',
+    roadmapColor: '#005CA9',
+    roadmapTextColor: '#FFFFFF',
+    iconUrl: '',
+    isRailOrCoach: false,
+  },
+  miccolis: {
+    key: 'miccolis',
+    label: 'Miccolis',
+    shortCode: 'MIC',
+    ringColor: '#005A9C',
+    mainColor: '#005A9C',
+    crownColor: '#0284C7',
+    roadmapColor: '#005A9C',
+    roadmapTextColor: '#FFFFFF',
+    iconUrl: '',
+    isRailOrCoach: false,
+  },
+  calabria_tpl: {
+    key: 'calabria_tpl',
+    label: 'Calabria TPL',
+    shortCode: 'CAL',
+    ringColor: '#006B6B',
+    mainColor: '#006B6B',
+    crownColor: '#0F766E',
+    roadmapColor: '#006B6B',
+    roadmapTextColor: '#FFFFFF',
+    iconUrl: '',
+    isRailOrCoach: false,
+  },
+  hsl: {
+    key: 'hsl',
+    label: 'HSL Helsinki',
+    shortCode: 'HSL',
+    ringColor: '#007AC9',
+    mainColor: '#007AC9',
+    crownColor: '#00985F',
+    roadmapColor: '#007AC9',
+    roadmapTextColor: '#FFFFFF',
+    iconUrl: '',
+    isRailOrCoach: false,
+  },
+  mbta: {
+    key: 'mbta',
+    label: 'MBTA Boston',
+    shortCode: 'MBTA',
+    ringColor: '#18181B',
+    mainColor: '#18181B',
+    crownColor: '#3F3F46',
+    roadmapColor: '#18181B',
+    roadmapTextColor: '#FFFFFF',
+    iconUrl: '/icons/operators/mbta.svg',
+    isRailOrCoach: false,
+  },
+  tfl: {
+    key: 'tfl',
+    label: 'TfL London',
+    shortCode: 'TfL',
+    ringColor: '#000F9F',
+    mainColor: '#000F9F',
+    crownColor: '#E32017',
+    roadmapColor: '#000F9F',
+    roadmapTextColor: '#FFFFFF',
+    iconUrl: '/icons/operators/tfl.svg',
     isRailOrCoach: false,
   },
   metro_it: {
@@ -264,6 +702,8 @@ export const OPERATOR_LOGOS: Record<OperatorLogoKey, OperatorLogoInfo> = {
     ringColor: '#E31E24',
     mainColor: '#E31E24',
     crownColor: '#B91C1C',
+    roadmapColor: '#E31E24',
+    roadmapTextColor: '#FFFFFF',
     iconUrl: '/icons/operators/metro_it.png',
     isRailOrCoach: false,
   },
@@ -357,11 +797,101 @@ function matchOperatorInText(
   if (/\bgtt\b|torino-gtt|torino-metro/i.test(text)) {
     return OPERATOR_LOGOS.gtt;
   }
+  if (/messina-atm|atm\s*messina/i.test(text)) {
+    return OPERATOR_LOGOS.atm_messina;
+  }
+  if (/autoguidovie|milano-autoguidovie/i.test(text)) {
+    return OPERATOR_LOGOS.autoguidovie;
+  }
   if (/\batm\b|milano-atm/i.test(text)) {
     return OPERATOR_LOGOS.atm;
   }
   if (/\batac\b|roma-atac|roma-metro/i.test(text)) {
     return OPERATOR_LOGOS.atac;
+  }
+  if (/\btper\b|bologna-tper/i.test(text)) {
+    return OPERATOR_LOGOS.tper;
+  }
+  if (/autolinee\s*toscane|firenze-toscana|firenze-at|toscana-at|at-bus/i.test(text)) {
+    return OPERATOR_LOGOS.autolinee_toscane;
+  }
+  if (/\bactv\b|venezia-actv|venezia-vaporetti/i.test(text)) {
+    return OPERATOR_LOGOS.actv;
+  }
+  if (/\banm\b|napoli-anm/i.test(text)) {
+    return OPERATOR_LOGOS.anm;
+  }
+  if (/\bamt\b|genova-amt/i.test(text)) {
+    return OPERATOR_LOGOS.amt;
+  }
+  if (/cotral|lazio-cotral/i.test(text)) {
+    return OPERATOR_LOGOS.cotral;
+  }
+  if (/trentino[\s-]*trasporti/i.test(text)) {
+    return OPERATOR_LOGOS.trentino_trasporti;
+  }
+  if (/amtab|bari-amtab/i.test(text)) {
+    return OPERATOR_LOGOS.amtab;
+  }
+  if (/arriva|valledaosta-aosta/i.test(text)) {
+    return OPERATOR_LOGOS.arriva;
+  }
+  if (/tpl\s*fvg|fvg-tplfvg/i.test(text)) {
+    return OPERATOR_LOGOS.tplfvg;
+  }
+  if (/\btep\b|parma-tep/i.test(text)) {
+    return OPERATOR_LOGOS.tep;
+  }
+  if (/busitalia|veneto-busitalia/i.test(text)) {
+    return OPERATOR_LOGOS.busitalia;
+  }
+  if (/amts|catania-amts/i.test(text)) {
+    return OPERATOR_LOGOS.amts;
+  }
+  if (/\bseta\b|(?:modena|piacenza|reggio)-seta/i.test(text)) {
+    return OPERATOR_LOGOS.seta;
+  }
+  if (/start\s*romagna|romagna-start/i.test(text)) {
+    return OPERATOR_LOGOS.start_romagna;
+  }
+  if (/brescia[\s-]*(?:trasporti|mobilit)/i.test(text)) {
+    return OPERATOR_LOGOS.brescia_trasporti;
+  }
+  if (/\bctm\b|cagliari-ctm/i.test(text)) {
+    return OPERATOR_LOGOS.ctm;
+  }
+  if (/\batv\b|verona-atv/i.test(text)) {
+    return OPERATOR_LOGOS.atv;
+  }
+  if (/\basf\b|como-asf/i.test(text)) {
+    return OPERATOR_LOGOS.asf;
+  }
+  if (/apam|mantova-apam/i.test(text)) {
+    return OPERATOR_LOGOS.apam;
+  }
+  if (/s[uü]dtirol|altoadige-sta/i.test(text)) {
+    return OPERATOR_LOGOS.sta;
+  }
+  if (/contram|marche-contram/i.test(text)) {
+    return OPERATOR_LOGOS.contram;
+  }
+  if (/grandabus|cuneo-grandabus/i.test(text)) {
+    return OPERATOR_LOGOS.grandabus;
+  }
+  if (/miccolis|puglia-miccolis/i.test(text)) {
+    return OPERATOR_LOGOS.miccolis;
+  }
+  if (/calabria-tpl/i.test(text)) {
+    return OPERATOR_LOGOS.calabria_tpl;
+  }
+  if (/\bhsl\b|helsinki-hsl/i.test(text)) {
+    return OPERATOR_LOGOS.hsl;
+  }
+  if (/mbta|boston-mbta/i.test(text)) {
+    return OPERATOR_LOGOS.mbta;
+  }
+  if (/\btfl\b|london-tfl/i.test(text)) {
+    return OPERATOR_LOGOS.tfl;
   }
   if (vehicleType === 'metro') {
     return OPERATOR_LOGOS.metro_it;
@@ -448,16 +978,24 @@ export function OperatorBadge({
   size?: 'xs' | 'sm' | 'md' | 'circle';
   className?: string;
 }) {
+  if (!info.iconUrl) return null;
+
+  const isSvg = info.iconUrl.endsWith('.svg');
   const boxCls =
     size === 'circle'
-      ? 'h-10 w-auto rounded-md'
+      ? isSvg
+        ? 'h-10 max-w-[78px] w-auto rounded-lg px-1.5 py-1'
+        : 'h-10 w-auto rounded-md'
       : size === 'xs'
-        ? 'h-4 w-4 rounded-sm'
+        ? 'h-4 w-5 rounded-sm px-0.5'
         : size === 'md'
-          ? 'h-6 w-7 rounded-md'
-          : 'h-5 w-6 rounded-md';
+          ? 'h-6 w-8 rounded-md px-0.5'
+          : 'h-5 w-7 rounded-md px-0.5';
 
-  const imgCls = size === 'circle' ? 'h-full w-full object-cover' : 'h-full w-full object-contain';
+  const imgCls =
+    size === 'circle' && !isSvg
+      ? 'h-full w-full object-cover'
+      : 'h-full w-full object-contain';
 
   return (
     <span
@@ -504,10 +1042,53 @@ const SHARING_BRAND_PILLS: Array<{ match: RegExp; name: string; short: string; b
 
 export interface TripLegVisual {
   logo: OperatorLogoInfo | null;
+  metroVisual?: MetroLineVisual | null;
   lineCode: string;
   lineBg: string;
   lineFg: string;
   sharingBrand?: { name: string; short: string; bg: string; fg: string };
+}
+
+function resolveOperatorVehicleColor(
+  logo: OperatorLogoInfo | null,
+  vehicleType?: VehicleType,
+): { hex: string; fgHex: string } | null {
+  if (!logo || logo.key === 'metro_it') return null;
+  if (logo.key === 'hsl') {
+    if (vehicleType === 'tram') return { hex: '#00985F', fgHex: '#FFFFFF' };
+    if (vehicleType === 'train') return { hex: '#8C4799', fgHex: '#FFFFFF' };
+    if (vehicleType === 'ship') return { hex: '#00B9E4', fgHex: '#111827' };
+    if (vehicleType === 'bus') return { hex: '#007AC9', fgHex: '#FFFFFF' };
+  }
+  return { hex: logo.roadmapColor, fgHex: logo.roadmapTextColor };
+}
+
+export function resolveRoadmapColor(
+  q: ResolveOperatorQuery & { lat?: number; lon?: number; city?: string },
+): { hex: string; fgHex: string } {
+  const metro = resolveMetroLineVisual({
+    line: q.line || q.callsign,
+    vehicleType: q.vehicleType,
+    operator: q.operator,
+    source: q.source,
+    feedId: q.feedId,
+    city: q.city,
+    lat: q.lat,
+    lon: q.lon,
+  });
+  if (metro) {
+    return { hex: metro.hex, fgHex: metro.fgHex };
+  }
+
+  const logo = resolveOperatorLogo(q);
+  const opColor = resolveOperatorVehicleColor(logo, q.vehicleType);
+  if (opColor) {
+    return opColor;
+  }
+
+  const fallbackHex =
+    (q.vehicleType && CATEGORY_THEMES[q.vehicleType]?.hex) || '#2563EB';
+  return { hex: fallbackHex, fgHex: '#FFFFFF' };
 }
 
 export function resolveTripLegVisual(leg: {
@@ -516,6 +1097,8 @@ export function resolveTripLegVisual(leg: {
   operator?: string;
   line?: string;
   source?: string;
+  fromLat?: number;
+  fromLon?: number;
 }): TripLegVisual {
   const rawLine = (leg.line || '').trim();
   const normalizedLine = rawLine.replace(/^(FlixBus|Italo|Frecciarossa|Intercity)\s+/i, '').trim() || rawLine;
@@ -545,22 +1128,40 @@ export function resolveTripLegVisual(leg: {
       : null;
 
   if (leg.vehicleType === 'metro') {
-    const code = /^[1-5]$/.test(rawLine) ? `M${rawLine}` : rawLine.toUpperCase() || 'M';
-    const metroBg = METRO_LINE_COLORS[rawLine.toUpperCase()] || METRO_LINE_COLORS[code] || '#DB2777';
+    const metroVisual = resolveMetroLineVisual({
+      line: rawLine,
+      vehicleType: 'metro',
+      operator: leg.operator,
+      source: leg.source,
+      feedId: leg.source,
+      lat: leg.fromLat,
+      lon: leg.fromLon,
+    });
+    const code =
+      metroVisual?.code ||
+      (/^[1-5]$/.test(rawLine) ? `M${rawLine}` : rawLine.toUpperCase() || 'M');
+    const metroBg =
+      metroVisual?.hex ||
+      METRO_LINE_COLORS[rawLine.toUpperCase()] ||
+      METRO_LINE_COLORS[code] ||
+      '#DB2777';
     return {
       logo,
+      metroVisual,
       lineCode: code,
       lineBg: metroBg,
-      lineFg: '#FFFFFF',
+      lineFg: metroVisual?.fgHex || '#FFFFFF',
     };
   }
+
+  const opColor = resolveOperatorVehicleColor(logo, leg.vehicleType);
 
   if (leg.vehicleType === 'tram') {
     return {
       logo,
       lineCode: normalizedLine || 'Tram',
-      lineBg: '#15803D',
-      lineFg: '#FFFFFF',
+      lineBg: opColor?.hex || '#15803D',
+      lineFg: opColor?.fgHex || '#FFFFFF',
     };
   }
 
@@ -569,27 +1170,17 @@ export function resolveTripLegVisual(leg: {
     return {
       logo,
       lineCode: isFlix ? (normalizedLine && !/flixbus/i.test(normalizedLine) ? normalizedLine : 'FlixBus') : normalizedLine || 'Bus',
-      lineBg: isFlix ? '#65A30D' : '#EA580C',
-      lineFg: '#FFFFFF',
+      lineBg: opColor?.hex || '#EA580C',
+      lineFg: opColor?.fgHex || '#FFFFFF',
     };
   }
 
   if (leg.vehicleType === 'train') {
-    const railBg =
-      logo?.key === 'italo'
-        ? '#7F1D1D'
-        : logo?.key === 'frecciarossa'
-          ? '#D90429'
-          : logo?.key === 'trenord'
-            ? '#15803D'
-            : logo?.key === 'regionale'
-              ? '#0F766E'
-              : '#14171C';
     return {
       logo,
       lineCode: rawLine || logo?.shortCode || 'Treno',
-      lineBg: railBg,
-      lineFg: '#FFFFFF',
+      lineBg: opColor?.hex || '#14171C',
+      lineFg: opColor?.fgHex || '#FFFFFF',
     };
   }
 
@@ -597,8 +1188,8 @@ export function resolveTripLegVisual(leg: {
     return {
       logo,
       lineCode: rawLine || 'Nave',
-      lineBg: '#B45309',
-      lineFg: '#FFFFFF',
+      lineBg: opColor?.hex || '#B45309',
+      lineFg: opColor?.fgHex || '#FFFFFF',
     };
   }
 
