@@ -135,9 +135,11 @@ export function buildFeedClassifier(
     if (cfg?.useRawLabelAsCallsign) {
       const cleanRoute = cfg.fixedCleanRoute
         ? cfg.fixedCleanRoute
-        : cfg.firstTokenAsCleanRoute
-          ? labelTrimmed.split(/\s+/)[0] || clean || undefined
-          : clean || undefined;
+        : clean && clean.length <= 6 && !/^\d{4,}$/.test(clean)
+          ? clean
+          : cfg.firstTokenAsCleanRoute
+            ? labelTrimmed.split(/\s+/)[0] || clean || undefined
+            : clean || undefined;
       return {
         type: def.defaultType,
         cleanRoute,

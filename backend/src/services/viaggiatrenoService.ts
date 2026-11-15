@@ -15,6 +15,25 @@ export interface ViaggiatrenoTrainHint {
   cancelled?: boolean;
   origin?: string;
   destination?: string;
+  board?: 'departure' | 'arrival' | 'through';
+}
+
+export interface ViaggiatrenoDetailedStatus {
+  trainNumber: string;
+  category?: string;
+  origin?: string;
+  destination?: string;
+  delaySec?: number;
+  cancelled?: boolean;
+  arrived?: boolean;
+  lastDetectedStopName?: string;
+  stops: Array<{
+    name: string;
+    scheduledTimeMs?: number;
+    realTimeMs?: number;
+    delaySec?: number;
+    platform?: string;
+  }>;
 }
 
 interface CachedBoard {
@@ -35,6 +54,10 @@ function normalizeStationKey(name: string): string {
 export class ViaggiatrenoService {
   private readonly stationIdCache = new Map<string, { id: string | null; expiresAt: number }>();
   private readonly boardCache = new Map<string, CachedBoard>();
+  private readonly trainStatusCache = new Map<
+    string,
+    { status: ViaggiatrenoDetailedStatus | null; expiresAt: number }
+  >();
   private readonly fetchImpl: typeof fetch;
   private cooldownUntil = 0;
 
@@ -169,6 +192,13 @@ export class ViaggiatrenoService {
               : undefined;
 
           const prev = byTrainNum.get(trainNumber);
+          const nextBoard: 'departure' | 'arrival' | 'through' = isArrival
+            ? prev?.board === 'departure' || prev?.board === 'through'
+              ? 'through'
+              : 'arrival'
+            : prev?.board === 'arrival' || prev?.board === 'through'
+              ? 'through'
+              : 'departure';
           byTrainNum.set(trainNumber, {
             trainNumber,
             category: category || prev?.category,
@@ -180,6 +210,7 @@ export class ViaggiatrenoService {
             cancelled: cancelled || prev?.cancelled,
             origin: origin || prev?.origin,
             destination: destination || prev?.destination,
+            board: nextBoard,
           });
         }
       };
@@ -199,6 +230,113 @@ export class ViaggiatrenoService {
     } catch {
       this.cooldownUntil = Date.now() + 45_000;
       return new Map();
+    }
+  }
+
+  async getTrainStatusByNumber(trainNumber: string): Promise<ViaggiatrenoDetailedStatus | null> {
+    if (Date.now() < this.cooldownUntil) return null;
+    const cleanNum = trainNumber.replace(/\D/g, '').trim();
+    if (!cleanNum) return null;
+
+    const cached = this.trainStatusCache.get(cleanNum);
+    if (cached && cached.expiresAt > Date.now()) {
+      return cached.status;
+    }
+
+    try {
+      const autoUrl = `${VIAGGIATRENO_BASE}/cercaNumeroTrenoTrenoAutocomplete/${encodeURIComponent(cleanNum)}`;
+      const autoRes = await this.fetchImpl(autoUrl, {
+        headers: { Accept: 'application/json', 'User-Agent': 'Mozilla/5.0' },
+        signal: AbortSignal.timeout(TIMEOUT_MS),
+      });
+      if (!autoRes.ok) return null;
+      const autoText = await autoRes.text();
+      const firstLine = autoText
+        .split(/\r?\n/)
+        .map((l) => l.trim())
+        .find((l) => l.includes('|'));
+      if (!firstLine) {
+        this.trainStatusCache.set(cleanNum, { status: null, expiresAt: Date.now() + BOARD_CACHE_TTL_MS });
+        return null;
+      }
+      const rhs = firstLine.split('|')[1]?.trim() || '';
+      const parts = rhs.split('-');
+      const originCode = parts[1];
+      const depEpoch = parts[2];
+      if (!originCode) return null;
+
+      const pathSuffix = depEpoch
+        ? `${encodeURIComponent(originCode)}/${encodeURIComponent(cleanNum)}/${encodeURIComponent(depEpoch)}`
+        : `${encodeURIComponent(originCode)}/${encodeURIComponent(cleanNum)}`;
+      const detailUrl = `${VIAGGIATRENO_BASE}/andamentoTreno/${pathSuffix}`;
+      const detailRes = await this.fetchImpl(detailUrl, {
+        headers: { Accept: 'application/json', 'User-Agent': 'Mozilla/5.0' },
+        signal: AbortSignal.timeout(TIMEOUT_MS),
+      });
+      if (!detailRes.ok) return null;
+      const data = (await detailRes.json()) as Record<string, unknown> | null;
+      if (!data) return null;
+
+      const ritardo =
+        typeof data.ritardo === 'number' && Number.isFinite(data.ritardo)
+          ? Math.round(data.ritardo) * 60
+          : undefined;
+      const cancelled = data.provvedimento === 1 || data.provvedimento === '1';
+      const arrived = Boolean(data.arrivato);
+      const lastDetectedStopName =
+        typeof data.stazioneUltimoRilevamento === 'string' &&
+        data.stazioneUltimoRilevamento.trim() &&
+        !/--/.test(data.stazioneUltimoRilevamento)
+          ? data.stazioneUltimoRilevamento.trim()
+          : undefined;
+
+      const rawFermate = Array.isArray(data.fermate)
+        ? (data.fermate as Array<Record<string, unknown>>)
+        : [];
+      const stops: ViaggiatrenoDetailedStatus['stops'] = [];
+      for (const f of rawFermate) {
+        const sName = typeof f.stazione === 'string' ? f.stazione.trim() : '';
+        if (!sName) continue;
+        const sched = Number(f.partenza_teorica ?? f.arrivo_teorica ?? f.programmata ?? NaN);
+        const eff = Number(f.partenzaReale ?? f.arrivoReale ?? f.effettiva ?? NaN);
+        const fDelay =
+          typeof f.ritardo === 'number' && Number.isFinite(f.ritardo)
+            ? Math.round(f.ritardo) * 60
+            : undefined;
+        const plat = String(
+          f.binarioEffettivoPartenzaDescrizione ||
+            f.binarioProgrammatoPartenzaDescrizione ||
+            f.binarioEffettivoArrivoDescrizione ||
+            f.binarioProgrammatoArrivoDescrizione ||
+            '',
+        ).trim();
+        stops.push({
+          name: sName,
+          scheduledTimeMs: Number.isFinite(sched) && sched > 1_000_000_000_000 ? sched : undefined,
+          realTimeMs: Number.isFinite(eff) && eff > 1_000_000_000_000 ? eff : undefined,
+          delaySec: fDelay,
+          platform: plat || undefined,
+        });
+      }
+
+      const status: ViaggiatrenoDetailedStatus = {
+        trainNumber: cleanNum,
+        category: typeof data.categoria === 'string' ? data.categoria.trim().toUpperCase() : undefined,
+        origin: typeof data.origine === 'string' ? data.origine.trim() : undefined,
+        destination: typeof data.destinazione === 'string' ? data.destinazione.trim() : undefined,
+        delaySec: ritardo,
+        cancelled: cancelled || undefined,
+        arrived,
+        lastDetectedStopName,
+        stops,
+      };
+      this.trainStatusCache.set(cleanNum, {
+        status,
+        expiresAt: Date.now() + BOARD_CACHE_TTL_MS,
+      });
+      return status;
+    } catch {
+      return null;
     }
   }
 }

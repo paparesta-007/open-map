@@ -88,6 +88,64 @@ export async function createServerApp(options?: {
     };
   });
 
+  fastify.get<{ Params: { id: string } }>('/api/vehicles/:id', async (req, reply) => {
+    const decodedId = decodeURIComponent(req.params.id);
+    if (decodedId.startsWith('trip:')) {
+      const rest = decodedId.slice(5);
+      const colonIdx = rest.indexOf(':');
+      if (colonIdx > 0) {
+        const res = await routeService.getTripStatus(rest.slice(0, colonIdx), rest.slice(colonIdx + 1));
+        if (res) return { vehicle: res.vehicle, route: res.route };
+      }
+      return reply.code(404).send({ error: 'Corsa non trovata' });
+    }
+    const vehicle = store.get(decodedId);
+    if (!vehicle) {
+      return reply.code(404).send({ error: 'Veicolo non trovato o scaduto' });
+    }
+    return { vehicle };
+  });
+
+  fastify.get<{
+    Querystring: {
+      feedId?: string;
+      tripId?: string;
+      stopId?: string;
+      line?: string;
+      destination?: string;
+      scheduledTimeMs?: string;
+      realTimeMs?: string;
+      delaySec?: string;
+      isCancelled?: string;
+      isPassed?: string;
+      platformLabel?: string;
+    };
+  }>('/api/trips/status', async (req, reply) => {
+    const feedId = req.query.feedId?.trim() ?? '';
+    const tripId = req.query.tripId?.trim() ?? '';
+    if (!feedId || !tripId) {
+      return reply.code(400).send({ error: 'feedId e tripId richiesti' });
+    }
+    const schedMs = req.query.scheduledTimeMs !== undefined ? Number(req.query.scheduledTimeMs) : undefined;
+    const rtMs = req.query.realTimeMs !== undefined ? Number(req.query.realTimeMs) : undefined;
+    const dSec = req.query.delaySec !== undefined ? Number(req.query.delaySec) : undefined;
+    const res = await routeService.getTripStatus(feedId, tripId, {
+      stopId: req.query.stopId?.trim() || undefined,
+      line: req.query.line?.trim() || undefined,
+      destination: req.query.destination?.trim() || undefined,
+      scheduledTimeMs: Number.isFinite(schedMs) ? schedMs : undefined,
+      realTimeMs: Number.isFinite(rtMs) ? rtMs : undefined,
+      delaySec: Number.isFinite(dSec) ? dSec : undefined,
+      isCancelled: req.query.isCancelled === 'true' || req.query.isCancelled === '1',
+      isPassed: req.query.isPassed === 'true' || req.query.isPassed === '1',
+      platformLabel: req.query.platformLabel?.trim() || undefined,
+    });
+    if (!res) {
+      return reply.code(404).send({ error: 'Corsa non trovata' });
+    }
+    return res;
+  });
+
   fastify.get<{ Params: { id: string } }>('/api/vehicles/:id/route', async (req, reply) => {
     const decodedId = decodeURIComponent(req.params.id);
     const details = await routeService.getVehicleRoute(decodedId);
@@ -206,14 +264,28 @@ export async function createServerApp(options?: {
   });
 
   fastify.get<{
-    Querystring: { feedId?: string; line?: string };
+    Querystring: {
+      feedId?: string;
+      line?: string;
+      stopId?: string;
+      stopName?: string;
+      lat?: string;
+      lon?: string;
+    };
   }>('/api/lines/timetable', async (req, reply) => {
     const feedId = req.query.feedId?.trim() ?? '';
     const line = req.query.line?.trim() ?? '';
     if (!feedId || !line) {
       return reply.code(400).send({ error: 'feedId e line richiesti' });
     }
-    const timetable = await routeService.getLineTimetable(feedId, line);
+    const lat = req.query.lat !== undefined ? Number(req.query.lat) : undefined;
+    const lon = req.query.lon !== undefined ? Number(req.query.lon) : undefined;
+    const timetable = await routeService.getLineTimetable(feedId, line, {
+      stopId: req.query.stopId?.trim() || undefined,
+      stopName: req.query.stopName?.trim() || undefined,
+      lat: Number.isFinite(lat) ? lat : undefined,
+      lon: Number.isFinite(lon) ? lon : undefined,
+    });
     if (!timetable) {
       return reply.code(404).send({ error: 'Tabella oraria non trovata per questa linea' });
     }
@@ -534,7 +606,7 @@ export async function createServerApp(options?: {
   });
 
   fastify.get<{
-    Querystring: { q?: string; lat?: string; lon?: string; remotePlaces?: string };
+    Querystring: { q?: string; lat?: string; lon?: string; remotePlaces?: string; limit?: string };
   }>('/api/search', async (req) => {
     const q = (req.query.q ?? '').trim();
     const lat = req.query.lat !== undefined ? Number(req.query.lat) : undefined;
@@ -542,6 +614,8 @@ export async function createServerApp(options?: {
     const refLat = Number.isFinite(lat) ? lat : undefined;
     const refLon = Number.isFinite(lon) ? lon : undefined;
     const allowRemote = req.query.remotePlaces !== '0' && req.query.remotePlaces !== 'false';
+    const rawLimit = Number(req.query.limit);
+    const placeLimit = Number.isFinite(rawLimit) ? Math.min(12, Math.max(5, rawLimit)) : 10;
 
     if (q.length < 2) {
       return {
@@ -561,7 +635,7 @@ export async function createServerApp(options?: {
     const [stops, routes, places] = await Promise.all([
       routeService.searchStops(q, refLat, refLon, 8),
       routeService.searchRoutes(q, refLat, refLon, 6),
-      geocodingService.searchPlaces(q, refLat, refLon, 5, { allowRemote }),
+      geocodingService.searchPlaces(q, refLat, refLon, placeLimit, { allowRemote }),
     ]);
 
     return {

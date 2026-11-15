@@ -704,4 +704,342 @@ describe('Live Timing, Coincidence Recovery, Rail Sync & Complete Timetables', (
     expect(opt.totalDurationSec).toBe(Math.round((opt.arrivalMs - opt.departureMs) / 1000));
     expect(opt.totalDurationSec).toBeGreaterThanOrEqual(1020);
   });
+
+  it('deduplicates coupled/split same-platform rail trips & identical bus replacements, and splits terminus arrivals vs departures', async () => {
+    const store = new InMemorySpatialStore(60_000);
+    const railFeed = createBaseFeeds()[1];
+    const mockViaggiatreno = {
+      getStationTrainHints: async () =>
+        new Map<string, ViaggiatrenoTrainHint>([
+          [
+            '2011',
+            {
+              trainNumber: '2011',
+              category: 'RV',
+              platform: '3',
+              origin: 'SAVONA',
+              destination: 'TORINO PORTA NUOVA',
+              board: 'arrival',
+            },
+          ],
+          [
+            '9540',
+            {
+              trainNumber: '9540',
+              category: 'FR',
+              platform: '8',
+              origin: 'TORINO PORTA NUOVA',
+              destination: 'ROMA TERMINI',
+              board: 'departure',
+            },
+          ],
+        ]),
+    } as unknown as ViaggiatrenoService;
+
+    const rs = new RouteService(store, [railFeed], {
+      maxStaticFeeds: 2,
+      viaggiatreno: mockViaggiatreno,
+      routeGeometry: new RouteGeometryService({ enabled: false }),
+    });
+
+    const idx = buildCompactGtfsIndex(
+      new Map<string, string>([
+        [
+          'stops.txt',
+          [
+            'stop_id,stop_name,stop_lat,stop_lon,location_type,parent_station,platform_code',
+            'S00219,TORINO PORTA NUOVA,45.0619,7.6786,1,,',
+            'S00219:platform:5,TORINO PORTA NUOVA,45.0619,7.6786,0,S00219,5',
+          ].join('\n'),
+        ],
+        [
+          'routes.txt',
+          [
+            'route_id,route_short_name,route_long_name,route_type',
+            'R_REG_A,REG,Torino - Cuneo,2',
+            'R_REG_B,REG,Torino - Limone,2',
+            'R_BUS_1,BUS,Torino - Fossano,2',
+            'R_RV,RV,Savona - Torino,2',
+            'R_FR,FR,Torino - Roma,2',
+          ].join('\n'),
+        ],
+        [
+          'trips.txt',
+          [
+            'route_id,service_id,trip_id,trip_headsign,direction_id',
+            'R_REG_A,SVC1,T_CUNEO,CUNEO,0',
+            'R_REG_B,SVC1,T_LIMONE,LIMONE,0',
+            'R_BUS_1,SVC1,T_BUS_1,FOSSANO,0',
+            'R_BUS_1,SVC1,T_BUS_2,FOSSANO,0',
+            'R_RV,SVC1,T_RV_2011,TORINO PORTA NUOVA,1',
+            'R_FR,SVC1,T_FR_9540,ROMA TERMINI,0',
+          ].join('\n'),
+        ],
+      ]),
+    );
+    rs.seedStaticIndex('italia-trenitalia', idx);
+
+    const nowSec = Math.round((Date.now() - getZonedDayInfo(undefined, Date.now()).midnightEpochMs) / 1000) + 1200;
+    const caches = getInternalCaches(rs);
+    caches.stopScheduleCache.set('italia-trenitalia:S00219', {
+      createdAt: Date.now(),
+      byTrip: new Map([
+        ['T_BUS_1', { sec: nowSec + 420, seq: 1 }],
+        ['T_BUS_2', { sec: nowSec + 420, seq: 1 }],
+        ['T_RV_2011', { sec: nowSec + 120, seq: 12 }],
+        ['T_FR_9540', { sec: nowSec + 600, seq: 1 }],
+      ]),
+    });
+    caches.stopScheduleCache.set('italia-trenitalia:S00219:platform:5', {
+      createdAt: Date.now(),
+      byTrip: new Map([
+        ['T_CUNEO', { sec: nowSec + 900, seq: 1 }],
+        ['T_LIMONE', { sec: nowSec + 900, seq: 1 }],
+      ]),
+    });
+
+    const board = await rs.getStopArrivals('S00219', {
+      feedId: 'italia-trenitalia',
+      lat: 45.0619,
+      lon: 7.6786,
+      name: 'TORINO PORTA NUOVA',
+      includeSiblings: true,
+    });
+
+    // Duplicate BUS (11:32 FOSSANO x2) -> collapsed into 1 row
+    const busRows = board.arrivals.filter((a) => a.line === 'BUS' && a.destination === 'FOSSANO');
+    expect(busRows.length).toBe(1);
+
+    // Coupled/split REG on Bin. 5 (CUNEO + LIMONE at same minute & track) -> collapsed into 1 row
+    const regRows = board.arrivals.filter((a) => a.line === 'REG' && a.platformLabel === 'Bin. 5');
+    expect(regRows.length).toBe(1);
+    expect(regRows[0].destination).toBe('CUNEO / LIMONE');
+
+    // Terminating RV 2011 at TORINO PORTA NUOVA -> arrival with origin 'SAVONA'
+    const rvArrival = board.arrivals.find((a) => a.tripId === 'T_RV_2011');
+    expect(rvArrival?.movement).toBe('arrival');
+    expect(rvArrival?.origin).toBe('SAVONA');
+
+    // Departing FR 9540 -> departure toward ROMA TERMINI
+    const frDep = board.arrivals.find((a) => a.tripId === 'T_FR_9540');
+    expect(frDep?.movement).toBe('departure');
+    expect(frDep?.destination).toBe('ROMA TERMINI');
+  });
+
+  it('deduplicates cross-feed train hubs and twin bus poles in searchStops while keeping distinct transit modes', async () => {
+    const store = new InMemorySpatialStore(60_000);
+    const rs = new RouteService(
+      store,
+      [
+        {
+          id: 'italia-trenitalia',
+          operator: 'Trenitalia',
+          city: 'Rete Nazionale',
+          url: 'http://localhost/ti.pb',
+          staticGtfsUrl: 'http://localhost/ti.zip',
+          defaultType: 'train',
+        },
+        {
+          id: 'fr-sncf',
+          operator: 'SNCF',
+          city: 'Francia',
+          url: 'http://localhost/sncf.pb',
+          staticGtfsUrl: 'http://localhost/sncf.zip',
+          defaultType: 'train',
+        },
+        {
+          id: 'torino-metro',
+          operator: 'GTT',
+          city: 'Torino',
+          url: 'http://localhost/metro.pb',
+          staticGtfsUrl: 'http://localhost/metro.zip',
+          defaultType: 'metro',
+        },
+        {
+          id: 'torino-gtt',
+          operator: 'GTT',
+          city: 'Torino',
+          url: 'http://localhost/gtt.pb',
+          staticGtfsUrl: 'http://localhost/gtt.zip',
+          defaultType: 'bus',
+        },
+      ],
+      {
+        maxStaticFeeds: 4,
+        routeGeometry: new RouteGeometryService({ enabled: false }),
+      },
+    );
+
+    rs.seedStaticIndex(
+      'italia-trenitalia',
+      buildCompactGtfsIndex(
+        new Map([
+          ['routes.txt', 'route_id,route_short_name,route_long_name,route_type\nR_RV,RV,Torino - Milano,2\n'],
+          ['stops.txt', 'stop_id,stop_code,stop_name,stop_lat,stop_lon\nIT_PN,,TORINO PORTA NUOVA,45.0620,7.6780\n'],
+          ['trips.txt', 'trip_id,route_id,service_id,trip_headsign,direction_id\nT_TI,R_RV,W,MILANO CENTRALE,0\n'],
+        ]),
+      ),
+    );
+    rs.seedStaticIndex(
+      'fr-sncf',
+      buildCompactGtfsIndex(
+        new Map([
+          ['routes.txt', 'route_id,route_short_name,route_long_name,route_type\nR_TGV,TGV,Torino - Paris,2\n'],
+          ['stops.txt', 'stop_id,stop_code,stop_name,stop_lat,stop_lon\nFR_PN,,TORINO PORTA NUOVA,45.0622,7.6782\n'],
+          ['trips.txt', 'trip_id,route_id,service_id,trip_headsign,direction_id\nT_FR,R_TGV,W,PARIS LYON,0\n'],
+        ]),
+      ),
+    );
+    rs.seedStaticIndex(
+      'torino-metro',
+      buildCompactGtfsIndex(
+        new Map([
+          ['routes.txt', 'route_id,route_short_name,route_long_name,route_type\nR_M1,M1,Fermi - Bengasi,1\n'],
+          ['stops.txt', 'stop_id,stop_code,stop_name,stop_lat,stop_lon\nM_PN,8224,METRO PORTA NUOVA,45.0624,7.6784\n'],
+          ['trips.txt', 'trip_id,route_id,service_id,trip_headsign,direction_id\nT_M1,R_M1,W,BENGASI,0\n'],
+        ]),
+      ),
+    );
+    rs.seedStaticIndex(
+      'torino-gtt',
+      buildCompactGtfsIndex(
+        new Map([
+          ['routes.txt', 'route_id,route_short_name,route_long_name,route_type\nR_68,68,Frejus - Cafasso,3\n'],
+          [
+            'stops.txt',
+            [
+              'stop_id,stop_code,stop_name,stop_lat,stop_lon',
+              'GTT_252,252,Fermata 252 - PORTA NUOVA,45.0619,7.6778',
+              'GTT_253,253,Fermata 253 - PORTA NUOVA,45.0621,7.6779',
+              'GTT_39,39,Fermata 39 - PORTA NUOVA,45.0625,7.6783',
+            ].join('\n'),
+          ],
+          ['trips.txt', 'trip_id,route_id,service_id,trip_headsign,direction_id\nT_68,R_68,W,CAFFARO,0\n'],
+        ]),
+      ),
+    );
+
+    const results = await rs.searchStops('Torino Porta Nuova', 45.062, 7.678, 8);
+    const trainResults = results.filter((s) => s.feedId === 'italia-trenitalia' || s.feedId === 'fr-sncf');
+    expect(trainResults).toHaveLength(1);
+    expect(trainResults[0].feedId).toBe('italia-trenitalia');
+
+    const metroResults = results.filter((s) => s.feedId === 'torino-metro');
+    expect(metroResults).toHaveLength(1);
+    expect(metroResults[0].stopName).toBe('METRO PORTA NUOVA');
+
+    const gttResults = results.filter((s) => s.feedId === 'torino-gtt');
+    expect(gttResults).toHaveLength(1);
+    expect(gttResults[0].twinCount).toBe(3);
+  });
+
+  it('splits multi-corridor rail timetables cleanly with contextual stop filtering and resolves passed trip status', async () => {
+    const store = new InMemorySpatialStore(60_000);
+    const rs = new RouteService(
+      store,
+      [
+        {
+          id: 'italia-trenitalia',
+          operator: 'Trenitalia',
+          city: 'Rete Nazionale',
+          url: 'http://localhost/ti.pb',
+          staticGtfsUrl: 'http://localhost/ti.zip',
+          defaultType: 'train',
+        },
+      ],
+      {
+        maxStaticFeeds: 2,
+        routeGeometry: new RouteGeometryService({ enabled: false }),
+      },
+    );
+
+    const staticIdx = buildCompactGtfsIndex(
+      new Map([
+        ['routes.txt', 'route_id,route_short_name,route_long_name,route_type\nR_RV,RV,Regionale Veloce,2\n'],
+        [
+          'stops.txt',
+          [
+            'stop_id,stop_code,stop_name,stop_lat,stop_lon',
+            'TPN,,TORINO PORTA NUOVA,45.0620,7.6780',
+            'VENT,,VENTIMIGLIA,43.7910,7.6080',
+            'VRPN,,VERONA PORTA NUOVA,45.4290,10.9820',
+            'VESL,,VENEZIA S.LUCIA,45.4410,12.3210',
+          ].join('\n'),
+        ],
+        [
+          'trips.txt',
+          [
+            'route_id,service_id,trip_id,trip_headsign,direction_id',
+            'R_RV,W,T_TPN_VENT,VENTIMIGLIA,0',
+            'R_RV,W,T_VR_VE,VENEZIA S.LUCIA,0',
+          ].join('\n'),
+        ],
+      ]),
+    );
+    rs.seedStaticIndex('italia-trenitalia', staticIdx);
+
+    const nowMs = Date.now();
+    const dayInfo = getZonedDayInfo(staticIdx.agencyTimezone, nowMs);
+    const nowSec = Math.round((nowMs - dayInfo.midnightEpochMs) / 1000);
+
+    rs.registerScheduledTripProvider('italia-trenitalia', (tripId) => {
+      if (tripId === 'T_TPN_VENT') {
+        return [
+          { stopId: 'TPN', sequence: 1, arrivalSec: nowSec - 7200 },
+          { stopId: 'VENT', sequence: 2, arrivalSec: nowSec - 3600 },
+        ];
+      }
+      if (tripId === 'T_VR_VE') {
+        return [
+          { stopId: 'VRPN', sequence: 1, arrivalSec: nowSec + 1800 },
+          { stopId: 'VESL', sequence: 2, arrivalSec: nowSec + 5400 },
+        ];
+      }
+      return null;
+    });
+
+    const caches = getInternalCaches(rs);
+    caches.tripUpdatesCache.set('italia-trenitalia', {
+      fetchedAt: Date.now(),
+      byVehicleId: new Map(),
+      byStopId: new Map(),
+      byTripId: new Map([
+        ['T_TPN_VENT', { tripId: 'T_TPN_VENT', delaySec: 420, stopUpdates: [] }],
+      ]),
+    });
+
+    // Without stop filter: both distinct corridors remain separate instead of merged into one misleading Ventimiglia bucket
+    const fullTt = await rs.getLineTimetable('italia-trenitalia', 'RV', { nowMs });
+    expect(fullTt).not.toBeNull();
+    expect(fullTt!.directions.length).toBe(2);
+    const tpnBranch = fullTt!.directions.find((d) =>
+      d.trips.some((t) => t.tripId === 'T_TPN_VENT'),
+    );
+    const vrBranch = fullTt!.directions.find((d) =>
+      d.trips.some((t) => t.tripId === 'T_VR_VE'),
+    );
+    expect(tpnBranch?.trips[0].originName).toBe('TORINO PORTA NUOVA');
+    expect(vrBranch?.trips[0].originName).toBe('VERONA PORTA NUOVA');
+
+    // Contextual stop filter for Torino Porta Nuova excludes Verona -> Venezia corridor
+    const tpnTt = await rs.getLineTimetable('italia-trenitalia', 'RV', {
+      nowMs,
+      stopId: 'TPN',
+      stopName: 'TORINO PORTA NUOVA',
+      lat: 45.062,
+      lon: 7.678,
+    });
+    expect(tpnTt?.directions).toHaveLength(1);
+    expect(tpnTt?.filterStopName).toBe('TORINO PORTA NUOVA');
+    expect(tpnTt?.directions[0].trips[0].tripId).toBe('T_TPN_VENT');
+
+    // Clicking a passed/completed train opens full status + delay even with zero live GPS dot
+    const status = await rs.getTripStatus('italia-trenitalia', 'T_TPN_VENT', { isPassed: true });
+    expect(status).not.toBeNull();
+    expect(status!.vehicle.meta?.tripStatus).toBe('completed');
+    expect(status!.route.delaySec).toBe(420);
+    expect(status!.route.previousStops).toHaveLength(2);
+    expect(status!.route.upcomingStops).toHaveLength(0);
+    expect(status!.route.previousStops?.every((s) => s.isPassed)).toBe(true);
+  });
 });

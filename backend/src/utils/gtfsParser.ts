@@ -475,26 +475,34 @@ function getTzParts(timeZone: string, epochMs: number) {
 export interface ZonedDayInfo {
   today: string;
   yesterday: string;
+  tomorrow: string;
   weekdayIdx: number; // 0=Mon..6=Sun
   yesterdayWeekdayIdx: number;
+  tomorrowWeekdayIdx: number;
   midnightEpochMs: number;
   yesterdayMidnightEpochMs: number;
+  tomorrowMidnightEpochMs: number;
 }
 
 export function getZonedDayInfo(timeZone: string | undefined, nowMs: number = Date.now()): ZonedDayInfo {
   const tz = timeZone || 'Europe/Rome';
   const cur = getTzParts(tz, nowMs);
   const midnightEpochMs = nowMs - cur.secOfDay * 1000;
-  // Probe midday of previous day to handle DST 23h/25h days safely
+  // Probe midday of adjacent days to handle DST 23h/25h transitions safely
   const yestProbe = getTzParts(tz, midnightEpochMs - 12 * 3600_000);
   const yesterdayMidnightEpochMs = midnightEpochMs - 12 * 3600_000 - yestProbe.secOfDay * 1000;
+  const tomProbe = getTzParts(tz, midnightEpochMs + 36 * 3600_000);
+  const tomorrowMidnightEpochMs = midnightEpochMs + 36 * 3600_000 - tomProbe.secOfDay * 1000;
   return {
     today: cur.yyyymmdd,
     yesterday: yestProbe.yyyymmdd,
+    tomorrow: tomProbe.yyyymmdd,
     weekdayIdx: cur.weekdayIdx,
     yesterdayWeekdayIdx: yestProbe.weekdayIdx,
+    tomorrowWeekdayIdx: tomProbe.weekdayIdx,
     midnightEpochMs,
     yesterdayMidnightEpochMs,
+    tomorrowMidnightEpochMs,
   };
 }
 

@@ -72,6 +72,118 @@ interface NominatimHit {
   };
 }
 
+interface PhotonFeature {
+  geometry?: {
+    coordinates?: [number, number];
+  };
+  properties?: {
+    osm_id?: number;
+    osm_type?: string;
+    osm_key?: string;
+    osm_value?: string;
+    type?: string;
+    name?: string;
+    street?: string;
+    housenumber?: string;
+    locality?: string;
+    district?: string;
+    city?: string;
+    county?: string;
+    state?: string;
+    country?: string;
+  };
+}
+
+const OSM_CATEGORY_IT: Record<string, string> = {
+  'shop:supermarket': 'Supermercato',
+  'shop:convenience': 'Alimentari',
+  'shop:clothes': 'Negozio abbigliamento',
+  'shop:fashion': 'Negozio abbigliamento',
+  'shop:shoes': 'Calzature',
+  'shop:electronics': 'Elettronica',
+  'shop:mobile_phone': 'Telefonia',
+  'shop:bakery': 'Panetteria',
+  'shop:butcher': 'Macelleria',
+  'shop:hairdresser': 'Parrucchiere',
+  'shop:beauty': 'Centro estetico',
+  'shop:books': 'Libreria',
+  'shop:chemist': 'Casa e cura',
+  'shop:hardware': 'Ferramenta',
+  'shop:doityourself': 'Fai da te',
+  'shop:mall': 'Centro commerciale',
+  'shop:department_store': 'Grande magazzino',
+  'shop:furniture': 'Arredamento',
+  'shop:sports': 'Articoli sportivi',
+  'shop:optician': 'Ottica',
+  'shop:jewelry': 'Gioielleria',
+  'shop:florist': 'Fioraio',
+  'shop:gift': 'Regali',
+  'shop:tobacco': 'Tabaccheria',
+  'shop:pet': 'Negozio animali',
+  'amenity:pharmacy': 'Farmacia',
+  'amenity:restaurant': 'Ristorante',
+  'amenity:cafe': 'Bar / Caffè',
+  'amenity:fast_food': 'Fast food',
+  'amenity:pub': 'Pub',
+  'amenity:bar': 'Bar',
+  'amenity:ice_cream': 'Gelateria',
+  'amenity:bank': 'Banca',
+  'amenity:atm': 'Bancomat',
+  'amenity:post_office': 'Ufficio postale',
+  'amenity:hospital': 'Ospedale',
+  'amenity:clinic': 'Clinica',
+  'amenity:doctors': 'Studio medico',
+  'amenity:school': 'Scuola',
+  'amenity:university': 'Università',
+  'amenity:cinema': 'Cinema',
+  'amenity:theatre': 'Teatro',
+  'amenity:library': 'Biblioteca',
+  'amenity:police': 'Forze dell’ordine',
+  'leisure:fitness_centre': 'Palestra',
+  'leisure:sports_centre': 'Centro sportivo',
+  'leisure:park': 'Parco',
+  'tourism:hotel': 'Hotel',
+  'tourism:museum': 'Museo',
+  'tourism:attraction': 'Attrazione',
+};
+
+function formatOsmCategoryIt(osmKey?: string, osmValue?: string): string | undefined {
+  if (!osmKey) return undefined;
+  const k = osmKey.toLowerCase();
+  const v = (osmValue || '').toLowerCase();
+  const exact = OSM_CATEGORY_IT[`${k}:${v}`];
+  if (exact) return exact;
+  if (k === 'shop') return 'Negozio';
+  if (k === 'amenity' || k === 'craft' || k === 'office') return 'Attività / Servizio';
+  if (k === 'tourism' || k === 'historic') return 'Luogo di interesse';
+  if (k === 'leisure') return 'Tempo libero';
+  if (k === 'healthcare') return 'Sanità';
+  return undefined;
+}
+
+function classifyOsmKind(osmKey?: string, osmValue?: string, hasRoadOnly?: boolean): PlaceSearchResult['kind'] {
+  const k = (osmKey || '').toLowerCase();
+  const v = (osmValue || '').toLowerCase();
+  if (
+    k === 'shop' ||
+    k === 'amenity' ||
+    k === 'tourism' ||
+    k === 'leisure' ||
+    k === 'craft' ||
+    k === 'office' ||
+    k === 'healthcare' ||
+    k === 'historic' ||
+    k === 'building'
+  ) {
+    return 'poi';
+  }
+  if (k === 'highway' || hasRoadOnly) return 'address';
+  if (k === 'place' && ['city', 'town', 'village', 'municipality', 'suburb'].includes(v)) {
+    return 'city';
+  }
+  return 'poi';
+}
+
 function parseCoordinateQuery(raw: string): { lat: number; lon: number } | null {
   const match = raw
     .trim()
@@ -149,11 +261,105 @@ export class GeocodingService {
     }
 
     try {
+      const fetchLimit = Math.max(limit, 10);
+      const [photonHits, nominatimHits] = await Promise.all([
+        this.fetchPhotonPlaces(clean, refLat, refLon, fetchLimit),
+        this.fetchNominatimPlaces(clean, refLat, refLon, fetchLimit),
+      ]);
+
+      // Merge Photon (fast prefix & shop/POI autocomplete) with Nominatim (structured addresses)
+      const combined = [...photonHits, ...nominatimHits];
+      const remotePlaces = this.rankAndDedupePlaces(combined, clean, refLat, refLon, fetchLimit * 2);
+
+      if (this.cache.size > 200) {
+        const oldest = this.cache.keys().next().value;
+        if (oldest) this.cache.delete(oldest);
+      }
+      this.cache.set(cacheKey, { createdAt: Date.now(), places: remotePlaces });
+      return this.mergePlaces(localPlaces, remotePlaces, limit);
+    } catch {
+      return localPlaces;
+    }
+  }
+
+  private async fetchPhotonPlaces(
+    clean: string,
+    refLat?: number,
+    refLon?: number,
+    limit = 10,
+  ): Promise<PlaceSearchResult[]> {
+    try {
+      const params = new URLSearchParams({
+        q: clean,
+        limit: String(limit),
+      });
+      if (refLat !== undefined && refLon !== undefined) {
+        params.set('lat', String(refLat));
+        params.set('lon', String(refLon));
+        params.set('location_bias_scale', '0.28');
+      }
+      const res = await fetch(`https://photon.komoot.io/api/?${params.toString()}`, {
+        headers: {
+          Accept: 'application/json',
+          'User-Agent': 'LiveTracking/1.0 (+poi-search)',
+        },
+        signal: AbortSignal.timeout(2_200),
+      });
+      if (!res.ok) return [];
+      const payload = (await res.json()) as { features?: PhotonFeature[] };
+      const features = Array.isArray(payload?.features) ? payload.features : [];
+      const out: PlaceSearchResult[] = [];
+      for (const feat of features) {
+        const coords = feat.geometry?.coordinates;
+        if (!coords || coords.length < 2) continue;
+        const lon = Number(coords[0]);
+        const lat = Number(coords[1]);
+        const p = feat.properties;
+        if (!Number.isFinite(lat) || !Number.isFinite(lon) || !p) continue;
+        // Skip duplicate transit nodes already handled natively by local GTFS stop search
+        if (
+          (p.osm_key === 'highway' && p.osm_value === 'bus_stop') ||
+          (p.osm_key === 'public_transport' && p.osm_value === 'platform')
+        ) {
+          continue;
+        }
+        const streetWithNumber =
+          p.street && p.housenumber ? `${p.street}, ${p.housenumber}` : p.street;
+        const primary = p.name?.trim() || streetWithNumber || p.city?.trim() || clean;
+        const catLabel = formatOsmCategoryIt(p.osm_key, p.osm_value);
+        const addrPart = streetWithNumber && streetWithNumber !== primary ? streetWithNumber : '';
+        const cityPart = p.city || p.locality || p.district || '';
+        const subtitle = [catLabel, addrPart, cityPart, p.country]
+          .filter((part) => Boolean(part) && part !== primary)
+          .join(' · ');
+        out.push({
+          id: `photon:${p.osm_type ?? 'N'}:${p.osm_id ?? `${lat.toFixed(5)},${lon.toFixed(5)}`}`,
+          name: primary,
+          subtitle: subtitle || undefined,
+          kind: classifyOsmKind(p.osm_key, p.osm_value, !p.name && Boolean(streetWithNumber)),
+          lat,
+          lon,
+        });
+      }
+      return out;
+    } catch {
+      return [];
+    }
+  }
+
+  private async fetchNominatimPlaces(
+    clean: string,
+    refLat?: number,
+    refLon?: number,
+    limit = 10,
+  ): Promise<PlaceSearchResult[]> {
+    try {
       const params = new URLSearchParams({
         q: clean,
         format: 'jsonv2',
-        limit: String(Math.max(limit, 8)),
+        limit: String(limit),
         addressdetails: '1',
+        dedupe: '1',
         'accept-language': 'it,en',
       });
       if (refLat !== undefined && refLon !== undefined) {
@@ -167,10 +373,11 @@ export class GeocodingService {
           Accept: 'application/json',
           'User-Agent': 'LiveTracking/1.0 (+transit-search)',
         },
-        signal: AbortSignal.timeout(2_600),
+        signal: AbortSignal.timeout(2_500),
       });
-      if (!res.ok) return localPlaces;
+      if (!res.ok) return [];
       const raw = (await res.json()) as NominatimHit[];
+      if (!Array.isArray(raw)) return [];
       const remotePlaces: PlaceSearchResult[] = [];
       for (const hit of raw) {
         const lat = Number(hit.lat);
@@ -192,39 +399,62 @@ export class GeocodingService {
           hit.address?.village ||
           hit.address?.municipality ||
           '';
+        const catLabel = formatOsmCategoryIt(hit.category, hit.type);
         const areaPart =
           streetWithNumber && primary !== streetWithNumber
             ? streetWithNumber
             : hit.address?.neighbourhood || hit.address?.suburb || '';
         const subtitle =
-          [areaPart, cityPart, hit.address?.country]
+          [catLabel, areaPart, cityPart, hit.address?.country]
             .filter((p) => p && p !== primary)
-            .join(', ') || hit.display_name.split(',').slice(1, 3).join(',').trim();
+            .join(' · ') || hit.display_name.split(',').slice(1, 3).join(',').trim();
 
         remotePlaces.push({
           id: `osm:${hit.place_id}`,
           name: primary,
           subtitle: subtitle || undefined,
-          kind:
-            hit.category === 'highway' || Boolean(roadName)
-              ? 'address'
-              : hit.category === 'place' && !hit.address?.road
-                ? 'city'
-                : 'poi',
+          kind: classifyOsmKind(hit.category, hit.type, !hit.name && Boolean(roadName)),
           lat,
           lon,
         });
       }
-
-      if (this.cache.size > 200) {
-        const oldest = this.cache.keys().next().value;
-        if (oldest) this.cache.delete(oldest);
-      }
-      this.cache.set(cacheKey, { createdAt: Date.now(), places: remotePlaces });
-      return this.mergePlaces(localPlaces, remotePlaces, limit);
+      return remotePlaces;
     } catch {
-      return localPlaces;
+      return [];
     }
+  }
+
+  private rankAndDedupePlaces(
+    places: PlaceSearchResult[],
+    clean: string,
+    refLat?: number,
+    refLon?: number,
+    limit = 12,
+  ): PlaceSearchResult[] {
+    const qLower = clean.toLowerCase();
+    const scored = places.map((pl) => {
+      const nLower = pl.name.toLowerCase();
+      let score = nLower === qLower ? 100 : nLower.startsWith(qLower) ? 70 : nLower.includes(qLower) ? 45 : 20;
+      if (pl.kind === 'poi') score += 12;
+      if (refLat !== undefined && refLon !== undefined) {
+        const distKm = haversineDistanceMeters(refLat, refLon, pl.lat, pl.lon) / 1000;
+        score -= Math.min(50, distKm * 0.35);
+      }
+      return { pl, score };
+    });
+    scored.sort((a, b) => b.score - a.score);
+    const out: PlaceSearchResult[] = [];
+    for (const { pl } of scored) {
+      const dup = out.some(
+        (existing) =>
+          existing.name.toLowerCase() === pl.name.toLowerCase() &&
+          haversineDistanceMeters(existing.lat, existing.lon, pl.lat, pl.lon) < 160,
+      );
+      if (dup) continue;
+      out.push(pl);
+      if (out.length >= limit) break;
+    }
+    return out;
   }
 
   async reverseGeocode(lat: number, lon: number, labelOverride?: string): Promise<PlaceSearchResult> {
@@ -360,7 +590,8 @@ export class GeocodingService {
       const dup = merged.some(
         (m) =>
           m.name.toLowerCase() === r.name.toLowerCase() &&
-          haversineDistanceMeters(m.lat, m.lon, r.lat, r.lon) < 2500,
+          haversineDistanceMeters(m.lat, m.lon, r.lat, r.lon) <
+            (m.kind === 'city' ? 2500 : 160),
       );
       if (!dup) merged.push(r);
       if (merged.length >= limit) break;

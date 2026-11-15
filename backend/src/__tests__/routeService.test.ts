@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { DEFAULT_TRANSIT_FEEDS } from '../config/transitFeeds.js';
 import { FlightEnrichmentService } from '../services/flightEnrichmentService.js';
 import { RouteGeometryService } from '../services/routeGeometryService.js';
@@ -1334,5 +1334,372 @@ describe('RouteService & TransitFeed Classifiers', () => {
     });
     expect(pwEntry.source).toBe('gtfs_pathways');
     expect(pwEntry.extraDurationSec).toBe(105);
+  });
+
+  it('finds same-brand rail-to-rail 1-transfer itineraries (RV -> RV) and multiple departures in queryTransitItineraries', async () => {
+    const store = new InMemorySpatialStore(60_000);
+    const routeService = new RouteService(
+      store,
+      [
+        {
+          id: 'italia-trenitalia',
+          operator: 'Trenitalia',
+          city: 'Italia',
+          url: 'https://test.invalid/ti.pb',
+          staticGtfsUrl: 'https://test.invalid/ti.zip',
+          defaultType: 'train',
+        },
+      ],
+      {
+        maxStaticFeeds: 2,
+        allowViaggiatreno: false,
+        allowNetworkGeometry: false,
+        routeGeometry: new RouteGeometryService({ enabled: false }),
+      },
+    );
+
+    // 2026-11-16 is a Monday; calendar covers whole year
+    const staticIdx = buildCompactGtfsIndex(
+      new Map([
+        ['agency.txt', 'agency_id,agency_name,agency_timezone\nTI,Trenitalia,Europe/Rome\n'],
+        ['calendar.txt', 'service_id,monday,tuesday,wednesday,thursday,friday,saturday,sunday,start_date,end_date\nDAILY,1,1,1,1,1,1,1,20260101,20261231\n'],
+        ['routes.txt', 'route_id,route_short_name,route_long_name,route_type\nR_RV,RV,Regionale Veloce,2\n'],
+        [
+          'stops.txt',
+          [
+            'stop_id,stop_name,stop_lat,stop_lon,location_type',
+            'ST_A,Carmagnola,44.848,7.717,1',
+            'ST_HUB,Torino Lingotto,45.026,7.656,1',
+            'ST_B,Chivasso,45.188,7.887,1',
+          ].join('\n'),
+        ],
+        [
+          'trips.txt',
+          [
+            'route_id,service_id,trip_id,trip_headsign,direction_id',
+            'R_RV,DAILY,T_LEG1_09,TORINO PORTA NUOVA,0',
+            'R_RV,DAILY,T_LEG2_09,MILANO CENTRALE,0',
+            'R_RV,DAILY,T_LEG1_10,TORINO PORTA NUOVA,0',
+            'R_RV,DAILY,T_LEG2_10,MILANO CENTRALE,0',
+          ].join('\n'),
+        ],
+      ]),
+    );
+    routeService.seedStaticIndex('italia-trenitalia', staticIdx);
+
+    const depMs = Date.UTC(2026, 10, 16, 8, 0, 0); // 09:00 Europe/Rome
+    const caches = routeService as unknown as {
+      stopScheduleCache: Map<
+        string,
+        { createdAt: number; byTrip: Map<string, { sec: number; seq?: number }> }
+      >;
+      tripStopTimesCache: Map<
+        string,
+        Array<{ stopId: string; sequence: number; arrivalSec?: number }>
+      >;
+    };
+    const nowReal = Date.now();
+    caches.stopScheduleCache.set('italia-trenitalia:ST_A', {
+      createdAt: nowReal,
+      byTrip: new Map([
+        ['T_LEG1_09', { sec: 9 * 3600 + 10 * 60, seq: 1 }],
+        ['T_LEG1_10', { sec: 10 * 3600 + 10 * 60, seq: 1 }],
+      ]),
+    });
+    caches.stopScheduleCache.set('italia-trenitalia:ST_HUB', {
+      createdAt: nowReal,
+      byTrip: new Map([
+        ['T_LEG1_09', { sec: 9 * 3600 + 28 * 60, seq: 2 }],
+        ['T_LEG2_09', { sec: 9 * 3600 + 42 * 60, seq: 1 }],
+        ['T_LEG1_10', { sec: 10 * 3600 + 28 * 60, seq: 2 }],
+        ['T_LEG2_10', { sec: 10 * 3600 + 42 * 60, seq: 1 }],
+      ]),
+    });
+    caches.stopScheduleCache.set('italia-trenitalia:ST_B', {
+      createdAt: nowReal,
+      byTrip: new Map([
+        ['T_LEG2_09', { sec: 10 * 3600 + 8 * 60, seq: 2 }],
+        ['T_LEG2_10', { sec: 11 * 3600 + 8 * 60, seq: 2 }],
+      ]),
+    });
+    caches.tripStopTimesCache.set('italia-trenitalia:T_LEG1_09', [
+      { stopId: 'ST_A', sequence: 1, arrivalSec: 9 * 3600 + 10 * 60 },
+      { stopId: 'ST_HUB', sequence: 2, arrivalSec: 9 * 3600 + 28 * 60 },
+    ]);
+    caches.tripStopTimesCache.set('italia-trenitalia:T_LEG2_09', [
+      { stopId: 'ST_HUB', sequence: 1, arrivalSec: 9 * 3600 + 42 * 60 },
+      { stopId: 'ST_B', sequence: 2, arrivalSec: 10 * 3600 + 8 * 60 },
+    ]);
+    caches.tripStopTimesCache.set('italia-trenitalia:T_LEG1_10', [
+      { stopId: 'ST_A', sequence: 1, arrivalSec: 10 * 3600 + 10 * 60 },
+      { stopId: 'ST_HUB', sequence: 2, arrivalSec: 10 * 3600 + 28 * 60 },
+    ]);
+    caches.tripStopTimesCache.set('italia-trenitalia:T_LEG2_10', [
+      { stopId: 'ST_HUB', sequence: 1, arrivalSec: 10 * 3600 + 42 * 60 },
+      { stopId: 'ST_B', sequence: 2, arrivalSec: 11 * 3600 + 8 * 60 },
+    ]);
+
+    const plans = await routeService.queryTransitItineraries(
+      { lat: 44.848, lon: 7.717, label: 'Carmagnola' },
+      { lat: 45.188, lon: 7.887, label: 'Chivasso' },
+      depMs,
+      { maxOptions: 10 },
+    );
+
+    expect(plans.length).toBeGreaterThanOrEqual(2);
+    const rvToRv = plans.filter((opt) => {
+      const tLegs = opt.legs.filter((l) => l.mode === 'transit');
+      return tLegs.length === 2 && tLegs[0].line === 'RV' && tLegs[1].line === 'RV';
+    });
+    expect(rvToRv.length).toBeGreaterThanOrEqual(2);
+    const tLegsFirst = rvToRv[0].legs.filter((l) => l.mode === 'transit');
+    expect(tLegsFirst[0].toName).toBe('Torino Lingotto');
+    expect(tLegsFirst[1].fromName).toBe('Torino Lingotto');
+    expect(rvToRv[0].departureMs).not.toBe(rvToRv[1].departureMs);
+  });
+
+  it('includes tomorrow scheduled trains in getStopArrivals at late hours (23:10 local)', async () => {
+    vi.useFakeTimers();
+    try {
+      // 2026-11-16 23:10 Europe/Rome (CET UTC+1) = 22:10 UTC
+      const lateNow = Date.UTC(2026, 10, 16, 22, 10, 0);
+      vi.setSystemTime(lateNow);
+
+      const store = new InMemorySpatialStore(60_000);
+      const routeService = new RouteService(
+        store,
+        [
+          {
+            id: 'italia-trenitalia',
+            operator: 'Trenitalia',
+            city: 'Italia',
+            url: 'https://test.invalid/ti.pb',
+            staticGtfsUrl: 'https://test.invalid/ti.zip',
+            defaultType: 'train',
+          },
+        ],
+        {
+          maxStaticFeeds: 2,
+          routeGeometry: new RouteGeometryService({ enabled: false }),
+        },
+      );
+
+      const staticIdx = buildCompactGtfsIndex(
+        new Map([
+          ['agency.txt', 'agency_id,agency_name,agency_timezone\nTI,Trenitalia,Europe/Rome\n'],
+          ['calendar.txt', 'service_id,monday,tuesday,wednesday,thursday,friday,saturday,sunday,start_date,end_date\nDAILY,1,1,1,1,1,1,1,20260101,20261231\n'],
+          ['routes.txt', 'route_id,route_short_name,route_long_name,route_type\nR_RV,RV,Regionale Veloce,2\n'],
+          ['stops.txt', 'stop_id,stop_code,stop_name,stop_lat,stop_lon,location_type\nST_CARM,00601,CARMAGNOLA,44.848,7.717,1\n'],
+          [
+            'trips.txt',
+            [
+              'route_id,service_id,trip_id,trip_headsign,direction_id',
+              'R_RV,DAILY,T_EARLY,TORINO PORTA NUOVA,0',
+              'R_RV,DAILY,T_MORN,TORINO PORTA NUOVA,0',
+              'R_RV,DAILY,T_LAST,TORINO PORTA NUOVA,0',
+            ].join('\n'),
+          ],
+        ]),
+      );
+      routeService.seedStaticIndex('italia-trenitalia', staticIdx);
+
+      const caches = routeService as unknown as {
+        stopScheduleCache: Map<
+          string,
+          { createdAt: number; byTrip: Map<string, { sec: number; seq?: number }> }
+        >;
+      };
+      caches.stopScheduleCache.set('italia-trenitalia:ST_CARM', {
+        createdAt: lateNow,
+        byTrip: new Map([
+          ['T_EARLY', { sec: 5 * 3600 + 45 * 60, seq: 1 }],
+          ['T_MORN', { sec: 6 * 3600 + 15 * 60, seq: 1 }],
+          ['T_LAST', { sec: 23 * 3600 + 18 * 60, seq: 1 }],
+        ]),
+      });
+
+      const res = await routeService.getStopArrivals('ST_CARM', { feedId: 'italia-trenitalia' });
+      const upcoming = res.arrivals.filter((a) => !a.isPassed);
+      const passed = res.arrivals.filter((a) => a.isPassed);
+
+      // Should contain 23:18 today PLUS tomorrow's 05:45 and 06:15
+      expect(upcoming.length).toBeGreaterThanOrEqual(3);
+      const tomorrowStartMs = Date.UTC(2026, 10, 16, 23, 0, 0); // 2026-11-17 00:00 CET
+      const tomorrowUpcoming = upcoming.filter((a) => (a.scheduledTimeMs ?? 0) >= tomorrowStartMs);
+      expect(tomorrowUpcoming.length).toBeGreaterThanOrEqual(2);
+      // Today's earlier trains should remain available as passed for "Mostra prima"
+      expect(passed.length).toBeGreaterThanOrEqual(2);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('never creates corrupted 1-minute legs from mismatched Viaggiatreno hints or asymmetric RT delays', async () => {
+    const store = new InMemorySpatialStore(60_000);
+    // Fake Viaggiatreno returning a bogus +390 min hint whose train number collides with Italo tripId digits
+    const fakeViaggiatreno = {
+      getStationTrainHints: async () =>
+        new Map<string, ViaggiatrenoTrainHint>([
+          [
+            '9951',
+            {
+              trainNumber: '9951',
+              category: 'REG',
+              delayMin: 390,
+              delaySec: 390 * 60,
+              scheduledTimeMs: Date.UTC(2026, 10, 16, 17, 30, 0),
+              realTimeMs: Date.UTC(2026, 10, 17, 0, 0, 0),
+            },
+          ],
+        ]),
+    } as unknown as ViaggiatrenoService;
+
+    const routeService = new RouteService(
+      store,
+      [
+        {
+          id: 'italia-italo',
+          operator: 'Italo NTV',
+          city: 'Italia',
+          url: 'https://test.invalid/italo.pb',
+          staticGtfsUrl: 'https://test.invalid/italo.zip',
+          defaultType: 'train',
+        },
+        {
+          id: 'torino-gtt',
+          operator: 'GTT',
+          city: 'Torino',
+          url: 'https://test.invalid/gtt.pb',
+          staticGtfsUrl: 'https://test.invalid/gtt.zip',
+          defaultType: 'bus',
+        },
+      ],
+      {
+        maxStaticFeeds: 2,
+        allowViaggiatreno: true,
+        viaggiatreno: fakeViaggiatreno,
+        allowNetworkGeometry: false,
+        routeGeometry: new RouteGeometryService({ enabled: false }),
+      },
+    );
+
+    const gttIdx = buildCompactGtfsIndex(
+      new Map([
+        ['agency.txt', 'agency_id,agency_name,agency_timezone\nGTT,GTT,Europe/Rome\n'],
+        ['calendar.txt', 'service_id,monday,tuesday,wednesday,thursday,friday,saturday,sunday,start_date,end_date\nDAILY,1,1,1,1,1,1,1,20260101,20261231\n'],
+        ['routes.txt', 'route_id,route_short_name,route_type\n4U,4,0\n'],
+        [
+          'stops.txt',
+          [
+            'stop_id,stop_name,stop_lat,stop_lon',
+            'GTT_A,Stop A,45.050,7.670',
+            'GTT_PN,Porta Nuova,45.062,7.679',
+          ].join('\n'),
+        ],
+        ['trips.txt', 'route_id,service_id,trip_id,trip_headsign\n4U,DAILY,T_GTT_1,PORTA NUOVA\n'],
+      ]),
+    );
+    const italoIdx = buildCompactGtfsIndex(
+      new Map([
+        ['agency.txt', 'agency_id,agency_name,agency_timezone\nNTV,Italo,Europe/Rome\n'],
+        ['calendar.txt', 'service_id,monday,tuesday,wednesday,thursday,friday,saturday,sunday,start_date,end_date\nDAILY,1,1,1,1,1,1,1,20260101,20261231\n'],
+        ['routes.txt', 'route_id,route_short_name,route_type\nIT,Italo,2\n'],
+        [
+          'stops.txt',
+          [
+            'stop_id,stop_name,stop_lat,stop_lon,location_type',
+            'IT_TO,Torino Porta Nuova,45.062,7.678,1',
+            'IT_RM,Roma Termini,41.901,12.502,1',
+          ].join('\n'),
+        ],
+        ['trips.txt', 'route_id,service_id,trip_id,trip_headsign\nIT,DAILY,ITALO_9951,Roma Termini\n'],
+      ]),
+    );
+    routeService.seedStaticIndex('torino-gtt', gttIdx);
+    routeService.seedStaticIndex('italia-italo', italoIdx);
+
+    // 2026-11-16 17:50 CET = 16:50 UTC; 25:00 CET = 2026-11-17 00:00 UTC
+    vi.useFakeTimers();
+    try {
+      const nowMs = Date.UTC(2026, 10, 16, 16, 50, 0);
+      vi.setSystemTime(nowMs);
+      const caches = routeService as unknown as {
+        stopScheduleCache: Map<
+          string,
+          { createdAt: number; byTrip: Map<string, { sec: number; seq?: number }> }
+        >;
+        tripStopTimesCache: Map<
+          string,
+          Array<{ stopId: string; sequence: number; arrivalSec?: number }>
+        >;
+        tripUpdatesCache: Map<string, unknown>;
+      };
+      caches.stopScheduleCache.set('torino-gtt:GTT_A', {
+        createdAt: nowMs,
+        byTrip: new Map([['T_GTT_1', { sec: 18 * 3600, seq: 1 }]]),
+      });
+      caches.stopScheduleCache.set('torino-gtt:GTT_PN', {
+        createdAt: nowMs,
+        byTrip: new Map([['T_GTT_1', { sec: 18 * 3600 + 10 * 60, seq: 2 }]]),
+      });
+      caches.tripStopTimesCache.set('torino-gtt:T_GTT_1', [
+        { stopId: 'GTT_A', sequence: 1, arrivalSec: 18 * 3600 },
+        { stopId: 'GTT_PN', sequence: 2, arrivalSec: 18 * 3600 + 10 * 60 },
+      ]);
+      caches.stopScheduleCache.set('italia-italo:IT_TO', {
+        createdAt: nowMs,
+        byTrip: new Map([['ITALO_9951', { sec: 18 * 3600 + 30 * 60, seq: 1 }]]),
+      });
+      caches.stopScheduleCache.set('italia-italo:IT_RM', {
+        createdAt: nowMs,
+        byTrip: new Map([['ITALO_9951', { sec: 25 * 3600, seq: 2 }]]),
+      });
+      caches.tripStopTimesCache.set('italia-italo:ITALO_9951', [
+        { stopId: 'IT_TO', sequence: 1, arrivalSec: 18 * 3600 + 30 * 60 },
+        { stopId: 'IT_RM', sequence: 2, arrivalSec: 25 * 3600 },
+      ]);
+      caches.tripUpdatesCache.set('italia-italo', {
+        fetchedAt: nowMs,
+        byTripId: new Map([
+          [
+            'ITALO_9951',
+            {
+              tripId: 'ITALO_9951',
+              stopUpdates: [
+                {
+                  stopId: 'IT_TO',
+                  arrivalTimeMs: Date.UTC(2026, 10, 17, 0, 0, 0),
+                  delaySec: 390 * 60,
+                },
+                {
+                  stopId: 'IT_RM',
+                  arrivalTimeMs: Date.UTC(2026, 10, 17, 0, 0, 0),
+                },
+              ],
+            },
+          ],
+        ]),
+        byVehicleId: new Map(),
+        byStopId: new Map(),
+      });
+
+      const plans = await routeService.queryTransitItineraries(
+        { lat: 45.050, lon: 7.670, label: 'Stop A' },
+        { lat: 41.901, lon: 12.502, label: 'Roma Termini' },
+        nowMs,
+        { maxOptions: 10 },
+      );
+
+      for (const opt of plans) {
+        for (const leg of opt.legs) {
+          if (leg.mode === 'transit') {
+            expect(leg.durationSec).toBeGreaterThan(120);
+            expect((leg.arrivalMs ?? 0) - (leg.departureMs ?? 0)).toBeGreaterThan(120_000);
+          }
+        }
+      }
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });

@@ -485,4 +485,185 @@ describe('Unified Search, Nearby Hub & Multi-Modal Trip Planner A->B', () => {
     expect(planNoLive.options.some((o) => o.modeSummary === 'car_park')).toBe(false);
     expect(planNoLive.options.some((o) => o.modeSummary === 'car')).toBe(true);
   });
+
+  it('prefers early alighting closest to transfer hub over downstream backtracking and keeps RV trains despite local REG bucket congestion', async () => {
+    const store = new InMemorySpatialStore();
+    const rs = new RouteService(store, [
+      {
+        id: 'torino-gtt',
+        enabled: true,
+        operator: 'GTT Torino',
+        city: 'Torino',
+        country: 'IT',
+        providerType: 'gtfs-rt',
+        url: 'http://localhost/rt',
+        staticGtfsUrl: 'http://localhost/static-gtt.zip',
+        defaultType: 'tram',
+        coverageBbox: { minLat: 44.85, maxLat: 45.28, minLon: 7.42, maxLon: 7.95 },
+      },
+      {
+        id: 'italia-trenitalia',
+        enabled: true,
+        operator: 'Trenitalia',
+        city: 'Rete Nazionale',
+        country: 'IT',
+        providerType: 'gtfs-rt',
+        url: 'http://localhost/rt-ti',
+        staticGtfsUrl: 'http://localhost/static-ti.zip',
+        defaultType: 'train',
+        coverageBbox: { minLat: 36.5, maxLat: 47.2, minLon: 6.5, maxLon: 18.6 },
+      },
+    ]);
+
+    const nowMs = Date.now();
+    const gttIdx = buildCompactGtfsIndex(
+      new Map([
+        ['agency.txt', 'agency_id,agency_name,agency_url,agency_timezone\nGTT,GTT Torino,http://gtt.to.it,Europe/Rome\n'],
+        ['routes.txt', 'route_id,route_short_name,route_long_name,route_type\nR9,9,Linea 9,0\n'],
+        [
+          'stops.txt',
+          [
+            'stop_id,stop_name,stop_lat,stop_lon',
+            'GTT_OSP,Fermata 185 - OSPEDALE AMEDEO DI SAVOIA,45.08926,7.65932',
+            // Directly at Porta Nuova (~210m from train station centroid)
+            'GTT_PN,Fermata 39 - PORTA NUOVA,45.06256,7.67898',
+            // Two stops further downstream (~730m walk BACK to Porta Nuova!)
+            'GTT_MC,Fermata 777 - MADAMA CRISTINA,45.06063,7.68456',
+          ].join('\n') + '\n',
+        ],
+        ['trips.txt', 'route_id,service_id,trip_id,trip_headsign,direction_id\nR9,S1,GTT_9_TRIP,TORINO EXPO,0\n'],
+      ]),
+    );
+
+    const tiIdx = buildCompactGtfsIndex(
+      new Map([
+        ['agency.txt', 'agency_id,agency_name,agency_url,agency_timezone\nTI,Trenitalia,http://trenitalia.com,Europe/Rome\n'],
+        [
+          'routes.txt',
+          [
+            'route_id,route_short_name,route_long_name,route_type',
+            'R_RV,RV,Regionale Veloce,2',
+            'R_REG,REG,Regionale,2',
+          ].join('\n') + '\n',
+        ],
+        [
+          'stops.txt',
+          [
+            'stop_id,stop_name,stop_lat,stop_lon',
+            'TI_TPN,TORINO PORTA NUOVA,45.06097,7.67747',
+            'TI_SAV,SAVONA,44.308,8.481',
+            'TI_GEN,GENOVA PIAZZA PRINCIPE,44.417,8.921',
+          ].join('\n') + '\n',
+        ],
+        [
+          'trips.txt',
+          [
+            'route_id,service_id,trip_id,trip_headsign,direction_id',
+            'R_RV,S1,TI_RV_2127,GENOVA BRIGNOLE,0',
+            'R_REG,S1,TI_REG_1,GENOVA BRIGNOLE,0',
+            'R_REG,S1,TI_REG_2,GENOVA BRIGNOLE,0',
+          ].join('\n') + '\n',
+        ],
+      ]),
+    );
+
+    rs.seedStaticIndex('torino-gtt', gttIdx);
+    rs.seedStaticIndex('italia-trenitalia', tiIdx);
+
+    const { getZonedDayInfo } = await import('../utils/gtfsParser.js');
+    const dayInfo = getZonedDayInfo('Europe/Rome', nowMs);
+    const secOffset = (minFromNow: number) =>
+      Math.max(60, Math.round((nowMs - dayInfo.midnightEpochMs) / 1000) + minFromNow * 60);
+
+    const gttOspSec = secOffset(10);
+    const gttPnSec = secOffset(30);
+    const gttMcSec = secOffset(33);
+    const rvDepSec = secOffset(45);
+    const rvArrSec = secOffset(165);
+    const regArrSec = secOffset(160);
+
+    const rsAny = rs as any;
+    rsAny.tripStopTimesCache.set('torino-gtt:GTT_9_TRIP', [
+      { stopId: 'GTT_OSP', sequence: 1, arrivalSec: gttOspSec },
+      { stopId: 'GTT_PN', sequence: 2, arrivalSec: gttPnSec },
+      { stopId: 'GTT_MC', sequence: 3, arrivalSec: gttMcSec },
+    ]);
+    rsAny.tripStopTimesCache.set('italia-trenitalia:TI_RV_2127', [
+      { stopId: 'TI_TPN', sequence: 1, arrivalSec: rvDepSec },
+      { stopId: 'TI_GEN', sequence: 2, arrivalSec: rvArrSec },
+    ]);
+    rsAny.tripStopTimesCache.set('italia-trenitalia:TI_REG_1', [
+      { stopId: 'TI_SAV', sequence: 1, arrivalSec: regArrSec - 3000 },
+      { stopId: 'TI_GEN', sequence: 2, arrivalSec: regArrSec },
+    ]);
+    rsAny.tripStopTimesCache.set('italia-trenitalia:TI_REG_2', [
+      { stopId: 'TI_SAV', sequence: 1, arrivalSec: regArrSec - 2900 },
+      { stopId: 'TI_GEN', sequence: 2, arrivalSec: regArrSec + 60 },
+    ]);
+
+    rs.registerScheduledStopProvider('torino-gtt', (stopId) =>
+      stopId === 'GTT_OSP'
+        ? [
+            {
+              line: '9',
+              operator: 'GTT Torino',
+              vehicleType: 'tram',
+              tripId: 'GTT_9_TRIP',
+              destination: 'TORINO EXPO',
+              scheduledTimeMs: dayInfo.midnightEpochMs + gttOspSec * 1000,
+              realTimeMs: dayInfo.midnightEpochMs + gttOspSec * 1000,
+              isLive: false,
+            },
+          ]
+        : [],
+    );
+
+    rs.registerScheduledStopProvider('italia-trenitalia', (stopId) => {
+      if (stopId !== 'TI_GEN') return [];
+      return [
+        {
+          line: 'REG',
+          operator: 'Trenitalia',
+          vehicleType: 'train',
+          tripId: 'TI_REG_1',
+          destination: 'GENOVA BRIGNOLE',
+          scheduledTimeMs: dayInfo.midnightEpochMs + regArrSec * 1000,
+          isLive: false,
+        },
+        {
+          line: 'REG',
+          operator: 'Trenitalia',
+          vehicleType: 'train',
+          tripId: 'TI_REG_2',
+          destination: 'GENOVA BRIGNOLE',
+          scheduledTimeMs: dayInfo.midnightEpochMs + (regArrSec + 60) * 1000,
+          isLive: false,
+        },
+        {
+          line: 'RV',
+          operator: 'Trenitalia',
+          vehicleType: 'train',
+          tripId: 'TI_RV_2127',
+          destination: 'GENOVA BRIGNOLE',
+          scheduledTimeMs: dayInfo.midnightEpochMs + rvArrSec * 1000,
+          isLive: false,
+        },
+      ];
+    });
+
+    const opts = await rs.queryTransitItineraries(
+      { lat: 45.08926, lon: 7.65932, name: 'Ospedale Amedeo' },
+      { lat: 44.417, lon: 8.921, name: 'Genova Piazza Principe' },
+      nowMs,
+    );
+
+    expect(opts.length).toBeGreaterThanOrEqual(1);
+    const first = opts[0];
+    expect(first.legs.some((l) => l.line === '9')).toBe(true);
+    expect(first.legs.some((l) => l.line === 'RV')).toBe(true);
+    const tramLeg = first.legs.find((l) => l.line === '9');
+    expect(tramLeg?.toName).toContain('PORTA NUOVA');
+    // Must NEVER choose Madama Cristina backtracking for the same trip
+    expect(opts.some((o) => o.legs.some((l) => l.toName.includes('MADAMA CRISTINA')))).toBe(false);
+  });
 });

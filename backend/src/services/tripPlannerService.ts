@@ -234,7 +234,7 @@ export class TripPlannerService {
       nearestFuelRes,
     ] = await Promise.allSettled([
       this.routeService.queryTransitItineraries(from, to, departureMs, {
-        maxOptions: 8,
+        maxOptions: 16,
         arriveByMs,
       }),
       this.fetchOsrmRoute('driving', from, to),

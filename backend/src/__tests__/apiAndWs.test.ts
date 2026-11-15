@@ -42,6 +42,17 @@ describe('API & WebSocket Gateway Integration', () => {
     expect(health.status).toBe('ok');
     expect(health.stats.bus).toBe(1);
 
+    const vehRes = await fetch(
+      `${baseUrl}/api/vehicles/${encodeURIComponent('torino-gtt:9643U')}`,
+    );
+    expect(vehRes.status).toBe(200);
+    const vehBody = await vehRes.json();
+    expect(vehBody.vehicle?.id).toBe('torino-gtt:9643U');
+    expect(vehBody.vehicle?.callsign).toBe('Linea 2');
+
+    const missingVehRes = await fetch(`${baseUrl}/api/vehicles/unknown-id`);
+    expect(missingVehRes.status).toBe(404);
+
     const routeRes = await fetch(
       `${baseUrl}/api/vehicles/${encodeURIComponent('torino-gtt:9643U')}/route`,
     );
