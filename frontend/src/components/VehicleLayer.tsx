@@ -15,6 +15,15 @@ import {
   lerpHeadingDegrees,
 } from '../utils/interpolation';
 import {
+  advanceAlongSimPath,
+  buildVehicleSimRouteKey,
+  getMaxRealisticSpeedMs,
+  projectPointOntoSimPath,
+  resolveLiveSimSpeedMs,
+  SimRouteCache,
+  type CompiledSimPath,
+} from '../utils/liveSimulation';
+import {
   ensureOverlayAnchors,
   OVERLAY_ANCHORS,
   safeRemoveLayer,
@@ -56,6 +65,8 @@ const MAX_VISIBLE_LABELS = 45;
 const SYNC_BLEND_MS = 850;
 const FRAME_THROTTLE_MS = 50;
 const WIDE_FRAME_THROTTLE_MS = 140;
+const MOBILE_FRAME_THROTTLE_MS = 95;
+const MOBILE_WIDE_THROTTLE_MS = 220;
 
 const VEHICLES_SRC = 'vehicles-source';
 const CONES_SRC = 'vehicle-cones-source';
@@ -93,6 +104,115 @@ interface TrackedVehicle {
   prevHeading: number;
   rearHeading: number;
   lastArticulationTimeMs: number;
+  /** Observed empirical velocity (m/s) derived between consecutive real GPS snapshots */
+  observedSpeedMs: number;
+  prevRealLat: number;
+  prevRealLon: number;
+  prevRealTimeMs: number;
+  simRouteKey: string;
+}
+
+function fastHaversineMeters(lat1: number, lon1: number, lat2: number, lon2: number): number {
+  const rad = Math.PI / 180;
+  const dLat = (lat2 - lat1) * rad;
+  const dLon = (lon2 - lon1) * rad;
+  const cosMid = Math.cos(((lat1 + lat2) * 0.5) * rad);
+  return Math.hypot(dLon * cosMid * 6_371_000, dLat * 6_371_000);
+}
+
+/**
+ * Shared LiveSim + GPS-blend position evaluator used both by render ticks
+ * and by GPS snapshot reconciliation so real fixes re-anchor seamlessly.
+ */
+function evaluateVehiclePosition(params: {
+  item: TrackedVehicle;
+  nowMs: number;
+  liveSimEnabled: boolean;
+  simPath?: CompiledSimPath | null;
+  nextStopEtaMs?: number;
+  nextStopDistMeters?: number;
+}): { lat: number; lon: number; heading: number; isMoving: boolean } {
+  const { item, nowMs, liveSimEnabled, simPath, nextStopEtaMs, nextStopDistMeters } = params;
+  const rec = item.record;
+  const dtSec = Math.max(0, (nowMs - item.anchorTimeMs) / 1000);
+  const elapsed = nowMs - item.anchorTimeMs;
+  const decay = computeSmoothDecay(elapsed, SYNC_BLEND_MS);
+  const blendFactor = elapsed < SYNC_BLEND_MS ? Math.min(1, elapsed / SYNC_BLEND_MS) : 1;
+  let heading = lerpHeadingDegrees(item.prevHeading, rec.heading, blendFactor);
+
+  if (!liveSimEnabled) {
+    const maxHorizon = rec.type === 'aircraft' || rec.type === 'ship' ? 18 : 6.5;
+    const extrap = extrapolatePosition(
+      item.anchorLat,
+      item.anchorLon,
+      rec.speed,
+      rec.heading,
+      dtSec,
+      maxHorizon,
+    );
+    return {
+      lat: extrap.lat + item.offsetLat * decay,
+      lon: extrap.lon + item.offsetLon * decay,
+      heading,
+      isMoving: (rec.speed > 0.4 && dtSec <= maxHorizon) || decay > 0.001,
+    };
+  }
+
+  let distToNextStopMeters: number | undefined;
+  let proj: ReturnType<typeof projectPointOntoSimPath> | null = null;
+  if (simPath) {
+    proj = projectPointOntoSimPath(simPath, item.anchorLat, item.anchorLon, rec.heading);
+    if (proj.crossTrackMeters <= 450) {
+      distToNextStopMeters =
+        nextStopDistMeters !== undefined
+          ? Math.max(0, nextStopDistMeters - proj.distAlongMeters)
+          : Math.max(0, simPath.totalMeters - proj.distAlongMeters);
+    } else {
+      proj = null;
+    }
+  }
+
+  const { speedMs, maxHorizonSec } = resolveLiveSimSpeedMs({
+    record: rec,
+    observedSpeedMs: item.observedSpeedMs,
+    simDtSec: dtSec,
+    nextStopEtaMs,
+    distToNextStopMeters,
+    nowEpochMs: nowMs,
+  });
+
+  const clampedDt = Math.min(dtSec, maxHorizonSec);
+  let simLat = item.anchorLat;
+  let simLon = item.anchorLon;
+  let movedOnPath = false;
+
+  if (proj && simPath && speedMs > 0.4 && clampedDt > 0) {
+    const travelMeters = speedMs * clampedDt;
+    const stepped = advanceAlongSimPath(simPath, proj.distAlongMeters, travelMeters);
+    simLat = stepped.lat;
+    simLon = stepped.lon;
+    heading = stepped.heading;
+    movedOnPath = !stepped.reachedEnd;
+  } else if (speedMs > 0.4 && clampedDt > 0) {
+    const extrap = extrapolatePosition(
+      item.anchorLat,
+      item.anchorLon,
+      speedMs,
+      rec.heading,
+      clampedDt,
+      maxHorizonSec,
+    );
+    simLat = extrap.lat;
+    simLon = extrap.lon;
+    movedOnPath = dtSec <= maxHorizonSec;
+  }
+
+  return {
+    lat: simLat + item.offsetLat * decay,
+    lon: simLon + item.offsetLon * decay,
+    heading,
+    isMoving: movedOnPath || decay > 0.001,
+  };
 }
 
 function getVariantScaleMultiplier(variant: IconVariant): number {
@@ -163,6 +283,8 @@ interface VehicleLayerProps {
   followSelected: boolean;
   show3dModels?: boolean;
   showLabels?: boolean;
+  liveSimEnabled?: boolean;
+  apiHttpBase?: string;
   whitelistVehicleIds?: Set<string> | null;
   selectedRouteShape?: Array<[number, number]> | null;
   onLiveTelemetry?: (vehicle: VehicleRecord | null) => void;
@@ -182,17 +304,22 @@ export function VehicleLayer({
   followSelected,
   show3dModels = true,
   showLabels = true,
+  liveSimEnabled = true,
+  apiHttpBase = '',
   whitelistVehicleIds,
   selectedRouteShape,
   onLiveTelemetry,
 }: VehicleLayerProps) {
   const trackedRef = useRef<Map<string, TrackedVehicle>>(new Map());
+  const simCacheRef = useRef<SimRouteCache>(new SimRouteCache());
   const selectedIdRef = useRef(selectedId);
   const hoveredIdRef = useRef(hoveredId);
   const followRef = useRef(followSelected);
   const mapStyleRef = useRef(mapStyle);
   const show3dModelsRef = useRef(show3dModels);
   const showLabelsRef = useRef(showLabels);
+  const liveSimEnabledRef = useRef(liveSimEnabled);
+  const apiHttpBaseRef = useRef(apiHttpBase);
   const whitelistRef = useRef(whitelistVehicleIds);
   const selectedRouteShapeRef = useRef(selectedRouteShape);
   const onLiveTelemetryRef = useRef(onLiveTelemetry);
@@ -204,10 +331,27 @@ export function VehicleLayer({
   mapStyleRef.current = mapStyle;
   show3dModelsRef.current = show3dModels;
   showLabelsRef.current = showLabels;
+  liveSimEnabledRef.current = liveSimEnabled;
+  apiHttpBaseRef.current = apiHttpBase;
   whitelistRef.current = whitelistVehicleIds;
   useEffect(() => {
     dirtyRef.current = true;
   }, [show3dModels, showLabels]);
+  useEffect(() => {
+    if (!liveSimEnabled) {
+      simCacheRef.current.abortAndClear();
+    }
+    dirtyRef.current = true;
+  }, [liveSimEnabled]);
+  useEffect(() => {
+    if (liveSimEnabled && selectedId && selectedRouteShape && selectedRouteShape.length >= 2) {
+      const sel = trackedRef.current.get(selectedId);
+      if (sel) {
+        simCacheRef.current.setPath(sel.simRouteKey, selectedRouteShape);
+      }
+    }
+    dirtyRef.current = true;
+  }, [liveSimEnabled, selectedId, selectedRouteShape]);
   selectedRouteShapeRef.current = selectedRouteShape;
   onLiveTelemetryRef.current = onLiveTelemetry;
 
@@ -414,7 +558,14 @@ export function VehicleLayer({
     let hadCones = false;
     let had3dModels = false;
 
+    const isCoarseMobile =
+      typeof window !== 'undefined' && Boolean(window.matchMedia?.('(pointer: coarse)')?.matches);
+
     const tick = (nowMs: number) => {
+      if (typeof document !== 'undefined' && document.hidden) {
+        rafId = 0;
+        return;
+      }
       rafId = window.requestAnimationFrame(tick);
 
       if (isCameraInteracting && !map.isMoving() && nowMs - interactionStartMs > 250) {
@@ -427,7 +578,13 @@ export function VehicleLayer({
 
       const center = map.getCenter();
       const altitude = zoomToAltitudeMeters(map.getZoom(), center.lat);
-      const minIntervalMs = altitude > 40_000 ? WIDE_FRAME_THROTTLE_MS : FRAME_THROTTLE_MS;
+      const minIntervalMs = isCoarseMobile
+        ? altitude > 40_000
+          ? MOBILE_WIDE_THROTTLE_MS
+          : MOBILE_FRAME_THROTTLE_MS
+        : altitude > 40_000
+          ? WIDE_FRAME_THROTTLE_MS
+          : FRAME_THROTTLE_MS;
       if (lastPushMs !== 0 && nowMs - lastPushMs < minIntervalMs) return;
 
       const vehiclesSrc = map.getSource(VEHICLES_SRC) as GeoJSONSource | undefined;
@@ -558,37 +715,50 @@ export function VehicleLayer({
           continue;
         }
 
-        const dtSec = Math.max(0, (nowMs - item.anchorTimeMs) / 1000);
-        const maxHorizon = rec.type === 'aircraft' || rec.type === 'ship' ? 18 : 6.5;
-        const extrap = extrapolatePosition(
-          item.anchorLat,
-          item.anchorLon,
-          rec.speed,
-          rec.heading,
-          dtSec,
-          maxHorizon,
-        );
-        const elapsed = nowMs - item.anchorTimeMs;
-        const decay = computeSmoothDecay(elapsed, SYNC_BLEND_MS);
-        const blendFactor = elapsed < SYNC_BLEND_MS ? Math.min(1, elapsed / SYNC_BLEND_MS) : 1;
+        const simEnabled = liveSimEnabledRef.current;
+        const simEntry = simEnabled ? simCacheRef.current.get(item.simRouteKey) : undefined;
+        if (
+          simEnabled &&
+          !simEntry &&
+          apiHttpBaseRef.current &&
+          altitude <= 120_000 &&
+          (rec.type === 'bus' || rec.type === 'tram' || rec.type === 'train') &&
+          (isSelected ||
+            rec.speed > 0.5 ||
+            item.observedSpeedMs > 0.5 ||
+            /flixbus|europa-flixbus|itabus/i.test(`${rec.meta?.operator || ''} ${rec.meta?.source || ''}`))
+        ) {
+          simCacheRef.current.requestBackgroundRoute(rec, apiHttpBaseRef.current, () => {
+            dirtyRef.current = true;
+          });
+        }
 
-        const lat = extrap.lat + item.offsetLat * decay;
-        const lon = extrap.lon + item.offsetLon * decay;
-        if ((rec.speed > 0.4 && dtSec <= maxHorizon) || decay > 0.001) {
+        const evalPos = evaluateVehiclePosition({
+          item,
+          nowMs,
+          liveSimEnabled: simEnabled,
+          simPath: simEntry?.path,
+          nextStopEtaMs: simEntry?.nextStopEtaMs,
+          nextStopDistMeters: simEntry?.nextStopDistMeters,
+        });
+        const lat = evalPos.lat;
+        const lon = evalPos.lon;
+        if (evalPos.isMoving) {
           anyMoving = true;
         }
-        let heading = lerpHeadingDegrees(item.prevHeading, rec.heading, blendFactor);
+        let heading = evalPos.heading;
 
         // Articulated rear-car kinematics: follow road/rail curves smoothly instead of cutting corners
         const artDtSec = Math.max(0, Math.min(1, (nowMs - item.lastArticulationTimeMs) / 1000));
         item.lastArticulationTimeMs = nowMs;
         let rearHeading = heading;
         if (rec.type === 'tram' || rec.type === 'train') {
+          const effSpeed = rec.speed > 0.4 ? rec.speed : item.observedSpeedMs;
           const wheelbaseM = rec.type === 'train' ? 22 : 8.0;
           item.rearHeading = stepArticulatedHeading(
             item.rearHeading,
             heading,
-            rec.speed * artDtSec,
+            effSpeed * artDtSec,
             wheelbaseM,
             rec.type === 'train' ? 16 : 22,
           );
@@ -1013,10 +1183,31 @@ export function VehicleLayer({
     map.on('dragend', endInteraction);
     map.on('zoomend', endInteraction);
     map.on('pitchend', endInteraction);
+    const handleVisibility = () => {
+      if (typeof document === 'undefined') return;
+      if (document.hidden) {
+        if (rafId) {
+          window.cancelAnimationFrame(rafId);
+          rafId = 0;
+        }
+      } else {
+        dirtyRef.current = true;
+        if (!rafId) {
+          rafId = window.requestAnimationFrame(tick);
+        }
+      }
+    };
+    if (typeof document !== 'undefined') {
+      document.addEventListener('visibilitychange', handleVisibility);
+    }
     rafId = window.requestAnimationFrame(tick);
 
     return () => {
-      window.cancelAnimationFrame(rafId);
+      if (rafId) window.cancelAnimationFrame(rafId);
+      if (typeof document !== 'undefined') {
+        document.removeEventListener('visibilitychange', handleVisibility);
+      }
+      simCacheRef.current.abortAndClear();
       map.off('movestart', startInteraction);
       map.off('dragstart', startInteraction);
       map.off('zoomstart', startInteraction);
@@ -1041,8 +1232,13 @@ export function VehicleLayer({
     const nowMs = performance.now();
     const incomingIds = new Set<string>();
 
+    const simCache = simCacheRef.current;
+    const activeSimKeys = new Set<string>();
+
     for (const v of vehicles) {
       incomingIds.add(v.id);
+      const simRouteKey = buildVehicleSimRouteKey(v);
+      activeSimKeys.add(simRouteKey);
       const existing = tracked.get(v.id);
       const nextVariant = resolveIconVariant(v);
       const nextBadgeLabel = extractVehicleBadgeLabel(v);
@@ -1065,6 +1261,34 @@ export function VehicleLayer({
         existing.variant = nextVariant;
         existing.badgeLabel = nextBadgeLabel;
         existing.spriteId = nextSpriteId;
+        existing.simRouteKey = simRouteKey;
+
+        const gpsMoved =
+          Math.abs(v.lat - existing.prevRealLat) > 1.5e-5 ||
+          Math.abs(v.lon - existing.prevRealLon) > 1.5e-5;
+        if (gpsMoved) {
+          const gpsDtSec = Math.max(1, (nowMs - existing.prevRealTimeMs) / 1000);
+          const movedMeters = fastHaversineMeters(
+            existing.prevRealLat,
+            existing.prevRealLon,
+            v.lat,
+            v.lon,
+          );
+          const instSpeed = movedMeters / gpsDtSec;
+          const cap = getMaxRealisticSpeedMs(v);
+          if (instSpeed <= cap * 1.15) {
+            existing.observedSpeedMs =
+              existing.observedSpeedMs > 0.5
+                ? existing.observedSpeedMs * 0.4 + instSpeed * 0.6
+                : instSpeed;
+          }
+          existing.prevRealLat = v.lat;
+          existing.prevRealLon = v.lon;
+          existing.prevRealTimeMs = nowMs;
+        } else if (nowMs - existing.prevRealTimeMs > 65_000) {
+          // Vehicle truly stopped across > 65s of identical GPS updates
+          existing.observedSpeedMs = 0;
+        }
 
         const positionUnchanged =
           Math.abs(v.lat - existing.anchorLat) < 1e-6 &&
@@ -1072,19 +1296,17 @@ export function VehicleLayer({
           Math.abs(v.heading - existing.record.heading) < 0.8;
 
         if (!positionUnchanged) {
-          const dtSec = Math.max(0, (nowMs - existing.anchorTimeMs) / 1000);
-          const maxHorizon = v.type === 'aircraft' || v.type === 'ship' ? 18 : 6.5;
-          const prevExtrap = extrapolatePosition(
-            existing.anchorLat,
-            existing.anchorLon,
-            existing.record.speed,
-            existing.record.heading,
-            dtSec,
-            maxHorizon,
-          );
-          const prevDecay = computeSmoothDecay(nowMs - existing.anchorTimeMs, SYNC_BLEND_MS);
-          const curLat = prevExtrap.lat + existing.offsetLat * prevDecay;
-          const curLon = prevExtrap.lon + existing.offsetLon * prevDecay;
+          const simEntry = liveSimEnabledRef.current ? simCache.get(simRouteKey) : undefined;
+          const curPos = evaluateVehiclePosition({
+            item: existing,
+            nowMs,
+            liveSimEnabled: liveSimEnabledRef.current,
+            simPath: simEntry?.path,
+            nextStopEtaMs: simEntry?.nextStopEtaMs,
+            nextStopDistMeters: simEntry?.nextStopDistMeters,
+          });
+          const curLat = curPos.lat;
+          const curLon = curPos.lon;
 
           const jumpLat = Math.abs(curLat - v.lat);
           const jumpLon = Math.abs(curLon - v.lon);
@@ -1116,6 +1338,11 @@ export function VehicleLayer({
           prevHeading: v.heading,
           rearHeading: v.heading,
           lastArticulationTimeMs: nowMs,
+          observedSpeedMs: v.speed > 0.5 ? v.speed : 0,
+          prevRealLat: v.lat,
+          prevRealLon: v.lon,
+          prevRealTimeMs: nowMs,
+          simRouteKey,
         });
       }
     }
@@ -1125,6 +1352,7 @@ export function VehicleLayer({
         tracked.delete(id);
       }
     }
+    simCache.pruneExcept(activeSimKeys);
 
     dirtyRef.current = true;
   }, [map, vehicles]);

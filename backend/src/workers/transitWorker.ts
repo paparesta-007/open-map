@@ -330,7 +330,9 @@ export class TransitWorker {
             vehicleRawId: rawVehicleId,
             stopId: vp.stopId || undefined,
             stopSequence:
-              typeof vp.currentStopSequence === 'number' ? vp.currentStopSequence : undefined,
+              typeof vp.currentStopSequence === 'number' && vp.currentStopSequence > 0
+                ? vp.currentStopSequence
+                : undefined,
             currentStatus:
               vp.currentStatus !== undefined && vp.currentStatus !== null
                 ? String(vp.currentStatus)

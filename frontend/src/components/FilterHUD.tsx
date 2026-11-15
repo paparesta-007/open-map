@@ -128,6 +128,8 @@ interface FilterHUDProps {
   nearbyOpen?: boolean;
   onOpenTimetable?: () => void;
   timetableOpen?: boolean;
+  liveSimEnabled?: boolean;
+  onToggleLiveSim?: () => void;
   favorites?: FavoriteItem[];
   recentSearches?: FavoriteItem[];
   homePlace?: TripPlannerPoint | null;
@@ -226,6 +228,8 @@ export function FilterHUD({
   nearbyOpen = false,
   onOpenTimetable,
   timetableOpen = false,
+  liveSimEnabled = false,
+  onToggleLiveSim,
   favorites = [],
   recentSearches = [],
   homePlace,
@@ -267,6 +271,16 @@ export function FilterHUD({
   const [activeResultIdx, setActiveResultIdx] = useState(0);
   const [optionsOpen, setOptionsOpen] = useState(false);
   const [filtersModalOpen, setFiltersModalOpen] = useState(false);
+  const [liveSimInfoOpen, setLiveSimInfoOpen] = useState(false);
+
+  useEffect(() => {
+    if (!liveSimInfoOpen) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setLiveSimInfoOpen(false);
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [liveSimInfoOpen]);
 
   const localInputRef = useRef<HTMLInputElement | null>(null);
   const inputRef = searchInputRef ?? localInputRef;
@@ -1171,6 +1185,38 @@ export function FilterHUD({
               })}
             </div>
           )}
+
+          {onToggleLiveSim && (
+            <button
+              type="button"
+              onClick={() => {
+                if (liveSimEnabled) {
+                  onToggleLiveSim();
+                } else {
+                  setLiveSimInfoOpen(true);
+                }
+              }}
+              aria-pressed={liveSimEnabled}
+              title={
+                liveSimEnabled
+                  ? 'LiveSim attivo: movimento fluido lungo strade e percorsi reali tra un GPS e l’altro (clicca per disattivare)'
+                  : 'Attiva LiveSim: stima movimento continuo lungo la mappa usando GPS, velocità e ritardi'
+              }
+              className={`liquid-glass-pill pointer-events-auto inline-flex h-9 shrink-0 items-center gap-1.5 rounded-full px-3 text-[12px] transition-all duration-150 cursor-pointer ${
+                liveSimEnabled
+                  ? 'border-[#10B981]/35 bg-white/90 font-semibold text-[#065F46] shadow-xs ring-1 ring-[#10B981]/20'
+                  : 'font-medium text-[#636366] hover:text-[#1D1D1F]'
+              }`}
+            >
+              <span
+                aria-hidden="true"
+                className={`h-2 w-2 shrink-0 rounded-full ${
+                  liveSimEnabled ? 'bg-[#10B981] animate-pulse' : 'bg-[#8E8E93]/60'
+                }`}
+              />
+              <span>LiveSim</span>
+            </button>
+          )}
         </div>
 
         {cameraAltitude > 65_000 && (
@@ -1701,6 +1747,63 @@ export function FilterHUD({
               );
             })}
           </nav>
+        </div>
+      )}
+
+      {liveSimInfoOpen && onToggleLiveSim && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/20 p-4 backdrop-blur-[2px]"
+          onClick={() => setLiveSimInfoOpen(false)}
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="livesim-modal-title"
+        >
+          <div
+            className="liquid-glass-sheet w-full max-w-[352px] rounded-[28px] border border-white/60 p-6 text-center shadow-[0_24px_60px_rgba(15,23,42,0.22)]"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="mx-auto mb-3.5 flex h-12 w-12 items-center justify-center rounded-2xl bg-[#10B981]/12 text-[#059669]">
+              <Route className="h-6 w-6" />
+            </div>
+            <h2
+              id="livesim-modal-title"
+              className="text-[18px] font-semibold tracking-tight text-[#1D1D1F]"
+            >
+              Cos’è LiveSim
+            </h2>
+            <p className="mt-2 text-[13px] leading-relaxed text-[#48484A]">
+              Quando un mezzo invia il GPS ogni pochi minuti, LiveSim lo muove sulla mappa
+              stimando velocità, percorso stradale e fermate tra un aggiornamento e l’altro.
+            </p>
+            <div className="mt-3.5 rounded-2xl border border-[#FF9F0A]/25 bg-[#FF9F0A]/10 px-3.5 py-2.5 text-left">
+              <p className="text-[12px] font-semibold text-[#9A3412]">
+                Stima visiva · Non è attendibile
+              </p>
+              <p className="mt-0.5 text-[12px] leading-snug text-[#7C2D12]/90">
+                Non tiene conto di semafori, traffico o soste reali: il mezzo può trovarsi altrove.
+                Per salire a bordo affidati sempre all’orario e al GPS reale.
+              </p>
+            </div>
+            <div className="mt-5 grid grid-cols-2 gap-2.5">
+              <button
+                type="button"
+                onClick={() => setLiveSimInfoOpen(false)}
+                className="h-10 rounded-full bg-black/[0.06] text-[13px] font-medium text-[#1D1D1F] transition-colors hover:bg-black/[0.10] cursor-pointer"
+              >
+                Annulla
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setLiveSimInfoOpen(false);
+                  if (!liveSimEnabled) onToggleLiveSim();
+                }}
+                className="h-10 rounded-full bg-[#10B981] text-[13px] font-semibold text-white shadow-xs transition-colors hover:bg-[#059669] cursor-pointer"
+              >
+                Attiva LiveSim
+              </button>
+            </div>
+          </div>
         </div>
       )}
     </>

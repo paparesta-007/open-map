@@ -160,12 +160,11 @@ export class ViaggiatrenoService {
                 : undefined;
 
           const effDep = String(row.binarioEffettivoPartenzaDescrizione || '').trim();
-          const progDep = String(row.binarioProgrammatoPartenzaDescrizione || '').trim();
           const effArr = String(row.binarioEffettivoArrivoDescrizione || '').trim();
-          const progArr = String(row.binarioProgrammatoArrivoDescrizione || '').trim();
+          // Only report confirmed real-time platform ("binarioEffettivo*"); never fall back to scheduled/planned track.
           const platform = isArrival
-            ? effArr || progArr || effDep || progDep || undefined
-            : effDep || progDep || effArr || progArr || undefined;
+            ? effArr || effDep || undefined
+            : effDep || effArr || undefined;
 
           const rawRitardo = typeof row.ritardo === 'number' && Number.isFinite(row.ritardo)
             ? Math.round(row.ritardo)
@@ -303,11 +302,10 @@ export class ViaggiatrenoService {
           typeof f.ritardo === 'number' && Number.isFinite(f.ritardo)
             ? Math.round(f.ritardo) * 60
             : undefined;
+        // Only report confirmed real-time platform ("binarioEffettivo*"); leave blank if unconfirmed.
         const plat = String(
           f.binarioEffettivoPartenzaDescrizione ||
-            f.binarioProgrammatoPartenzaDescrizione ||
             f.binarioEffettivoArrivoDescrizione ||
-            f.binarioProgrammatoArrivoDescrizione ||
             '',
         ).trim();
         stops.push({

@@ -178,6 +178,8 @@ export default function App() {
     recentTrips,
     pushRecentTrip,
     addReminder,
+    liveSimEnabled,
+    toggleLiveSim,
     resetAllPreferences,
   } = useUserPreferences({
     onReminderTriggered: (rem) => {
@@ -1089,15 +1091,17 @@ export default function App() {
 
   const handleMapCoordinateClick = useCallback(
     async (query: MapCoordinateClickQuery) => {
-      const nearby = await lookupNearbyStop(
-        query.lat,
-        query.lon,
-        query.radiusMeters ?? 65,
-        {
-          name: query.name,
-          preferType: query.preferType,
-        },
-      );
+      const nearby = query.isTransitPoi
+        ? await lookupNearbyStop(
+            query.lat,
+            query.lon,
+            query.radiusMeters ?? 65,
+            {
+              name: query.name,
+              preferType: query.preferType,
+            },
+          )
+        : null;
       if (nearby) {
         handleSelectStop({
           stopId: nearby.stopId,
@@ -2032,6 +2036,8 @@ export default function App() {
               followSelected={followSelected}
               show3dModels={show3dModels}
               showLabels={showMapLabels}
+              liveSimEnabled={liveSimEnabled}
+              apiHttpBase={API_HTTP_BASE}
               whitelistVehicleIds={effectiveWhitelistVehicleIds}
               selectedRouteShape={selectedRoute?.shape ?? null}
               onLiveTelemetry={setLiveSelectedVehicle}
@@ -2070,6 +2076,8 @@ export default function App() {
         nearbyOpen={nearbyOpen}
         onOpenTimetable={handleOpenTimetable}
         timetableOpen={timetableOpen}
+        liveSimEnabled={liveSimEnabled}
+        onToggleLiveSim={toggleLiveSim}
         favorites={favorites}
         recentSearches={recentSearches}
         homePlace={homePlace}

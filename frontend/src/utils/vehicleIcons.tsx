@@ -17,7 +17,7 @@ export type IconVariant =
   | 'bus'
   | 'ship';
 
-const ICON_SIZE = 128;
+const ICON_SIZE = 192;
 
 function createHiDpiCanvas(draw: (ctx: CanvasRenderingContext2D) => void): HTMLCanvasElement {
   const canvas = document.createElement('canvas');
@@ -28,7 +28,7 @@ function createHiDpiCanvas(draw: (ctx: CanvasRenderingContext2D) => void): HTMLC
     ctx.clearRect(0, 0, ICON_SIZE, ICON_SIZE);
     ctx.imageSmoothingEnabled = true;
     ctx.imageSmoothingQuality = 'high';
-    ctx.scale(2, 2); // 2x supersampling over 64x64 space (128x128 @ pixelRatio 3 = razor sharp HiDPI)
+    ctx.scale(3, 3); // 3x supersampling over 64x64 space (192x192 @ pixelRatio 3 = true razor-sharp HiDPI)
     ctx.lineJoin = 'round';
     ctx.lineCap = 'round';
     draw(ctx);
@@ -277,7 +277,7 @@ function drawCleanCircleBadge(
       cleanText.length <= 2 ? 17.5 : cleanText.length === 3 ? 14 : cleanText.length === 4 ? 11.5 : 9.8;
 
     ctx.fillStyle = fgHex;
-    ctx.font = `800 ${fontSize}px Inter, system-ui, -apple-system, sans-serif`;
+    ctx.font = `800 ${fontSize}px -apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif`;
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
     ctx.fillText(cleanText, cx, cy + 0.8);

@@ -53,7 +53,43 @@ interface TelemetryCardProps {
   onClose: () => void;
 }
 
-function StopScheduleTime({
+function computeStopTiming(
+  stop: RouteStopInfo,
+  isCancelled?: boolean,
+  routeDelaySec?: number,
+) {
+  const scheduledStr = formatClockTime(stop.scheduledTimeMs ?? stop.arrivalTimeMs ?? stop.realTimeMs);
+  const actualStr = formatClockTime(stop.realTimeMs ?? stop.arrivalTimeMs ?? stop.scheduledTimeMs);
+  const rawDelaySec =
+    stop.delaySec ??
+    (stop.realTimeMs != null && stop.scheduledTimeMs != null
+      ? Math.round((stop.realTimeMs - stop.scheduledTimeMs) / 1000)
+      : stop.realTimeMs == null && stop.scheduledTimeMs == null
+        ? routeDelaySec
+        : undefined);
+  const delayMin =
+    rawDelaySec !== undefined && Math.abs(rawDelaySec) >= 45
+      ? Math.round(rawDelaySec / 60)
+      : 0;
+  const isDelayed = Boolean(isCancelled) || delayMin > 0;
+  const isEarly = !isCancelled && delayMin < 0;
+  const showStruckScheduled =
+    (isDelayed || isEarly) &&
+    Boolean(scheduledStr && actualStr && scheduledStr !== actualStr);
+  return { scheduledStr, actualStr, delayMin, isDelayed, isEarly, showStruckScheduled };
+}
+
+function formatUpdatedAgo(updatedAtMs: number, nowMs: number): string {
+  const diffSec = Math.max(0, Math.round((nowMs - updatedAtMs) / 1000));
+  if (diffSec < 45) return 'ora';
+  const mins = Math.round(diffSec / 60);
+  if (mins < 60) return `${mins} min fa`;
+  const hrs = Math.floor(mins / 60);
+  const remMins = mins % 60;
+  return remMins > 0 ? `${hrs}h ${remMins}m fa` : `${hrs}h fa`;
+}
+
+function StopLeftClock({
   stop,
   mode,
   isCancelled,
@@ -64,36 +100,62 @@ function StopScheduleTime({
   isCancelled?: boolean;
   routeDelaySec?: number;
 }) {
-  const scheduledStr = formatClockTime(stop.scheduledTimeMs ?? stop.arrivalTimeMs ?? stop.realTimeMs);
-  const actualStr = formatClockTime(stop.realTimeMs ?? stop.arrivalTimeMs ?? stop.scheduledTimeMs);
-  const isDelayed =
-    Boolean(isCancelled) ||
-    (stop.delaySec ?? 0) > 45 ||
-    (stop.realTimeMs != null &&
-      stop.scheduledTimeMs != null &&
-      stop.realTimeMs - stop.scheduledTimeMs > 45_000) ||
-    (stop.realTimeMs == null &&
-      stop.scheduledTimeMs == null &&
-      (routeDelaySec ?? 0) > 45);
+  const { scheduledStr, actualStr, isDelayed, showStruckScheduled } = computeStopTiming(
+    stop,
+    isCancelled,
+    routeDelaySec,
+  );
+  const primaryTime = actualStr ?? scheduledStr ?? '--:--';
 
   return (
-    <span className="shrink-0 flex items-center gap-1.5 font-mono text-[11px]">
-      {isDelayed && scheduledStr && actualStr && scheduledStr !== actualStr ? (
-        <>
-          <span className="line-through text-neutral-400">{scheduledStr}</span>
-          <span className="font-bold text-[#DC2626]">{actualStr}</span>
-        </>
-      ) : isDelayed ? (
-        <span className="font-bold text-[#DC2626]">{actualStr ?? scheduledStr ?? '--:--'}</span>
-      ) : (
-        <span
-          className={
-            mode === 'upcoming' ? 'font-medium text-neutral-800' : 'text-neutral-500'
-          }
-        >
-          {scheduledStr ?? '--:--'}
+    <div className="pointer-events-none absolute -left-[54px] top-1/2 -translate-y-1/2 w-[42px] flex flex-col items-end font-mono tabular-nums leading-tight">
+      <span
+        className={`text-[11.5px] ${
+          isDelayed && mode === 'upcoming'
+            ? 'font-bold text-[#DC2626]'
+            : mode === 'upcoming'
+              ? 'font-semibold text-[#1D1D1F]'
+              : 'font-medium text-[#8E8E93]'
+        }`}
+      >
+        {primaryTime}
+      </span>
+      {showStruckScheduled && (
+        <span className="text-[10px] line-through text-[#8E8E93]/80">
+          {scheduledStr}
         </span>
       )}
+    </div>
+  );
+}
+
+function StopDelayBadge({
+  stop,
+  isCancelled,
+  routeDelaySec,
+}: {
+  stop: RouteStopInfo;
+  isCancelled?: boolean;
+  routeDelaySec?: number;
+}) {
+  const { delayMin, isDelayed, isEarly } = computeStopTiming(stop, isCancelled, routeDelaySec);
+  if (!isDelayed && !isEarly) return null;
+  if (isCancelled) {
+    return (
+      <span className="shrink-0 rounded-md border border-[#DC2626]/25 bg-[#DC2626]/10 px-1.5 py-0.5 font-mono text-[10.5px] font-semibold text-[#DC2626]">
+        Sopp.
+      </span>
+    );
+  }
+  return (
+    <span
+      className={`shrink-0 rounded-md border px-1.5 py-0.5 font-mono text-[10.5px] font-semibold tabular-nums ${
+        isDelayed
+          ? 'border-[#DC2626]/25 bg-[#DC2626]/10 text-[#DC2626]'
+          : 'border-[#7C3AED]/25 bg-[#7C3AED]/10 text-[#7C3AED]'
+      }`}
+    >
+      {delayMin > 0 ? `+${delayMin}'` : `${delayMin}'`}
     </span>
   );
 }
@@ -255,14 +317,27 @@ export function TelemetryCard({
     ? `${Math.round(vehicle.speed * 1.94384)} kts`
     : `${Math.round(vehicle.speed * 3.6)} km/h`;
 
+  const hasRealTime = isSurfaceTransit
+    ? (!vehicle.meta?.isScheduled && vehicle.meta?.tripStatus !== 'scheduled') ||
+      typeof route?.delaySec === 'number' ||
+      Boolean(route?.isCancelled)
+    : true;
+
   const cardinal = formatCardinalDirection(vehicle.heading);
   const delayStatus = isSurfaceTransit
-    ? formatDelayStatus(route?.delaySec, route?.isCancelled)
+    ? formatDelayStatus(route?.delaySec, route?.isCancelled, { isScheduled: !hasRealTime })
     : null;
 
   const previousStops = route?.previousStops ?? [];
   const upcomingPreview = route?.upcomingStops ?? [];
   const [showAllPrevious, setShowAllPrevious] = useState(false);
+  const [nowClockMs, setNowClockMs] = useState(() => Date.now());
+
+  useEffect(() => {
+    setNowClockMs(Date.now());
+    const id = window.setInterval(() => setNowClockMs(Date.now()), 15_000);
+    return () => window.clearInterval(id);
+  }, [vehicle.id, vehicle.updatedAt]);
 
   useEffect(() => {
     setShowAllPrevious(false);
@@ -282,7 +357,9 @@ export function TelemetryCard({
       ? 'text-[#DC2626]'
       : delayStatus.tone === 'early'
         ? 'text-[#0284C7]'
-        : 'text-[#15803D]';
+        : delayStatus.tone === 'scheduled'
+          ? 'text-[#636366]'
+          : 'text-[#15803D]';
 
   const canFitRoute = Boolean(
     route && (route.shape.length >= 2 || route.trail.length >= 2),
@@ -316,9 +393,24 @@ export function TelemetryCard({
             )}
 
             <div className="min-w-0">
-              <h2 className="truncate text-[18px] font-semibold leading-snug tracking-tight text-[#1D1D1F]">
-                {vehicle.callsign}
-              </h2>
+              <div className="flex min-w-0 items-center gap-2">
+                <h2 className="truncate text-[18px] font-semibold leading-snug tracking-tight text-[#1D1D1F]">
+                  {vehicle.callsign}
+                </h2>
+                <span
+                  title={
+                    hasRealTime
+                      ? 'Dati in tempo reale attivi'
+                      : 'Solo orario programmato (nessun dato in tempo reale)'
+                  }
+                  aria-label={hasRealTime ? 'Tempo reale attivo' : 'Solo orario programmato'}
+                  className={`inline-block h-2.5 w-2.5 shrink-0 rounded-full ${
+                    hasRealTime
+                      ? 'bg-[#16A34A] ring-2 ring-[#16A34A]/20'
+                      : 'bg-[#8E8E93]'
+                  }`}
+                />
+              </div>
               {(railServiceLabel || delayStatus || isCompletedTrip) && (
                 <div className="mt-0.5 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[13px] font-medium leading-snug">
                   {railServiceLabel && (
@@ -417,8 +509,11 @@ export function TelemetryCard({
                 {/* Final Destination / Capolinea */}
                 {(route.destination || route.routeLongName) && (
                   <div>
-                    <div className="text-[11px] font-semibold uppercase tracking-wider text-[#636366]">
-                      Direzione
+                    <div className="flex items-center justify-between gap-2 text-[11px] font-semibold uppercase tracking-wider text-[#636366]">
+                      <span>Direzione</span>
+                      <span className="normal-case font-medium tracking-normal text-[#8E8E93] tnum">
+                        Ultimo agg. {formatUpdatedAgo(vehicle.updatedAt, nowClockMs)}
+                      </span>
                     </div>
                     <div className="mt-1 flex items-center gap-2 text-[15px] font-semibold leading-snug text-[#1D1D1F]">
                       <ArrowRight className="h-4 w-4 shrink-0" style={{ color: roadmapColor.hex }} />
@@ -436,7 +531,7 @@ export function TelemetryCard({
                       <span>Percorso e fermate ({previousStops.length + upcomingPreview.length})</span>
                     </div>
 
-                    <div className="relative ml-2">
+                    <div className="relative ml-[52px]">
                       {hiddenPreviousCount > 0 && (
                         <div className="mb-2.5 pl-3.5">
                           <button
@@ -474,22 +569,32 @@ export function TelemetryCard({
                         >
                           {visiblePreviousStops.map((stop, idx) => (
                             <li key={`prev-${stop.id}-${idx}`} className="pl-3.5 relative">
+                              <StopLeftClock
+                                stop={stop}
+                                mode="passed"
+                                isCancelled={route.isCancelled}
+                                routeDelaySec={route.delaySec}
+                              />
                               <span
-                                className="absolute -left-[6px] top-3 h-2.5 w-2.5 rounded-full border-2 bg-white"
+                                className="absolute -left-[6px] top-1/2 -translate-y-1/2 h-2.5 w-2.5 rounded-full border-2 bg-white"
                                 style={{ borderColor: `${roadmapColor.hex}75` }}
                               />
                               <button
                                 type="button"
                                 onClick={() => handleStopClick(stop)}
-                                className="flex w-full items-center justify-between gap-3 rounded-xl px-2.5 py-1.5 text-left opacity-75 transition hover:bg-white/70 hover:opacity-100 cursor-pointer"
+                                className="flex w-full items-center justify-between gap-2.5 rounded-xl px-2.5 py-1.5 text-left opacity-75 transition hover:bg-white/70 hover:opacity-100 cursor-pointer"
                                 title="Clicca per vedere tutti i mezzi e le rotte"
                               >
                                 <span className="truncate text-[13px] font-medium leading-snug text-[#636366]">
                                   {stop.name}
+                                  {stop.platformLabel && (
+                                    <span className="ml-2 rounded-md bg-black/[0.06] px-1.5 py-0.5 font-mono text-[10.5px] font-semibold text-[#3A3A3C]">
+                                      {stop.platformLabel}
+                                    </span>
+                                  )}
                                 </span>
-                                <StopScheduleTime
+                                <StopDelayBadge
                                   stop={stop}
-                                  mode="passed"
                                   isCancelled={route.isCancelled}
                                   routeDelaySec={route.delaySec}
                                 />
@@ -547,8 +652,14 @@ export function TelemetryCard({
                         >
                           {upcomingPreview.map((stop, idx) => (
                             <li key={`next-${stop.id}-${idx}`} className="pl-3.5 relative">
+                              <StopLeftClock
+                                stop={stop}
+                                mode="upcoming"
+                                isCancelled={route.isCancelled}
+                                routeDelaySec={route.delaySec}
+                              />
                               <span
-                                className={`absolute -left-[6px] top-3 h-2.5 w-2.5 rounded-full border-2 ${
+                                className={`absolute -left-[6px] top-1/2 -translate-y-1/2 h-2.5 w-2.5 rounded-full border-2 ${
                                   idx === 0 ? 'ring-2 ring-black/10' : 'bg-white'
                                 }`}
                                 style={{
@@ -559,7 +670,7 @@ export function TelemetryCard({
                               <button
                                 type="button"
                                 onClick={() => handleStopClick(stop)}
-                                className={`flex w-full items-center justify-between gap-3 rounded-xl px-2.5 py-2 text-left transition hover:bg-white/75 cursor-pointer ${
+                                className={`flex w-full items-center justify-between gap-2.5 rounded-xl px-2.5 py-2 text-left transition hover:bg-white/75 cursor-pointer ${
                                   idx === 0 ? 'bg-white/80 shadow-2xs ring-1 ring-black/[0.07]' : ''
                                 }`}
                                 title="Clicca per vedere tutti i mezzi e le rotte"
@@ -572,18 +683,14 @@ export function TelemetryCard({
                                   }`}
                                 >
                                   {stop.name}
-                                  {(() => {
-                                    const plat = /:(?:platform|p):([A-Za-z0-9]+)/i.exec(stop.id)?.[1];
-                                    return plat ? (
-                                      <span className="ml-2 rounded-md bg-black/[0.06] px-1.5 py-0.5 font-mono text-[10.5px] font-semibold text-[#3A3A3C]">
-                                        Bin. {plat}
-                                      </span>
-                                    ) : null;
-                                  })()}
+                                  {stop.platformLabel && (
+                                    <span className="ml-2 rounded-md bg-black/[0.06] px-1.5 py-0.5 font-mono text-[10.5px] font-semibold text-[#3A3A3C]">
+                                      {stop.platformLabel}
+                                    </span>
+                                  )}
                                 </span>
-                                <StopScheduleTime
+                                <StopDelayBadge
                                   stop={stop}
-                                  mode="upcoming"
                                   isCancelled={route.isCancelled}
                                   routeDelaySec={route.delaySec}
                                 />

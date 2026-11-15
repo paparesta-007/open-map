@@ -1052,6 +1052,7 @@ export function TripPlannerPanel({
 
                     if (leg.mode === 'walk') {
                       const walkMins = Math.max(1, Math.round(leg.durationSec / 60));
+                      const depStr = formatClockTime(leg.departureMs);
                       const isFirstLeg = idx === 0;
                       const isLastLeg = idx === detailOption.legs.length - 1;
                       const nextLeg = !isLastLeg ? detailOption.legs[idx + 1] : null;
@@ -1113,27 +1114,37 @@ export function TripPlannerPanel({
                                 )}
                               </span>
                             </div>
-                            {isLastLeg && arrStr && (
+                            {isFirstLeg && depStr && isLastLeg && arrStr ? (
+                              <span className="shrink-0 tnum text-[13px] font-semibold text-neutral-900">
+                                {depStr} → {arrStr}
+                              </span>
+                            ) : isFirstLeg && depStr ? (
+                              <span className="shrink-0 tnum text-[12.5px] font-semibold text-[#007AFF]">
+                                Parti alle {depStr}
+                              </span>
+                            ) : isLastLeg && arrStr ? (
                               <span className="shrink-0 tnum text-[13px] font-semibold text-neutral-900">
                                 {arrStr}
                               </span>
-                            )}
+                            ) : null}
                           </div>
 
-                          {leg.steps && leg.steps.length > 0 && (
-                            <button
-                              type="button"
-                              onClick={() => setExpandedStopLeg(stopsExpanded ? null : legKey)}
-                              className="inline-flex items-center gap-1 text-xs font-medium text-[#007AFF] hover:underline cursor-pointer"
-                            >
-                              {stopsExpanded ? 'Nascondi indicazioni' : `Indicazioni (${leg.steps.length})`}
-                              {stopsExpanded ? (
-                                <ChevronUp className="h-3.5 w-3.5" />
-                              ) : (
-                                <ChevronDown className="h-3.5 w-3.5" />
-                              )}
-                            </button>
-                          )}
+                          <button
+                            type="button"
+                            onClick={() => setExpandedStopLeg(stopsExpanded ? null : legKey)}
+                            className="inline-flex items-center gap-1 text-xs font-medium text-[#007AFF] hover:underline cursor-pointer"
+                          >
+                            {stopsExpanded
+                              ? 'Nascondi indicazioni'
+                              : leg.steps && leg.steps.length > 0
+                                ? `Indicazioni (${leg.steps.length})`
+                                : 'Indicazioni a piedi'}
+                            {stopsExpanded ? (
+                              <ChevronUp className="h-3.5 w-3.5" />
+                            ) : (
+                              <ChevronDown className="h-3.5 w-3.5" />
+                            )}
+                          </button>
 
                           {showWaitInfo && nextLeg && (
                             isTightTransfer ? (
@@ -1152,18 +1163,31 @@ export function TripPlannerPanel({
                             )
                           )}
 
-                          {stopsExpanded && leg.steps && leg.steps.length > 0 && (
+                          {stopsExpanded && (
                             <ul className="space-y-2 rounded-2xl border border-black/[0.07] bg-white/55 p-3 text-[12.5px] leading-relaxed text-neutral-700">
-                              {leg.steps.slice(0, 12).map((step, sIdx) => (
-                                <li key={`step-${sIdx}`} className="flex items-start justify-between gap-3">
-                                  <span className="leading-relaxed">{step.instruction}</span>
-                                  {step.distanceMeters > 0 && (
+                              {leg.steps && leg.steps.length > 0 ? (
+                                leg.steps.slice(0, 12).map((step, sIdx) => (
+                                  <li key={`step-${sIdx}`} className="flex items-start justify-between gap-3">
+                                    <span className="leading-relaxed">{step.instruction}</span>
+                                    {step.distanceMeters > 0 && (
+                                      <span className="shrink-0 tnum pt-0.5 text-xs text-neutral-500">
+                                        {formatDistanceCompact(step.distanceMeters)}
+                                      </span>
+                                    )}
+                                  </li>
+                                ))
+                              ) : (
+                                <li className="flex items-start justify-between gap-3">
+                                  <span className="leading-relaxed">
+                                    Verso <span className="font-medium text-neutral-900">{leg.toName}</span> ({Math.max(1, Math.round(leg.durationSec / 60))} min)
+                                  </span>
+                                  {leg.distanceMeters > 0 && (
                                     <span className="shrink-0 tnum pt-0.5 text-xs text-neutral-500">
-                                      {formatDistanceCompact(step.distanceMeters)}
+                                      {formatDistanceCompact(leg.distanceMeters)}
                                     </span>
                                   )}
                                 </li>
-                              ))}
+                              )}
                             </ul>
                           )}
                         </div>
@@ -1355,18 +1379,31 @@ export function TripPlannerPanel({
                             </ul>
                           )}
 
-                          {stopsExpanded && leg.steps && leg.steps.length > 0 && (
+                          {stopsExpanded && (
                             <ul className="space-y-2 rounded-2xl border border-black/[0.07] bg-white/55 p-3 text-[12.5px] leading-relaxed text-neutral-700">
-                              {leg.steps.slice(0, 12).map((step, sIdx) => (
-                                <li key={`step-${sIdx}`} className="flex items-start justify-between gap-3">
-                                  <span className="leading-relaxed">{step.instruction}</span>
-                                  {step.distanceMeters > 0 && (
+                              {leg.steps && leg.steps.length > 0 ? (
+                                leg.steps.slice(0, 12).map((step, sIdx) => (
+                                  <li key={`step-${sIdx}`} className="flex items-start justify-between gap-3">
+                                    <span className="leading-relaxed">{step.instruction}</span>
+                                    {step.distanceMeters > 0 && (
+                                      <span className="shrink-0 tnum pt-0.5 text-xs text-neutral-500">
+                                        {formatDistanceCompact(step.distanceMeters)}
+                                      </span>
+                                    )}
+                                  </li>
+                                ))
+                              ) : (
+                                <li className="flex items-start justify-between gap-3">
+                                  <span className="leading-relaxed">
+                                    Verso <span className="font-medium text-neutral-900">{leg.toName}</span> ({Math.max(1, Math.round(leg.durationSec / 60))} min)
+                                  </span>
+                                  {leg.distanceMeters > 0 && (
                                     <span className="shrink-0 tnum pt-0.5 text-xs text-neutral-500">
-                                      {formatDistanceCompact(step.distanceMeters)}
+                                      {formatDistanceCompact(leg.distanceMeters)}
                                     </span>
                                   )}
                                 </li>
-                              ))}
+                              )}
                             </ul>
                           )}
 

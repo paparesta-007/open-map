@@ -13,6 +13,7 @@ const KEYS = {
   recentSearches: 'lt_recent_searches_v1',
   recentTrips: 'lt_recent_trips_v1',
   reminders: 'lt_reminders_v1',
+  liveSim: 'lt_livesim_v2',
 } as const;
 
 function readJson<T>(key: string, fallback: T): T {
@@ -55,6 +56,17 @@ export function useUserPreferences(options?: {
   const [reminders, setReminders] = useState<DepartureReminder[]>(() =>
     readJson<DepartureReminder[]>(KEYS.reminders, []),
   );
+  const [liveSimEnabled, setLiveSimEnabled] = useState<boolean>(() =>
+    readJson<boolean>(KEYS.liveSim, false),
+  );
+
+  const toggleLiveSim = useCallback(() => {
+    setLiveSimEnabled((prev) => {
+      const next = !prev;
+      writeJson(KEYS.liveSim, next);
+      return next;
+    });
+  }, []);
 
   const toggleFavorite = useCallback((item: Omit<FavoriteItem, 'savedAt'>) => {
     setFavorites((prev) => {
@@ -211,6 +223,8 @@ export function useUserPreferences(options?: {
     reminders,
     addReminder,
     removeReminder,
+    liveSimEnabled,
+    toggleLiveSim,
     resetAllPreferences,
   };
 }

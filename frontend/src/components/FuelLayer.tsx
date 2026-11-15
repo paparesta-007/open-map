@@ -8,6 +8,7 @@ import {
   safeRemoveLayer,
   safeRemoveSource,
 } from '../utils/mapStyles';
+import { selectFuelStationsForAltitude } from '../utils/fuelDensity';
 import { ensureFuelBrandSprite, ensureStaticMapSprites } from '../utils/vehicleIcons';
 
 const FUEL_VISIBLE_ALTITUDE_M = 24_000;
@@ -171,7 +172,7 @@ export function FuelLayer({
           maxLat: queryMaxLat.toFixed(4),
           minLon: queryMinLon.toFixed(4),
           maxLon: queryMaxLon.toFixed(4),
-          max: '120',
+          max: altitude <= 4_000 ? '500' : '240',
         });
         if (fuelType) params.set('fuelType', fuelType);
         if (selfOnly) params.set('selfOnly', 'true');
@@ -250,8 +251,27 @@ export function FuelLayer({
     const features: GeoJSON.Feature[] = [];
 
     if (visible) {
-      for (let i = 0; i < stations.length; i++) {
-        const s = stations[i];
+      let viewBounds: BoundingBox | null = null;
+      try {
+        const b = map.getBounds();
+        viewBounds = {
+          minLat: b.getSouth(),
+          maxLat: b.getNorth(),
+          minLon: b.getWest(),
+          maxLon: b.getEast(),
+        };
+      } catch {
+        viewBounds = bbox;
+      }
+      const visibleStations = selectFuelStationsForAltitude(
+        stations,
+        altitude,
+        viewBounds,
+        selectedStationId,
+      );
+
+      for (let i = 0; i < visibleStations.length; i++) {
+        const s = visibleStations[i];
         const isSelected = s.id === selectedStationId;
         const parts = formatFuelLabelParts(s, fuelType, selfOnly);
         const hasAnyPrice = Boolean(parts.dieselText || parts.petrolText || parts.gplText);
@@ -306,7 +326,19 @@ export function FuelLayer({
     } catch {
       // Style may still be initializing; listener below handles it
     }
-  }, [map, visible, stations, altitude, fuelType, selfOnly, selectedStationId]);
+  }, [
+    map,
+    visible,
+    stations,
+    bbox.minLat,
+    bbox.maxLat,
+    bbox.minLon,
+    bbox.maxLon,
+    altitude,
+    fuelType,
+    selfOnly,
+    selectedStationId,
+  ]);
 
   useEffect(() => {
     const syncLayers = () => {

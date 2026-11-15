@@ -83,6 +83,8 @@ export interface RouteStopInfo {
   delaySec?: number;
   isPassed?: boolean;
   isNext?: boolean;
+  /** Confirmed real-time platform/track label (e.g. "Bin. 4"), omitted when unconfirmed */
+  platformLabel?: string;
 }
 
 export interface FlightAirportInfo {

@@ -147,7 +147,13 @@ export class TripPlannerService {
     if (!this.allowRemoteOsrm) return null;
     try {
       const coords = `${from.lon.toFixed(6)},${from.lat.toFixed(6)};${to.lon.toFixed(6)},${to.lat.toFixed(6)}`;
-      const url = `https://router.project-osrm.org/route/v1/${profile}/${coords}?overview=full&geometries=geojson&steps=true`;
+      // Use dedicated OSM bicycle/pedestrian graphs so bikes and pedestrians never get routed on motorways or expressways
+      const url =
+        profile === 'cycling'
+          ? `https://routing.openstreetmap.de/routed-bike/route/v1/driving/${coords}?overview=full&geometries=geojson&steps=true`
+          : profile === 'foot'
+            ? `https://routing.openstreetmap.de/routed-foot/route/v1/driving/${coords}?overview=full&geometries=geojson&steps=true`
+            : `https://router.project-osrm.org/route/v1/driving/${coords}?overview=full&geometries=geojson&steps=true`;
       const res = await fetch(url, {
         headers: { Accept: 'application/json', 'User-Agent': 'LiveTracking/1.0 (+planner)' },
         signal: AbortSignal.timeout(2_600),

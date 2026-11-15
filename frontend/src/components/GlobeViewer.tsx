@@ -35,6 +35,7 @@ export interface MapCoordinateClickQuery {
   name?: string;
   preferType?: VehicleType;
   radiusMeters?: number;
+  isTransitPoi?: boolean;
 }
 
 interface GlobeViewerProps {
@@ -77,26 +78,47 @@ const INTERACTIVE_LAYER_IDS = [
   'route-stops-layer',
 ];
 
+const STOP_INTERACTIVE_LAYERS = new Set([
+  'stops-icons-layer',
+  'stops-labels-layer',
+  'route-stops-layer',
+]);
+
 function queryTopInteractivePickId(
   map: maplibregl.Map,
   point: maplibregl.Point,
-  hitRadiusPx = 6,
+  hitRadiusPx = 5,
+  stopHitRadiusPx = 1,
 ): string | null {
-  const activeLayers = INTERACTIVE_LAYER_IDS.filter((id) => Boolean(map.getLayer(id)));
-  if (activeLayers.length === 0) return null;
+  const nonStopLayers = INTERACTIVE_LAYER_IDS.filter(
+    (id) => !STOP_INTERACTIVE_LAYERS.has(id) && Boolean(map.getLayer(id)),
+  );
+  const stopLayers = INTERACTIVE_LAYER_IDS.filter(
+    (id) => STOP_INTERACTIVE_LAYERS.has(id) && Boolean(map.getLayer(id)),
+  );
 
-  const queryArea: [maplibregl.PointLike, maplibregl.PointLike] = [
-    [point.x - hitRadiusPx, point.y - hitRadiusPx],
-    [point.x + hitRadiusPx, point.y + hitRadiusPx],
-  ];
-  const features = map.queryRenderedFeatures(queryArea, { layers: activeLayers });
-  for (const feat of features) {
-    const pickId = feat.properties?.pickId;
-    if (typeof pickId === 'string' && pickId.length > 0) {
-      return pickId;
+  // Query vehicles, airports & overlays with comfortable click tolerance,
+  // while stops require a direct hit on the rendered stop dot/label itself.
+  const queryPickFromLayers = (layers: string[], radiusPx: number): string | null => {
+    if (layers.length === 0) return null;
+    const area: [maplibregl.PointLike, maplibregl.PointLike] = [
+      [point.x - radiusPx, point.y - radiusPx],
+      [point.x + radiusPx, point.y + radiusPx],
+    ];
+    const features = map.queryRenderedFeatures(area, { layers });
+    for (const feat of features) {
+      const pickId = feat.properties?.pickId;
+      if (typeof pickId === 'string' && pickId.length > 0) {
+        return pickId;
+      }
     }
-  }
-  return null;
+    return null;
+  };
+
+  return (
+    queryPickFromLayers(nonStopLayers, hitRadiusPx) ??
+    queryPickFromLayers(stopLayers, stopHitRadiusPx)
+  );
 }
 
 export function GlobeViewer({
@@ -176,7 +198,7 @@ export function GlobeViewer({
       pitch: appliedMapStyleRef.current === '3d' ? 48 : 0,
       bearing: 0,
       maxPitch: isInitialSatellite ? 0 : 75,
-      pixelRatio: Math.min(window.devicePixelRatio || 1, 2),
+      pixelRatio: Math.min(window.devicePixelRatio || 1, 3),
       attributionControl: { compact: true },
     });
 
@@ -261,7 +283,7 @@ export function GlobeViewer({
         onPickCoordinateRef.current(e.lngLat.lat, e.lngLat.lng);
         return;
       }
-      const pickId = queryTopInteractivePickId(map, e.point);
+      const pickId = queryTopInteractivePickId(map, e.point, 5, 3);
 
       if (pickId) {
         if (pickId.startsWith('stop::')) {
@@ -351,10 +373,10 @@ export function GlobeViewer({
 
       const { altitude } = computeCameraBounds(map);
       if (altitude < 65_000 && onMapCoordinateClickRef.current) {
-        // Also match base-map transit & railway station POIs on OpenFreeMap vector tiles
+        // Match base-map transit & railway icons/labels only when clicked directly under cursor (±3px)
         const hitBox: [maplibregl.PointLike, maplibregl.PointLike] = [
-          [e.point.x - 8, e.point.y - 8],
-          [e.point.x + 8, e.point.y + 8],
+          [e.point.x - 3, e.point.y - 3],
+          [e.point.x + 3, e.point.y + 3],
         ];
         const baseFeatures = map.queryRenderedFeatures(hitBox).filter((f) => {
           if (f.source !== 'openmaptiles') return false;
@@ -366,7 +388,8 @@ export function GlobeViewer({
             f.sourceLayer === 'transportation_name' ||
             layerId.includes('poi') ||
             layerId.includes('rail') ||
-            layerId.includes('station');
+            layerId.includes('station') ||
+            layerId.includes('transit');
           if (!inPoiLayer) return false;
           return (
             cls === 'fuel' ||
@@ -422,7 +445,8 @@ export function GlobeViewer({
             lon: lng,
             name: poiName || undefined,
             preferType,
-            radiusMeters: isRailPoi ? 750 : isSubwayPoi ? 240 : 120,
+            radiusMeters: isRailPoi ? 280 : isSubwayPoi ? 120 : 65,
+            isTransitPoi: true,
           });
           return;
         }
@@ -431,8 +455,7 @@ export function GlobeViewer({
           onMapCoordinateClickRef.current({
             lat: e.lngLat.lat,
             lon: e.lngLat.lng,
-            preferType: altitude > 10_000 ? 'train' : undefined,
-            radiusMeters: altitude > 10_000 ? 600 : 85,
+            isTransitPoi: false,
           });
           return;
         }

@@ -9,6 +9,7 @@ import {
   safeRemoveSource,
 } from '../utils/mapStyles';
 import { ensureStaticMapSprites } from '../utils/vehicleIcons';
+import { selectParkingsForAltitude } from '../utils/parkingDensity';
 
 const PARKING_SOURCE_ID = 'parking-source';
 export const PARKING_PINS_LAYER_ID = 'parking-pins-layer';
@@ -148,7 +149,7 @@ export function ParkingLayer({
           maxLat: bbox.maxLat.toFixed(4),
           minLon: bbox.minLon.toFixed(4),
           maxLon: bbox.maxLon.toFixed(4),
-          max: '90',
+          max: altitude <= 4_500 ? '240' : '90',
         });
 
         const res = await fetch(`${API_HTTP_BASE}/api/parkings/bbox?${params.toString()}`, {
@@ -181,11 +182,28 @@ export function ParkingLayer({
   ]);
 
   useEffect(() => {
-    fcRef.current = !visible
-      ? EMPTY_FC
-      : buildParkingFeatures(parkings, altitude, selectedParkingId);
+    let viewBounds: BoundingBox | null = null;
+    try {
+      const b = map.getBounds();
+      viewBounds = {
+        minLat: b.getSouth(),
+        maxLat: b.getNorth(),
+        minLon: b.getWest(),
+        maxLon: b.getEast(),
+      };
+    } catch {
+      viewBounds = bbox;
+    }
 
-    if (visible && parkings.length > 0 && map.getStyle() && !map.getLayer(PARKING_PINS_LAYER_ID)) {
+    const visibleParkings = visible
+      ? selectParkingsForAltitude(parkings, altitude, viewBounds, selectedParkingId)
+      : [];
+
+    fcRef.current = !visible || visibleParkings.length === 0
+      ? EMPTY_FC
+      : buildParkingFeatures(visibleParkings, altitude, selectedParkingId);
+
+    if (visible && visibleParkings.length > 0 && map.getStyle() && !map.getLayer(PARKING_PINS_LAYER_ID)) {
       try {
         ensureStaticMapSprites(map);
         ensureOverlayAnchors(map);
@@ -205,7 +223,17 @@ export function ParkingLayer({
     if (src) {
       src.setData(fcRef.current);
     }
-  }, [map, visible, parkings, altitude, selectedParkingId]);
+  }, [
+    map,
+    visible,
+    parkings,
+    bbox.minLat,
+    bbox.maxLat,
+    bbox.minLon,
+    bbox.maxLon,
+    altitude,
+    selectedParkingId,
+  ]);
 
   useEffect(() => {
     const syncLayers = () => {

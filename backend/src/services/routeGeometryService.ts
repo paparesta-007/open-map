@@ -40,17 +40,84 @@ function sampleWaypoints(
 }
 
 /**
- * Limits returned polyline points so Cesium polylines remain silky-smooth at 60 FPS.
+ * Ramer-Douglas-Peucker simplification that preserves street turns, roundabouts, and motorway exits
+ * even on 700+ km intercity FlixBus routes without wasting vertices on straight highway stretches.
  */
-function decimatePolyline(coords: Array<[number, number]>, maxPoints = 550): Array<[number, number]> {
+function rdpSimplify(
+  coords: Array<[number, number]>,
+  epsilonDeg: number,
+): Array<[number, number]> {
+  if (coords.length <= 2) return coords;
+
+  const keep = new Uint8Array(coords.length);
+  keep[0] = 1;
+  keep[coords.length - 1] = 1;
+  const stack: Array<[number, number]> = [[0, coords.length - 1]];
+
+  while (stack.length > 0) {
+    const [start, end] = stack.pop()!;
+    if (end - start <= 1) continue;
+
+    const [latA, lonA] = coords[start];
+    const [latB, lonB] = coords[end];
+    const cosMid = Math.max(0.2, Math.cos(((latA + latB) * 0.5 * Math.PI) / 180));
+    const dx = (lonB - lonA) * cosMid;
+    const dy = latB - latA;
+    const lenSq = dx * dx + dy * dy;
+
+    let maxDist = 0;
+    let maxIdx = -1;
+    for (let i = start + 1; i < end; i++) {
+      const [latP, lonP] = coords[i];
+      const px = (lonP - lonA) * cosMid;
+      const py = latP - latA;
+      let dist: number;
+      if (lenSq < 1e-14) {
+        dist = Math.hypot(px, py);
+      } else {
+        const t = Math.max(0, Math.min(1, (px * dx + py * dy) / lenSq));
+        dist = Math.hypot(px - t * dx, py - t * dy);
+      }
+      if (dist > maxDist) {
+        maxDist = dist;
+        maxIdx = i;
+      }
+    }
+
+    if (maxDist > epsilonDeg && maxIdx !== -1) {
+      keep[maxIdx] = 1;
+      stack.push([start, maxIdx], [maxIdx, end]);
+    }
+  }
+
+  const out: Array<[number, number]> = [];
+  for (let i = 0; i < coords.length; i++) {
+    if (keep[i]) out.push(coords[i]);
+  }
+  return out;
+}
+
+/**
+ * Limits returned polyline points using shape-preserving RDP simplification so turns and exits remain sharp.
+ */
+function decimatePolyline(coords: Array<[number, number]>, maxPoints = 2200): Array<[number, number]> {
   if (coords.length <= maxPoints) return coords;
+  // Start around ~9m tolerance (0.000085 deg) and relax only if route is ultra-long (>2200 vertices kept)
+  let eps = 0.000085;
+  let simplified = rdpSimplify(coords, eps);
+  while (simplified.length > maxPoints && eps < 0.0012) {
+    eps *= 1.6;
+    simplified = rdpSimplify(simplified, eps);
+  }
+  if (simplified.length <= maxPoints) return simplified;
+
   const out: Array<[number, number]> = [];
   for (let i = 0; i < maxPoints; i++) {
     const idx =
       i === maxPoints - 1
-        ? coords.length - 1
-        : Math.floor((i * (coords.length - 1)) / (maxPoints - 1));
-    out.push(coords[idx]);
+        ? simplified.length - 1
+        : Math.floor((i * (simplified.length - 1)) / (maxPoints - 1));
+    out.push(simplified[idx]);
   }
   return out;
 }
@@ -128,9 +195,9 @@ export class RouteGeometryService {
     const existingPromise = this.inFlight.get(cacheKey);
     if (existingPromise) return existingPromise;
 
-    const timeoutMs = options?.timeoutMs ?? 1700;
+    const timeoutMs = options?.timeoutMs ?? (vehicleType === 'bus' ? 3200 : 1800);
     const allowSegmented = options?.allowSegmentedFallback ?? true;
-    const defaultMaxWp = vehicleType === 'train' ? 10 : 18;
+    const defaultMaxWp = vehicleType === 'train' ? 10 : 25;
     const maxWaypoints = options?.maxWaypoints ?? defaultMaxWp;
 
     const promise = (async () => {

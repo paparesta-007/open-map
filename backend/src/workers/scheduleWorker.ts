@@ -1115,8 +1115,9 @@ export class ScheduleWorker {
     const now = Date.now();
     const dayInfo = getZonedClock(feed.idx.agencyTimezone, now);
     const rt = feed.rtUpdates.get(trip.tripId);
-    const delaySec = typeof rt?.delaySec === 'number' ? rt.delaySec : 0;
-    const effectiveSec = dayInfo.secOfDay - delaySec;
+    const realDelaySec = typeof rt?.delaySec === 'number' ? rt.delaySec : undefined;
+    const delayOffsetSec = realDelaySec ?? 0;
+    const effectiveSec = dayInfo.secOfDay - delayOffsetSec;
 
     let nextIdx = trip.stopSecs.findIndex((sec) => sec >= effectiveSec);
     if (nextIdx < 0) nextIdx = trip.stopIds.length - 1;
@@ -1133,7 +1134,7 @@ export class ScheduleWorker {
           ? dayInfo.yesterdayMidnightEpochMs
           : dayInfo.midnightEpochMs;
       const schedMs = baseMidnight + stopSec * 1000;
-      const realMs = schedMs + delaySec * 1000;
+      const realMs = realDelaySec !== undefined ? schedMs + realDelaySec * 1000 : undefined;
       allStops.push({
         id: trip.stopIds[i],
         code: st.code,
@@ -1141,10 +1142,10 @@ export class ScheduleWorker {
         lat: st.lat,
         lon: st.lon,
         sequence: i + 1,
-        arrivalTimeMs: realMs,
+        arrivalTimeMs: realMs ?? schedMs,
         scheduledTimeMs: schedMs,
         realTimeMs: realMs,
-        delaySec,
+        delaySec: realDelaySec,
         isPassed: i < nextIdx,
         isNext: i === nextIdx,
       });
@@ -1175,7 +1176,7 @@ export class ScheduleWorker {
       allStops,
       shape,
       trail,
-      delaySec,
+      delaySec: realDelaySec,
       isCancelled: rt?.isCancelled || undefined,
       source: 'gtfs',
     };

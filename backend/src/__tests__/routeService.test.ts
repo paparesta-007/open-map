@@ -1702,4 +1702,82 @@ describe('RouteService & TransitFeed Classifiers', () => {
       vi.useRealTimers();
     }
   });
+
+  it('ignores protobuf default stopSequence === 0 so buses/trams at mid-route are not anchored at the terminus', async () => {
+    const store = new InMemorySpatialStore(60_000);
+    // Vehicle physically near stop 3 (45.060, 7.680), while stopSequence is protobuf-default 0
+    store.upsert({
+      id: 'torino-gtt:9315',
+      type: 'bus',
+      callsign: 'Linea 2 · 9315',
+      lat: 45.060,
+      lon: 7.680,
+      altitude: 0,
+      speed: 8,
+      heading: 180,
+      updatedAt: Date.now(),
+      meta: {
+        operator: 'GTT Torino',
+        city: 'Torino',
+        routeId: '2',
+        rawRouteId: '2U',
+        tripId: 'T_2_1',
+        stopSequence: 0,
+        source: 'torino-gtt',
+      },
+    });
+
+    const routeService = new RouteService(
+      store,
+      [
+        {
+          id: 'torino-gtt',
+          operator: 'GTT Torino',
+          city: 'Torino',
+          url: 'http://localhost/gtt.pb',
+          staticGtfsUrl: 'https://mock.test/gtt.zip',
+          defaultType: 'bus',
+        },
+      ],
+      {
+        maxStaticFeeds: 2,
+        routeGeometry: new RouteGeometryService({ enabled: false }),
+      },
+    );
+
+    const staticIdx = buildCompactGtfsIndex(
+      new Map([
+        ['routes.txt', 'route_id,route_short_name,route_long_name,route_type\n2U,2,Linea 2,3\n'],
+        [
+          'stops.txt',
+          [
+            'stop_id,stop_code,stop_name,stop_lat,stop_lon',
+            'S1,1001,Capolinea Nord,45.090,7.680',
+            'S2,1002,Fermata Intermedia 1,45.075,7.680',
+            'S3,1003,Fermata Intermedia 2,45.060,7.680',
+            'S4,1004,Capolinea Sud,45.040,7.680',
+          ].join('\n'),
+        ],
+        ['trips.txt', 'route_id,service_id,trip_id,trip_headsign,direction_id\n2U,W,T_2_1,CAPOLINEA SUD,0\n'],
+      ]),
+    );
+    (routeService as unknown as { staticCache: Map<string, unknown> }).staticCache.set(
+      'torino-gtt',
+      staticIdx,
+    );
+    (routeService as unknown as { tripStopTimesCache: Map<string, unknown> }).tripStopTimesCache.set(
+      'torino-gtt:T_2_1',
+      [
+        { stopId: 'S1', sequence: 1, arrivalSec: 40_000 },
+        { stopId: 'S2', sequence: 2, arrivalSec: 40_300 },
+        { stopId: 'S3', sequence: 3, arrivalSec: 40_600 },
+        { stopId: 'S4', sequence: 4, arrivalSec: 40_900 },
+      ],
+    );
+
+    const details = await routeService.getVehicleRoute('torino-gtt:9315');
+    expect(details).not.toBeNull();
+    expect(details!.previousStops.length).toBeGreaterThanOrEqual(2);
+    expect(details!.nextStop?.id).toBe('S3');
+  });
 });

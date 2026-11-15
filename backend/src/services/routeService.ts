@@ -112,6 +112,36 @@ function bboxesOverlap(a: BoundingBox, b: BoundingBox): boolean {
   return a.minLat <= b.maxLat && a.maxLat >= b.minLat && a.minLon <= b.maxLon && a.maxLon >= b.minLon;
 }
 
+function hasCoarseShapeSegments(coords: Array<[number, number]>, maxGapMeters: number): boolean {
+  if (coords.length < 2) return true;
+  let totalDist = 0;
+  let maxSeg = 0;
+  for (let i = 1; i < coords.length; i++) {
+    const d = haversineDistanceMeters(coords[i - 1][0], coords[i - 1][1], coords[i][0], coords[i][1]);
+    totalDist += d;
+    if (d > maxSeg) maxSeg = d;
+  }
+  const avgSeg = totalDist / (coords.length - 1);
+  return maxSeg > maxGapMeters || avgSeg > maxGapMeters * 0.55;
+}
+
+function findClosestCoordIndex(
+  lat: number,
+  lon: number,
+  coords: Array<[number, number]>,
+): { idx: number; distMeters: number } {
+  let bestIdx = -1;
+  let bestDist = Infinity;
+  for (let i = 0; i < coords.length; i++) {
+    const d = haversineDistanceMeters(lat, lon, coords[i][0], coords[i][1]);
+    if (d < bestDist) {
+      bestDist = d;
+      bestIdx = i;
+    }
+  }
+  return { idx: bestIdx, distMeters: bestDist };
+}
+
 function normalizeStopName(name: string): string {
   return name
     .normalize('NFD')
@@ -1257,6 +1287,11 @@ export class RouteService {
           ? (cfg.coverageBbox.minLon + cfg.coverageBbox.maxLon) / 2
           : 7.68;
         vtStatus.stops.forEach((vs, i) => {
+          const plat = vs.platform
+            ? /^bin/i.test(vs.platform)
+              ? vs.platform
+              : `Bin. ${vs.platform}`
+            : undefined;
           allStops.push({
             id: `vt:${trainNum}:${i}`,
             name: vs.name,
@@ -1267,6 +1302,7 @@ export class RouteService {
             realTimeMs: vs.realTimeMs ?? vs.scheduledTimeMs,
             arrivalTimeMs: vs.realTimeMs ?? vs.scheduledTimeMs,
             delaySec: vs.delaySec ?? vtStatus?.delaySec,
+            platformLabel: plat,
           });
         });
       } else {
@@ -1281,6 +1317,9 @@ export class RouteService {
           }
           if (hit.scheduledTimeMs !== undefined && s.scheduledTimeMs === undefined) {
             s.scheduledTimeMs = hit.scheduledTimeMs;
+          }
+          if (hit.platform) {
+            s.platformLabel = /^bin/i.test(hit.platform) ? hit.platform : `Bin. ${hit.platform}`;
           }
         }
       }
@@ -1319,10 +1358,14 @@ export class RouteService {
         for (let i = 0; i < flat.length; i += 2) shape.push([flat[i], flat[i + 1]]);
       }
     }
-    if (shape.length === 0 && allStops.length >= 2) {
-      const geomKey = `${feedId}:${tripMeta?.routeId || tripId}:${allStops[0]?.id}:${allStops[allStops.length - 1]?.id}`;
-      shape = await this.routeGeometry.snapStopsToNetwork(geomKey, resolvedType, allStops);
-    }
+    shape = await this.resolveDetailedNetworkShape({
+      baseShape: shape,
+      vehicleType: resolvedType,
+      feedId,
+      routeKey: `${tripMeta?.routeId || tripId}`,
+      allStops,
+      nextIdx,
+    });
 
     const nextStop = nextIdx >= 0 ? allStops[nextIdx] : undefined;
     const delaySec =
@@ -5282,13 +5325,6 @@ export class RouteService {
 
     const platformTagByStop = new Map<string, string | undefined>();
     if (mergeSiblings && arrivalSiblings.length > 0) {
-      const resolveStaticPlatformCode = (sid: string): string | undefined => {
-        for (const idx of this.staticCache.values()) {
-          const p = idx.stops.get(sid)?.platformCode;
-          if (p) return p;
-        }
-        return undefined;
-      };
       const formatPlatformTag = (
         sid: string,
         code: string | undefined,
@@ -5298,8 +5334,7 @@ export class RouteService {
         if (isTrainStation) {
           const platMatch = /:(?:platform|p):([A-Za-z0-9]+)/i.exec(sid);
           if (platMatch?.[1]) return `Bin. ${platMatch[1]}`;
-          const platCode = resolveStaticPlatformCode(sid);
-          if (platCode) return /^bin/i.test(platCode) ? platCode : `Bin. ${platCode}`;
+          // Otherwise leave blank unless Viaggiatreno real-time confirms the actual track ("binarioEffettivo*")
           return undefined;
         }
         return (
@@ -6383,7 +6418,11 @@ export class RouteService {
       if (vehicle.meta?.stopId) {
         nextIdx = allStops.findIndex((s) => s.id === vehicle.meta?.stopId);
       }
-      if (nextIdx === -1 && vehicle.meta?.stopSequence !== undefined) {
+      if (
+        nextIdx === -1 &&
+        vehicle.meta?.stopSequence !== undefined &&
+        vehicle.meta.stopSequence > 0
+      ) {
         nextIdx = allStops.findIndex(
           (s) => s.sequence !== undefined && s.sequence >= vehicle.meta!.stopSequence!,
         );
@@ -6440,10 +6479,18 @@ export class RouteService {
       });
     }
 
-    if (shape.length === 0 && allStops.length >= 2) {
-      const geomKey = `${feedId}:${effectiveRouteId || tripId || vehicle.id}:${allStops[0]?.id}:${allStops[allStops.length - 1]?.id}`;
-      shape = await this.routeGeometry.snapStopsToNetwork(geomKey, vehicle.type, allStops);
-    }
+    shape = await this.resolveDetailedNetworkShape({
+      baseShape: shape,
+      vehicleType: vehicle.type,
+      feedId,
+      routeKey: `${effectiveRouteId || tripId || vehicle.id}`,
+      allStops,
+      nextIdx,
+      livePos:
+        Number.isFinite(vehicle.lat) && Number.isFinite(vehicle.lon)
+          ? { lat: vehicle.lat, lon: vehicle.lon }
+          : undefined,
+    });
 
     const nextStop = nextIdx >= 0 ? allStops[nextIdx] : undefined;
     const delaySec = nextStop?.delaySec ?? tuEntry?.delaySec;
@@ -7134,5 +7181,109 @@ export class RouteService {
 
     this.inFlightTripUpdates.set(feedCfg.id, promise);
     return promise;
+  }
+
+  /**
+   * Ensures surface transit shapes (especially FlixBus / intercity buses with 1-5 km coarse shapes
+   * or live vehicles that exited a highway) follow the real road / railway network rather than cutting straight.
+   */
+  private async resolveDetailedNetworkShape(params: {
+    baseShape: Array<[number, number]>;
+    vehicleType: VehicleType;
+    feedId: string;
+    routeKey: string;
+    allStops: RouteStopInfo[];
+    nextIdx: number;
+    livePos?: { lat: number; lon: number };
+  }): Promise<Array<[number, number]>> {
+    const { baseShape, vehicleType, feedId, routeKey, allStops, nextIdx, livePos } = params;
+    const supported = vehicleType === 'bus' || vehicleType === 'tram' || vehicleType === 'train';
+    if (!supported) return baseShape;
+
+    const maxGapMeters = vehicleType === 'train' ? 950 : 450;
+    const isCoarse = hasCoarseShapeSegments(baseShape, maxGapMeters);
+
+    if (isCoarse) {
+      const rawWaypoints: Array<{ lat: number; lon: number }> =
+        allStops.length >= 2
+          ? allStops.map((s) => ({ lat: s.lat, lon: s.lon }))
+          : baseShape.map(([lat, lon]) => ({ lat, lon }));
+      if (rawWaypoints.length < 2) return baseShape;
+
+      // If the live vehicle already took an exit/variant (> 150m off the coarse path), splice its position before next stop
+      let waypoints = rawWaypoints;
+      let liveGridKey = '';
+      if (
+        livePos &&
+        vehicleType === 'bus' &&
+        allStops.length >= 2 &&
+        nextIdx >= 0 &&
+        nextIdx < rawWaypoints.length
+      ) {
+        const nearest = findClosestCoordIndex(
+          livePos.lat,
+          livePos.lon,
+          rawWaypoints.map((w) => [w.lat, w.lon]),
+        );
+        if (nearest.distMeters > 150) {
+          waypoints = [
+            ...rawWaypoints.slice(0, nextIdx),
+            { lat: livePos.lat, lon: livePos.lon },
+            ...rawWaypoints.slice(nextIdx),
+          ];
+          liveGridKey = `:div:${livePos.lat.toFixed(2)},${livePos.lon.toFixed(2)}:${nextIdx}`;
+        }
+      }
+
+      const firstId = allStops[0]?.id ?? `${rawWaypoints[0].lat.toFixed(3)},${rawWaypoints[0].lon.toFixed(3)}`;
+      const lastId =
+        allStops[allStops.length - 1]?.id ??
+        `${rawWaypoints[rawWaypoints.length - 1].lat.toFixed(3)},${rawWaypoints[rawWaypoints.length - 1].lon.toFixed(3)}`;
+      const geomKey = `${feedId}:${routeKey}:${firstId}:${lastId}${liveGridKey}`;
+      const snapped = await this.routeGeometry.snapStopsToNetwork(geomKey, vehicleType, waypoints, {
+        maxWaypoints: vehicleType === 'train' ? 10 : 25,
+        timeoutMs: vehicleType === 'bus' ? 3500 : 2200,
+      });
+      if (
+        snapped.length >= 2 &&
+        (baseShape.length < 2 || !hasCoarseShapeSegments(snapped, maxGapMeters))
+      ) {
+        return snapped;
+      }
+      return baseShape.length >= 2 ? baseShape : snapped;
+    }
+
+    // Fine static shape exists, but if a live bus exited the highway / diverged > 220m,
+    // snap a live bridge from its current road position to the upcoming stop and stitch onto the remaining shape.
+    if (
+      livePos &&
+      vehicleType === 'bus' &&
+      baseShape.length >= 2 &&
+      nextIdx >= 0 &&
+      nextIdx < allStops.length
+    ) {
+      const offDist = findClosestCoordIndex(livePos.lat, livePos.lon, baseShape).distMeters;
+      if (offDist > 220 && offDist < 25_000) {
+        const targetStop = allStops[nextIdx];
+        const bridgeKey = `rejoin:${feedId}:${routeKey}:${livePos.lat.toFixed(3)},${livePos.lon.toFixed(3)}:${targetStop.id}`;
+        const bridge = await this.routeGeometry.snapStopsToNetwork(
+          bridgeKey,
+          'bus',
+          [
+            { lat: livePos.lat, lon: livePos.lon },
+            { lat: targetStop.lat, lon: targetStop.lon },
+          ],
+          { allowSegmentedFallback: false, maxWaypoints: 4, timeoutMs: 1100 },
+        );
+        if (bridge.length > 2) {
+          const joinHit = findClosestCoordIndex(targetStop.lat, targetStop.lon, baseShape);
+          if (joinHit.idx >= 0 && joinHit.idx < baseShape.length - 1) {
+            return [...bridge, ...baseShape.slice(joinHit.idx + 1)];
+          }
+        }
+      }
+    }
+
+    return baseShape;
   }
 }

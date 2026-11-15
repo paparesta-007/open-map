@@ -1,6 +1,6 @@
 export interface DelayBadgeInfo {
   label: string;
-  tone: 'ontime' | 'late' | 'early' | 'cancelled' | 'unknown';
+  tone: 'ontime' | 'late' | 'early' | 'cancelled' | 'scheduled' | 'unknown';
 }
 
 export function formatDelayBadge(
@@ -24,13 +24,20 @@ export function formatDelayBadge(
 export function formatDelayStatus(
   delaySec?: number,
   isCancelled?: boolean,
+  options?: { isScheduled?: boolean },
 ): DelayBadgeInfo {
-  return (
-    formatDelayBadge(delaySec, isCancelled) ?? {
-      label: 'In orario',
-      tone: 'unknown',
-    }
-  );
+  const badge = formatDelayBadge(delaySec, isCancelled);
+  if (badge) return badge;
+  if (options?.isScheduled) {
+    return {
+      label: 'Orario programmato',
+      tone: 'scheduled',
+    };
+  }
+  return {
+    label: 'In orario',
+    tone: 'unknown',
+  };
 }
 
 export function formatClockTime(epochMs?: number): string | null {
