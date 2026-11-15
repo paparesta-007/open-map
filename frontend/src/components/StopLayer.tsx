@@ -32,6 +32,7 @@ interface StopLayerProps {
   bbox: BoundingBox;
   altitude: number;
   selectedStopId: string | null;
+  visible?: boolean;
 }
 
 const EMPTY_FC: GeoJSON.FeatureCollection = {
@@ -39,12 +40,12 @@ const EMPTY_FC: GeoJSON.FeatureCollection = {
   features: [],
 };
 
-export function StopLayer({ map, bbox, altitude, selectedStopId }: StopLayerProps) {
+export function StopLayer({ map, bbox, altitude, selectedStopId, visible = true }: StopLayerProps) {
   const [stops, setStops] = useState<MapStopPin[]>([]);
   const fcRef = useRef<GeoJSON.FeatureCollection>(EMPTY_FC);
 
   useEffect(() => {
-    if (altitude > RAIL_STATION_MAX_ALTITUDE_M) {
+    if (!visible || altitude > RAIL_STATION_MAX_ALTITUDE_M) {
       setStops([]);
       return;
     }
@@ -79,7 +80,7 @@ export function StopLayer({ map, bbox, altitude, selectedStopId }: StopLayerProp
       controller.abort();
       window.clearTimeout(timer);
     };
-  }, [bbox.minLat, bbox.maxLat, bbox.minLon, bbox.maxLon, altitude]);
+  }, [bbox.minLat, bbox.maxLat, bbox.minLon, bbox.maxLon, altitude, visible]);
 
   useEffect(() => {
     const showStreetLabels = altitude <= STOP_LABEL_MAX_ALTITUDE_M;

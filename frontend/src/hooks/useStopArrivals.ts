@@ -58,8 +58,8 @@ export function useStopArrivals(
   const [loading, setLoading] = useState(false);
 
   useEffect(() => {
+    setData(null);
     if (!stop) {
-      setData(null);
       setLoading(false);
       return;
     }

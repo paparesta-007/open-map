@@ -94,7 +94,7 @@ export function NearbyHubPanel({
   return (
     <ResponsiveSheet onClose={onClose} initialSnap="half" ariaLabel="Punti vicini a te">
       {/* Header */}
-      <div className="shrink-0 border-b border-neutral-100 px-5 pt-4 pb-3.5">
+      <div className="shrink-0 border-b border-black/[0.06] px-5 pt-4 pb-3.5">
         <div className="flex items-center justify-between gap-2">
           <div className="flex items-center gap-2.5">
             <Compass className="h-4.5 w-4.5 text-[#007AFF]" />
@@ -106,20 +106,20 @@ export function NearbyHubPanel({
             type="button"
             onClick={onClose}
             aria-label="Chiudi pannello intorno a te"
-            className="flex h-8 w-8 items-center justify-center rounded-full text-[#6E6E73] hover:bg-neutral-100 hover:text-[#1D1D1F] transition cursor-pointer"
+            className="flex h-8 w-8 items-center justify-center rounded-full bg-black/[0.05] text-[#6E6E73] hover:bg-black/[0.09] hover:text-[#1D1D1F] transition cursor-pointer"
           >
             <X className="h-4 w-4" />
           </button>
         </div>
 
-        <div className="mt-3 flex items-center justify-between gap-2">
-          <div className="inline-flex items-center gap-0.5 rounded-xl bg-neutral-100 p-1 text-[12px]">
+        <div className="mt-3 flex flex-wrap items-center justify-between gap-2">
+          <div className="inline-flex items-center gap-0.5 rounded-xl bg-black/[0.05] p-1 text-[12px]">
             <button
               type="button"
               onClick={() => setSourceMode('map')}
               className={`rounded-[9px] px-2.5 py-1 font-medium cursor-pointer transition ${
                 sourceMode === 'map'
-                  ? 'bg-white text-[#1D1D1F] shadow-xs'
+                  ? 'liquid-glass-active-seg text-[#1D1D1F]'
                   : 'text-[#6E6E73] hover:text-[#1D1D1F]'
               }`}
             >
@@ -148,7 +148,7 @@ export function NearbyHubPanel({
                 className={`tabular-nums rounded-full px-2.5 py-1 font-medium cursor-pointer transition ${
                   radiusMeters === r
                     ? 'bg-[#1D1D1F] text-white'
-                    : 'bg-neutral-100 text-[#6E6E73] hover:bg-neutral-200/70 hover:text-[#1D1D1F]'
+                    : 'bg-black/[0.05] text-[#6E6E73] hover:bg-black/[0.09] hover:text-[#1D1D1F]'
                 }`}
               >
                 {r >= 1000 ? `${r / 1000} km` : `${r} m`}
@@ -158,7 +158,7 @@ export function NearbyHubPanel({
               type="button"
               onClick={() => void fetchNearby(activeCoords, radiusMeters)}
               title="Aggiorna"
-              className="flex h-7 w-7 items-center justify-center rounded-full text-[#6E6E73] hover:bg-neutral-100 cursor-pointer"
+              className="flex h-7 w-7 items-center justify-center rounded-full text-[#6E6E73] hover:bg-black/[0.06] cursor-pointer"
             >
               <RefreshCw className={`h-3.5 w-3.5 ${loading ? 'animate-spin' : ''}`} />
             </button>
@@ -336,13 +336,13 @@ export function NearbyHubPanel({
                 Fermate e stazioni vicine ({data.stops.length})
               </h3>
               {data.stops.length === 0 ? (
-                <div className="rounded-2xl border border-neutral-200/80 bg-neutral-50 p-4 text-center text-[13px] text-[#6E6E73]">
+                <div className="rounded-2xl border border-black/[0.06] bg-black/[0.03] p-4 text-center text-[13px] text-[#6E6E73]">
                   Nessuna fermata rilevata nel raggio selezionato.
                 </div>
               ) : (
-                <div className="overflow-hidden rounded-2xl border border-neutral-200/90 bg-white divide-y divide-neutral-100">
+                <div className="liquid-glass-card overflow-hidden rounded-2xl divide-y divide-black/[0.06]">
                   {data.stops.map((st) => (
-                    <div key={`${st.feedId}:${st.stopId}`} className="px-4 py-3">
+                    <div key={`${st.feedId}:${st.stopId}`} className="px-4 py-3.5">
                       <div className="flex items-center justify-between gap-2">
                         <button
                           type="button"

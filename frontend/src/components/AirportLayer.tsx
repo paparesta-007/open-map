@@ -10,8 +10,8 @@ import {
 } from '../utils/mapStyles';
 import { ensureStaticMapSprites } from '../utils/vehicleIcons';
 
-const AIRPORT_VISIBLE_ALTITUDE_M = 1_850_000;
-const AIRPORT_LABEL_ALTITUDE_M = 450_000;
+const AIRPORT_VISIBLE_ALTITUDE_M = 55_000;
+const AIRPORT_LABEL_ALTITUDE_M = 8_500;
 
 const AIRPORTS_SOURCE_ID = 'airports-source';
 const AIRPORTS_ICONS_LAYER_ID = 'airports-icons-layer';
@@ -22,6 +22,7 @@ interface AirportLayerProps {
   bbox: BoundingBox;
   altitude: number;
   selectedAirportCode: string | null;
+  visible?: boolean;
 }
 
 const EMPTY_FC: GeoJSON.FeatureCollection = {
@@ -34,12 +35,13 @@ export function AirportLayer({
   bbox,
   altitude,
   selectedAirportCode,
+  visible = true,
 }: AirportLayerProps) {
   const [airports, setAirports] = useState<AirportPin[]>([]);
   const fcRef = useRef<GeoJSON.FeatureCollection>(EMPTY_FC);
 
   useEffect(() => {
-    if (altitude > AIRPORT_VISIBLE_ALTITUDE_M) {
+    if (!visible || altitude > AIRPORT_VISIBLE_ALTITUDE_M) {
       setAirports([]);
       return;
     }
@@ -56,11 +58,11 @@ export function AirportLayer({
       controller.abort();
       window.clearTimeout(timer);
     };
-  }, [bbox.minLat, bbox.maxLat, bbox.minLon, bbox.maxLon, altitude]);
+  }, [bbox.minLat, bbox.maxLat, bbox.minLon, bbox.maxLon, altitude, visible]);
 
   useEffect(() => {
-    const showLabel = altitude < AIRPORT_LABEL_ALTITUDE_M;
-    const baseScale = altitude < 120_000 ? 0.72 : 0.58;
+    const showLabel = altitude <= AIRPORT_LABEL_ALTITUDE_M;
+    const baseScale = altitude < 18_000 ? 0.72 : 0.62;
     const selectedUpper = (selectedAirportCode || '').toUpperCase();
 
     const features: GeoJSON.Feature[] = airports.map((ap) => {

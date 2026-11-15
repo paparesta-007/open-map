@@ -17,6 +17,7 @@ import {
   safeRemoveLayer,
   safeRemoveSource,
 } from '../utils/mapStyles';
+import { resolveRoadmapColor } from '../utils/operatorLogos';
 import { splitRouteAtVehicle } from '../utils/routeFormatting';
 
 const ROUTE_LINES_SRC = 'route-lines-source';
@@ -107,8 +108,18 @@ export function RouteLayer({
     if (stationRouteShapes && stationRouteShapes.length > 0) {
       for (const item of stationRouteShapes) {
         if (item.shape.length < 2) continue;
-        const baseHex = CATEGORY_THEMES[item.vehicleType]?.hex || '#DC2626';
-        const color = hasFocusedStopLine ? '#E11D48' : baseHex;
+        const baseHex = resolveRoadmapColor({
+          vehicleType: item.vehicleType,
+          line: item.line,
+          feedId: item.feedId ?? selectedStop?.feedId,
+          operator: item.operator,
+          lat: item.shape[0]?.[0],
+          lon: item.shape[0]?.[1],
+        }).hex;
+        const color =
+          hasFocusedStopLine && baseHex === CATEGORY_THEMES[item.vehicleType]?.hex
+            ? '#E11D48'
+            : baseHex;
 
         lineFeatures.push({
           type: 'Feature',
@@ -193,10 +204,20 @@ export function RouteLayer({
 
     // 2. Active single-vehicle route geometry & stops
     if (vType && route) {
-      const baseHex = CATEGORY_THEMES[vType].hex;
-      const lightenedHex = mixHexWithWhite(baseHex, 0.56);
       const liveLat = vLatRef.current;
       const liveLon = vLonRef.current;
+      const baseHex = resolveRoadmapColor({
+        vehicleType: vType,
+        operator: vehicle?.meta?.operator,
+        callsign: vehicle?.callsign,
+        line: route.routeShortName || vehicle?.meta?.routeId,
+        routeId: vehicle?.meta?.rawRouteId,
+        source: vehicle?.meta?.source,
+        city: vehicle?.meta?.city,
+        lat: liveLat,
+        lon: liveLon,
+      }).hex;
+      const lightenedHex = mixHexWithWhite(baseHex, 0.56);
 
       if (route.source === 'flight') {
         if (route.shape.length >= 2) {
@@ -333,7 +354,12 @@ export function RouteLayer({
     stationRouteShapes,
     hasFocusedStopLine,
     vehicle?.id,
+    vehicle?.callsign,
     vehicle?.meta?.source,
+    vehicle?.meta?.operator,
+    vehicle?.meta?.routeId,
+    vehicle?.meta?.rawRouteId,
+    vehicle?.meta?.city,
   ]);
 
   useEffect(() => {

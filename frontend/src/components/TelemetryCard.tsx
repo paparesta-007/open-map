@@ -26,7 +26,13 @@ import {
   formatClockTime,
   formatDelayStatus,
 } from '../utils/routeFormatting';
-import { OperatorBadge, resolveOperatorLogo, resolveRailServiceLabel } from '../utils/operatorLogos';
+import {
+  OperatorBadge,
+  resolveOperatorLogo,
+  resolveRailServiceLabel,
+  resolveRoadmapColor,
+} from '../utils/operatorLogos';
+import { MetroLineBadge, resolveMetroLineVisual } from '../utils/metroIcons';
 import { VehicleGlyph } from '../utils/vehicleIcons';
 import { CardActionBar } from './CardActionBar';
 import { ResponsiveSheet } from './ResponsiveSheet';
@@ -205,6 +211,31 @@ export function TelemetryCard({
     routeId: vehicle.meta?.rawRouteId,
     source: vehicle.meta?.source,
   });
+  const metroVisual =
+    vehicle.type === 'metro'
+      ? resolveMetroLineVisual({
+          line: route?.routeShortName || vehicle.meta?.routeId || vehicle.callsign,
+          vehicleType: vehicle.type,
+          operator: vehicle.meta?.operator,
+          source: vehicle.meta?.source,
+          feedId: feedId,
+          city: vehicle.meta?.city,
+          lat: vehicle.lat,
+          lon: vehicle.lon,
+        })
+      : null;
+  const roadmapColor = resolveRoadmapColor({
+    vehicleType: vehicle.type,
+    operator: vehicle.meta?.operator,
+    callsign: vehicle.callsign,
+    line: route?.routeShortName || vehicle.meta?.routeId,
+    routeId: vehicle.meta?.rawRouteId,
+    source: vehicle.meta?.source,
+    feedId,
+    city: vehicle.meta?.city,
+    lat: vehicle.lat,
+    lon: vehicle.lon,
+  });
   const railServiceLabel = resolveRailServiceLabel({
     vehicleType: vehicle.type,
     operator: vehicle.meta?.operator,
@@ -240,8 +271,11 @@ export function TelemetryCard({
   const hiddenPreviousCount = previousStops.length > 1 ? previousStops.length - 1 : 0;
   const visiblePreviousStops =
     hiddenPreviousCount > 0 && !showAllPrevious ? previousStops.slice(-1) : previousStops;
-  const nextStopInfo = upcomingPreview[0] ?? null;
 
+  const tripStatus = vehicle.meta?.tripStatus;
+  const isCompletedTrip =
+    tripStatus === 'completed' ||
+    (Boolean(vehicle.meta?.isScheduled) && upcomingPreview.length === 0 && previousStops.length > 0);
   const statusTextClasses = !delayStatus
     ? ''
     : delayStatus.tone === 'cancelled' || delayStatus.tone === 'late'
@@ -257,34 +291,46 @@ export function TelemetryCard({
   return (
     <ResponsiveSheet onClose={onClose} initialSnap="half" ariaLabel="Dettagli mezzo live">
       {/* Pinned Drawer Header */}
-      <div className="shrink-0 border-b border-neutral-100 px-5 pt-4 pb-3.5">
+      <div className="shrink-0 border-b border-black/[0.07] px-5 pt-3.5 pb-3.5">
         <div className="flex items-center justify-between gap-3">
           <div className="flex min-w-0 items-center gap-3">
-            {opLogo ? (
+            {metroVisual ? (
+              <MetroLineBadge visual={metroVisual} size="lg" />
+            ) : opLogo?.iconUrl ? (
               <OperatorBadge info={opLogo} size="circle" />
             ) : (
               <span
-                className={`inline-flex h-10 w-10 shrink-0 items-center justify-center rounded-full border ${theme.badgeClass}`}
+                className="inline-flex h-10 w-10 shrink-0 items-center justify-center rounded-full border border-black/10"
+                style={{
+                  backgroundColor: roadmapColor.hex,
+                  color: roadmapColor.fgHex,
+                }}
               >
                 <VehicleGlyph
                   type={vehicle.type}
                   isHelicopter={vehicle.meta?.isHelicopter}
-                  inverted
+                  inverted={roadmapColor.fgHex === '#FFFFFF'}
                   className="h-5 w-5"
                 />
               </span>
             )}
 
             <div className="min-w-0">
-              <h2 className="truncate text-[18px] font-semibold leading-tight tracking-tight text-[#1D1D1F]">
+              <h2 className="truncate text-[18px] font-semibold leading-snug tracking-tight text-[#1D1D1F]">
                 {vehicle.callsign}
               </h2>
-              {(railServiceLabel || delayStatus) && (
-                <div className="mt-0.5 flex flex-wrap items-center gap-1.5 text-[13px] font-medium">
+              {(railServiceLabel || delayStatus || isCompletedTrip) && (
+                <div className="mt-0.5 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[13px] font-medium leading-snug">
                   {railServiceLabel && (
-                    <span className="text-[#6E6E73]">{railServiceLabel}</span>
+                    <span className="text-[#636366]">{railServiceLabel}</span>
                   )}
-                  {railServiceLabel && delayStatus && (
+                  {railServiceLabel && (delayStatus || isCompletedTrip) && (
+                    <span className="text-neutral-300">·</span>
+                  )}
+                  {isCompletedTrip && (
+                    <span className="text-[#636366]">Corsa conclusa</span>
+                  )}
+                  {isCompletedTrip && delayStatus && (
                     <span className="text-neutral-300">·</span>
                   )}
                   {delayStatus && (
@@ -298,14 +344,15 @@ export function TelemetryCard({
           <button
             type="button"
             onClick={onClose}
-            className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full text-[#6E6E73] transition hover:bg-neutral-100 hover:text-[#1D1D1F] cursor-pointer"
+            className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-black/[0.05] text-[#636366] transition hover:bg-black/[0.09] hover:text-[#1D1D1F] cursor-pointer"
             aria-label="Chiudi scheda"
           >
             <X className="h-4 w-4" />
           </button>
         </div>
 
-        <CardActionBar
+      <div className='flex gap-4'>
+          <CardActionBar
           isFavorite={isFavorite}
           onToggleFavorite={onToggleFavorite}
           onShare={onShare}
@@ -320,63 +367,32 @@ export function TelemetryCard({
               onClick={() =>
                 onOpenLineTimetable(feedId, route?.routeShortName || vehicle.meta!.routeId!)
               }
-              className="mt-2.5 inline-flex items-center gap-1.5 rounded-full bg-[#EFF6FF] px-3 py-1 text-[12px] font-medium text-[#007AFF] transition hover:bg-[#DBEAFE] cursor-pointer"
+              className="mt-2.5 inline-flex min-h-[34px] items-center gap-1.5 rounded-full bg-[#007AFF]/12 px-3.5 py-1.5 text-[12.5px] font-medium text-[#007AFF] transition hover:bg-[#007AFF]/18 cursor-pointer"
               title="Visualizza tabella oraria completa e fermate della linea"
             >
               <CalendarClock className="h-3.5 w-3.5 shrink-0" />
               <span>Orari linea {route?.routeShortName || vehicle.meta?.routeId}</span>
             </button>
           )}
+      </div>
 
-        {/* Minimal Metrics Strip */}
-        {isSurfaceTransit ? (
-          <div className="mt-3.5 grid grid-cols-2 gap-2.5">
-            <div className="rounded-2xl border border-neutral-200/80 bg-neutral-50/80 px-3.5 py-2.5 text-center">
-              <div className="text-[11.5px] font-medium text-[#6E6E73]">
-                Velocità
-              </div>
-              <div className="mt-0.5 tabular-nums text-[14px] font-semibold text-[#1D1D1F]">
-                {speedPrimary}
-              </div>
-            </div>
-
-            <div className="min-w-0 rounded-2xl border border-neutral-200/80 bg-neutral-50/80 px-3.5 py-2.5 text-center">
-              <div className="text-[11.5px] font-medium text-[#6E6E73]">
-                {nextStopInfo ? 'Prossima' : 'Servizio'}
-              </div>
-              <div className="mt-0.5 truncate text-[13.5px] font-semibold text-[#1D1D1F]">
-                {nextStopInfo?.name ||
-                  (typeof route?.nextStop === 'string' ? route.nextStop : route?.nextStop?.name) ||
-                  route?.destination ||
-                  'Attivo'}
-              </div>
-            </div>
-          </div>
-        ) : (
-          <div className="mt-3.5 grid grid-cols-3 gap-2 text-center">
-            <div className="rounded-xl border border-neutral-200 bg-neutral-50 px-2 py-2">
-              <div className="text-[10px] font-medium uppercase tracking-wide text-neutral-500">
-                Velocità
-              </div>
-              <div className="mt-0.5 font-mono text-xs font-semibold text-neutral-900">
-                {speedPrimary}
-              </div>
-            </div>
-
-            <div className="rounded-xl border border-neutral-200 bg-neutral-50 px-2 py-2">
-              <div className="text-[10px] font-medium uppercase tracking-wide text-neutral-500">
+        {/* Aviation / Marine Primary Telemetry (Speed placed in secondary importance below) */}
+        {!isSurfaceTransit && (
+          <div className="mt-3 grid grid-cols-2 gap-2.5 text-center">
+            <div className="liquid-glass-card rounded-2xl px-3 py-2">
+              <div className="text-[11px] font-medium text-[#636366]">
                 Rotta
               </div>
-              <div className="mt-0.5 truncate font-mono text-xs font-semibold text-neutral-900">
+              <div className="mt-0.5 truncate tnum text-[13.5px] font-semibold text-[#1D1D1F]">
                 {Math.round(vehicle.heading)}° {cardinal}
               </div>
             </div>
 
-            <div className="rounded-xl border border-neutral-200 bg-neutral-50 px-2 py-2">
-              <div className="text-[10px] font-medium uppercase tracking-wide text-neutral-500">
+            <div className="liquid-glass-card rounded-2xl px-3 py-2">
+              <div className="text-[11px] font-medium text-[#636366]">
                 {vehicle.type === 'aircraft' ? 'Quota' : 'MMSI'}
               </div>
-              <div className="mt-0.5 truncate font-mono text-xs font-semibold text-neutral-900">
+              <div className="mt-0.5 truncate tnum text-[13.5px] font-semibold text-[#1D1D1F]">
                 {vehicle.type === 'aircraft'
                   ? `${Math.round(vehicle.altitude).toLocaleString('it-IT')} m`
                   : vehicle.meta?.mmsi || vehicle.id.split(':').pop()}
@@ -386,27 +402,27 @@ export function TelemetryCard({
         )}
       </div>
 
-      {/* Scrollable Body */}
-      <div className="flex-1 overflow-y-auto bg-[#ffffff] px-5 py-4 space-y-4">
+      {/* Scrollable Body — Unified Uniform Surface */}
+      <div className="flex-1 overflow-y-auto drawer-scroll px-5 py-4 space-y-4">
         {/* Transit Route, Destination, Previous Stops (ETA/RTA) & Upcoming Stops (ETA/RTA) */}
         {isSurfaceTransit && (
-          <div className="rounded-xl border border-neutral-200 bg-neutral-50/70 p-3.5">
+          <div className="space-y-3.5">
             {routeLoading && !route ? (
-              <div className="flex items-center gap-2 text-xs text-neutral-500 animate-pulse">
+              <div className="flex items-center gap-2.5 py-2 text-[13px] text-[#636366] animate-pulse">
                 <span className="h-2 w-2 rounded-full bg-neutral-400" />
                 Caricamento percorso e fermate...
               </div>
             ) : route && (route.destination || route.nextStop || route.routeLongName || previousStops.length > 0 || upcomingPreview.length > 0) ? (
-              <div className="space-y-3">
+              <div className="space-y-4">
                 {/* Final Destination / Capolinea */}
                 {(route.destination || route.routeLongName) && (
                   <div>
-                    <div className="text-[10px] font-semibold uppercase tracking-wider text-neutral-500">
+                    <div className="text-[11px] font-semibold uppercase tracking-wider text-[#636366]">
                       Direzione
                     </div>
-                    <div className="mt-0.5 flex items-center gap-1.5 text-sm font-semibold text-neutral-900">
-                      <ArrowRight className="h-4 w-4 shrink-0" style={{ color: theme.hex }} />
-                      <span className="truncate">
+                    <div className="mt-1 flex items-center gap-2 text-[15px] font-semibold leading-snug text-[#1D1D1F]">
+                      <ArrowRight className="h-4 w-4 shrink-0" style={{ color: roadmapColor.hex }} />
+                      <span className="break-words">
                         {route.destination || route.routeLongName}
                       </span>
                     </div>
@@ -415,23 +431,23 @@ export function TelemetryCard({
 
                 {/* Unified Roadmap: Passed Stops -> Live Position Row -> Upcoming Stops */}
                 {(previousStops.length > 0 || upcomingPreview.length > 0) ? (
-                  <div className="border-t border-neutral-200 pt-2.5">
-                    <div className="mb-2.5 flex items-center justify-between text-[11px] font-semibold uppercase tracking-wider text-neutral-600">
+                  <div className="border-t border-black/[0.07] pt-3.5">
+                    <div className="mb-3 flex items-center justify-between text-[11px] font-semibold uppercase tracking-wider text-[#636366]">
                       <span>Percorso e fermate ({previousStops.length + upcomingPreview.length})</span>
                     </div>
 
                     <div className="relative ml-2">
                       {hiddenPreviousCount > 0 && (
-                        <div className="mb-2 pl-3.5">
+                        <div className="mb-2.5 pl-3.5">
                           <button
                             type="button"
                             onClick={() => setShowAllPrevious((v) => !v)}
                             aria-expanded={showAllPrevious}
-                            className="inline-flex items-center gap-1 rounded-full border border-neutral-200 bg-white px-2.5 py-1 text-[11px] font-medium text-neutral-700 transition hover:border-neutral-300 hover:bg-neutral-50 cursor-pointer"
+                            className="inline-flex min-h-[32px] items-center gap-1.5 rounded-full border border-black/[0.08] bg-white/75 px-3 py-1 text-[12px] font-medium text-[#1D1D1F] transition hover:bg-white cursor-pointer"
                           >
                             {showAllPrevious ? (
                               <>
-                                <ChevronUp className="h-3.5 w-3.5 text-neutral-500" />
+                                <ChevronUp className="h-3.5 w-3.5 text-[#636366]" />
                                 Nascondi {hiddenPreviousCount}{' '}
                                 {hiddenPreviousCount === 1
                                   ? 'fermata precedente'
@@ -439,7 +455,7 @@ export function TelemetryCard({
                               </>
                             ) : (
                               <>
-                                <ChevronDown className="h-3.5 w-3.5 text-neutral-500" />
+                                <ChevronDown className="h-3.5 w-3.5 text-[#636366]" />
                                 Mostra altre {hiddenPreviousCount}{' '}
                                 {hiddenPreviousCount === 1
                                   ? 'fermata precedente'
@@ -453,22 +469,22 @@ export function TelemetryCard({
                       {/* Passed segment with thick lightened vertical bar */}
                       {visiblePreviousStops.length > 0 && (
                         <ol
-                          className="border-l-[3px] space-y-1 pb-2"
-                          style={{ borderColor: `${theme.hex}4D` }}
+                          className="border-l-[3px] space-y-1.5 pb-2.5"
+                          style={{ borderColor: `${roadmapColor.hex}4D` }}
                         >
                           {visiblePreviousStops.map((stop, idx) => (
                             <li key={`prev-${stop.id}-${idx}`} className="pl-3.5 relative">
                               <span
-                                className="absolute -left-[6px] top-2.5 h-2.5 w-2.5 rounded-full border-2 bg-white"
-                                style={{ borderColor: `${theme.hex}75` }}
+                                className="absolute -left-[6px] top-3 h-2.5 w-2.5 rounded-full border-2 bg-white"
+                                style={{ borderColor: `${roadmapColor.hex}75` }}
                               />
                               <button
                                 type="button"
                                 onClick={() => handleStopClick(stop)}
-                                className="flex w-full items-center justify-between gap-2 rounded-lg px-2 py-1 text-left opacity-75 transition hover:bg-white hover:opacity-100 cursor-pointer"
+                                className="flex w-full items-center justify-between gap-3 rounded-xl px-2.5 py-1.5 text-left opacity-75 transition hover:bg-white/70 hover:opacity-100 cursor-pointer"
                                 title="Clicca per vedere tutti i mezzi e le rotte"
                               >
-                                <span className="truncate text-xs font-medium text-neutral-600">
+                                <span className="truncate text-[13px] font-medium leading-snug text-[#636366]">
                                   {stop.name}
                                 </span>
                                 <StopScheduleTime
@@ -483,22 +499,42 @@ export function TelemetryCard({
                         </ol>
                       )}
 
-                      {/* Single unified inline row showing exact current position of the vehicle */}
+                      {/* Unified Position or Trip Completion Row */}
                       <div
                         className="relative border-l-[3px] pl-3.5 py-1.5"
-                        style={{ borderColor: theme.hex }}
+                        style={{
+                          borderColor: isCompletedTrip ? '#9CA3AF' : roadmapColor.hex,
+                        }}
                       >
                         <span
-                          className="absolute -left-[7.5px] top-1/2 -translate-y-1/2 h-3.5 w-3.5 rounded-full border-2 border-white shadow-xs animate-pulse"
-                          style={{ backgroundColor: theme.hex }}
+                          className={`absolute -left-[7.5px] top-1/2 -translate-y-1/2 h-3.5 w-3.5 rounded-full border-2 border-white shadow-xs ${
+                            isCompletedTrip ? '' : 'animate-pulse'
+                          }`}
+                          style={{
+                            backgroundColor: isCompletedTrip ? '#6B7280' : roadmapColor.hex,
+                          }}
                         />
                         <div
-                          className="flex items-center justify-between gap-2 rounded-lg px-2.5 py-1.5 text-[11px] font-semibold text-white shadow-2xs"
-                          style={{ backgroundColor: theme.hex }}
+                          className="flex items-center justify-between gap-2 rounded-xl px-3 py-1.5 text-[12px] font-semibold shadow-xs"
+                          style={
+                            isCompletedTrip
+                              ? { backgroundColor: '#F3F4F6', color: '#1F2937' }
+                              : {
+                                  backgroundColor: roadmapColor.hex,
+                                  color: roadmapColor.fgHex,
+                                }
+                          }
                         >
-                          <span className="truncate">Posizione attuale</span>
-                          <span className="shrink-0 font-mono text-[10px]">
-                            {Math.round(vehicle.speed * 3.6)} km/h
+                          <span className="truncate">
+                            {route.isCancelled
+                              ? 'Corsa annullata / soppressa'
+                              : isCompletedTrip
+                                ? 'Corsa conclusa · Arrivato al capolinea'
+                                : tripStatus === 'passed_stop'
+                                  ? vehicle.meta?.lastDetectedStopName
+                                    ? `Ultimo rilevamento: ${vehicle.meta.lastDetectedStopName}`
+                                    : 'Corsa in viaggio (dato da orario)'
+                                  : 'Posizione attuale'}
                           </span>
                         </div>
                       </div>
@@ -506,40 +542,40 @@ export function TelemetryCard({
                       {/* Upcoming segment with thick vivid vertical bar */}
                       {upcomingPreview.length > 0 && (
                         <ol
-                          className="border-l-[3px] space-y-1.5 pt-1.5"
-                          style={{ borderColor: theme.hex }}
+                          className="border-l-[3px] space-y-1.5 pt-2"
+                          style={{ borderColor: roadmapColor.hex }}
                         >
                           {upcomingPreview.map((stop, idx) => (
                             <li key={`next-${stop.id}-${idx}`} className="pl-3.5 relative">
                               <span
-                                className={`absolute -left-[6px] top-2.5 h-2.5 w-2.5 rounded-full border-2 ${
-                                  idx === 0 ? 'ring-2 ring-neutral-200' : 'bg-white'
+                                className={`absolute -left-[6px] top-3 h-2.5 w-2.5 rounded-full border-2 ${
+                                  idx === 0 ? 'ring-2 ring-black/10' : 'bg-white'
                                 }`}
                                 style={{
-                                  borderColor: theme.hex,
-                                  backgroundColor: idx === 0 ? theme.hex : '#ffffff',
+                                  borderColor: roadmapColor.hex,
+                                  backgroundColor: idx === 0 ? roadmapColor.hex : '#ffffff',
                                 }}
                               />
                               <button
                                 type="button"
                                 onClick={() => handleStopClick(stop)}
-                                className={`flex w-full items-center justify-between gap-2 rounded-lg px-2 py-1 text-left transition hover:bg-white cursor-pointer ${
-                                  idx === 0 ? 'bg-white shadow-2xs ring-1 ring-neutral-200' : ''
+                                className={`flex w-full items-center justify-between gap-3 rounded-xl px-2.5 py-2 text-left transition hover:bg-white/75 cursor-pointer ${
+                                  idx === 0 ? 'bg-white/80 shadow-2xs ring-1 ring-black/[0.07]' : ''
                                 }`}
                                 title="Clicca per vedere tutti i mezzi e le rotte"
                               >
                                 <span
-                                  className={`truncate text-xs ${
+                                  className={`truncate text-[13px] leading-snug ${
                                     idx === 0
-                                      ? 'font-bold text-neutral-950'
-                                      : 'font-medium text-neutral-800 hover:text-black'
+                                      ? 'font-semibold text-[#1D1D1F]'
+                                      : 'font-medium text-[#3A3A3C] hover:text-[#1D1D1F]'
                                   }`}
                                 >
                                   {stop.name}
                                   {(() => {
                                     const plat = /:(?:platform|p):([A-Za-z0-9]+)/i.exec(stop.id)?.[1];
                                     return plat ? (
-                                      <span className="ml-1.5 rounded bg-neutral-100 px-1 py-0.2 font-mono text-[10px] font-semibold text-neutral-700">
+                                      <span className="ml-2 rounded-md bg-black/[0.06] px-1.5 py-0.5 font-mono text-[10.5px] font-semibold text-[#3A3A3C]">
                                         Bin. {plat}
                                       </span>
                                     ) : null;
@@ -562,17 +598,27 @@ export function TelemetryCard({
                   route.routeLongName &&
                   route.destination &&
                   route.routeLongName !== route.destination && (
-                    <div className="text-xs text-neutral-600 truncate">
+                    <div className="text-[13px] leading-snug text-[#636366] break-words">
                       {route.routeLongName}
                     </div>
                   )
                 )}
               </div>
             ) : (
-              <div className="text-xs text-neutral-600">
+              <div className="text-[13px] leading-snug text-[#636366]">
                 {vehicle.meta?.routeId
                   ? `Linea ${vehicle.meta.routeId} in servizio attivo`
                   : 'Mezzo in servizio attivo'}
+              </div>
+            )}
+
+            {/* Secondary Telemetry (2nd importance): Speed & Heading (omitted for concluded static snapshots) */}
+            {!isCompletedTrip && (
+              <div className="flex items-center justify-between border-t border-black/[0.06] pt-3 text-[12px] text-[#636366]">
+                <span>Velocità attuale</span>
+                <span className="tnum font-medium text-[#3A3A3C]">
+                  {speedPrimary} · dir. {cardinal}
+                </span>
               </div>
             )}
           </div>
@@ -580,9 +626,9 @@ export function TelemetryCard({
 
         {/* Enriched Aviation Card: Photo, Origin -> Destination, Progress & Airframe */}
         {vehicle.type === 'aircraft' && (
-          <div className="space-y-3">
+          <div className="space-y-3.5">
             {routeLoading && !route?.flightInfo ? (
-              <div className="rounded-xl border border-neutral-200 bg-neutral-50 p-3.5 flex items-center gap-2 text-xs text-neutral-500 animate-pulse">
+              <div className="flex items-center gap-2.5 py-2 text-[13px] text-[#636366] animate-pulse">
                 <span className="h-2 w-2 rounded-full bg-neutral-400" />
                 Caricamento rotta e dettagli aeromobile...
               </div>
@@ -615,7 +661,7 @@ export function TelemetryCard({
                   })()}
 
                   {route.flightInfo.originAirport && route.flightInfo.destinationAirport && (
-                    <div className="rounded-xl border border-neutral-200 bg-neutral-50 p-3.5">
+                    <div className="liquid-glass-card rounded-2xl p-3.5">
                       <div className="flex items-center justify-between gap-2">
                         <button
                           type="button"
@@ -625,27 +671,27 @@ export function TelemetryCard({
                               route.flightInfo?.originAirport?.icao;
                             if (code) onSelectAirport?.(code);
                           }}
-                          className="min-w-0 rounded-lg px-1.5 py-1 text-left transition hover:bg-white cursor-pointer"
+                          className="min-w-0 rounded-xl px-2 py-1 text-left transition hover:bg-white/75 cursor-pointer"
                           title="Apri tabellone Partenze / Arrivi aeroportuale"
                         >
-                          <div className="flex items-center gap-1 text-[10px] font-medium uppercase text-neutral-500">
+                          <div className="flex items-center gap-1 text-[10.5px] font-medium uppercase text-[#636366]">
                             <PlaneTakeoff className="h-3 w-3" />
                             <span>Partenza</span>
                           </div>
-                          <div className="font-mono text-lg font-bold text-neutral-900 underline decoration-neutral-300 underline-offset-2">
+                          <div className="font-mono text-lg font-bold text-[#1D1D1F] underline decoration-black/15 underline-offset-2">
                             {route.flightInfo.originAirport.iata ||
                               route.flightInfo.originAirport.icao}
                           </div>
-                          <div className="truncate text-[11px] text-neutral-600">
+                          <div className="truncate text-[11.5px] text-[#636366]">
                             {route.flightInfo.originAirport.city ||
                               route.flightInfo.originAirport.name}
                           </div>
                         </button>
 
-                        <div className="flex flex-col items-center px-1 text-neutral-500">
+                        <div className="flex flex-col items-center px-1 text-[#636366]">
                           <ArrowRight className="h-4 w-4" style={{ color: theme.hex }} />
                           {route.flightInfo.totalDistanceKm !== undefined && (
-                            <span className="mt-0.5 font-mono text-[10px]">
+                            <span className="mt-0.5 font-mono text-[10.5px]">
                               {route.flightInfo.totalDistanceKm.toLocaleString('it-IT')} km
                             </span>
                           )}
@@ -659,18 +705,18 @@ export function TelemetryCard({
                               route.flightInfo?.destinationAirport?.icao;
                             if (code) onSelectAirport?.(code);
                           }}
-                          className="min-w-0 rounded-lg px-1.5 py-1 text-right transition hover:bg-white cursor-pointer"
+                          className="min-w-0 rounded-xl px-2 py-1 text-right transition hover:bg-white/75 cursor-pointer"
                           title="Apri tabellone Partenze / Arrivi aeroportuale"
                         >
-                          <div className="flex items-center justify-end gap-1 text-[10px] font-medium uppercase text-neutral-500">
+                          <div className="flex items-center justify-end gap-1 text-[10.5px] font-medium uppercase text-[#636366]">
                             <span>Arrivo</span>
                             <PlaneLanding className="h-3 w-3" />
                           </div>
-                          <div className="font-mono text-lg font-bold text-neutral-900 underline decoration-neutral-300 underline-offset-2">
+                          <div className="font-mono text-lg font-bold text-[#1D1D1F] underline decoration-black/15 underline-offset-2">
                             {route.flightInfo.destinationAirport.iata ||
                               route.flightInfo.destinationAirport.icao}
                           </div>
-                          <div className="truncate text-[11px] text-neutral-600">
+                          <div className="truncate text-[11.5px] text-[#636366]">
                             {route.flightInfo.destinationAirport.city ||
                               route.flightInfo.destinationAirport.name}
                           </div>
@@ -679,13 +725,13 @@ export function TelemetryCard({
 
                       {route.flightInfo.progressPct !== undefined && (
                         <div className="mt-3">
-                          <div className="h-1.5 w-full overflow-hidden rounded-full bg-neutral-200">
+                          <div className="h-1.5 w-full overflow-hidden rounded-full bg-black/[0.08]">
                             <div
                               className="h-full rounded-full bg-[#E11D48] transition-all"
                               style={{ width: `${route.flightInfo.progressPct}%` }}
                             />
                           </div>
-                          <div className="mt-1.5 flex items-center justify-between text-[11px] font-mono text-neutral-600">
+                          <div className="mt-1.5 flex items-center justify-between text-[11px] font-mono text-[#636366]">
                             <span>{route.flightInfo.flownDistanceKm} km percorsi</span>
                             {route.flightInfo.estimatedArrivalMs && (
                               <span>
@@ -699,49 +745,59 @@ export function TelemetryCard({
                     </div>
                   )}
 
-                  <div className="rounded-xl border border-neutral-200 bg-neutral-50 px-3.5 py-2.5 text-xs text-neutral-700 space-y-1.5">
+                  <div className="liquid-glass-card rounded-2xl px-4 py-3 text-[12.5px] text-[#3A3A3C] space-y-2">
                     {route.flightInfo.airline && (
-                      <div className="flex justify-between gap-2">
-                        <span className="text-neutral-500">Compagnia</span>
-                        <span className="truncate font-medium text-neutral-900">
+                      <div className="flex justify-between gap-3">
+                        <span className="text-[#636366]">Compagnia</span>
+                        <span className="truncate font-medium text-[#1D1D1F]">
                           {route.flightInfo.airline}
                         </span>
                       </div>
                     )}
                     {(route.flightInfo.aircraftModel || vehicle.meta?.aircraftType) && (
-                      <div className="flex justify-between gap-2">
-                        <span className="text-neutral-500">Aeromobile</span>
-                        <span className="truncate font-mono font-medium text-neutral-900">
+                      <div className="flex justify-between gap-3">
+                        <span className="text-[#636366]">Aeromobile</span>
+                        <span className="truncate font-mono font-medium text-[#1D1D1F]">
                           {route.flightInfo.aircraftModel || vehicle.meta?.aircraftType}
                         </span>
                       </div>
                     )}
                     {(route.flightInfo.registration || vehicle.meta?.registration) && (
-                      <div className="flex justify-between gap-2">
-                        <span className="text-neutral-500">Registrazione</span>
-                        <span className="font-mono font-medium text-neutral-900">
+                      <div className="flex justify-between gap-3">
+                        <span className="text-[#636366]">Registrazione</span>
+                        <span className="font-mono font-medium text-[#1D1D1F]">
                           {route.flightInfo.registration || vehicle.meta?.registration}
                         </span>
                       </div>
                     )}
                     {route.flightInfo.country && (
-                      <div className="flex justify-between gap-2">
-                        <span className="text-neutral-500">Paese</span>
-                        <span className="truncate text-neutral-800">{route.flightInfo.country}</span>
+                      <div className="flex justify-between gap-3">
+                        <span className="text-[#636366]">Paese</span>
+                        <span className="truncate text-[#1D1D1F]">{route.flightInfo.country}</span>
                       </div>
                     )}
+                    <div className="flex justify-between gap-3 border-t border-black/[0.06] pt-2 text-[12px] text-[#636366]">
+                      <span>Velocità</span>
+                      <span className="tnum font-medium text-[#3A3A3C]">{speedPrimary}</span>
+                    </div>
                   </div>
                 </>
               )
+            )}
+            {!routeLoading && !route?.flightInfo && (
+              <div className="flex items-center justify-between border-t border-black/[0.06] pt-3 text-[12px] text-[#636366]">
+                <span>Velocità attuale</span>
+                <span className="tnum font-medium text-[#3A3A3C]">{speedPrimary}</span>
+              </div>
             )}
           </div>
         )}
 
         {/* Marine vessel photo + technical AIS telemetry card */}
         {vehicle.type === 'ship' && (
-          <div className="space-y-3">
+          <div className="space-y-3.5">
             {routeLoading && !route?.shipInfo && (
-              <div className="rounded-xl border border-neutral-200 bg-neutral-50 p-3.5 flex items-center gap-2 text-xs text-neutral-500 animate-pulse">
+              <div className="flex items-center gap-2.5 py-2 text-[13px] text-[#636366] animate-pulse">
                 <span className="h-2 w-2 rounded-full bg-neutral-400" />
                 Caricamento foto e dati AIS nave...
               </div>
@@ -778,50 +834,50 @@ export function TelemetryCard({
               route?.shipInfo?.imo ||
               route?.shipInfo?.shipTypeName ||
               route?.shipInfo?.lengthM) && (
-              <div className="rounded-xl border border-neutral-200 bg-neutral-50 px-3.5 py-2.5 space-y-1.5 text-xs text-neutral-600">
+              <div className="liquid-glass-card rounded-2xl px-4 py-3 space-y-2 text-[12.5px] text-[#636366]">
                 {(route?.shipInfo?.destination || vehicle.meta?.destination) && (
-                  <div className="flex items-center justify-between gap-2">
+                  <div className="flex items-center justify-between gap-3">
                     <span>Destinazione AIS</span>
-                    <strong className="truncate font-medium text-neutral-900">
+                    <strong className="truncate font-medium text-[#1D1D1F]">
                       {route?.shipInfo?.destination || vehicle.meta?.destination}
                     </strong>
                   </div>
                 )}
                 {route?.shipInfo?.eta && (
-                  <div className="flex items-center justify-between gap-2">
+                  <div className="flex items-center justify-between gap-3">
                     <span>ETA porto</span>
-                    <span className="font-mono text-neutral-900">{route.shipInfo.eta}</span>
+                    <span className="font-mono text-[#1D1D1F]">{route.shipInfo.eta}</span>
                   </div>
                 )}
                 {route?.shipInfo?.shipTypeName && (
-                  <div className="flex items-center justify-between gap-2">
+                  <div className="flex items-center justify-between gap-3">
                     <span>Tipologia</span>
-                    <span className="font-medium text-neutral-900">
+                    <span className="font-medium text-[#1D1D1F]">
                       {route.shipInfo.shipTypeName}
                     </span>
                   </div>
                 )}
                 {(route?.shipInfo?.lengthM || route?.shipInfo?.beamM) && (
-                  <div className="flex items-center justify-between gap-2">
+                  <div className="flex items-center justify-between gap-3">
                     <span>Dimensioni</span>
-                    <span className="font-mono text-neutral-900">
+                    <span className="font-mono text-[#1D1D1F]">
                       {route.shipInfo.lengthM ?? '?'} × {route.shipInfo.beamM ?? '?'} m
                       {route.shipInfo.draughtM ? ` · pesc. ${route.shipInfo.draughtM} m` : ''}
                     </span>
                   </div>
                 )}
                 {(route?.shipInfo?.flag || route?.shipInfo?.callsign) && (
-                  <div className="flex items-center justify-between gap-2">
+                  <div className="flex items-center justify-between gap-3">
                     <span>Bandiera / Callsign</span>
-                    <span className="font-mono text-neutral-900">
+                    <span className="font-mono text-[#1D1D1F]">
                       {[route.shipInfo.flag, route.shipInfo.callsign].filter(Boolean).join(' · ')}
                     </span>
                   </div>
                 )}
                 {(route?.shipInfo?.mmsi || vehicle.meta?.mmsi || route?.shipInfo?.imo) && (
-                  <div className="flex items-center justify-between gap-2">
+                  <div className="flex items-center justify-between gap-3">
                     <span>Identificativo</span>
-                    <strong className="font-mono text-neutral-900">
+                    <strong className="font-mono text-[#1D1D1F]">
                       {[
                         (route?.shipInfo?.mmsi || vehicle.meta?.mmsi) &&
                           `MMSI ${route?.shipInfo?.mmsi || vehicle.meta?.mmsi}`,
@@ -832,6 +888,10 @@ export function TelemetryCard({
                     </strong>
                   </div>
                 )}
+                <div className="flex items-center justify-between gap-3 border-t border-black/[0.06] pt-2 text-[12px]">
+                  <span>Velocità</span>
+                  <span className="tnum font-medium text-[#3A3A3C]">{speedPrimary}</span>
+                </div>
               </div>
             )}
           </div>
@@ -839,14 +899,14 @@ export function TelemetryCard({
       </div>
 
       {/* Pinned Bottom Action Bar */}
-      <div className="shrink-0 border-t border-neutral-200 bg-[#ffffff] px-5 py-3.5 flex items-center gap-2.5">
+      <div className="shrink-0 border-t border-black/[0.07] px-5 py-3.5 flex items-center gap-2.5">
         {canFitRoute && (
           <button
             type="button"
             onClick={onFitRoute}
-            className="flex flex-1 items-center justify-center gap-1.5 rounded-xl border border-neutral-300 bg-[#ffffff] px-3 py-2 text-xs font-medium text-neutral-800 transition hover:bg-neutral-50 hover:text-neutral-950 cursor-pointer"
+            className="flex min-h-[40px] flex-1 items-center justify-center gap-1.5 rounded-2xl border border-black/[0.09] bg-white/75 px-3.5 py-2 text-[13px] font-medium text-[#1D1D1F] transition hover:bg-white active:scale-[0.98] cursor-pointer md:min-h-[36px] md:text-xs"
           >
-            <Maximize2 className="h-3.5 w-3.5 text-neutral-500" />
+            <Maximize2 className="h-3.5 w-3.5 text-[#636366]" />
             Inquadra linea
           </button>
         )}
@@ -854,10 +914,10 @@ export function TelemetryCard({
         <button
           type="button"
           onClick={onToggleFollow}
-          className={`flex flex-1 items-center justify-center gap-1.5 rounded-xl border px-3 py-2 text-xs font-medium transition cursor-pointer ${
+          className={`flex min-h-[40px] flex-1 items-center justify-center gap-1.5 rounded-2xl border px-3.5 py-2 text-[13px] font-medium transition active:scale-[0.98] cursor-pointer md:min-h-[36px] md:text-xs ${
             followSelected
-              ? 'border-neutral-900 bg-neutral-900 text-white'
-              : 'border-neutral-300 bg-neutral-100 text-neutral-800 hover:bg-neutral-200/80 hover:text-neutral-950'
+              ? 'border-[#007AFF] bg-[#007AFF] text-white shadow-xs'
+              : 'border-black/[0.09] bg-white/75 text-[#1D1D1F] hover:bg-white'
           }`}
         >
           <Crosshair className="h-3.5 w-3.5" />

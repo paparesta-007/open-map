@@ -13,7 +13,7 @@ import { ensureStaticMapSprites } from '../utils/vehicleIcons';
 const PARKING_SOURCE_ID = 'parking-source';
 export const PARKING_PINS_LAYER_ID = 'parking-pins-layer';
 
-const MAX_PARKING_ALTITUDE_M = 85_000;
+const MAX_PARKING_ALTITUDE_M = 24_000;
 const PARKING_LABEL_MAX_ALTITUDE_M = 2_600;
 const EMPTY_FC: GeoJSON.FeatureCollection = { type: 'FeatureCollection', features: [] };
 
@@ -72,7 +72,7 @@ export function buildParkingLayerSpec(): SymbolLayerSpecification {
     id: PARKING_PINS_LAYER_ID,
     type: 'symbol',
     source: PARKING_SOURCE_ID,
-    minzoom: 9.5,
+    minzoom: 11.2,
     layout: {
       'icon-image': ['get', 'sprite'],
       'icon-size': ['get', 'iconScale'],

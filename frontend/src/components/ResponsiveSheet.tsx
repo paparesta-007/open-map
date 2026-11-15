@@ -110,7 +110,7 @@ interface ResponsiveSheetProps {
 }
 
 const DEFAULT_DESKTOP_CLASS =
-  'pointer-events-auto fixed top-0 right-0 bottom-0 z-30 flex h-[100dvh] w-[416px] max-w-[100vw] flex-col border-l border-neutral-200/80 bg-white/95 text-[#1D1D1F] shadow-xl backdrop-blur-md';
+  'liquid-glass-sheet pointer-events-auto fixed top-3 right-3 z-30 flex max-h-[calc(100dvh-1.5rem)] w-[408px] max-w-[calc(100vw-1.5rem)] flex-col overflow-hidden rounded-[26px] border text-[#1D1D1F] shadow-[0_16px_48px_rgba(15,23,42,0.16)]';
 
 export function ResponsiveSheet({
   children,
@@ -260,7 +260,7 @@ export function ResponsiveSheet({
 
   const isDragging = dragHeight !== null;
   const cornerClass =
-    !isDragging && activeSnap === 'full' ? 'rounded-t-[18px]' : 'rounded-t-[26px]';
+    !isDragging && activeSnap === 'full' ? 'rounded-t-[22px]' : 'rounded-t-[28px]';
 
   return (
     <MobileSheetContext.Provider
@@ -276,7 +276,7 @@ export function ResponsiveSheet({
       <aside
         aria-label={ariaLabel}
         style={{ height: `${targetHeight}px` }}
-        className={`pointer-events-auto fixed inset-x-0 bottom-0 z-30 flex w-full flex-col border-t border-neutral-200/80 bg-white/95 text-[#1D1D1F] shadow-[0_-10px_32px_rgba(15,23,42,0.16)] backdrop-blur-xl pb-[env(safe-area-inset-bottom)] [&>*]:overscroll-contain after:pointer-events-none after:absolute after:inset-x-0 after:top-full after:h-8 after:bg-white ${cornerClass} ${
+        className={`liquid-glass-sheet pointer-events-auto fixed inset-x-0 bottom-0 z-30 flex w-full flex-col overflow-hidden border-t text-[#1D1D1F] pb-[env(safe-area-inset-bottom)] [&>*]:overscroll-contain after:pointer-events-none after:absolute after:inset-x-0 after:top-full after:h-8 after:bg-white/80 ${cornerClass} ${
           isDragging
             ? 'transition-none'
             : 'transition-[height,border-radius] duration-300 ease-[cubic-bezier(0.22,1,0.36,1)]'
@@ -305,7 +305,7 @@ export function ResponsiveSheet({
           }}
           className="flex w-full shrink-0 touch-none items-center justify-center pt-2.5 pb-1.5 cursor-grab active:cursor-grabbing select-none"
         >
-          <span className="h-1 w-10 rounded-full bg-neutral-300/90" />
+          <span className="h-1 w-9 rounded-full bg-neutral-400/55" />
         </div>
 
         {children}

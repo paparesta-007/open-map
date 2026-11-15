@@ -85,7 +85,7 @@ export function ParkingCard({
   return (
     <ResponsiveSheet onClose={onClose} initialSnap="half" ariaLabel="Dettagli parcheggio">
       {/* Header */}
-      <div className="border-b border-neutral-100 px-5 py-4">
+      <div className="border-b border-black/[0.06] px-5 py-4">
         <div className="flex items-start justify-between gap-3">
           <div className="min-w-0">
             <div className="flex flex-wrap items-center gap-1.5">

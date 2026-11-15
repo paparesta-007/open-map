@@ -1,29 +1,46 @@
 import { useEffect, useMemo, useState } from 'react';
 import {
   ArrowLeft,
-  ArrowRight,
   Bell,
+  ChevronDown,
   ChevronRight,
+  ChevronUp,
   MapPin,
   RefreshCw,
   Search,
   X,
 } from 'lucide-react';
-import { CATEGORY_THEMES } from '../config/theme';
+import type { TripSelectionFallback } from '../App';
 import { API_HTTP_BASE } from '../hooks/useStopArrivals';
 import type {
   DepartureReminder,
   LineSearchResult,
+  LineTimetableDirection,
   LineTimetableResponse,
+  LineTimetableStop,
+  LineTimetableTrip,
+  StopLineShape,
   StopSelection,
   VehicleType,
 } from '../types';
-import { OperatorBadge, resolveOperatorLogo } from '../utils/operatorLogos';
+import { MetroLineBadge, resolveMetroLineVisual } from '../utils/metroIcons';
+import {
+  OperatorBadge,
+  resolveOperatorLogo,
+  resolveRoadmapColor,
+} from '../utils/operatorLogos';
 import {
   formatClockTime,
   formatCompactMinutes,
   formatDelayBadge,
 } from '../utils/routeFormatting';
+import {
+  baseStopPlaceKey,
+  findMatchingStopIndices,
+  findNearestGroupedStop,
+  groupTimetableStops,
+  normStopKey,
+} from '../utils/timetableStops';
 import { VehicleGlyph } from '../utils/vehicleIcons';
 import { ResponsiveSheet, type SheetSnap } from './ResponsiveSheet';
 
@@ -31,6 +48,20 @@ export interface TimetableTarget {
   feedId: string;
   line: string;
   label?: string;
+  stopId?: string;
+  stopName?: string;
+  lat?: number;
+  lon?: number;
+  autoNearestStop?: boolean;
+}
+
+export interface LineMapFocus {
+  feedId: string;
+  line: string;
+  vehicleType?: VehicleType;
+  shapes: StopLineShape[];
+  vehicleIds: string[];
+  activeDirectionFilter: string;
 }
 
 interface LineTimetablePanelProps {
@@ -38,19 +69,33 @@ interface LineTimetablePanelProps {
   viewportCenter: { lat: number; lon: number };
   onSelectTarget: (target: TimetableTarget | null) => void;
   onHighlightShape?: (shape: Array<[number, number]>, fit?: boolean) => void;
+  onLineMapFocusChange?: (focus: LineMapFocus | null) => void;
   onSelectStop?: (stop: StopSelection) => void;
-  onSelectVehicle: (vehicleId: string) => void;
+  onSelectVehicle: (vehicleId: string | null, tripFallback?: TripSelectionFallback) => void;
   onAddReminder: (rem: DepartureReminder) => void;
   onClose: () => void;
 }
 
 type DirectoryTypeFilter = 'all' | 'bus' | 'tram' | 'metro' | 'train' | 'ship';
 
+interface UnifiedTripRow {
+  branchIdx: number;
+  dir: LineTimetableDirection;
+  trip: LineTimetableTrip;
+  originLabel: string;
+  destLabel: string;
+  displayMs: number;
+  schedMs: number;
+  isPassed: boolean;
+  arrClock: string | null;
+}
+
 export function LineTimetablePanel({
   target,
   viewportCenter,
   onSelectTarget,
   onHighlightShape,
+  onLineMapFocusChange,
   onSelectStop,
   onSelectVehicle,
   onAddReminder,
@@ -64,9 +109,10 @@ export function LineTimetablePanel({
   const [timetable, setTimetable] = useState<LineTimetableResponse | null>(null);
   const [ttLoading, setTtLoading] = useState(false);
   const [ttError, setTtError] = useState<string | null>(null);
-  const [dirIdx, setDirIdx] = useState(0);
+  const [selectedDestFilter, setSelectedDestFilter] = useState<string>('ALL');
   const [showFullDay, setShowFullDay] = useState(false);
-  const [stopFilterIdx, setStopFilterIdx] = useState<number | null>(null);
+  const [selectedStopKey, setSelectedStopKey] = useState<string | null>(null);
+  const [stopPickerOpen, setStopPickerOpen] = useState(false);
   const [refreshNonce, setRefreshNonce] = useState(0);
   const [sheetSnap, setSheetSnap] = useState<SheetSnap>('half');
 
@@ -103,14 +149,15 @@ export function LineTimetablePanel({
     return () => controller.abort();
   }, [target, viewportCenter.lat, viewportCenter.lon, refreshNonce]);
 
-  // Load selected line's full daily + live timetable (auto-refresh every 20s)
+  // Load selected line's daily + live timetable (auto-refresh every 20s)
   useEffect(() => {
     if (!target) {
       setTimetable(null);
       return;
     }
-    setDirIdx(0);
-    setStopFilterIdx(null);
+    setSelectedDestFilter('ALL');
+    setSelectedStopKey(null);
+    setStopPickerOpen(false);
     setTtError(null);
 
     let active = true;
@@ -123,6 +170,13 @@ export function LineTimetablePanel({
           feedId: target.feedId,
           line: target.line,
         });
+        if (!target.autoNearestStop) {
+          if (target.stopId) params.set('stopId', target.stopId);
+          if (target.stopName) params.set('stopName', target.stopName);
+        }
+        if (typeof target.lat === 'number') params.set('lat', String(target.lat));
+        if (typeof target.lon === 'number') params.set('lon', String(target.lon));
+
         const res = await fetch(`${API_HTTP_BASE}/api/lines/timetable?${params.toString()}`, {
           signal: controller.signal,
         });
@@ -131,15 +185,41 @@ export function LineTimetablePanel({
           const json = (await res.json()) as LineTimetableResponse;
           setTimetable(json);
           setTtError(null);
-          const firstDir = json.directions[0];
-          if (firstDir && firstDir.shape.length >= 2 && !silent) {
-            onHighlightShape?.(firstDir.shape, true);
-          }
-        } else {
           if (!silent) {
-            setTimetable(null);
-            setTtError('Orario dettagliato non disponibile per questa linea.');
+            const grouped = groupTimetableStops(json.directions);
+            if (
+              target.autoNearestStop &&
+              typeof target.lat === 'number' &&
+              typeof target.lon === 'number'
+            ) {
+              const nearest = findNearestGroupedStop(grouped, target.lat, target.lon);
+              setSelectedStopKey(nearest ? nearest.key : null);
+              setSelectedDestFilter('ALL');
+            } else if (json.filterStopName) {
+              const filterNorm = normStopKey(json.filterStopName);
+              const filterBase = baseStopPlaceKey(json.filterStopName);
+              const matched = grouped.find(
+                (g) =>
+                  g.nameKeys.has(filterNorm) ||
+                  normStopKey(g.displayName) === filterNorm ||
+                  (filterBase && g.baseKey === filterBase),
+              );
+              setSelectedStopKey(matched ? matched.key : filterNorm);
+              setSelectedDestFilter('ALL');
+            } else {
+              setSelectedStopKey(null);
+              setSelectedDestFilter('ALL');
+            }
           }
+          const combinedShapePoints = json.directions.flatMap((d) =>
+            d.shape.length >= 2 ? d.shape : [],
+          );
+          if (combinedShapePoints.length >= 2 && !silent) {
+            onHighlightShape?.(combinedShapePoints, true);
+          }
+        } else if (!silent) {
+          setTimetable(null);
+          setTtError('Orario dettagliato non disponibile per questa linea.');
         }
       } catch {
         if (active && !controller.signal.aborted && !silent) {
@@ -161,16 +241,99 @@ export function LineTimetablePanel({
       window.clearInterval(interval);
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [target?.feedId, target?.line, refreshNonce]);
+  }, [
+    target?.feedId,
+    target?.line,
+    target?.stopId,
+    target?.stopName,
+    target?.autoNearestStop,
+    target?.lat,
+    target?.lon,
+    refreshNonce,
+  ]);
 
-  const activeDir = timetable?.directions[dirIdx] ?? timetable?.directions[0] ?? null;
+  // Isolate the selected line on the map (both Verso A & B, or a specific direction when filtered)
+  useEffect(() => {
+    if (!target) {
+      onLineMapFocusChange?.(null);
+      return;
+    }
+
+    const activeTimetable =
+      timetable &&
+      timetable.feedId === target.feedId &&
+      timetable.line.trim().toUpperCase() === target.line.trim().toUpperCase()
+        ? timetable
+        : null;
+
+    if (!activeTimetable) {
+      onLineMapFocusChange?.({
+        feedId: target.feedId,
+        line: target.line,
+        shapes: [],
+        vehicleIds: [],
+        activeDirectionFilter: selectedDestFilter,
+      });
+      return;
+    }
+
+    const destNorm = selectedDestFilter === 'ALL' ? '' : normStopKey(selectedDestFilter);
+    const shapes: StopLineShape[] = [];
+    const vehicleIds = new Set<string>();
+
+    activeTimetable.directions.forEach((dir, idx) => {
+      const matchingTrips = destNorm
+        ? dir.trips.filter(
+            (t) => normStopKey(t.headsign || dir.headsign) === destNorm,
+          )
+        : dir.trips;
+      const dirMatches = !destNorm || normStopKey(dir.headsign) === destNorm || matchingTrips.length > 0;
+      if (!dirMatches) return;
+
+      const branchVehicleIds: string[] = [];
+      for (const trip of matchingTrips) {
+        if (trip.vehicleId) {
+          vehicleIds.add(trip.vehicleId);
+          branchVehicleIds.push(trip.vehicleId);
+        }
+      }
+
+      if (dir.shape.length >= 2) {
+        shapes.push({
+          line: activeTimetable.line,
+          branchId: `${dir.directionId}-${idx}`,
+          headsign: dir.headsign,
+          feedId: activeTimetable.feedId,
+          operator: activeTimetable.operator,
+          vehicleType: activeTimetable.vehicleType,
+          shape: dir.shape,
+          stops: dir.stops.map((st, si, arr) => ({
+            id: st.stopId,
+            name: st.stopName,
+            lat: st.lat,
+            lon: st.lon,
+            isTerminus: si === 0 || si === arr.length - 1,
+          })),
+          vehicleIds: branchVehicleIds,
+        });
+      }
+    });
+
+    onLineMapFocusChange?.({
+      feedId: activeTimetable.feedId,
+      line: activeTimetable.line,
+      vehicleType: activeTimetable.vehicleType,
+      shapes,
+      vehicleIds: Array.from(vehicleIds),
+      activeDirectionFilter: selectedDestFilter,
+    });
+  }, [target, timetable, selectedDestFilter, onLineMapFocusChange]);
 
   useEffect(() => {
-    if (activeDir && activeDir.shape.length >= 2) {
-      onHighlightShape?.(activeDir.shape, false);
-    }
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [dirIdx]);
+    return () => {
+      onLineMapFocusChange?.(null);
+    };
+  }, [onLineMapFocusChange]);
 
   const filteredDirectory = useMemo(() => {
     const q = dirSearch.trim().toLowerCase();
@@ -186,15 +349,147 @@ export function LineTimetablePanel({
     });
   }, [areaLines, dirTypeFilter, dirSearch]);
 
-  const visibleTrips = useMemo(() => {
-    if (!activeDir) return [];
-    const upcoming = activeDir.trips.filter((t) => !t.isPassed);
-    if (showFullDay || upcoming.length === 0) return activeDir.trips;
-    return upcoming;
-  }, [activeDir, showFullDay]);
+  // Deduplicated bidirectional stops across outbound & inbound directions (~15 instead of 30)
+  const availableStops = useMemo(() => {
+    if (!timetable) return [];
+    return groupTimetableStops(timetable.directions);
+  }, [timetable]);
 
-  const selectedStopMeta =
-    activeDir && stopFilterIdx !== null ? activeDir.stops[stopFilterIdx] ?? null : null;
+  const selectedStopGroup = useMemo(() => {
+    if (!selectedStopKey) return null;
+    return availableStops.find((s) => s.key === selectedStopKey) ?? null;
+  }, [selectedStopKey, availableStops]);
+
+  const selectedStopMeta = useMemo(() => {
+    if (!selectedStopKey) return null;
+    if (selectedStopGroup) {
+      return {
+        ...selectedStopGroup.meta,
+        stopName: selectedStopGroup.displayName,
+      } satisfies LineTimetableStop;
+    }
+    if (timetable?.filterStopName && normStopKey(timetable.filterStopName) === selectedStopKey) {
+      return {
+        stopId: target?.stopId || '',
+        stopName: timetable.filterStopName,
+        lat: target?.lat ?? viewportCenter.lat,
+        lon: target?.lon ?? viewportCenter.lon,
+        offsetMin: 0,
+      } satisfies LineTimetableStop;
+    }
+    return null;
+  }, [selectedStopKey, selectedStopGroup, timetable?.filterStopName, target, viewportCenter]);
+
+  // Flatten trips across BOTH directions, matching the selected bidirectional stop
+  const stopMatchedTrips = useMemo(() => {
+    if (!timetable) return [] as UnifiedTripRow[];
+    const rows: UnifiedTripRow[] = [];
+    const filterNorm = selectedStopKey;
+    const serverFilteredSameStop =
+      Boolean(filterNorm) &&
+      Boolean(timetable.filterStopName) &&
+      (Boolean(
+        selectedStopGroup &&
+          (selectedStopGroup.nameKeys.has(normStopKey(timetable.filterStopName)) ||
+            selectedStopGroup.baseKey === baseStopPlaceKey(timetable.filterStopName)),
+      ) ||
+        normStopKey(timetable.filterStopName) === filterNorm);
+    const now = Date.now();
+
+    timetable.directions.forEach((dir, branchIdx) => {
+      const originFallback = dir.stops[0]?.stopName || '';
+      const matchingIndices =
+        selectedStopGroup
+          ? findMatchingStopIndices(dir.stops, selectedStopGroup)
+          : filterNorm && !serverFilteredSameStop
+            ? dir.stops.reduce<number[]>((acc, st, i) => {
+                if (normStopKey(st.stopName) === filterNorm) acc.push(i);
+                return acc;
+              }, [])
+            : [];
+
+      if (filterNorm && !serverFilteredSameStop && matchingIndices.length === 0) {
+        return;
+      }
+
+      for (const trip of dir.trips) {
+        let displayMs = trip.realTimeDepartureMs;
+        let schedMs = trip.departureMs;
+        let isPassed = trip.isPassed;
+
+        if (serverFilteredSameStop && trip.targetStopMs !== undefined) {
+          displayMs = trip.targetStopMs;
+          schedMs =
+            trip.targetStopSchedMs ??
+            trip.targetStopMs - (trip.delaySec ?? 0) * 1000;
+          isPassed = displayMs < now - 60_000;
+        } else if (matchingIndices.length > 0) {
+          const validIdx = matchingIndices.find(
+            (idx) => trip.stopEpochMs[idx] !== null && trip.stopEpochMs[idx] !== undefined,
+          );
+          if (validIdx === undefined) continue;
+          const stopTime = trip.stopEpochMs[validIdx]!;
+          displayMs = stopTime;
+          schedMs = stopTime - (trip.delaySec ?? 0) * 1000;
+          isPassed = displayMs < now - 60_000;
+        }
+
+        const destLabel =
+          trip.headsign ||
+          dir.headsign ||
+          dir.stops[dir.stops.length - 1]?.stopName ||
+          timetable.line;
+        const originLabel = trip.originName || originFallback;
+        const arrClock =
+          !filterNorm && trip.arrivalMs ? formatClockTime(trip.arrivalMs) : null;
+
+        rows.push({
+          branchIdx,
+          dir,
+          trip,
+          originLabel,
+          destLabel,
+          displayMs,
+          schedMs,
+          isPassed,
+          arrClock,
+        });
+      }
+    });
+
+    rows.sort((a, b) => a.displayMs - b.displayMs);
+    return rows;
+  }, [timetable, selectedStopKey, selectedStopGroup]);
+
+  // Distinct destination pills built directly from actual trips (replaces fake "Verso X / da Y")
+  const destinationPills = useMemo(() => {
+    const counts = new Map<string, { label: string; count: number; shape: Array<[number, number]> }>();
+    for (const r of stopMatchedTrips) {
+      const k = normStopKey(r.destLabel);
+      if (!k) continue;
+      const existing = counts.get(k);
+      if (existing) {
+        existing.count++;
+      } else {
+        counts.set(k, { label: r.destLabel, count: 1, shape: r.dir.shape });
+      }
+    }
+    return Array.from(counts.values())
+      .sort((a, b) => b.count - a.count)
+      .slice(0, 12);
+  }, [stopMatchedTrips]);
+
+  const destFilteredTrips = useMemo(() => {
+    if (selectedDestFilter === 'ALL') return stopMatchedTrips;
+    const fNorm = normStopKey(selectedDestFilter);
+    return stopMatchedTrips.filter((r) => normStopKey(r.destLabel) === fNorm);
+  }, [stopMatchedTrips, selectedDestFilter]);
+
+  const visibleTrips = useMemo(() => {
+    const upcoming = destFilteredTrips.filter((r) => !r.isPassed);
+    if (showFullDay || upcoming.length === 0) return destFilteredTrips;
+    return upcoming;
+  }, [destFilteredTrips, showFullDay]);
 
   const opLogo = timetable
     ? resolveOperatorLogo({
@@ -202,6 +497,18 @@ export function LineTimetablePanel({
         operator: timetable.operator,
         line: timetable.line,
         feedId: timetable.feedId,
+      })
+    : null;
+
+  const headerMetroVisual = timetable
+    ? resolveMetroLineVisual({
+        vehicleType: timetable.vehicleType,
+        line: timetable.line,
+        operator: timetable.operator,
+        feedId: timetable.feedId,
+        city: timetable.city,
+        lat: target?.lat ?? viewportCenter.lat,
+        lon: target?.lon ?? viewportCenter.lon,
       })
     : null;
 
@@ -214,7 +521,7 @@ export function LineTimetablePanel({
       ariaLabel="Orari completi linee"
     >
       {/* Header */}
-      <div className="shrink-0 border-b border-neutral-100 px-5 pt-4 pb-3.5">
+      <div className="shrink-0 border-b border-black/[0.06] px-5 pt-4 pb-3.5">
         <div className="flex items-start justify-between gap-3">
           <div className="flex items-center gap-2.5 min-w-0">
             {target && (
@@ -222,7 +529,7 @@ export function LineTimetablePanel({
                 type="button"
                 onClick={() => onSelectTarget(null)}
                 title="Tutte le linee della zona"
-                className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-neutral-100 text-[#6E6E73] hover:bg-neutral-200 hover:text-[#1D1D1F] transition cursor-pointer"
+                className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-black/[0.05] text-[#6E6E73] hover:bg-black/[0.09] hover:text-[#1D1D1F] transition cursor-pointer"
               >
                 <ArrowLeft className="h-4 w-4" />
               </button>
@@ -244,12 +551,12 @@ export function LineTimetablePanel({
             </div>
           </div>
 
-          <div className="flex shrink-0 items-center gap-1">
+          <div className="flex shrink-0 items-center gap-1.5">
             <button
               type="button"
               onClick={() => setRefreshNonce((n) => n + 1)}
               title="Aggiorna orari live"
-              className="flex h-8 w-8 items-center justify-center rounded-full text-[#6E6E73] hover:bg-neutral-100 hover:text-[#1D1D1F] transition cursor-pointer"
+              className="flex h-8 w-8 items-center justify-center rounded-full bg-black/[0.05] text-[#6E6E73] hover:bg-black/[0.09] hover:text-[#1D1D1F] transition cursor-pointer"
             >
               <RefreshCw className={`h-4 w-4 ${ttLoading || areaLoading ? 'animate-spin' : ''}`} />
             </button>
@@ -257,17 +564,17 @@ export function LineTimetablePanel({
               type="button"
               onClick={onClose}
               aria-label="Chiudi orari"
-              className="flex h-8 w-8 items-center justify-center rounded-full text-[#6E6E73] hover:bg-neutral-100 hover:text-[#1D1D1F] transition cursor-pointer"
+              className="flex h-8 w-8 items-center justify-center rounded-full bg-black/[0.05] text-[#6E6E73] hover:bg-black/[0.09] hover:text-[#1D1D1F] transition cursor-pointer"
             >
               <X className="h-4 w-4" />
             </button>
           </div>
         </div>
 
-        {/* Directory Controls OR Direction + Scope Controls */}
+        {/* Directory Controls OR Line Controls */}
         {!target ? (
           <div className="mt-3.5 space-y-2.5">
-            <div className="flex items-center rounded-xl bg-neutral-100 px-3 py-2 focus-within:bg-white focus-within:ring-2 focus-within:ring-[#007AFF]/20 transition">
+            <div className="flex items-center rounded-xl border border-black/[0.06] bg-black/[0.045] px-3 py-2 focus-within:bg-white/85 focus-within:ring-2 focus-within:ring-[#007AFF]/20 transition">
               <Search className="h-4 w-4 text-neutral-400 shrink-0" />
               <input
                 type="text"
@@ -279,7 +586,7 @@ export function LineTimetablePanel({
               />
             </div>
 
-            <div className="flex items-center gap-1 overflow-x-auto no-scrollbar">
+            <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar">
               {(
                 [
                   { id: 'all', label: `Tutte (${areaLines.length})` },
@@ -297,7 +604,7 @@ export function LineTimetablePanel({
                   className={`shrink-0 rounded-full px-3 py-1 text-[12px] font-medium cursor-pointer transition ${
                     dirTypeFilter === t.id
                       ? 'bg-[#1D1D1F] text-white'
-                      : 'bg-neutral-100 text-[#6E6E73] hover:bg-neutral-200/70 hover:text-[#1D1D1F]'
+                      : 'bg-black/[0.05] text-[#6E6E73] hover:bg-black/[0.09] hover:text-[#1D1D1F]'
                   }`}
                 >
                   {t.label}
@@ -307,17 +614,37 @@ export function LineTimetablePanel({
           </div>
         ) : (
           timetable && (
-            <div className="mt-3 space-y-3">
+            <div className="mt-3 space-y-2.5">
               <div className="flex items-center gap-2 min-w-0">
-                {opLogo && <OperatorBadge info={opLogo} size="sm" />}
-                <span
-                  className={`inline-flex shrink-0 items-center gap-1.5 rounded-lg border px-2.5 py-1 text-[12.5px] font-bold ${
-                    CATEGORY_THEMES[timetable.vehicleType]?.badgeClass ?? ''
-                  }`}
-                >
-                  <VehicleGlyph type={timetable.vehicleType} inverted className="h-3.5 w-3.5" />
-                  <span>{timetable.line}</span>
-                </span>
+                {opLogo?.iconUrl && <OperatorBadge info={opLogo} size="sm" />}
+                {headerMetroVisual ? (
+                  <MetroLineBadge visual={headerMetroVisual} size="sm" />
+                ) : (
+                  (() => {
+                    const brandColor = resolveRoadmapColor({
+                      vehicleType: timetable.vehicleType,
+                      operator: timetable.operator,
+                      line: timetable.line,
+                      feedId: timetable.feedId,
+                      city: timetable.city,
+                    });
+                    return (
+                      <span
+                        className="inline-flex shrink-0 items-center gap-1.5 rounded-lg border border-black/10 px-2.5 py-1 text-[12.5px] font-bold"
+                        style={{ backgroundColor: brandColor.hex, color: brandColor.fgHex }}
+                      >
+                        {timetable.vehicleType !== 'train' && (
+                          <VehicleGlyph
+                            type={timetable.vehicleType}
+                            inverted={brandColor.fgHex === '#FFFFFF'}
+                            className="h-3.5 w-3.5"
+                          />
+                        )}
+                        <span>{timetable.line}</span>
+                      </span>
+                    );
+                  })()
+                )}
                 {timetable.longName && (
                   <span className="truncate text-[13px] font-medium text-[#6E6E73]">
                     {timetable.longName}
@@ -325,45 +652,40 @@ export function LineTimetablePanel({
                 )}
               </div>
 
-              {/* Apple Segmented Direction Switcher with explicit Origin -> Destination */}
-              {timetable.directions.length > 0 && (
-                <div className="space-y-1.5 rounded-xl bg-neutral-100 p-1">
-                  {timetable.directions.map((d, idx) => {
-                    const originStopName = d.stops[0]?.stopName;
-                    const destStopName = d.headsign || d.stops[d.stops.length - 1]?.stopName || 'Capolinea';
+              {/* Clean Destination Chips built from actual served terminals (replaces misleading Verso A / Verso B box) */}
+              {destinationPills.length > 1 && (
+                <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar pb-0.5">
+                  <button
+                    type="button"
+                    onClick={() => setSelectedDestFilter('ALL')}
+                    className={`shrink-0 rounded-full px-3 py-1 text-[12px] font-medium transition cursor-pointer ${
+                      selectedDestFilter === 'ALL'
+                        ? 'bg-[#1D1D1F] text-white'
+                        : 'bg-black/[0.05] text-[#6E6E73] hover:bg-black/[0.09] hover:text-[#1D1D1F]'
+                    }`}
+                  >
+                    Tutte ({stopMatchedTrips.length})
+                  </button>
+                  {destinationPills.map((dp) => {
+                    const isActive =
+                      normStopKey(selectedDestFilter) === normStopKey(dp.label);
                     return (
                       <button
-                        key={`dir-${d.directionId}-${idx}`}
+                        key={dp.label}
                         type="button"
                         onClick={() => {
-                          setDirIdx(idx);
-                          setStopFilterIdx(null);
+                          setSelectedDestFilter(isActive ? 'ALL' : dp.label);
+                          if (!isActive && dp.shape.length >= 2) {
+                            onHighlightShape?.(dp.shape, false);
+                          }
                         }}
-                        className={`flex w-full items-center justify-between gap-2 rounded-[10px] px-3 py-2 text-left transition cursor-pointer ${
-                          idx === dirIdx
-                            ? 'bg-white text-[#1D1D1F] shadow-xs'
-                            : 'text-[#6E6E73] hover:text-[#1D1D1F]'
+                        className={`shrink-0 rounded-full px-3 py-1 text-[12px] font-medium transition cursor-pointer ${
+                          isActive
+                            ? 'bg-[#007AFF] text-white'
+                            : 'bg-black/[0.05] text-[#1D1D1F] hover:bg-black/[0.09]'
                         }`}
-                        title={
-                          originStopName
-                            ? `Da ${originStopName} verso ${destStopName}`
-                            : `Direzione ${destStopName}`
-                        }
                       >
-                        <div className="min-w-0 flex-1">
-                          {originStopName && (
-                            <div className="truncate text-[11px] font-medium text-[#6E6E73]">
-                              Parte da: {originStopName}
-                            </div>
-                          )}
-                          <div className="flex items-center gap-1.5 truncate text-[13px] font-semibold">
-                            <ArrowRight className="h-3.5 w-3.5 shrink-0 text-[#007AFF]" />
-                            <span className="truncate">{destStopName}</span>
-                          </div>
-                        </div>
-                        <span className="shrink-0 text-[11px] font-medium text-[#6E6E73] tabular-nums">
-                          {d.stops.length} ferm.
-                        </span>
+                        → {dp.label}
                       </button>
                     );
                   })}
@@ -371,47 +693,45 @@ export function LineTimetablePanel({
               )}
 
               {/* Upcoming vs Full Day */}
-              {activeDir && (
-                <div className="flex items-center justify-between gap-2">
-                  <div className="inline-flex items-center gap-1 rounded-full bg-neutral-100 p-0.5">
-                    <button
-                      type="button"
-                      onClick={() => setShowFullDay(false)}
-                      className={`rounded-full px-3 py-1 text-[12px] font-medium cursor-pointer transition ${
-                        !showFullDay
-                          ? 'bg-white text-[#1D1D1F] shadow-xs font-semibold'
-                          : 'text-[#6E6E73] hover:text-[#1D1D1F]'
-                      }`}
-                    >
-                      Da adesso ({activeDir.trips.filter((t) => !t.isPassed).length})
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => setShowFullDay(true)}
-                      className={`rounded-full px-3 py-1 text-[12px] font-medium cursor-pointer transition ${
-                        showFullDay
-                          ? 'bg-white text-[#1D1D1F] shadow-xs font-semibold'
-                          : 'text-[#6E6E73] hover:text-[#1D1D1F]'
-                      }`}
-                    >
-                      Tutta la giornata ({activeDir.trips.length})
-                    </button>
-                  </div>
-                  {timetable.liveVehiclesCount > 0 && (
-                    <span className="inline-flex items-center gap-1.5 text-[12px] font-medium text-[#15803D]">
-                      <span className="h-1.5 w-1.5 rounded-full bg-[#15803D] animate-pulse" />
-                      Live
-                    </span>
-                  )}
+              <div className="flex items-center justify-between gap-2">
+                <div className="inline-flex items-center gap-1 rounded-full bg-neutral-100 p-0.5">
+                  <button
+                    type="button"
+                    onClick={() => setShowFullDay(false)}
+                    className={`rounded-full px-3 py-1 text-[12px] font-medium cursor-pointer transition ${
+                      !showFullDay
+                        ? 'bg-white text-[#1D1D1F] shadow-xs font-semibold'
+                        : 'text-[#6E6E73] hover:text-[#1D1D1F]'
+                    }`}
+                  >
+                    Prossime ({destFilteredTrips.filter((t) => !t.isPassed).length})
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setShowFullDay(true)}
+                    className={`rounded-full px-3 py-1 text-[12px] font-medium cursor-pointer transition ${
+                      showFullDay
+                        ? 'bg-white text-[#1D1D1F] shadow-xs font-semibold'
+                        : 'text-[#6E6E73] hover:text-[#1D1D1F]'
+                    }`}
+                  >
+                    Tutte oggi ({destFilteredTrips.length})
+                  </button>
                 </div>
-              )}
+                {timetable.liveVehiclesCount > 0 && (
+                  <span className="inline-flex items-center gap-1.5 text-[12px] font-medium text-[#15803D]">
+                    <span className="h-1.5 w-1.5 rounded-full bg-[#15803D] animate-pulse" />
+                    {timetable.liveVehiclesCount} in viaggio
+                  </span>
+                )}
+              </div>
             </div>
           )
         )}
       </div>
 
       {/* Body */}
-      <div className="flex-1 overflow-y-auto px-5 py-4 space-y-4">
+      <div className="flex-1 overflow-y-auto px-5 py-3.5 space-y-3">
         {!target ? (
           areaLoading ? (
             <div className="py-10 text-center text-[13px] text-[#6E6E73] animate-pulse">
@@ -424,7 +744,29 @@ export function LineTimetablePanel({
           ) : (
             <div className="overflow-hidden rounded-2xl border border-neutral-200/90 bg-white divide-y divide-neutral-100">
               {filteredDirectory.map((item) => {
-                const theme = CATEGORY_THEMES[item.vehicleType as VehicleType];
+                const itemLogo = resolveOperatorLogo({
+                  vehicleType: item.vehicleType,
+                  operator: item.operator,
+                  line: item.line,
+                  feedId: item.feedId,
+                });
+                const itemMetroVis =
+                  item.vehicleType === 'metro'
+                    ? resolveMetroLineVisual({
+                        vehicleType: 'metro',
+                        operator: item.operator,
+                        line: item.line,
+                        feedId: item.feedId,
+                        city: item.city,
+                      })
+                    : null;
+                const itemColor = resolveRoadmapColor({
+                  vehicleType: item.vehicleType,
+                  operator: item.operator,
+                  line: item.line,
+                  feedId: item.feedId,
+                  city: item.city,
+                });
                 return (
                   <button
                     key={`${item.feedId}-${item.routeId}-${item.line}`}
@@ -438,15 +780,25 @@ export function LineTimetablePanel({
                     }
                     className="flex w-full items-center justify-between gap-3 px-4 py-3 text-left transition hover:bg-neutral-50 cursor-pointer"
                   >
-                    <div className="flex min-w-0 items-center gap-3">
-                      <span
-                        className={`inline-flex shrink-0 items-center gap-1.5 rounded-lg border px-2.5 py-1 text-[12.5px] font-bold ${
-                          theme?.badgeClass ?? ''
-                        }`}
-                      >
-                        <VehicleGlyph type={item.vehicleType} inverted className="h-3.5 w-3.5" />
-                        <span>{item.line}</span>
-                      </span>
+                    <div className="flex min-w-0 items-center gap-2.5">
+                      {itemLogo?.iconUrl && <OperatorBadge info={itemLogo} size="xs" />}
+                      {itemMetroVis ? (
+                        <MetroLineBadge visual={itemMetroVis} size="sm" />
+                      ) : (
+                        <span
+                          className="inline-flex shrink-0 items-center gap-1 rounded-lg border border-black/10 px-2.5 py-1 text-[12.5px] font-bold"
+                          style={{ backgroundColor: itemColor.hex, color: itemColor.fgHex }}
+                        >
+                          {item.vehicleType !== 'train' && (
+                            <VehicleGlyph
+                              type={item.vehicleType}
+                              inverted={itemColor.fgHex === '#FFFFFF'}
+                              className="h-3.5 w-3.5"
+                            />
+                          )}
+                          <span>{item.line}</span>
+                        </span>
+                      )}
                       <div className="min-w-0">
                         <div className="truncate text-[13.5px] font-medium text-[#1D1D1F]">
                           {item.longName || `Linea ${item.line}`}
@@ -472,132 +824,157 @@ export function LineTimetablePanel({
           )
         ) : ttLoading ? (
           <div className="py-10 text-center text-[13px] text-[#6E6E73] animate-pulse">
-            Caricamento fermate e orari linea {target.line}...
+            Caricamento orari linea {target.line}...
           </div>
         ) : ttError ? (
           <div className="rounded-2xl border border-amber-200 bg-amber-50 p-4 text-[13px] text-amber-900">
             {ttError}
           </div>
-        ) : !activeDir ? (
+        ) : !timetable || timetable.directions.length === 0 ? (
           <div className="py-8 text-center text-[13px] text-[#6E6E73]">
             Nessuna corsa disponibile oggi per questa linea.
           </div>
         ) : (
-          <>
-            {/* Interactive Line Stop Strip */}
-            {activeDir.stops.length > 0 && (
-              <div className="rounded-2xl border border-neutral-200/90 bg-neutral-50/70 p-3.5">
-                <div className="mb-2 flex items-center justify-between gap-2 text-[12px] font-medium text-[#6E6E73]">
-                  <span>
-                    Fermate della tratta ({activeDir.stops.length}) · tocca per orari alla fermata
-                  </span>
-                  {stopFilterIdx !== null && (
+          (() => {
+            const brandColor = resolveRoadmapColor({
+              vehicleType: timetable.vehicleType,
+              operator: timetable.operator,
+              line: timetable.line,
+              feedId: timetable.feedId,
+              city: timetable.city,
+              lat: target.lat ?? viewportCenter.lat,
+              lon: target.lon ?? viewportCenter.lon,
+            });
+            return (
+              <>
+                {/* Stop Filter Picker across all served stops */}
+                {availableStops.length > 0 && (
+                  <div className="rounded-2xl border border-neutral-200/90 bg-neutral-50/80">
                     <button
                       type="button"
-                      onClick={() => setStopFilterIdx(null)}
-                      className="shrink-0 font-medium text-[#007AFF] hover:underline cursor-pointer"
+                      onClick={() => setStopPickerOpen((v) => !v)}
+                      className="flex w-full items-center justify-between gap-2 px-3.5 py-2.5 text-left transition hover:bg-white/60 rounded-2xl cursor-pointer"
                     >
-                      Torna al capolinea
-                    </button>
-                  )}
-                </div>
-                <div className="flex items-center gap-1.5 overflow-x-auto pb-1 no-scrollbar">
-                  {activeDir.stops.map((st, sIdx) => {
-                    const selected = stopFilterIdx === sIdx;
-                    return (
-                      <button
-                        key={`${st.stopId}-${sIdx}`}
-                        type="button"
-                        onClick={() => setStopFilterIdx(selected ? null : sIdx)}
-                        className={`shrink-0 rounded-xl border px-2.5 py-1.5 text-left transition cursor-pointer ${
-                          selected
-                            ? 'border-[#1D1D1F] bg-[#1D1D1F] text-white font-medium'
-                            : 'border-neutral-200/80 bg-white text-[#1D1D1F] hover:border-neutral-300'
-                        }`}
-                        title={`${st.stopName} (+${st.offsetMin} min dal capolinea)`}
-                      >
-                        <div className="max-w-[140px] truncate text-[12.5px] font-medium">
-                          {sIdx === 0 ? `Capolinea · ${st.stopName}` : st.stopName}
+                      <div className="flex items-center gap-2 min-w-0">
+                        <MapPin className="h-4 w-4 shrink-0 text-[#007AFF]" />
+                        <div className="min-w-0">
+                          <div className="text-[11px] font-medium text-[#6E6E73]">
+                            {selectedStopMeta
+                              ? target.autoNearestStop
+                                ? 'Fermata più vicina al mezzo · entrambe le direzioni'
+                                : 'Partenze dalla fermata · entrambe le direzioni'
+                              : 'Fermata di partenza'}
+                          </div>
+                          <div className="truncate text-[13.5px] font-semibold text-[#1D1D1F]">
+                            {selectedStopMeta ? selectedStopMeta.stopName : 'Tutte le fermate (da capolinea)'}
+                          </div>
                         </div>
-                        <div
-                          className={`text-[11px] tabular-nums ${
-                            selected ? 'text-neutral-300' : 'text-[#6E6E73]'
+                      </div>
+                      <span className="inline-flex shrink-0 items-center gap-1 rounded-full bg-white px-2.5 py-1 text-[11.5px] font-medium text-[#1D1D1F] border border-neutral-200/80">
+                        Scegli ({availableStops.length})
+                        {stopPickerOpen ? (
+                          <ChevronUp className="h-3.5 w-3.5 text-neutral-500" />
+                        ) : (
+                          <ChevronDown className="h-3.5 w-3.5 text-neutral-500" />
+                        )}
+                      </span>
+                    </button>
+
+                    {selectedStopMeta && (
+                      <div className="flex items-center justify-between gap-2 border-t border-neutral-200/70 px-3.5 py-1.5 text-[12px]">
+                        <button
+                          type="button"
+                          onClick={() => {
+                            if (timetable.filterStopName && target.stopId) {
+                              onSelectTarget({ feedId: target.feedId, line: target.line, label: target.label });
+                            } else {
+                              setSelectedStopKey(null);
+                            }
+                          }}
+                          className="text-neutral-600 hover:text-neutral-900 cursor-pointer"
+                        >
+                          Mostra tutte le fermate
+                        </button>
+                        {onSelectStop && selectedStopMeta.stopId && (
+                          <button
+                            type="button"
+                            onClick={() =>
+                              onSelectStop({
+                                stopId: selectedStopMeta.stopId,
+                                stopCode: selectedStopMeta.stopCode,
+                                stopName: selectedStopMeta.stopName,
+                                feedId: timetable.feedId,
+                                lat: selectedStopMeta.lat,
+                                lon: selectedStopMeta.lon,
+                              })
+                            }
+                            className="font-semibold text-[#007AFF] hover:underline cursor-pointer"
+                          >
+                            Vedi tutte le linee qui →
+                          </button>
+                        )}
+                      </div>
+                    )}
+
+                    {stopPickerOpen && (
+                      <div className="max-h-56 overflow-y-auto border-t border-neutral-200/80 bg-white divide-y divide-neutral-100 rounded-b-2xl">
+                        <button
+                          type="button"
+                          onClick={() => {
+                            if (timetable.filterStopName && target.stopId) {
+                              onSelectTarget({ feedId: target.feedId, line: target.line, label: target.label });
+                            } else {
+                              setSelectedStopKey(null);
+                            }
+                            setStopPickerOpen(false);
+                          }}
+                          className={`flex w-full items-center justify-between gap-2 px-3.5 py-2 text-left text-[12.5px] transition cursor-pointer ${
+                            selectedStopKey === null ? 'bg-blue-50/70 font-semibold text-[#1D1D1F]' : 'hover:bg-neutral-50 text-[#1D1D1F]'
                           }`}
                         >
-                          {sIdx === 0 ? 'Partenza (+0 min)' : `+${st.offsetMin} min dal capol.`}
-                        </div>
-                      </button>
-                    );
-                  })}
-                </div>
-                {selectedStopMeta && onSelectStop && (
-                  <button
-                    type="button"
-                    onClick={() =>
-                      onSelectStop({
-                        stopId: selectedStopMeta.stopId,
-                        stopCode: selectedStopMeta.stopCode,
-                        stopName: selectedStopMeta.stopName,
-                        feedId: timetable?.feedId,
-                        lat: selectedStopMeta.lat,
-                        lon: selectedStopMeta.lon,
-                      })
-                    }
-                    className="mt-2 inline-flex items-center gap-1.5 text-[12.5px] font-medium text-[#007AFF] hover:underline cursor-pointer"
-                  >
-                    <MapPin className="h-3.5 w-3.5" />
-                    Apri tabellone fermata {selectedStopMeta.stopName}
-                  </button>
-                )}
-              </div>
-            )}
-
-            {/* Explicit Context Banner: WHICH line, WHICH stop/origin, WHICH destination */}
-            {(() => {
-              const originCapolinea = activeDir.stops[0]?.stopName || 'Capolinea iniziale';
-              const terminalCapolinea =
-                activeDir.stops[activeDir.stops.length - 1]?.stopName || activeDir.headsign || 'Capolinea';
-              const refStopLabel = selectedStopMeta ? selectedStopMeta.stopName : originCapolinea;
-              return (
-                <>
-                  <div className="rounded-2xl border border-blue-200/70 bg-blue-50/60 px-3.5 py-2.5 text-[12.5px]">
-                    <div className="flex flex-wrap items-center justify-between gap-1.5">
-                      <span className="font-semibold text-[#1D1D1F]">
-                        {selectedStopMeta
-                          ? `Orari di passaggio a: ${selectedStopMeta.stopName}`
-                          : `Partenze dal capolinea: ${originCapolinea}`}
-                      </span>
-                      {selectedStopMeta && selectedStopMeta.offsetMin > 0 && (
-                        <span className="rounded-full bg-white px-2 py-0.5 text-[11px] font-medium text-[#007AFF] border border-blue-200/70 tabular-nums">
-                          +{selectedStopMeta.offsetMin} min da {originCapolinea}
-                        </span>
-                      )}
-                    </div>
-                    <div className="mt-0.5 text-[12px] text-[#6E6E73]">
-                      Linea <span className="font-semibold text-[#1D1D1F]">{timetable?.line}</span> ·{' '}
-                      Direzione{' '}
-                      <span className="font-medium text-[#1D1D1F]">
-                        {activeDir.headsign || terminalCapolinea}
-                      </span>
-                    </div>
+                          <span>Tutte le fermate (partenza dal capolinea)</span>
+                        </button>
+                        {availableStops.map((st, sIdx) => {
+                          const selected = selectedStopKey === st.key;
+                          return (
+                            <button
+                              key={`${st.key}-${sIdx}`}
+                              type="button"
+                              onClick={() => {
+                                setSelectedStopKey(st.key);
+                                setStopPickerOpen(false);
+                              }}
+                              className={`flex w-full items-center justify-between gap-2 px-3.5 py-2 text-left text-[12.5px] transition cursor-pointer ${
+                                selected ? 'bg-blue-50/70 font-semibold text-[#1D1D1F]' : 'hover:bg-neutral-50 text-[#1D1D1F]'
+                              }`}
+                            >
+                              <span className="min-w-0 truncate">{st.displayName}</span>
+                              {st.rawNames.size === 1 && st.meta.stopCode && (
+                                <span className="shrink-0 text-[11px] text-neutral-400 tabular-nums">
+                                  #{st.meta.stopCode}
+                                </span>
+                              )}
+                            </button>
+                          );
+                        })}
+                      </div>
+                    )}
                   </div>
+                )}
 
-                  {/* Unified Departures List */}
+                {/* Trips List */}
+                {visibleTrips.length === 0 ? (
+                  <div className="rounded-2xl border border-neutral-200/80 bg-neutral-50 p-5 text-center text-[13px] text-[#6E6E73]">
+                    Nessuna corsa trovata con questo filtro.
+                  </div>
+                ) : (
                   <div className="overflow-hidden rounded-2xl border border-neutral-200/90 bg-white divide-y divide-neutral-100">
-                    {visibleTrips.map((trip) => {
-                      const displayMs =
-                        stopFilterIdx !== null && trip.stopEpochMs[stopFilterIdx]
-                          ? trip.stopEpochMs[stopFilterIdx]!
-                          : trip.realTimeDepartureMs;
-                      const schedMs =
-                        stopFilterIdx !== null
-                          ? (trip.stopEpochMs[stopFilterIdx] ?? trip.departureMs) -
-                            (trip.delaySec ?? 0) * 1000
-                          : trip.departureMs;
+                    {visibleTrips.map((row) => {
+                      const { trip, displayMs, schedMs, isPassed, originLabel, destLabel, arrClock } = row;
                       const schedClock = formatClockTime(schedMs);
                       const liveClock = formatClockTime(displayMs);
                       const delayInfo = formatDelayBadge(trip.delaySec, trip.isCancelled);
-                      const countdown = !trip.isPassed ? formatCompactMinutes(displayMs) : null;
+                      const countdown = !isPassed ? formatCompactMinutes(displayMs) : null;
                       const showShift = Boolean(
                         schedClock &&
                           liveClock &&
@@ -605,41 +982,58 @@ export function LineTimetablePanel({
                           delayInfo &&
                           delayInfo.tone !== 'ontime',
                       );
-                      const destLabel = trip.headsign || activeDir.headsign || terminalCapolinea;
+                      const canOpenStatus = Boolean(trip.vehicleId || trip.tripId);
+                      const handleOpenTrip = () => {
+                        const fallback: TripSelectionFallback = {
+                          feedId: timetable.feedId,
+                          tripId: trip.tripId,
+                          stopId: selectedStopMeta?.stopId || target.stopId,
+                          line: timetable.line,
+                          destination: destLabel,
+                          scheduledTimeMs: schedMs,
+                          realTimeMs: displayMs,
+                          delaySec: trip.delaySec,
+                          isCancelled: trip.isCancelled,
+                          isPassed,
+                          platformLabel: trip.platformLabel,
+                        };
+                        onSelectVehicle(trip.vehicleId ?? null, fallback);
+                      };
 
                       return (
                         <div
-                          key={trip.tripId}
-                          role={trip.vehicleId ? 'button' : undefined}
-                          tabIndex={trip.vehicleId ? 0 : undefined}
-                          onClick={() => trip.vehicleId && onSelectVehicle(trip.vehicleId)}
+                          key={`${row.branchIdx}-${trip.tripId}`}
+                          role={canOpenStatus ? 'button' : undefined}
+                          tabIndex={canOpenStatus ? 0 : undefined}
+                          onClick={() => canOpenStatus && handleOpenTrip()}
                           onKeyDown={(e) => {
-                            if (trip.vehicleId && (e.key === 'Enter' || e.key === ' ')) {
+                            if (canOpenStatus && (e.key === 'Enter' || e.key === ' ')) {
                               e.preventDefault();
-                              onSelectVehicle(trip.vehicleId);
+                              handleOpenTrip();
                             }
                           }}
-                          className={`px-4 py-3.5 transition ${
-                            trip.vehicleId
+                          className={`px-4 py-3 transition ${
+                            canOpenStatus
                               ? 'hover:bg-neutral-50/90 cursor-pointer'
-                              : trip.isPassed
-                                ? 'bg-neutral-50/40 opacity-55'
-                                : ''
-                          }`}
+                              : ''
+                          } ${isPassed ? 'opacity-55 hover:opacity-85 bg-black/[0.015]' : ''}`}
                         >
                           <div className="flex items-center justify-between gap-3">
-                            <div className="flex items-center gap-2.5 min-w-0">
-                              <span
-                                className={`inline-flex shrink-0 items-center rounded-md border px-1.5 py-0.5 text-[11px] font-bold ${
-                                  CATEGORY_THEMES[timetable!.vehicleType]?.badgeClass ?? ''
-                                }`}
-                              >
-                                {timetable?.line}
-                              </span>
-                              <span className="text-[16px] font-semibold tabular-nums text-[#1D1D1F]">
+                            <div className="flex items-center gap-2 min-w-0">
+                              {headerMetroVisual ? (
+                                <MetroLineBadge visual={headerMetroVisual} size="xs" />
+                              ) : (
+                                <span
+                                  className="inline-flex shrink-0 items-center rounded-md border border-black/10 px-1.5 py-0.5 text-[11px] font-bold"
+                                  style={{ backgroundColor: brandColor.hex, color: brandColor.fgHex }}
+                                >
+                                  {timetable.line}
+                                </span>
+                              )}
+                              <span className="text-[15.5px] font-semibold tabular-nums text-[#1D1D1F]">
                                 {showShift ? (
                                   <>
-                                    <span className="mr-1.5 text-[13px] line-through text-neutral-400 font-normal">
+                                    <span className="mr-1.5 text-[12.5px] line-through text-neutral-400 font-normal">
                                       {schedClock}
                                     </span>
                                     <span
@@ -657,15 +1051,15 @@ export function LineTimetablePanel({
                                 )}
                               </span>
 
-                              {trip.isLive && (
+                              {trip.isLive && !isPassed && (
                                 <span
                                   className="h-2 w-2 shrink-0 rounded-full bg-[#15803D] animate-pulse"
-                                  title="Corsa monitorata live"
+                                  title="Corsa in tempo reale"
                                 />
                               )}
 
                               {trip.platformLabel && (
-                                <span className="shrink-0 rounded-md bg-neutral-100 px-1.5 py-0.5 text-[11.5px] font-semibold text-[#1D1D1F]">
+                                <span className="shrink-0 rounded-md bg-neutral-100 px-1.5 py-0.5 text-[11px] font-semibold text-[#1D1D1F]">
                                   {trip.platformLabel}
                                 </span>
                               )}
@@ -673,56 +1067,40 @@ export function LineTimetablePanel({
 
                             <div className="flex shrink-0 items-center gap-2">
                               {countdown && (
-                                <span className="text-[15px] font-semibold tabular-nums text-[#1D1D1F]">
+                                <span className="text-[14px] font-semibold tabular-nums text-[#1D1D1F]">
                                   {countdown}
                                 </span>
                               )}
                             </div>
                           </div>
 
-                          <div className="mt-1.5 text-[12.5px] font-medium text-[#1D1D1F] truncate">
-                            {selectedStopMeta ? `Passa da ${refStopLabel}` : `Parte da ${refStopLabel}`} →{' '}
-                            {destLabel}
-                          </div>
-
-                          <div className="mt-1 flex items-center justify-between gap-2 text-[12px]">
-                            <div className="flex items-center gap-2.5 text-[#6E6E73] min-w-0 truncate">
-                              {trip.arrivalMs && stopFilterIdx === null && (
-                                <span className="tabular-nums truncate">
-                                  Arrivo {formatClockTime(trip.arrivalMs)} a {terminalCapolinea}
-                                </span>
-                              )}
-                              {trip.vehicleId && (
-                                <span className="shrink-0 font-medium text-[#007AFF]">
-                                  Segui mezzo
-                                </span>
+                          <div className="mt-1 flex items-center justify-between gap-2 text-[12.5px]">
+                            <div className="min-w-0 truncate font-medium text-[#1D1D1F]">
+                              {!selectedStopKey && originLabel && normStopKey(originLabel) !== normStopKey(destLabel) ? (
+                                <>
+                                  <span className="font-normal text-[#6E6E73]">{originLabel}</span>
+                                  <span className="mx-1 text-neutral-400">→</span>
+                                  <span>{destLabel}</span>
+                                </>
+                              ) : (
+                                <>
+                                  <span className="text-neutral-400 mr-1">→</span>
+                                  <span>{destLabel}</span>
+                                </>
                               )}
                             </div>
-
-                            <div className="flex shrink-0 items-center gap-2">
-                              {!trip.isPassed && displayMs > Date.now() + 60_000 && (
-                                <button
-                                  type="button"
-                                  onClick={(e) => {
-                                    e.stopPropagation();
-                                    onAddReminder({
-                                      id: `tt-${timetable?.feedId}-${trip.tripId}`,
-                                      line: timetable?.line || target.line,
-                                      destination: destLabel,
-                                      stopName: refStopLabel,
-                                      targetMs: displayMs,
-                                      notifyBeforeMin: 3,
-                                    });
-                                  }}
-                                  className="inline-flex items-center gap-1 rounded-full bg-neutral-100 px-2.5 py-0.5 text-[11.5px] font-medium text-[#1D1D1F] hover:bg-neutral-200/80 transition cursor-pointer"
-                                >
-                                  <Bell className="h-3 w-3 text-amber-600" />
-                                  Avvisa
-                                </button>
-                              )}
-                              {delayInfo && (
+                            {isPassed ? (
+                              <span className="shrink-0 text-[11.5px] font-medium text-neutral-500">
+                                {delayInfo?.tone === 'cancelled'
+                                  ? 'Annullato'
+                                  : delayInfo && delayInfo.tone !== 'ontime'
+                                    ? `Passato · ${delayInfo.label}`
+                                    : 'Passato'}
+                              </span>
+                            ) : (
+                              delayInfo && (
                                 <span
-                                  className={`font-medium ${
+                                  className={`shrink-0 text-[11.5px] font-medium ${
                                     delayInfo.tone === 'cancelled' || delayInfo.tone === 'late'
                                       ? 'text-[#DC2626]'
                                       : delayInfo.tone === 'early'
@@ -732,17 +1110,55 @@ export function LineTimetablePanel({
                                 >
                                   {delayInfo.label}
                                 </span>
+                              )
+                            )}
+                          </div>
+
+                          {(arrClock || canOpenStatus || (!isPassed && displayMs > Date.now() + 60_000)) && (
+                            <div className="mt-1 flex items-center justify-between gap-2 text-[11.5px] text-[#6E6E73]">
+                              <div className="flex items-center gap-2.5 min-w-0 truncate">
+                                {arrClock && (
+                                  <span className="tabular-nums truncate">
+                                    Arrivo {arrClock}
+                                  </span>
+                                )}
+                                {canOpenStatus && (
+                                  <span className="shrink-0 font-medium text-[#007AFF]">
+                                    {trip.vehicleId && !isPassed ? 'Segui mezzo →' : 'Vedi stato →'}
+                                  </span>
+                                )}
+                              </div>
+
+                              {!isPassed && displayMs > Date.now() + 60_000 && (
+                                <button
+                                  type="button"
+                                  onClick={(e) => {
+                                    e.stopPropagation();
+                                    onAddReminder({
+                                      id: `tt-${timetable.feedId}-${trip.tripId}`,
+                                      line: timetable.line || target.line,
+                                      destination: destLabel,
+                                      stopName: selectedStopMeta?.stopName || originLabel || target.line,
+                                      targetMs: displayMs,
+                                      notifyBeforeMin: 3,
+                                    });
+                                  }}
+                                  className="inline-flex shrink-0 items-center gap-1 rounded-full bg-neutral-100 px-2.5 py-0.5 text-[11px] font-medium text-[#1D1D1F] hover:bg-neutral-200/80 transition cursor-pointer"
+                                >
+                                  <Bell className="h-3 w-3 text-amber-600" />
+                                  Avvisa
+                                </button>
                               )}
                             </div>
-                          </div>
+                          )}
                         </div>
                       );
                     })}
                   </div>
-                </>
-              );
-            })()}
-          </>
+                )}
+              </>
+            );
+          })()
         )}
       </div>
     </ResponsiveSheet>

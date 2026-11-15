@@ -27,6 +27,8 @@ export interface VehicleMeta {
   aircraftSize?: AircraftSizeCategory;
   isHelicopter?: boolean;
   isScheduled?: boolean;
+  tripStatus?: 'live' | 'passed_stop' | 'completed' | 'scheduled';
+  lastDetectedStopName?: string;
   source?: string;
 }
 
@@ -267,6 +269,8 @@ export interface StopArrivalInfo {
   operator?: string;
   source?: string;
   destination?: string;
+  origin?: string;
+  movement?: 'departure' | 'arrival';
   stopId?: string;
   stopCode?: string;
   platformLabel?: string;
@@ -290,6 +294,8 @@ export interface StopLineShape {
   line: string;
   branchId?: string;
   headsign?: string;
+  feedId?: string;
+  operator?: string;
   vehicleType: VehicleType;
   shape: Array<[number, number]>;
   stops?: StopLineBranchStop[];
@@ -643,11 +649,14 @@ export interface LineTimetableStop {
 export interface LineTimetableTrip {
   tripId: string;
   vehicleId?: string;
+  originName?: string;
   headsign: string;
   departureSec: number;
   departureMs: number;
   realTimeDepartureMs: number;
   arrivalMs?: number;
+  targetStopMs?: number;
+  targetStopSchedMs?: number;
   delaySec?: number;
   isLive: boolean;
   isCancelled?: boolean;
@@ -673,6 +682,7 @@ export interface LineTimetableResponse {
   vehicleType: VehicleType;
   liveVehiclesCount: number;
   scheduleSource: 'gtfs_static_rt' | 'scheduled_overlay' | 'live_only';
+  filterStopName?: string;
   directions: LineTimetableDirection[];
 }
 

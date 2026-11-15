@@ -31,6 +31,7 @@ import {
   resolveIconVariant,
   type IconVariant,
 } from '../utils/vehicleIcons';
+import { resolveMetroLineVisual, type MetroLineVisual } from '../utils/metroIcons';
 import { resolveOperatorLogo, type OperatorLogoInfo } from '../utils/operatorLogos';
 import {
   buildVehicle3dFeatures,
@@ -114,6 +115,20 @@ function getVariantScaleMultiplier(variant: IconVariant): number {
 
 function isUprightCircleType(type: VehicleRecord['type']): boolean {
   return type === 'bus' || type === 'tram' || type === 'metro';
+}
+
+function resolveMapMetroVisual(v: VehicleRecord): MetroLineVisual | null {
+  if (v.type !== 'metro') return null;
+  return resolveMetroLineVisual({
+    vehicleType: 'metro',
+    line: v.meta?.routeId || v.callsign,
+    operator: v.meta?.operator,
+    source: v.meta?.source,
+    feedId: v.meta?.source,
+    city: v.meta?.city,
+    lat: v.lat,
+    lon: v.lon,
+  });
 }
 
 function resolveMapOperatorBadge(v: VehicleRecord): OperatorLogoInfo | null {
@@ -395,11 +410,17 @@ export function VehicleLayer({
     let lastTelemetryEmit = 0;
     let lastFollowMs = 0;
     let isCameraInteracting = false;
+    let interactionStartMs = 0;
     let hadCones = false;
     let had3dModels = false;
 
     const tick = (nowMs: number) => {
       rafId = window.requestAnimationFrame(tick);
+
+      if (isCameraInteracting && !map.isMoving() && nowMs - interactionStartMs > 250) {
+        isCameraInteracting = false;
+        dirtyRef.current = true;
+      }
 
       // Pause GeoJSON worker rebuilds while the user is actively panning/zooming so GPU frames stay smooth
       if (isCameraInteracting || !dirtyRef.current) return;
@@ -498,6 +519,7 @@ export function VehicleLayer({
         const isSelected = id === activeSelectedId;
         const isHovered = id === activeHoveredId;
         const isWhitelisted = activeWhitelist ? activeWhitelist.has(id) : true;
+        const isExplicitlyWhitelisted = activeWhitelist !== null && isWhitelisted;
 
         if (!isSelected && activeWhitelist && !isWhitelisted) {
           continue;
@@ -507,7 +529,7 @@ export function VehicleLayer({
         const isTrain = rec.type === 'train';
         const isShip = rec.type === 'ship';
 
-        if (!isSelected && !isHovered) {
+        if (!isSelected && !isHovered && !isExplicitlyWhitelisted) {
           // Medium/wide view keeps only trains & aircraft when either is active; zoom in reveals urban & ships
           if ((isUrban || (isShip && hasPrimaryLongRange)) && altitude > URBAN_ICON_ALTITUDE_M) {
             continue;
@@ -527,6 +549,7 @@ export function VehicleLayer({
           usePaddedCull &&
           !isSelected &&
           !isHovered &&
+          !isExplicitlyWhitelisted &&
           (item.anchorLat < cullMinLat ||
             item.anchorLat > cullMaxLat ||
             item.anchorLon < cullMinLon ||
@@ -587,6 +610,7 @@ export function VehicleLayer({
         }
 
         const opBadge = resolveMapOperatorBadge(rec);
+        const metroVisual = resolveMapMetroVisual(rec);
         let wants3dBox = false;
         if (show3dSurfaceModels && supports3dExtrusionModel(rec.type)) {
           const maxSelectedAlt = rec.type === 'ship' ? 28_000 : SELECTED_3D_ALTITUDE_M;
@@ -665,6 +689,8 @@ export function VehicleLayer({
                 map,
                 rec.type as 'bus' | 'tram' | 'metro',
                 item.badgeLabel,
+                metroVisual?.hex,
+                metroVisual?.fgHex,
               );
           item.spriteId = spriteId;
         }
@@ -817,7 +843,7 @@ export function VehicleLayer({
               iconScale: baseScale,
               iconOffset: liftPx !== 0 ? [0, liftPx] : [0, 0],
               dotSize: isSelected ? 7.5 : isHovered ? 6 : 4.2,
-              color: CATEGORY_THEMES[rec.type].hex,
+              color: metroVisual?.hex || CATEGORY_THEMES[rec.type].hex,
               hasShadow: isAirborneAircraft && mode === 'dir' ? 1 : 0,
               shadowRadius: isSelected ? 6.5 : 4.6,
               label: wantsLabel ? item.badgeLabel : '',
@@ -849,7 +875,7 @@ export function VehicleLayer({
               coneId: ensureHeadingConeSprite(
                 map,
                 rec.type as 'bus' | 'tram' | 'metro' | 'train',
-                rec.type === 'train' ? opBadge?.mainColor : undefined,
+                metroVisual?.hex || (rec.type === 'train' ? opBadge?.mainColor : undefined),
               ),
               heading,
               coneScale: baseScale * (isSelected ? 1.48 : 1.32),
@@ -973,6 +999,7 @@ export function VehicleLayer({
     const startInteraction = () => {
       if (!followRef.current) {
         isCameraInteracting = true;
+        interactionStartMs = performance.now();
       }
     };
     const endInteraction = () => {
@@ -1020,11 +1047,18 @@ export function VehicleLayer({
       const nextVariant = resolveIconVariant(v);
       const nextBadgeLabel = extractVehicleBadgeLabel(v);
       const opBadge = resolveMapOperatorBadge(v);
+      const metroVisual = resolveMapMetroVisual(v);
       const isCircle = isUprightCircleType(v.type) || Boolean(opBadge);
       const nextSpriteId = opBadge
         ? ensureOperatorSprite(map, opBadge.key)
         : isCircle
-          ? ensureNumberedCircleSprite(map, v.type as 'bus' | 'tram' | 'metro', nextBadgeLabel)
+          ? ensureNumberedCircleSprite(
+              map,
+              v.type as 'bus' | 'tram' | 'metro',
+              nextBadgeLabel,
+              metroVisual?.hex,
+              metroVisual?.fgHex,
+            )
           : `veh:${nextVariant}`;
 
       if (existing) {

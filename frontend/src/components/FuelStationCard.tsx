@@ -110,7 +110,7 @@ export function FuelStationCard({
   return (
     <ResponsiveSheet onClose={onClose} initialSnap="half" ariaLabel="Dettagli distributore">
       {/* Header */}
-      <div className="border-b border-neutral-100 px-5 py-4">
+      <div className="border-b border-black/[0.06] px-5 py-4">
         <div className="flex items-start justify-between gap-3">
           <div className="min-w-0">
             <div className="flex flex-wrap items-center gap-1.5">
@@ -240,7 +240,7 @@ export function FuelStationCard({
       </div>
 
       {/* MIMIT IODL 2.0 footer */}
-      <div className="border-t border-neutral-100 px-5 py-2.5 text-[11.5px] text-[#6E6E73] flex items-center justify-between gap-2">
+      <div className="border-t border-black/[0.06] px-5 py-2.5 text-[11.5px] text-[#6E6E73] flex items-center justify-between gap-2">
         <span>Fonte MIMIT</span>
         {extractedAt && <span className="tabular-nums">{extractedAt}</span>}
       </div>

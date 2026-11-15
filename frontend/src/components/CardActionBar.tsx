@@ -22,12 +22,12 @@ export function CardActionBar({
   if (!onToggleFavorite && !onPlanFrom && !onPlanTo && !onShare) return null;
 
   return (
-    <div className="mt-2.5 flex flex-nowrap items-center gap-1.5 overflow-x-auto no-scrollbar">
+    <div className="mt-3 flex flex-nowrap items-center gap-2 overflow-x-auto no-scrollbar">
       {onPlanTo && (
         <button
           type="button"
           onClick={onPlanTo}
-          className="inline-flex min-h-[38px] shrink-0 items-center gap-1.5 rounded-xl bg-[#1D4ED8] px-3.5 py-2 text-[13px] font-medium text-white transition hover:bg-[#1E40AF] active:scale-[0.98] cursor-pointer md:min-h-0 md:px-3 md:py-1.5 md:text-xs"
+          className="inline-flex min-h-[40px] shrink-0 items-center gap-1.5 rounded-full bg-[#007AFF] px-4 py-2 text-[13px] font-semibold text-white shadow-xs transition hover:bg-[#0066D6] active:scale-[0.98] cursor-pointer md:min-h-[32px] md:px-3.5 md:py-1.5 md:text-xs"
           title="Calcola percorso fino a questo punto"
         >
           <Navigation className="h-3.5 w-3.5" />
@@ -38,7 +38,7 @@ export function CardActionBar({
         <button
           type="button"
           onClick={onPlanFrom}
-          className="inline-flex min-h-[38px] shrink-0 items-center gap-1.5 rounded-xl border border-neutral-200 bg-white px-3.5 py-2 text-[13px] font-medium text-neutral-800 transition hover:bg-neutral-50 active:scale-[0.98] cursor-pointer md:min-h-0 md:px-3 md:py-1.5 md:text-xs"
+          className="inline-flex min-h-[40px] shrink-0 items-center gap-1.5 rounded-full border border-black/[0.08] bg-white/75 px-3.5 py-2 text-[13px] font-medium text-neutral-800 transition hover:bg-white active:scale-[0.98] cursor-pointer md:min-h-[32px] md:px-3 md:py-1.5 md:text-xs"
           title="Imposta come partenza"
         >
           Da qui
@@ -48,10 +48,10 @@ export function CardActionBar({
         <button
           type="button"
           onClick={onToggleFavorite}
-          className={`inline-flex min-h-[38px] shrink-0 items-center gap-1.5 rounded-xl border px-3 py-2 text-[13px] font-medium transition active:scale-[0.98] cursor-pointer md:min-h-0 md:px-2.5 md:py-1.5 md:text-xs ${
+          className={`inline-flex min-h-[40px] shrink-0 items-center gap-1.5 rounded-full border px-3.5 py-2 text-[13px] font-medium transition active:scale-[0.98] cursor-pointer md:min-h-[32px] md:px-3 md:py-1.5 md:text-xs ${
             isFavorite
-              ? 'border-amber-300 bg-amber-50 text-amber-800'
-              : 'border-neutral-200 bg-white text-neutral-600 hover:text-neutral-900'
+              ? 'border-amber-300/90 bg-amber-50/90 text-amber-800'
+              : 'border-black/[0.08] bg-white/75 text-neutral-700 hover:bg-white hover:text-neutral-900'
           }`}
           title={isFavorite ? 'Rimuovi dai preferiti' : 'Salva nei preferiti'}
         >
@@ -63,7 +63,7 @@ export function CardActionBar({
         <button
           type="button"
           onClick={onShare}
-          className="inline-flex min-h-[38px] min-w-[38px] shrink-0 items-center justify-center rounded-xl border border-neutral-200 bg-white p-2 text-neutral-600 transition hover:text-neutral-900 active:scale-[0.98] cursor-pointer md:min-h-0 md:min-w-0"
+          className="inline-flex min-h-[40px] min-w-[40px] shrink-0 items-center justify-center rounded-full border border-black/[0.08] bg-white/75 p-2 text-neutral-700 transition hover:bg-white hover:text-neutral-900 active:scale-[0.98] cursor-pointer md:min-h-[32px] md:min-w-[32px]"
           title="Copia link diretto"
         >
           <Share2 className="h-3.5 w-3.5" />

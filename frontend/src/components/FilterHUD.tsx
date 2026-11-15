@@ -12,7 +12,6 @@ import {
   Layers,
   LocateFixed,
   MapPin,
-  Navigation,
   Plane,
   RotateCcw,
   Route,
@@ -26,7 +25,6 @@ import {
 import {
   ALL_VEHICLE_TYPES,
   CATEGORY_THEMES,
-  REGION_PRESETS,
 } from '../config/theme';
 import type { ConnectionStatus } from '../hooks/useLiveStream';
 import { API_HTTP_BASE } from '../hooks/useStopArrivals';
@@ -48,7 +46,8 @@ import type {
   VehicleType,
   WebcamRecord,
 } from '../types';
-import { OperatorBadge, resolveOperatorLogo } from '../utils/operatorLogos';
+import { MetroLineBadge, resolveMetroLineVisual } from '../utils/metroIcons';
+import { OperatorBadge, resolveOperatorLogo, resolveRoadmapColor } from '../utils/operatorLogos';
 import { ItalianMetroBadge, VehicleGlyph } from '../utils/vehicleIcons';
 
 const FEED_CITY_LABELS: Record<string, string> = {
@@ -166,8 +165,8 @@ interface FilterHUDProps {
 
 const MAP_STYLE_OPTIONS: Array<{ id: MapStyle; label: string }> = [
   { id: 'normal', label: 'Normale' },
-  { id: 'satellite', label: 'Satellitare' },
-  { id: '3d', label: 'Edifici 3D' },
+  { id: 'satellite', label: 'Satellite' },
+  { id: '3d', label: '3D' },
 ];
 
 const SHORT_LABELS: Record<VehicleType, string> = {
@@ -235,9 +234,9 @@ export function FilterHUD({
   onSelectSavedPlace,
   onClearRecentSearches,
   onResetPreferences,
-  showFuel = false,
+  showFuel = true,
   showParkings = true,
-  showMicromobility = true,
+  showMicromobility = false,
   showWebcams = false,
   fuelType = 'Benzina',
   fuelSelfOnly = true,
@@ -253,7 +252,7 @@ export function FilterHUD({
   mapStyle,
   hasRightDrawer = false,
   onMapStyleChange,
-  onFlyToPreset,
+  onFlyToPreset: _onFlyToPreset,
   show3dModels = true,
   showMapLabels = true,
   onToggle3dModels,
@@ -267,6 +266,7 @@ export function FilterHUD({
   const [searchTab, setSearchTab] = useState<SearchTabId>('all');
   const [activeResultIdx, setActiveResultIdx] = useState(0);
   const [optionsOpen, setOptionsOpen] = useState(false);
+  const [filtersModalOpen, setFiltersModalOpen] = useState(false);
 
   const localInputRef = useRef<HTMLInputElement | null>(null);
   const inputRef = searchInputRef ?? localInputRef;
@@ -332,15 +332,40 @@ export function FilterHUD({
     const items: UnifiedDropdownItem[] = [];
     const res = searchResults;
 
+    const isExplicitLineQuery =
+      /^(?:linea|line|bus|tram|metro|rv|fr|fa|fb|ic|icn|ec|sfm|ter|tgv|av|m\d+)\b/i.test(q) ||
+      /^\d{1,3}[a-z]?$/i.test(q);
+
+    const stopTypeRank = (vType?: VehicleType): number =>
+      vType === 'train' ? 0 : vType === 'metro' ? 1 : vType === 'tram' ? 2 : 3;
+
+    const sortedStops = [...(res?.stops ?? [])].sort((a, b) => {
+      const ra = stopTypeRank(a.vehicleType);
+      const rb = stopTypeRank(b.vehicleType);
+      return ra - rb;
+    });
+
     if (res) {
       for (const ap of res.airports ?? []) {
         items.push({ key: `ap-${ap.iata}`, group: 'places', kind: 'airport', item: ap });
       }
-      for (const rt of res.routes ?? []) {
-        items.push({ key: `rt-${rt.feedId}-${rt.routeId}`, group: 'routes', kind: 'route', item: rt });
-      }
-      for (const st of res.stops ?? []) {
-        items.push({ key: `st-${st.feedId}-${st.stopId}`, group: 'stops', kind: 'stop', item: st });
+      if (isExplicitLineQuery) {
+        for (const rt of res.routes ?? []) {
+          items.push({ key: `rt-${rt.feedId}-${rt.routeId}`, group: 'routes', kind: 'route', item: rt });
+        }
+        for (const st of sortedStops) {
+          items.push({ key: `st-${st.feedId}-${st.stopId}`, group: 'stops', kind: 'stop', item: st });
+        }
+      } else {
+        for (const st of sortedStops) {
+          items.push({ key: `st-${st.feedId}-${st.stopId}`, group: 'stops', kind: 'stop', item: st });
+        }
+        for (const pl of res.places ?? []) {
+          items.push({ key: `pl-${pl.id}`, group: 'places', kind: 'place', item: pl });
+        }
+        for (const rt of res.routes ?? []) {
+          items.push({ key: `rt-${rt.feedId}-${rt.routeId}`, group: 'routes', kind: 'route', item: rt });
+        }
       }
     }
 
@@ -370,8 +395,10 @@ export function FilterHUD({
       for (const fs of res.fuelStations ?? []) {
         items.push({ key: `fs-${fs.id}`, group: 'fuel', kind: 'fuel', item: fs });
       }
-      for (const pl of res.places ?? []) {
-        items.push({ key: `pl-${pl.id}`, group: 'places', kind: 'place', item: pl });
+      if (isExplicitLineQuery) {
+        for (const pl of res.places ?? []) {
+          items.push({ key: `pl-${pl.id}`, group: 'places', kind: 'place', item: pl });
+        }
       }
       for (const mm of res.micromobility ?? []) {
         items.push({ key: `mm-${mm.id}`, group: 'more', kind: 'micromobility', item: mm });
@@ -445,15 +472,94 @@ export function FilterHUD({
     (showMicromobility ? 1 : 0) +
     (showWebcams ? 1 : 0);
 
+  const primaryTabs = useMemo(
+    () =>
+      [
+        onOpenPlanner
+          ? {
+              id: 'planner',
+              label: 'Percorsi',
+              icon: Route,
+              active: Boolean(plannerOpen),
+              onClick: onOpenPlanner,
+              title: 'Pianifica percorso (Tasto P)',
+            }
+          : null,
+        onOpenNearby
+          ? {
+              id: 'nearby',
+              label: 'Vicino',
+              icon: Compass,
+              active: Boolean(nearbyOpen),
+              onClick: onOpenNearby,
+              title: 'Vicino a te (Tasto N)',
+            }
+          : null,
+        onOpenTimetable
+          ? {
+              id: 'timetable',
+              label: 'Orari',
+              icon: CalendarClock,
+              active: Boolean(timetableOpen),
+              onClick: onOpenTimetable,
+              title: 'Orari completi linee (Tasto O)',
+            }
+          : null,
+      ].filter((x): x is NonNullable<typeof x> => x !== null),
+    [onOpenPlanner, onOpenNearby, onOpenTimetable, plannerOpen, nearbyOpen, timetableOpen],
+  );
+
+  const activePrimaryIndex = primaryTabs.findIndex((t) => t.active);
+  const activeMapStyleIndex = Math.max(
+    0,
+    MAP_STYLE_OPTIONS.findIndex((o) => o.id === mapStyle),
+  );
+
+  const mobileDockTabs = useMemo(
+    () =>
+      [
+        ...primaryTabs.map((t) => ({
+          ...t,
+          active: !optionsOpen && t.active,
+          onClick: () => {
+            setOptionsOpen(false);
+            t.onClick();
+          },
+        })),
+        {
+          id: 'map-options',
+          label: 'Mappa',
+          icon: SlidersHorizontal,
+          active: optionsOpen,
+          onClick: () => setOptionsOpen((prev) => !prev),
+          title: 'Opzioni mappa',
+        },
+      ],
+    [primaryTabs, optionsOpen],
+  );
+  const activeMobileDockIndex = mobileDockTabs.findIndex((t) => t.active);
+
+  useEffect(() => {
+    if (!filtersModalOpen && !optionsOpen) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        setFiltersModalOpen(false);
+        setOptionsOpen(false);
+      }
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [filtersModalOpen, optionsOpen]);
+
   return (
     <>
-      {/* Top-Left Swiss Cartographic Command Strip (Full-Width Touch Bar on Mobile) */}
-      <div className="pointer-events-none fixed top-[max(0.75rem,env(safe-area-inset-top))] left-3 right-3 z-20 flex flex-col gap-1.5 md:right-auto md:top-3.5 md:left-4 md:max-w-[calc(100vw-2rem)]">
+      {/* Top-Left Apple Liquid Glass Command Strip */}
+      <div className="pointer-events-none fixed top-[max(0.75rem,env(safe-area-inset-top))] left-3 right-3 z-20 flex flex-col gap-2 md:right-auto md:top-3.5 md:left-4 md:max-w-[calc(100vw-2rem)]">
         <div className="flex items-center gap-2">
-          {/* Search Bar + Dropdown */}
-          <div ref={searchBoxContainerRef} className="pointer-events-auto relative flex flex-1 flex-col gap-1.5 md:flex-none">
-            <div className="flex h-11 w-full items-center rounded-2xl border border-[#E5E7EB] bg-white/95 shadow-sm backdrop-blur-md transition focus-within:border-[#1D4ED8] md:h-9 md:w-[296px] md:rounded-xl md:bg-white md:shadow-xs">
-              <Search className="ml-3.5 h-4 w-4 shrink-0 text-[#5C6573] md:ml-3 md:h-3.5 md:w-3.5" />
+          {/* Search Bar + Floating Dropdown */}
+          <div ref={searchBoxContainerRef} className="pointer-events-auto relative flex-1 md:flex-none">
+            <div className="liquid-glass-pill flex h-11 w-full items-center rounded-full transition focus-within:ring-2 focus-within:ring-[#007AFF]/45 md:h-9 md:w-[272px]">
+              <Search className="ml-3.5 h-4 w-4 shrink-0 text-[#636366] md:ml-3 md:h-3.5 md:w-3.5" />
               <input
                 ref={inputRef}
                 type="text"
@@ -518,7 +624,7 @@ export function FilterHUD({
                     inputRef.current?.blur();
                   }
                 }}
-                placeholder="Cerca fermate, linee, targhe, indirizzi..."
+                placeholder="Cerca negozi, posti, fermate, linee..."
                 className="w-full bg-transparent py-2 pr-2 pl-2.5 text-[15px] text-[#14171C] placeholder-[#9CA3AF] outline-none md:pl-2 md:text-xs"
               />
               {search ? (
@@ -553,53 +659,9 @@ export function FilterHUD({
 
             {/* Empty-focus Quick Access Panel */}
             {searchFocused && !search.trim() && (
-              <div className="w-full max-h-[60dvh] overflow-y-auto drawer-scroll rounded-2xl border border-[#E5E7EB] bg-white p-3 shadow-xl md:w-[320px] md:max-h-[58vh] md:rounded-xl md:p-2.5 md:shadow-lg">
-                {(onOpenPlanner || onOpenNearby || onOpenTimetable) && (
-                  <div className="flex flex-wrap gap-1.5 pb-2 border-b border-[#E5E7EB]">
-                    {onOpenPlanner && (
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setSearchFocused(false);
-                          onOpenPlanner();
-                        }}
-                        className="flex flex-1 min-w-[92px] items-center justify-center gap-1.5 rounded-lg bg-[#14171C] px-2.5 py-1.5 text-[11px] font-medium text-white transition hover:bg-[#1D4ED8] cursor-pointer"
-                      >
-                        <Navigation className="h-3 w-3" />
-                        Percorsi
-                      </button>
-                    )}
-                    {onOpenNearby && (
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setSearchFocused(false);
-                          onOpenNearby();
-                        }}
-                        className="flex flex-1 min-w-[92px] items-center justify-center gap-1.5 rounded-lg border border-[#E5E7EB] bg-[#F7F8FA] px-2.5 py-1.5 text-[11px] font-medium text-[#14171C] transition hover:bg-white cursor-pointer"
-                      >
-                        <Compass className="h-3 w-3 text-[#1D4ED8]" />
-                        Vicino a te
-                      </button>
-                    )}
-                    {onOpenTimetable && (
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setSearchFocused(false);
-                          onOpenTimetable();
-                        }}
-                        className="flex flex-1 min-w-[92px] items-center justify-center gap-1.5 rounded-lg border border-[#E5E7EB] bg-[#F7F8FA] px-2.5 py-1.5 text-[11px] font-medium text-[#14171C] transition hover:bg-white cursor-pointer"
-                      >
-                        <CalendarClock className="h-3 w-3 text-[#5C6573]" />
-                        Orari linee
-                      </button>
-                    )}
-                  </div>
-                )}
-
+              <div className="liquid-glass-sheet absolute top-full left-0 z-30 mt-2 w-[calc(100vw-1.5rem)] max-w-[340px] max-h-[60dvh] overflow-y-auto drawer-scroll rounded-[22px] border p-3.5 shadow-xl md:w-[320px] md:max-h-[58vh]">
                 {(homePlace || workPlace) && (
-                  <div className="mt-2 flex flex-wrap gap-1.5">
+                  <div className="mb-3 flex flex-wrap gap-2">
                     {homePlace && (
                       <button
                         type="button"
@@ -607,9 +669,9 @@ export function FilterHUD({
                           setSearchFocused(false);
                           onSelectSavedPlace?.(homePlace);
                         }}
-                        className="inline-flex items-center gap-1 rounded-lg border border-[#E5E7EB] bg-[#F7F8FA] px-2.5 py-1 text-[11px] font-medium text-[#14171C] hover:bg-white cursor-pointer"
+                        className="inline-flex min-h-[34px] items-center gap-1.5 rounded-full border border-black/[0.08] bg-white/75 px-3 py-1 text-xs font-medium text-[#1D1D1F] hover:bg-white cursor-pointer"
                       >
-                        <Home className="h-3 w-3 text-[#15803D]" />
+                        <Home className="h-3.5 w-3.5 text-[#15803D]" />
                         Casa
                       </button>
                     )}
@@ -620,9 +682,9 @@ export function FilterHUD({
                           setSearchFocused(false);
                           onSelectSavedPlace?.(workPlace);
                         }}
-                        className="inline-flex items-center gap-1 rounded-lg border border-[#E5E7EB] bg-[#F7F8FA] px-2.5 py-1 text-[11px] font-medium text-[#14171C] hover:bg-white cursor-pointer"
+                        className="inline-flex min-h-[34px] items-center gap-1.5 rounded-full border border-black/[0.08] bg-white/75 px-3 py-1 text-xs font-medium text-[#1D1D1F] hover:bg-white cursor-pointer"
                       >
-                        <Briefcase className="h-3 w-3 text-[#1D4ED8]" />
+                        <Briefcase className="h-3.5 w-3.5 text-[#007AFF]" />
                         Lavoro
                       </button>
                     )}
@@ -630,11 +692,11 @@ export function FilterHUD({
                 )}
 
                 {favorites.length > 0 && (
-                  <div className="mt-2.5">
-                    <div className="px-1 text-[11px] font-medium text-[#5C6573]">
+                  <div className="mb-3">
+                    <div className="px-1.5 text-[11px] font-semibold uppercase tracking-wider text-[#636366]">
                       Preferiti ({favorites.length})
                     </div>
-                    <div className="mt-1 divide-y divide-[#E5E7EB]/60">
+                    <div className="mt-1.5 divide-y divide-black/[0.06]">
                       {favorites.slice(0, 5).map((fav) => (
                         <button
                           key={fav.id}
@@ -643,16 +705,16 @@ export function FilterHUD({
                             setSearchFocused(false);
                             onSelectFavorite?.(fav);
                           }}
-                          className="flex w-full items-center justify-between gap-2 px-1.5 py-1.5 text-left hover:bg-[#F7F8FA] cursor-pointer"
+                          className="flex w-full items-center justify-between gap-2.5 rounded-xl px-2 py-2 text-left transition hover:bg-white/60 cursor-pointer"
                         >
                           <div className="flex items-center gap-2 min-w-0">
-                            <Star className="h-3 w-3 shrink-0 fill-amber-400 text-amber-500" />
-                            <span className="truncate text-xs font-medium text-[#14171C]">
+                            <Star className="h-3.5 w-3.5 shrink-0 fill-amber-400 text-amber-500" />
+                            <span className="truncate text-[13px] font-medium text-[#1D1D1F]">
                               {fav.title}
                             </span>
                           </div>
                           {fav.subtitle && (
-                            <span className="shrink-0 text-[11px] text-[#5C6573] truncate max-w-[100px]">
+                            <span className="shrink-0 text-[11px] text-[#636366] truncate max-w-[105px]">
                               {fav.subtitle}
                             </span>
                           )}
@@ -663,21 +725,23 @@ export function FilterHUD({
                 )}
 
                 {recentSearches.length > 0 && (
-                  <div className="mt-2.5">
-                    <div className="flex items-center justify-between px-1">
-                      <span className="text-[11px] font-medium text-[#5C6573]">Recenti</span>
+                  <div>
+                    <div className="flex items-center justify-between px-1.5">
+                      <span className="text-[11px] font-semibold uppercase tracking-wider text-[#636366]">
+                        Recenti
+                      </span>
                       {onClearRecentSearches && (
                         <button
                           type="button"
                           onClick={onClearRecentSearches}
-                          className="inline-flex items-center gap-0.5 text-[11px] text-[#5C6573] hover:text-[#14171C] cursor-pointer"
+                          className="inline-flex items-center gap-1 text-[11px] font-medium text-[#636366] hover:text-[#1D1D1F] cursor-pointer"
                         >
-                          <Trash2 className="h-2.5 w-2.5" />
+                          <Trash2 className="h-3 w-3" />
                           Cancella
                         </button>
                       )}
                     </div>
-                    <div className="mt-1 divide-y divide-[#E5E7EB]/60">
+                    <div className="mt-1.5 divide-y divide-black/[0.06]">
                       {recentSearches.slice(0, 5).map((rec) => (
                         <button
                           key={rec.id}
@@ -686,14 +750,14 @@ export function FilterHUD({
                             setSearchFocused(false);
                             onSelectFavorite?.(rec);
                           }}
-                          className="flex w-full items-center justify-between gap-2 px-1.5 py-1.5 text-left hover:bg-[#F7F8FA] cursor-pointer"
+                          className="flex w-full items-center justify-between gap-2.5 rounded-xl px-2 py-2 text-left transition hover:bg-white/60 cursor-pointer"
                         >
                           <div className="flex items-center gap-2 min-w-0">
-                            <Clock className="h-3 w-3 shrink-0 text-[#9CA3AF]" />
-                            <span className="truncate text-xs text-[#14171C]">{rec.title}</span>
+                            <Clock className="h-3.5 w-3.5 shrink-0 text-[#8E8E93]" />
+                            <span className="truncate text-[13px] text-[#1D1D1F]">{rec.title}</span>
                           </div>
                           {rec.subtitle && (
-                            <span className="shrink-0 text-[11px] text-[#5C6573] truncate max-w-[100px]">
+                            <span className="shrink-0 text-[11px] text-[#636366] truncate max-w-[105px]">
                               {rec.subtitle}
                             </span>
                           )}
@@ -704,8 +768,8 @@ export function FilterHUD({
                 )}
 
                 {favorites.length === 0 && recentSearches.length === 0 && !homePlace && !workPlace && (
-                  <p className="mt-2 px-1 text-[11px] text-[#5C6573]">
-                    Digita almeno 2 caratteri per cercare fermate, linee, voli, targhe, parcheggi o indirizzi.
+                  <p className="px-1 text-xs leading-relaxed text-[#636366]">
+                    Digita almeno 2 caratteri per cercare negozi, locali, fermate, linee, targhe, parcheggi o indirizzi.
                   </p>
                 )}
               </div>
@@ -713,8 +777,8 @@ export function FilterHUD({
 
             {/* Unified Multi-Category Search Dropdown */}
             {searchFocused && search.trim().length >= 2 && (
-              <div className="flex w-full max-h-[60dvh] flex-col overflow-hidden rounded-2xl border border-[#E5E7EB] bg-white shadow-xl md:w-[340px] md:max-h-[58vh] md:rounded-xl md:shadow-lg">
-                <div className="flex shrink-0 items-center gap-1 overflow-x-auto no-scrollbar border-b border-[#E5E7EB] bg-[#F7F8FA] px-2 py-1.5">
+              <div className="liquid-glass-sheet absolute top-full left-0 z-30 mt-2 flex w-[calc(100vw-1.5rem)] max-w-[360px] max-h-[60dvh] flex-col overflow-hidden rounded-[22px] border shadow-xl md:w-[340px] md:max-h-[58vh]">
+                <div className="flex shrink-0 items-center gap-1 overflow-x-auto no-scrollbar border-b border-black/[0.06] bg-black/[0.03] px-2.5 py-2">
                   {SEARCH_TABS.map((tab) => {
                     const count = tabCounts[tab.id];
                     if (tab.id !== 'all' && count === 0) return null;
@@ -727,10 +791,10 @@ export function FilterHUD({
                           setSearchTab(tab.id);
                           setActiveResultIdx(0);
                         }}
-                        className={`shrink-0 rounded-lg px-2 py-0.5 text-[11px] font-medium transition cursor-pointer ${
+                        className={`shrink-0 rounded-full px-2.5 py-0.5 text-[11px] font-medium transition cursor-pointer ${
                           active
-                            ? 'bg-[#14171C] text-white'
-                            : 'text-[#5C6573] hover:bg-white hover:text-[#14171C]'
+                            ? 'bg-[#1D1D1F] text-white'
+                            : 'text-[#636366] hover:bg-white/80 hover:text-[#1D1D1F]'
                         }`}
                       >
                         {tab.label} <span className="tnum opacity-75">({count})</span>
@@ -739,23 +803,23 @@ export function FilterHUD({
                   })}
                 </div>
 
-                <div className="overflow-y-auto drawer-scroll divide-y divide-[#E5E7EB]">
+                <div className="overflow-y-auto drawer-scroll divide-y divide-black/[0.06]">
                   {searchLoading && visibleItems.length === 0 && (
-                    <div className="px-3 py-4 text-center text-xs text-[#5C6573]">
+                    <div className="px-3 py-4 text-center text-xs text-[#636366]">
                       Ricerca in corso...
                     </div>
                   )}
 
                   {!searchLoading && visibleItems.length === 0 && (
-                    <div className="px-3 py-4 text-center text-xs text-[#5C6573]">
+                    <div className="px-3 py-4 text-center text-xs text-[#636366]">
                       Nessun risultato per «{search.trim()}».
                     </div>
                   )}
 
                   {visibleItems.map((entry, idx) => {
                     const isHighlighted = idx === activeResultIdx;
-                    const rowCls = `flex w-full items-center justify-between gap-2 px-3 py-2.5 md:py-2 text-left transition cursor-pointer ${
-                      isHighlighted ? 'bg-[#F7F8FA]' : 'hover:bg-[#F7F8FA]/70'
+                    const rowCls = `flex w-full items-center justify-between gap-2 px-3.5 py-2.5 text-left transition cursor-pointer ${
+                      isHighlighted ? 'bg-white/75' : 'hover:bg-white/55'
                     }`;
 
                     if (entry.kind === 'airport') {
@@ -775,14 +839,36 @@ export function FilterHUD({
 
                     if (entry.kind === 'route') {
                       const rt = entry.item;
+                      const metroVis =
+                        rt.vehicleType === 'metro'
+                          ? resolveMetroLineVisual({
+                              line: rt.line,
+                              vehicleType: 'metro',
+                              operator: rt.operator,
+                              feedId: rt.feedId,
+                              city: rt.city,
+                            })
+                          : null;
+                      const lineColor = resolveRoadmapColor({
+                        vehicleType: rt.vehicleType,
+                        operator: rt.operator,
+                        line: rt.line,
+                        feedId: rt.feedId,
+                        city: rt.city,
+                      });
                       return (
                         <button key={entry.key} type="button" onClick={() => triggerItem(entry)} className={rowCls}>
                           <div className="flex items-center gap-2 min-w-0">
-                            <span
-                              className={`inline-flex shrink-0 items-center rounded px-1.5 py-0.5 text-[10px] font-semibold border ${CATEGORY_THEMES[rt.vehicleType].badgeClass}`}
-                            >
-                              {rt.line}
-                            </span>
+                            {metroVis ? (
+                              <MetroLineBadge visual={metroVis} size="xs" />
+                            ) : (
+                              <span
+                                className="inline-flex shrink-0 items-center rounded px-1.5 py-0.5 text-[10px] font-bold border border-black/10"
+                                style={{ backgroundColor: lineColor.hex, color: lineColor.fgHex }}
+                              >
+                                {rt.line}
+                              </span>
+                            )}
                             <span className="truncate text-xs font-medium text-[#14171C]">
                               {rt.longName || `${rt.operator} ${rt.line}`}
                             </span>
@@ -797,23 +883,57 @@ export function FilterHUD({
 
                     if (entry.kind === 'stop') {
                       const s = entry.item;
+                      const isItalianMetro =
+                        s.vehicleType === 'metro' &&
+                        s.lat >= 36.4 &&
+                        s.lat <= 47.2 &&
+                        s.lon >= 6.5 &&
+                        s.lon <= 18.8;
+                      const stopTitle =
+                        (s.twinCount ?? 1) > 1
+                          ? s.stopName.replace(/^(?:Fermata|Stop|Palina)\s+\d+\s*[-–:]?\s*/i, '') || s.stopName
+                          : s.stopName;
+                      const modeTag =
+                        s.vehicleType === 'train'
+                          ? 'Stazione Treni'
+                          : s.vehicleType === 'metro'
+                            ? 'Metro'
+                            : s.vehicleType === 'tram'
+                              ? 'Fermata Tram'
+                              : 'Fermata Bus';
+                      const cityMeta = formatStopCityLabel(s.feedId);
+                      const rightLabel =
+                        s.vehicleType === 'train'
+                          ? modeTag
+                          : (s.twinCount ?? 1) > 1
+                            ? `${cityMeta} · ${s.twinCount} fermate`
+                            : s.stopCode
+                              ? `${cityMeta} #${s.stopCode}`
+                              : cityMeta;
                       return (
                         <button key={entry.key} type="button" onClick={() => triggerItem(entry)} className={rowCls}>
                           <div className="flex items-center gap-2 min-w-0">
-                            {s.vehicleType === 'metro' &&
-                            s.lat >= 36.4 &&
-                            s.lat <= 47.2 &&
-                            s.lon >= 6.5 &&
-                            s.lon <= 18.8 ? (
-                              <ItalianMetroBadge className="h-3.5 w-3.5 shrink-0" />
+                            {isItalianMetro ? (
+                              <ItalianMetroBadge className="h-4 w-4 shrink-0" />
+                            ) : s.vehicleType ? (
+                              <span
+                                className="inline-flex h-5 w-5 shrink-0 items-center justify-center rounded-md"
+                                style={{
+                                  backgroundColor: `${CATEGORY_THEMES[s.vehicleType]?.hex || '#EA580C'}18`,
+                                  color: CATEGORY_THEMES[s.vehicleType]?.hex || '#EA580C',
+                                }}
+                              >
+                                <VehicleGlyph type={s.vehicleType} className="h-3.5 w-3.5" />
+                              </span>
                             ) : (
                               <MapPin className="h-3.5 w-3.5 shrink-0 text-[#EA580C]" />
                             )}
-                            <span className="truncate text-xs font-medium text-[#14171C]">{s.stopName}</span>
+                            <span className="truncate text-xs font-medium text-[#14171C]">
+                              {stopTitle}
+                            </span>
                           </div>
                           <span className="shrink-0 text-[11px] text-[#5C6573]">
-                            {formatStopCityLabel(s.feedId)}
-                            {s.stopCode ? ` #${s.stopCode}` : ''}
+                            {rightLabel}
                           </span>
                         </button>
                       );
@@ -828,7 +948,9 @@ export function FilterHUD({
                             ? 'Coordinate'
                             : pl.kind === 'city'
                               ? 'Città'
-                              : 'Posizione';
+                              : pl.kind === 'poi'
+                                ? 'Negozio / Luogo'
+                                : 'Posizione';
                       return (
                         <button key={entry.key} type="button" onClick={() => triggerItem(entry)} className={rowCls}>
                           <div className="flex items-center gap-2 min-w-0">
@@ -961,6 +1083,37 @@ export function FilterHUD({
             )}
           </div>
 
+          {/* Single Unified Button for Vehicle & Layer Filters Modal */}
+          <button
+            type="button"
+            onClick={() => {
+              setOptionsOpen(false);
+              setSearchFocused(false);
+              setFiltersModalOpen((prev) => !prev);
+            }}
+            aria-expanded={filtersModalOpen}
+            aria-haspopup="dialog"
+            aria-label="Filtra mezzi e livelli sulla mappa"
+            title="Mezzi e livelli"
+            className={`liquid-glass-pill pointer-events-auto inline-flex h-11 shrink-0 items-center gap-1.5 rounded-full px-3.5 text-[13px] font-medium transition active:scale-95 cursor-pointer md:h-9 md:px-3 md:text-[12px] ${
+              filtersModalOpen
+                ? '!bg-[#007AFF] !text-white !border-[#007AFF]'
+                : 'text-[#1D1D1F] hover:bg-white/90'
+            }`}
+          >
+            <Layers className="h-4 w-4 shrink-0 md:h-3.5 md:w-3.5" />
+            <span className="hidden sm:inline">Mezzi</span>
+            <span
+              className={`inline-flex items-center justify-center rounded-full px-1.5 py-0.5 tnum text-[10.5px] font-semibold leading-none ${
+                filtersModalOpen
+                  ? 'bg-white/25 text-white'
+                  : 'bg-black/[0.07] text-[#1D1D1F]'
+              }`}
+            >
+              {totalActiveLayers}
+            </span>
+          </button>
+
           {/* Mobile Quick GPS Locate Button */}
           {onLocateMe && (
             <button
@@ -968,247 +1121,291 @@ export function FilterHUD({
               onClick={onLocateMe}
               title="Centra sulla mia posizione"
               aria-label="Centra sulla mia posizione"
-              className={`pointer-events-auto flex h-11 w-11 shrink-0 items-center justify-center rounded-2xl border border-[#E5E7EB] bg-white/95 shadow-sm backdrop-blur-md transition cursor-pointer md:hidden ${
+              className={`liquid-glass-pill pointer-events-auto flex h-11 w-11 shrink-0 items-center justify-center rounded-full transition cursor-pointer md:hidden ${
                 locatingUser
-                  ? 'border-[#93C5FD] bg-[#EFF6FF] text-[#1D4ED8] animate-pulse'
-                  : 'text-[#14171C] active:scale-95'
+                  ? '!border-[#007AFF]/50 !bg-[#007AFF]/15 text-[#007AFF] animate-pulse'
+                  : 'text-[#1D1D1F] active:scale-95'
               }`}
             >
               <LocateFixed className="h-4.5 w-4.5" />
             </button>
           )}
 
-          {/* Primary Action Segmented Control (Desktop) */}
-          {(onOpenPlanner || onOpenNearby || onOpenTimetable) && (
-            <div className="pointer-events-auto hidden h-9 items-center gap-0.5 rounded-xl border border-neutral-200/90 bg-white/95 p-0.5 shadow-xs backdrop-blur-md md:inline-flex">
-              {onOpenPlanner && (
-                <button
-                  type="button"
-                  onClick={onOpenPlanner}
-                  className={`inline-flex h-8 items-center gap-1.5 rounded-[10px] px-2.5 text-[12px] font-medium transition cursor-pointer ${
-                    plannerOpen
-                      ? 'bg-[#007AFF] text-white shadow-xs'
-                      : 'text-[#1D1D1F] hover:bg-neutral-100'
-                  }`}
-                  title="Pianifica percorso (Tasto P)"
-                >
-                  <Route className="h-3.5 w-3.5" />
-                  <span>Percorsi</span>
-                </button>
-              )}
-              {onOpenNearby && (
-                <button
-                  type="button"
-                  onClick={onOpenNearby}
-                  className={`inline-flex h-8 items-center gap-1.5 rounded-[10px] px-2.5 text-[12px] font-medium transition cursor-pointer ${
-                    nearbyOpen
-                      ? 'bg-[#007AFF] text-white shadow-xs'
-                      : 'text-[#6E6E73] hover:bg-neutral-100 hover:text-[#1D1D1F]'
-                  }`}
-                  title="Vicino a te (Tasto N)"
-                >
-                  <Compass className="h-3.5 w-3.5" />
-                  <span>Vicino</span>
-                </button>
-              )}
-              {onOpenTimetable && (
-                <button
-                  type="button"
-                  onClick={onOpenTimetable}
-                  className={`inline-flex h-8 items-center gap-1.5 rounded-[10px] px-2.5 text-[12px] font-medium transition cursor-pointer ${
-                    timetableOpen
-                      ? 'bg-[#007AFF] text-white shadow-xs'
-                      : 'text-[#6E6E73] hover:bg-neutral-100 hover:text-[#1D1D1F]'
-                  }`}
-                  title="Orari completi linee (Tasto O)"
-                >
-                  <CalendarClock className="h-3.5 w-3.5" />
-                  <span>Orari</span>
-                </button>
-              )}
+          {/* Primary Action Segmented Control (Desktop) — Smooth Sliding Pill */}
+          {primaryTabs.length > 0 && (
+            <div
+              className="liquid-glass-pill pointer-events-auto relative hidden h-9 items-center rounded-full p-0.5 md:inline-grid"
+              style={{
+                gridTemplateColumns: `repeat(${primaryTabs.length}, minmax(0, 1fr))`,
+              }}
+            >
+              <span
+                aria-hidden="true"
+                className={`liquid-glass-active-seg pointer-events-none absolute top-0.5 bottom-0.5 left-0.5 rounded-full transition-[transform,opacity] duration-150 ease-[cubic-bezier(0.22,1,0.36,1)] ${
+                  activePrimaryIndex >= 0 ? 'opacity-100 scale-100' : 'opacity-0 scale-95'
+                }`}
+                style={{
+                  width: `calc((100% - 0.25rem) / ${primaryTabs.length})`,
+                  transform: `translateX(${Math.max(0, activePrimaryIndex) * 100}%)`,
+                }}
+              />
+              {primaryTabs.map((tab) => {
+                const Icon = tab.icon;
+                return (
+                  <button
+                    key={tab.id}
+                    type="button"
+                    onClick={tab.onClick}
+                    aria-pressed={tab.active}
+                    title={tab.title}
+                    className={`relative z-10 inline-flex h-8 items-center justify-center gap-1.5 whitespace-nowrap rounded-full px-3 text-[12px] transition-colors duration-150 focus:outline-none cursor-pointer ${
+                      tab.active
+                        ? 'font-semibold text-[#1D1D1F]'
+                        : 'font-medium text-[#636366] hover:text-[#1D1D1F]'
+                    }`}
+                  >
+                    <Icon className="h-3.5 w-3.5 shrink-0" />
+                    <span>{tab.label}</span>
+                  </button>
+                );
+              })}
             </div>
           )}
         </div>
 
-        {/* Compact Single-Line Layer & Mode Strip */}
-        <div className="pointer-events-auto inline-flex w-full items-center gap-1 overflow-x-auto no-scrollbar rounded-2xl border border-neutral-200/90 bg-white/95 px-1.5 py-1 shadow-xs backdrop-blur-md md:w-fit md:max-w-full md:gap-0.5 md:rounded-xl md:px-1 md:py-0.5">
-          {ALL_VEHICLE_TYPES.map((type) => {
-            const theme = CATEGORY_THEMES[type];
-            const active = activeFilters.includes(type);
-            return (
-              <button
-                key={type}
-                type="button"
-                onClick={() => onToggleFilter(type)}
-                className={`inline-flex h-7 shrink-0 items-center gap-1.5 rounded-xl px-2.5 text-[12px] font-medium transition cursor-pointer md:h-6 md:gap-1 md:rounded-lg md:px-1.5 md:text-[11px] ${
-                  active
-                    ? 'bg-neutral-100/90 text-[#1D1D1F]'
-                    : 'text-neutral-400 hover:text-[#6E6E73]'
-                }`}
-              >
-                <span
-                  className="h-1.5 w-1.5 rounded-full transition-opacity"
-                  style={{
-                    backgroundColor: theme.hex,
-                    opacity: active ? 1 : 0.3,
-                  }}
-                />
-                <span>{SHORT_LABELS[type]}</span>
-              </button>
-            );
-          })}
-
-          {activeFilters.length < ALL_VEHICLE_TYPES.length && (
-            <button
-              type="button"
-              onClick={onResetFilters}
-              className="shrink-0 rounded-lg px-1.5 py-0.5 text-[11px] font-medium text-[#007AFF] hover:bg-neutral-100 cursor-pointer"
-            >
-              Tutti
-            </button>
-          )}
-
-          {(onToggleFuel || onToggleParkings || onToggleMicromobility || onToggleWebcams) && (
-            <div className="mx-0.5 h-3.5 w-px shrink-0 bg-neutral-200" />
-          )}
-
-          {onToggleParkings && (
-            <button
-              type="button"
-              onClick={onToggleParkings}
-              className={`inline-flex h-7 shrink-0 items-center gap-1.5 rounded-xl px-2.5 text-[12px] font-medium transition cursor-pointer md:h-6 md:gap-1 md:rounded-lg md:px-1.5 md:text-[11px] ${
-                showParkings
-                  ? 'bg-[#EFF6FF] text-[#1D4ED8]'
-                  : 'text-neutral-400 hover:text-[#6E6E73]'
-              }`}
-              title="Parcheggi pubblici live"
-            >
-              <SquareParking className="h-3.5 w-3.5 md:h-3 md:w-3" />
-              <span>Park</span>
-            </button>
-          )}
-
-          {onToggleMicromobility && (
-            <button
-              type="button"
-              onClick={onToggleMicromobility}
-              className={`inline-flex h-7 shrink-0 items-center gap-1.5 rounded-xl px-2.5 text-[12px] font-medium transition cursor-pointer md:h-6 md:gap-1 md:rounded-lg md:px-1.5 md:text-[11px] ${
-                showMicromobility
-                  ? 'bg-[#ECFDF5] text-[#15803D]'
-                  : 'text-neutral-400 hover:text-[#6E6E73]'
-              }`}
-              title="Sharing bici e monopattini"
-            >
-              <Bike className="h-3.5 w-3.5 md:h-3 md:w-3" />
-              <span>Sharing</span>
-            </button>
-          )}
-
-          {onToggleFuel && (
-            <button
-              type="button"
-              onClick={onToggleFuel}
-              className={`inline-flex h-7 shrink-0 items-center gap-1.5 rounded-xl px-2.5 text-[12px] font-medium transition cursor-pointer md:h-6 md:gap-1 md:rounded-lg md:px-1.5 md:text-[11px] ${
-                showFuel
-                  ? 'bg-[#FEF3C7] text-[#B45309]'
-                  : 'text-neutral-400 hover:text-[#6E6E73]'
-              }`}
-              title="Prezzi carburanti MIMIT"
-            >
-              <Fuel className="h-3.5 w-3.5 md:h-3 md:w-3" />
-              <span>Carb.</span>
-            </button>
-          )}
-
-          {onToggleWebcams && (
-            <button
-              type="button"
-              onClick={onToggleWebcams}
-              className={`inline-flex h-7 shrink-0 items-center gap-1.5 rounded-xl px-2.5 text-[12px] font-medium transition cursor-pointer md:h-6 md:gap-1 md:rounded-lg md:px-1.5 md:text-[11px] ${
-                showWebcams
-                  ? 'bg-[#F0F9FF] text-[#0369A1]'
-                  : 'text-neutral-400 hover:text-[#6E6E73]'
-              }`}
-              title="Webcam Live"
-            >
-              <Camera className="h-3.5 w-3.5 md:h-3 md:w-3" />
-              <span>Cam</span>
-            </button>
-          )}
-        </div>
-
-        {/* Fuel Sub-selector only when Fuel layer enabled */}
-        {showFuel && onFuelTypeChange && (
-          <div className="pointer-events-auto inline-flex w-fit items-center gap-0.5 rounded-xl border border-neutral-200/90 bg-white/95 px-1 py-0.5 shadow-xs backdrop-blur-md">
-            {(['Benzina', 'Gasolio', 'GPL', 'Metano'] as const).map((ft) => (
-              <button
-                key={ft}
-                type="button"
-                onClick={() => onFuelTypeChange(ft)}
-                className={`h-6 rounded-lg px-2 text-[11px] font-medium transition cursor-pointer ${
-                  fuelType === ft
-                    ? 'bg-[#FEF3C7] text-[#92400E]'
-                    : 'text-[#6E6E73] hover:text-[#1D1D1F]'
-                }`}
-              >
-                {ft}
-              </button>
-            ))}
-            {onToggleFuelSelf && (
-              <>
-                <div className="mx-0.5 h-3.5 w-px bg-[#E5E7EB]" />
-                <button
-                  type="button"
-                  onClick={onToggleFuelSelf}
-                  className={`rounded-lg px-2 py-0.5 text-[11px] font-medium transition cursor-pointer ${
-                    fuelSelfOnly
-                      ? 'bg-[#ECFDF5] text-[#15803D]'
-                      : 'text-[#5C6573] hover:text-[#14171C]'
-                  }`}
-                >
-                  Self
-                </button>
-              </>
-            )}
-          </div>
-        )}
-
         {cameraAltitude > 65_000 && (
-          <div className="pointer-events-none inline-flex w-fit items-center rounded-lg border border-[#E5E7EB] bg-white/90 px-2.5 py-0.5 text-[11px] text-[#5C6573]">
-            Avvicina la mappa per vedere bus urbani, fermate e carburanti
+          <div className="liquid-glass-pill pointer-events-none inline-flex w-fit items-center rounded-full px-3 py-1 text-[11px] font-medium text-[#636366]">
+            Avvicina la mappa per vedere bus, fermate e carburanti
           </div>
         )}
       </div>
 
-      {/* Centered Bottom City & Style Dock (Desktop) */}
+      {/* Unified Vehicle & Layer Filters Modal (Triggered by Single Button — No Fullscreen Blur) */}
+      {filtersModalOpen && (
+        <div
+          className="fixed inset-0 z-40 flex items-end justify-center bg-transparent p-3 md:items-start md:justify-start md:pt-16 md:pl-4"
+          onClick={() => setFiltersModalOpen(false)}
+          role="presentation"
+        >
+          <div
+            role="dialog"
+            aria-modal="true"
+            aria-label="Mezzi e livelli mappa"
+            onClick={(e) => e.stopPropagation()}
+            className="liquid-glass-sheet w-full max-w-[392px] max-h-[78dvh] overflow-y-auto overscroll-contain rounded-[28px] border p-4.5 shadow-[0_20px_50px_rgba(15,23,42,0.22)] mb-[env(safe-area-inset-bottom)] md:mb-0 md:rounded-[24px] md:p-4"
+          >
+            <div className="mb-3.5 flex items-center justify-between gap-2">
+              <div>
+                <h2 className="text-[16px] font-semibold tracking-tight text-[#1D1D1F]">
+                  Mezzi e livelli
+                </h2>
+                <p className="mt-0.5 tnum text-[12px] text-[#636366]">
+                  {vehicles.length.toLocaleString('it-IT')} mezzi live · {totalActiveLayers} attivi
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setFiltersModalOpen(false)}
+                aria-label="Chiudi filtri mezzi"
+                className="flex h-9 w-9 items-center justify-center rounded-full bg-black/[0.06] text-[#636366] transition hover:bg-black/[0.1] hover:text-[#1D1D1F] cursor-pointer"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+
+            {/* Vehicle Categories — Monochrome Dark Icons */}
+            <div className="mb-4">
+              <div className="mb-2 flex items-center justify-between">
+                <span className="text-[11.5px] font-semibold uppercase tracking-wider text-[#636366]">
+                  Mezzi in tempo reale
+                </span>
+                {activeFilters.length < ALL_VEHICLE_TYPES.length && (
+                  <button
+                    type="button"
+                    onClick={onResetFilters}
+                    className="text-[12px] font-medium text-[#1D1D1F] underline underline-offset-2 cursor-pointer"
+                  >
+                    Attiva tutti
+                  </button>
+                )}
+              </div>
+
+              <div className="grid grid-cols-3 gap-2">
+                {ALL_VEHICLE_TYPES.map((type) => {
+                  const active = activeFilters.includes(type);
+                  return (
+                    <button
+                      key={type}
+                      type="button"
+                      aria-pressed={active}
+                      onClick={() => onToggleFilter(type)}
+                      className={`flex min-h-[44px] items-center justify-center gap-2 rounded-2xl border px-2.5 py-2 text-[13px] font-medium transition active:scale-[0.97] cursor-pointer md:min-h-[38px] md:text-[12.5px] ${
+                        active
+                          ? 'border-black/[0.10] bg-white/95 text-[#1D1D1F] shadow-xs'
+                          : 'border-transparent bg-black/[0.045] text-[#8E8E93] hover:text-[#636366]'
+                      }`}
+                    >
+                      <VehicleGlyph
+                        type={type}
+                        monochrome
+                        className={`h-4 w-4 shrink-0 transition-opacity ${
+                          active ? 'opacity-100' : 'opacity-35'
+                        }`}
+                      />
+                      <span className="truncate">{SHORT_LABELS[type]}</span>
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+
+            {/* Map Layers — Uniform High-Contrast Charcoal / White */}
+            {(onToggleParkings || onToggleMicromobility || onToggleFuel || onToggleWebcams) && (
+              <div className="border-t border-black/[0.07] pt-3.5">
+                <div className="mb-2 text-[11.5px] font-semibold uppercase tracking-wider text-[#636366]">
+                  Servizi e livelli
+                </div>
+                <div className="grid grid-cols-2 gap-2">
+                  {onToggleParkings && (
+                    <button
+                      type="button"
+                      aria-pressed={showParkings}
+                      onClick={onToggleParkings}
+                      className={`flex min-h-[44px] items-center gap-2.5 rounded-2xl border px-3 py-2 text-[13px] font-medium transition active:scale-[0.98] cursor-pointer md:min-h-[38px] md:text-[12.5px] ${
+                        showParkings
+                          ? 'border-[#1D1D1F] bg-[#1D1D1F] text-white shadow-xs'
+                          : 'border-transparent bg-black/[0.045] text-[#636366] hover:bg-black/[0.08] hover:text-[#1D1D1F]'
+                      }`}
+                    >
+                      <SquareParking className="h-4 w-4 shrink-0" />
+                      <span>Parcheggi</span>
+                    </button>
+                  )}
+
+                  {onToggleMicromobility && (
+                    <button
+                      type="button"
+                      aria-pressed={showMicromobility}
+                      onClick={onToggleMicromobility}
+                      className={`flex min-h-[44px] items-center gap-2.5 rounded-2xl border px-3 py-2 text-[13px] font-medium transition active:scale-[0.98] cursor-pointer md:min-h-[38px] md:text-[12.5px] ${
+                        showMicromobility
+                          ? 'border-[#1D1D1F] bg-[#1D1D1F] text-white shadow-xs'
+                          : 'border-transparent bg-black/[0.045] text-[#636366] hover:bg-black/[0.08] hover:text-[#1D1D1F]'
+                      }`}
+                    >
+                      <Bike className="h-4 w-4 shrink-0" />
+                      <span>Sharing</span>
+                    </button>
+                  )}
+
+                  {onToggleFuel && (
+                    <button
+                      type="button"
+                      aria-pressed={showFuel}
+                      onClick={onToggleFuel}
+                      className={`flex min-h-[44px] items-center gap-2.5 rounded-2xl border px-3 py-2 text-[13px] font-medium transition active:scale-[0.98] cursor-pointer md:min-h-[38px] md:text-[12.5px] ${
+                        showFuel
+                          ? 'border-[#1D1D1F] bg-[#1D1D1F] text-white shadow-xs'
+                          : 'border-transparent bg-black/[0.045] text-[#636366] hover:bg-black/[0.08] hover:text-[#1D1D1F]'
+                      }`}
+                    >
+                      <Fuel className="h-4 w-4 shrink-0" />
+                      <span>Carburanti</span>
+                    </button>
+                  )}
+
+                  {onToggleWebcams && (
+                    <button
+                      type="button"
+                      aria-pressed={showWebcams}
+                      onClick={onToggleWebcams}
+                      className={`flex min-h-[44px] items-center gap-2.5 rounded-2xl border px-3 py-2 text-[13px] font-medium transition active:scale-[0.98] cursor-pointer md:min-h-[38px] md:text-[12.5px] ${
+                        showWebcams
+                          ? 'border-[#1D1D1F] bg-[#1D1D1F] text-white shadow-xs'
+                          : 'border-transparent bg-black/[0.045] text-[#636366] hover:bg-black/[0.08] hover:text-[#1D1D1F]'
+                      }`}
+                    >
+                      <Camera className="h-4 w-4 shrink-0" />
+                      <span>Webcam</span>
+                    </button>
+                  )}
+                </div>
+
+                {/* Fuel Sub-selector integrated cleanly inside the modal */}
+                {showFuel && onFuelTypeChange && (
+                  <div className="mt-3 rounded-2xl bg-black/[0.045] p-2.5 space-y-2">
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="text-[11.5px] font-medium text-[#636366]">
+                        Tipo carburante
+                      </span>
+                      {onToggleFuelSelf && (
+                        <button
+                          type="button"
+                          aria-pressed={fuelSelfOnly}
+                          onClick={onToggleFuelSelf}
+                          className={`rounded-full px-2.5 py-0.5 text-[11.5px] font-semibold transition cursor-pointer ${
+                            fuelSelfOnly
+                              ? 'bg-[#1D1D1F] text-white'
+                              : 'bg-white/85 text-[#636366] hover:text-[#1D1D1F]'
+                          }`}
+                        >
+                          Solo Self
+                        </button>
+                      )}
+                    </div>
+                    <div className="grid grid-cols-4 gap-1">
+                      {(['Benzina', 'Gasolio', 'GPL', 'Metano'] as const).map((ft) => (
+                        <button
+                          key={ft}
+                          type="button"
+                          onClick={() => onFuelTypeChange(ft)}
+                          className={`min-h-[34px] rounded-xl px-1.5 text-[12px] font-medium transition cursor-pointer ${
+                            fuelType === ft
+                              ? 'bg-[#1D1D1F] font-semibold text-white shadow-xs'
+                              : 'text-[#636366] hover:text-[#1D1D1F]'
+                          }`}
+                        >
+                          {ft}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                )}
+              </div>
+            )}
+          </div>
+        </div>
+      )}
+
+      {/* Compact Centered Bottom Map Options Dock (Desktop — NO Cities) */}
       <div
         className={`pointer-events-none fixed bottom-4 left-4 z-20 hidden flex-col items-center gap-2 transition-all md:flex ${
           hasRightDrawer ? 'right-4 lg:right-[432px]' : 'right-4'
         }`}
       >
         {optionsOpen && (
-          <div className="pointer-events-auto w-72 rounded-xl border border-[#E5E7EB] bg-white p-3 shadow-lg">
-            <div className="mb-2 flex items-center justify-between border-b border-[#E5E7EB] pb-2">
-              <span className="text-xs font-semibold text-[#14171C]">Impostazioni mappa</span>
-              <span className="tnum text-[11px] text-[#5C6573]">
-                {vehicles.length.toLocaleString('it-IT')} live ({totalActiveLayers} livelli)
+          <div className="liquid-glass-sheet pointer-events-auto w-72 rounded-[22px] border p-3.5 shadow-xl">
+            <div className="mb-2.5 flex items-center justify-between border-b border-black/[0.07] pb-2">
+              <span className="text-[13px] font-semibold text-[#1D1D1F]">Opzioni mappa</span>
+              <span className="tnum text-[11.5px] text-[#636366]">
+                {vehicles.length.toLocaleString('it-IT')} live
               </span>
             </div>
 
-            <div className="space-y-1 text-xs text-[#14171C]">
+            <div className="space-y-1 text-[12.5px] text-[#1D1D1F]">
               {onToggle3dModels && (
                 <button
                   type="button"
                   onClick={onToggle3dModels}
-                  className="flex w-full items-center justify-between rounded-lg px-2 py-1.5 hover:bg-[#F7F8FA] transition cursor-pointer"
+                  className="flex min-h-[36px] w-full items-center justify-between rounded-xl px-2.5 py-1.5 hover:bg-black/[0.04] transition cursor-pointer"
                 >
                   <span>Modelli 3D veicoli</span>
                   <span
-                    className={`inline-flex h-4 w-7 items-center rounded-full p-0.5 transition ${
-                      show3dModels ? 'bg-[#1D4ED8] justify-end' : 'bg-[#D1D5DB] justify-start'
+                    className={`inline-flex h-5 w-9 items-center rounded-full p-0.5 transition ${
+                      show3dModels ? 'bg-[#007AFF] justify-end' : 'bg-black/20 justify-start'
                     }`}
                   >
-                    <span className="h-3 w-3 rounded-full bg-white shadow-2xs" />
+                    <span className="h-4 w-4 rounded-full bg-white shadow-xs" />
                   </span>
                 </button>
               )}
@@ -1217,29 +1414,29 @@ export function FilterHUD({
                 <button
                   type="button"
                   onClick={onToggleMapLabels}
-                  className="flex w-full items-center justify-between rounded-lg px-2 py-1.5 hover:bg-[#F7F8FA] transition cursor-pointer"
+                  className="flex min-h-[36px] w-full items-center justify-between rounded-xl px-2.5 py-1.5 hover:bg-black/[0.04] transition cursor-pointer"
                 >
                   <span>Etichette veicoli</span>
                   <span
-                    className={`inline-flex h-4 w-7 items-center rounded-full p-0.5 transition ${
-                      showMapLabels ? 'bg-[#1D4ED8] justify-end' : 'bg-[#D1D5DB] justify-start'
+                    className={`inline-flex h-5 w-9 items-center rounded-full p-0.5 transition ${
+                      showMapLabels ? 'bg-[#007AFF] justify-end' : 'bg-black/20 justify-start'
                     }`}
                   >
-                    <span className="h-3 w-3 rounded-full bg-white shadow-2xs" />
+                    <span className="h-4 w-4 rounded-full bg-white shadow-xs" />
                   </span>
                 </button>
               )}
 
-              <div className="pt-2 flex items-center justify-between gap-2 border-t border-[#E5E7EB]">
+              <div className="pt-2 flex items-center justify-between gap-2 border-t border-black/[0.07]">
                 <button
                   type="button"
                   onClick={() => {
                     onResetFilters();
                     setOptionsOpen(false);
                   }}
-                  className="flex-1 rounded-lg border border-[#E5E7EB] px-2.5 py-1 text-[11px] font-medium text-[#14171C] hover:bg-[#F7F8FA] cursor-pointer"
+                  className="flex-1 rounded-xl border border-black/[0.08] bg-white/75 px-2.5 py-1.5 text-[11.5px] font-medium text-[#1D1D1F] hover:bg-white cursor-pointer"
                 >
-                  Attiva tutti ({ALL_VEHICLE_TYPES.length})
+                  Attiva mezzi ({ALL_VEHICLE_TYPES.length})
                 </button>
                 {onResetPreferences && (
                   <button
@@ -1248,7 +1445,7 @@ export function FilterHUD({
                       onResetPreferences();
                       setOptionsOpen(false);
                     }}
-                    className="inline-flex items-center gap-1 rounded-lg border border-[#E5E7EB] px-2.5 py-1 text-[11px] font-medium text-[#5C6573] hover:bg-[#F7F8FA] hover:text-[#14171C] cursor-pointer"
+                    className="inline-flex items-center gap-1 rounded-xl border border-black/[0.08] bg-white/75 px-2.5 py-1.5 text-[11.5px] font-medium text-[#636366] hover:bg-white hover:text-[#1D1D1F] cursor-pointer"
                     title="Cancella preferiti, recenti e Casa/Lavoro"
                   >
                     <RotateCcw className="h-3 w-3" />
@@ -1257,57 +1454,53 @@ export function FilterHUD({
                 )}
               </div>
 
-              <div className="mt-2 rounded-lg bg-[#F7F8FA] p-2 text-[11px] text-[#5C6573]">
-                <div className="mb-1 flex items-center gap-1 font-medium text-[#14171C]">
+              <div className="mt-2 rounded-xl bg-black/[0.04] p-2.5 text-[11px] text-[#636366]">
+                <div className="mb-1 flex items-center gap-1 font-medium text-[#1D1D1F]">
                   <Keyboard className="h-3 w-3" />
                   Scorciatoie tastiera
                 </div>
                 <div className="grid grid-cols-2 gap-x-2 gap-y-0.5 text-[11px]">
-                  <span>Ctrl+K / Cerca</span>
-                  <span>P / Percorsi</span>
-                  <span>N / Vicino</span>
-                  <span>L / Posizione</span>
-                  <span>3 / Vista 3D</span>
-                  <span>Esc / Chiudi</span>
+                  <span>Ctrl+K · Cerca</span>
+                  <span>P · Percorsi</span>
+                  <span>N · Vicino</span>
+                  <span>L · Posizione</span>
+                  <span>3 · Vista 3D</span>
+                  <span>Esc · Chiudi</span>
                 </div>
               </div>
             </div>
           </div>
         )}
 
-        <div className="pointer-events-auto flex max-w-full items-center gap-1 overflow-x-auto no-scrollbar rounded-xl border border-[#E5E7EB] bg-white px-2 py-1 shadow-xs">
-          {REGION_PRESETS.map((preset) => (
-            <button
-              key={preset.label}
-              type="button"
-              onClick={() => onFlyToPreset(preset)}
-              className="shrink-0 rounded-lg px-2 py-1 text-[11px] font-medium text-[#5C6573] transition hover:bg-[#F7F8FA] hover:text-[#14171C] cursor-pointer"
-            >
-              {preset.label}
-            </button>
-          ))}
-
-          <div className="mx-1 h-4 w-px shrink-0 bg-[#E5E7EB]" />
-
+        <div className="liquid-glass-pill pointer-events-auto flex items-center gap-1 rounded-full p-1">
           <div
-            className="flex shrink-0 items-center gap-0.5 rounded-lg bg-[#F7F8FA] p-0.5"
+            className="liquid-glass-well relative grid grid-cols-3 items-center rounded-full p-0.5"
             role="group"
             aria-label="Stile mappa"
           >
+            <span
+              aria-hidden="true"
+              className="liquid-glass-active-seg pointer-events-none absolute top-0.5 bottom-0.5 left-0.5 rounded-full transition-transform duration-150 ease-[cubic-bezier(0.22,1,0.36,1)]"
+              style={{
+                width: 'calc((100% - 0.25rem) / 3)',
+                transform: `translateX(${activeMapStyleIndex * 100}%)`,
+              }}
+            />
             {MAP_STYLE_OPTIONS.map((opt) => {
               const active = mapStyle === opt.id;
               return (
                 <button
                   key={opt.id}
                   type="button"
+                  aria-pressed={active}
                   onClick={() => onMapStyleChange(opt.id)}
-                  className={`inline-flex shrink-0 items-center gap-1 rounded-md px-2 py-0.5 text-[11px] font-medium transition cursor-pointer ${
+                  className={`relative z-10 inline-flex h-7 items-center justify-center gap-1 whitespace-nowrap rounded-full px-3 text-[11.5px] transition-colors duration-150 focus:outline-none cursor-pointer ${
                     active
-                      ? 'bg-white text-[#14171C] shadow-2xs'
-                      : 'text-[#5C6573] hover:text-[#14171C]'
+                      ? 'font-semibold text-[#1D1D1F]'
+                      : 'font-medium text-[#636366] hover:text-[#1D1D1F]'
                   }`}
                 >
-                  {opt.id === '3d' && <Layers className="h-3 w-3 text-[#5C6573]" />}
+                  {opt.id === '3d' && <Layers className="h-3 w-3 shrink-0" />}
                   {opt.label}
                 </button>
               );
@@ -1320,10 +1513,10 @@ export function FilterHUD({
               onClick={onLocateMe}
               title="Centra sulla mia posizione"
               aria-label="Centra sulla mia posizione"
-              className={`ml-0.5 inline-flex shrink-0 items-center gap-1 rounded-lg border border-[#E5E7EB] px-2 py-1 text-[11px] font-medium transition cursor-pointer ${
+              className={`inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-full transition cursor-pointer ${
                 locatingUser
-                  ? 'bg-[#EFF6FF] text-[#1D4ED8] border-[#93C5FD] animate-pulse'
-                  : 'text-[#5C6573] hover:bg-[#F7F8FA] hover:text-[#14171C]'
+                  ? 'bg-[#007AFF]/15 text-[#007AFF] animate-pulse'
+                  : 'text-[#636366] hover:bg-black/[0.05] hover:text-[#1D1D1F]'
               }`}
             >
               <LocateFixed className="h-3.5 w-3.5" />
@@ -1335,10 +1528,11 @@ export function FilterHUD({
             onClick={() => setOptionsOpen((prev) => !prev)}
             title="Opzioni mappa"
             aria-label="Opzioni mappa"
-            className={`inline-flex shrink-0 items-center gap-1 rounded-lg px-2 py-1 text-[11px] font-medium transition cursor-pointer ${
+            aria-expanded={optionsOpen}
+            className={`inline-flex h-8 shrink-0 items-center gap-1.5 rounded-full px-3 text-[11.5px] font-medium transition cursor-pointer ${
               optionsOpen
-                ? 'bg-[#14171C] text-white'
-                : 'text-[#5C6573] hover:bg-[#F7F8FA] hover:text-[#14171C]'
+                ? 'bg-[#1D1D1F] text-white shadow-xs'
+                : 'text-[#636366] hover:bg-black/[0.05] hover:text-[#1D1D1F]'
             }`}
           >
             <SlidersHorizontal className="h-3.5 w-3.5" />
@@ -1347,41 +1541,54 @@ export function FilterHUD({
         </div>
       </div>
 
-      {/* Dedicated Mobile Bottom Dock & Full-Width Map/City Popover */}
+      {/* Dedicated Compact Mobile Liquid Glass Bottom Dock */}
       {!hasRightDrawer && (
         <div className="pointer-events-none fixed inset-x-3 bottom-[max(0.75rem,env(safe-area-inset-bottom))] z-20 flex flex-col gap-2 md:hidden">
           {optionsOpen && (
-            <div className="pointer-events-auto max-h-[62dvh] overflow-y-auto overscroll-contain rounded-2xl border border-neutral-200/90 bg-white/95 p-4 shadow-xl backdrop-blur-xl">
+            <div className="liquid-glass-sheet pointer-events-auto max-h-[60dvh] overflow-y-auto overscroll-contain rounded-[26px] border p-4 shadow-xl">
               <div className="mb-3 flex items-center justify-between">
                 <div>
-                  <div className="text-[14px] font-semibold text-[#1D1D1F]">Città e stile mappa</div>
-                  <div className="text-[11.5px] tabular-nums text-[#6E6E73]">
-                    {vehicles.length.toLocaleString('it-IT')} mezzi live · {totalActiveLayers} livelli attivi
+                  <div className="text-[15px] font-semibold text-[#1D1D1F]">Opzioni mappa</div>
+                  <div className="text-[12px] tabular-nums text-[#636366]">
+                    {vehicles.length.toLocaleString('it-IT')} mezzi live · {totalActiveLayers} livelli
                   </div>
                 </div>
                 <button
                   type="button"
                   onClick={() => setOptionsOpen(false)}
                   aria-label="Chiudi opzioni mappa"
-                  className="flex h-8 w-8 items-center justify-center rounded-full bg-neutral-100 text-[#6E6E73] cursor-pointer"
+                  className="flex h-9 w-9 items-center justify-center rounded-full bg-black/[0.06] text-[#636366] cursor-pointer"
                 >
                   <X className="h-4 w-4" />
                 </button>
               </div>
 
-              {/* Map style switcher */}
-              <div className="mb-3 grid grid-cols-3 gap-1 rounded-xl bg-neutral-100 p-1">
+              {/* 3 Map Style Options — Smooth Sliding Pill */}
+              <div
+                className="liquid-glass-well relative mb-3 grid grid-cols-3 items-center rounded-2xl p-1"
+                role="group"
+                aria-label="Stile mappa"
+              >
+                <span
+                  aria-hidden="true"
+                  className="liquid-glass-active-seg pointer-events-none absolute top-1 bottom-1 left-1 rounded-xl transition-transform duration-150 ease-[cubic-bezier(0.22,1,0.36,1)]"
+                  style={{
+                    width: 'calc((100% - 0.5rem) / 3)',
+                    transform: `translateX(${activeMapStyleIndex * 100}%)`,
+                  }}
+                />
                 {MAP_STYLE_OPTIONS.map((opt) => {
                   const active = mapStyle === opt.id;
                   return (
                     <button
                       key={opt.id}
                       type="button"
+                      aria-pressed={active}
                       onClick={() => onMapStyleChange(opt.id)}
-                      className={`min-h-[38px] rounded-lg px-2 py-1.5 text-[12.5px] font-medium transition cursor-pointer ${
+                      className={`relative z-10 min-h-[40px] rounded-xl px-2 py-1.5 text-[13px] transition-colors duration-150 focus:outline-none cursor-pointer ${
                         active
-                          ? 'bg-white text-[#1D1D1F] shadow-xs font-semibold'
-                          : 'text-[#6E6E73]'
+                          ? 'font-semibold text-[#1D1D1F]'
+                          : 'font-medium text-[#636366]'
                       }`}
                     >
                       {opt.label}
@@ -1390,38 +1597,18 @@ export function FilterHUD({
                 })}
               </div>
 
-              {/* Quick-jump city pills */}
-              <div className="mb-3">
-                <div className="mb-1.5 text-[11.5px] font-medium text-[#6E6E73]">Vai a una città</div>
-                <div className="grid grid-cols-3 gap-1.5">
-                  {REGION_PRESETS.map((preset) => (
-                    <button
-                      key={preset.label}
-                      type="button"
-                      onClick={() => {
-                        onFlyToPreset(preset);
-                        setOptionsOpen(false);
-                      }}
-                      className="min-h-[36px] rounded-xl border border-neutral-200/80 bg-neutral-50 px-2 py-1.5 text-[12.5px] font-medium text-[#1D1D1F] active:bg-neutral-200/70 cursor-pointer"
-                    >
-                      {preset.label}
-                    </button>
-                  ))}
-                </div>
-              </div>
-
-              {/* Toggles */}
-              <div className="space-y-1.5 border-t border-neutral-100 pt-2.5 text-[13px] text-[#1D1D1F]">
+              {/* Accessible Toggles */}
+              <div className="space-y-1 border-t border-black/[0.07] pt-2.5 text-[13.5px] text-[#1D1D1F]">
                 {onToggle3dModels && (
                   <button
                     type="button"
                     onClick={onToggle3dModels}
-                    className="flex min-h-[40px] w-full items-center justify-between rounded-xl px-2 py-1.5 active:bg-neutral-100 cursor-pointer"
+                    className="flex min-h-[44px] w-full items-center justify-between rounded-xl px-2.5 py-1.5 active:bg-black/[0.05] cursor-pointer"
                   >
                     <span>Modelli 3D veicoli</span>
                     <span
                       className={`inline-flex h-5 w-9 items-center rounded-full p-0.5 transition ${
-                        show3dModels ? 'bg-[#007AFF] justify-end' : 'bg-neutral-300 justify-start'
+                        show3dModels ? 'bg-[#007AFF] justify-end' : 'bg-black/20 justify-start'
                       }`}
                     >
                       <span className="h-4 w-4 rounded-full bg-white shadow-xs" />
@@ -1433,12 +1620,12 @@ export function FilterHUD({
                   <button
                     type="button"
                     onClick={onToggleMapLabels}
-                    className="flex min-h-[40px] w-full items-center justify-between rounded-xl px-2 py-1.5 active:bg-neutral-100 cursor-pointer"
+                    className="flex min-h-[44px] w-full items-center justify-between rounded-xl px-2.5 py-1.5 active:bg-black/[0.05] cursor-pointer"
                   >
                     <span>Etichette veicoli</span>
                     <span
                       className={`inline-flex h-5 w-9 items-center rounded-full p-0.5 transition ${
-                        showMapLabels ? 'bg-[#007AFF] justify-end' : 'bg-neutral-300 justify-start'
+                        showMapLabels ? 'bg-[#007AFF] justify-end' : 'bg-black/20 justify-start'
                       }`}
                     >
                       <span className="h-4 w-4 rounded-full bg-white shadow-xs" />
@@ -1450,12 +1637,12 @@ export function FilterHUD({
                   <button
                     type="button"
                     onClick={() => {
-                      onResetFilters();
                       setOptionsOpen(false);
+                      setFiltersModalOpen(true);
                     }}
-                    className="min-h-[40px] flex-1 rounded-xl border border-neutral-200 bg-neutral-50 px-3 text-[12.5px] font-medium text-[#1D1D1F] cursor-pointer"
+                    className="min-h-[42px] flex-1 rounded-2xl border border-black/[0.08] bg-white/75 px-3 text-[13px] font-medium text-[#1D1D1F] cursor-pointer"
                   >
-                    Mostra tutti i mezzi
+                    Filtra mezzi e livelli
                   </button>
                   {onResetPreferences && (
                     <button
@@ -1464,7 +1651,7 @@ export function FilterHUD({
                         onResetPreferences();
                         setOptionsOpen(false);
                       }}
-                      className="inline-flex min-h-[40px] items-center gap-1.5 rounded-xl border border-neutral-200 px-3 text-[12.5px] font-medium text-[#6E6E73] cursor-pointer"
+                      className="inline-flex min-h-[42px] items-center gap-1.5 rounded-2xl border border-black/[0.08] bg-white/75 px-3.5 text-[13px] font-medium text-[#636366] cursor-pointer"
                     >
                       <RotateCcw className="h-3.5 w-3.5" />
                       Reset
@@ -1475,74 +1662,44 @@ export function FilterHUD({
             </div>
           )}
 
-          {/* 4-Action Ergonomic Mobile Dock */}
+          {/* Compact Ergonomic Liquid Glass Mobile Dock — Smooth Sliding Pill */}
           <nav
             aria-label="Azioni rapide mappa"
-            className="pointer-events-auto grid grid-cols-4 gap-1 rounded-2xl border border-neutral-200/90 bg-white/95 p-1.5 shadow-[0_8px_24px_rgba(15,23,42,0.12)] backdrop-blur-xl"
+            className="liquid-glass-pill pointer-events-auto relative grid items-center rounded-[26px] p-1"
+            style={{
+              gridTemplateColumns: `repeat(${mobileDockTabs.length}, minmax(0, 1fr))`,
+            }}
           >
-            {onOpenPlanner && (
-              <button
-                type="button"
-                onClick={() => {
-                  setOptionsOpen(false);
-                  onOpenPlanner();
-                }}
-                className={`flex min-h-[46px] flex-col items-center justify-center gap-0.5 rounded-xl px-1 text-[11px] font-medium transition cursor-pointer ${
-                  plannerOpen
-                    ? 'bg-[#007AFF] text-white shadow-xs'
-                    : 'text-[#1D1D1F] active:bg-neutral-100'
-                }`}
-              >
-                <Route className="h-4.5 w-4.5" />
-                <span>Percorsi</span>
-              </button>
-            )}
-            {onOpenNearby && (
-              <button
-                type="button"
-                onClick={() => {
-                  setOptionsOpen(false);
-                  onOpenNearby();
-                }}
-                className={`flex min-h-[46px] flex-col items-center justify-center gap-0.5 rounded-xl px-1 text-[11px] font-medium transition cursor-pointer ${
-                  nearbyOpen
-                    ? 'bg-[#007AFF] text-white shadow-xs'
-                    : 'text-[#1D1D1F] active:bg-neutral-100'
-                }`}
-              >
-                <Compass className="h-4.5 w-4.5" />
-                <span>Vicino</span>
-              </button>
-            )}
-            {onOpenTimetable && (
-              <button
-                type="button"
-                onClick={() => {
-                  setOptionsOpen(false);
-                  onOpenTimetable();
-                }}
-                className={`flex min-h-[46px] flex-col items-center justify-center gap-0.5 rounded-xl px-1 text-[11px] font-medium transition cursor-pointer ${
-                  timetableOpen
-                    ? 'bg-[#007AFF] text-white shadow-xs'
-                    : 'text-[#1D1D1F] active:bg-neutral-100'
-                }`}
-              >
-                <CalendarClock className="h-4.5 w-4.5" />
-                <span>Orari</span>
-              </button>
-            )}
-            <button
-              type="button"
-              onClick={() => setOptionsOpen((prev) => !prev)}
-              className={`flex min-h-[46px] flex-col items-center justify-center gap-0.5 rounded-xl px-1 text-[11px] font-medium transition cursor-pointer ${
-                optionsOpen
-                  ? 'bg-[#1D1D1F] text-white'
-                  : 'text-[#1D1D1F] active:bg-neutral-100'
+            <span
+              aria-hidden="true"
+              className={`liquid-glass-active-seg pointer-events-none absolute top-1 bottom-1 left-1 rounded-[22px] transition-[transform,opacity] duration-150 ease-[cubic-bezier(0.22,1,0.36,1)] ${
+                activeMobileDockIndex >= 0 ? 'opacity-100 scale-100' : 'opacity-0 scale-95'
               }`}
-            >
-              <SlidersHorizontal className="h-4.5 w-4.5" />
-              <span>Mappa</span>
-            </button>
+              style={{
+                width: `calc((100% - 0.5rem) / ${mobileDockTabs.length})`,
+                transform: `translateX(${Math.max(0, activeMobileDockIndex) * 100}%)`,
+              }}
+            />
+            {mobileDockTabs.map((tab) => {
+              const Icon = tab.icon;
+              return (
+                <button
+                  key={tab.id}
+                  type="button"
+                  onClick={tab.onClick}
+                  aria-pressed={tab.active}
+                  aria-expanded={tab.id === 'map-options' ? optionsOpen : undefined}
+                  className={`relative z-10 flex min-h-[46px] flex-col items-center justify-center gap-0.5 rounded-[22px] px-1 text-[11px] transition-colors duration-150 active:scale-95 focus:outline-none cursor-pointer ${
+                    tab.active
+                      ? 'font-semibold text-[#1D1D1F]'
+                      : 'font-medium text-[#636366]'
+                  }`}
+                >
+                  <Icon className="h-4.5 w-4.5" />
+                  <span>{tab.label}</span>
+                </button>
+              );
+            })}
           </nav>
         </div>
       )}

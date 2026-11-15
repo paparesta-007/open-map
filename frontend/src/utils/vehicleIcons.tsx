@@ -248,8 +248,12 @@ function drawTrainIcon(): HTMLCanvasElement {
 function drawCleanCircleBadge(
   type: 'bus' | 'tram' | 'metro',
   text: string,
+  customHex?: string,
+  customFgHex?: string,
 ): HTMLCanvasElement {
-  const { hex, strokeHex } = CATEGORY_THEMES[type];
+  const { hex: defaultHex, strokeHex } = CATEGORY_THEMES[type];
+  const hex = customHex || defaultHex;
+  const fgHex = customFgHex || '#ffffff';
   return createHiDpiCanvas((ctx) => {
     const cx = 32;
     const cy = 32;
@@ -265,14 +269,14 @@ function drawCleanCircleBadge(
     ctx.fill();
 
     ctx.lineWidth = 1.4;
-    ctx.strokeStyle = strokeHex;
+    ctx.strokeStyle = customHex ? 'rgba(0, 0, 0, 0.25)' : strokeHex;
     ctx.stroke();
 
     const cleanText = text.trim().slice(0, 5) || (type === 'metro' ? 'M' : type === 'tram' ? 'T' : 'B');
     const fontSize =
       cleanText.length <= 2 ? 17.5 : cleanText.length === 3 ? 14 : cleanText.length === 4 ? 11.5 : 9.8;
 
-    ctx.fillStyle = '#ffffff';
+    ctx.fillStyle = fgHex;
     ctx.font = `800 ${fontSize}px Inter, system-ui, -apple-system, sans-serif`;
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
@@ -1464,9 +1468,12 @@ export function ensureNumberedCircleSprite(
   map: MapLibreMap,
   type: 'bus' | 'tram' | 'metro',
   label: string,
+  customHex?: string,
+  customFgHex?: string,
 ): string {
   const cleanLabel = label.trim().slice(0, 5) || (type === 'metro' ? 'M' : type === 'tram' ? 'T' : 'B');
-  const spriteId = `badge:${type}:${cleanLabel}`;
+  const hexTag = customHex ? `:${customHex.replace('#', '').toLowerCase()}` : '';
+  const spriteId = `badge:${type}:${cleanLabel}${hexTag}`;
 
   let queue = dynamicBadgeLruByMap.get(map);
   if (!queue) {
@@ -1491,7 +1498,12 @@ export function ensureNumberedCircleSprite(
     }
   }
 
-  registerCanvasSprite(map, spriteId, drawCleanCircleBadge(type, cleanLabel), 3);
+  registerCanvasSprite(
+    map,
+    spriteId,
+    drawCleanCircleBadge(type, cleanLabel, customHex, customFgHex),
+    3,
+  );
   return spriteId;
 }
 
@@ -1731,15 +1743,17 @@ export function VehicleGlyph({
   type,
   isHelicopter,
   inverted = false,
+  monochrome = false,
   className = 'w-4 h-4',
 }: {
   type: VehicleType;
   isHelicopter?: boolean;
   inverted?: boolean;
+  monochrome?: boolean;
   className?: string;
 }) {
-  const color = inverted ? '#ffffff' : CATEGORY_THEMES[type].hex;
-  const inner = inverted ? CATEGORY_THEMES[type].hex : '#ffffff';
+  const color = monochrome ? '#1D1D1F' : inverted ? '#ffffff' : CATEGORY_THEMES[type].hex;
+  const inner = monochrome ? '#ffffff' : inverted ? CATEGORY_THEMES[type].hex : '#ffffff';
 
   if (type === 'aircraft' && isHelicopter) {
     return (

@@ -4,7 +4,6 @@ import type {
   GeoJSONSource,
   Map as MapLibreMap,
 } from 'maplibre-gl';
-import { CATEGORY_THEMES } from '../config/theme';
 import type { TripOption, TripPlannerPoint } from '../types';
 import {
   ensureOverlayAnchors,
@@ -12,6 +11,7 @@ import {
   safeRemoveLayer,
   safeRemoveSource,
 } from '../utils/mapStyles';
+import { resolveTripLegVisual } from '../utils/operatorLogos';
 
 const PLAN_LINES_SRC = 'planned-route-lines-src';
 const PLAN_POINTS_SRC = 'planned-route-points-src';
@@ -24,13 +24,13 @@ const LAYER_POINT_LABELS = 'planned-route-point-labels';
 
 const EMPTY_FC: GeoJSON.FeatureCollection = { type: 'FeatureCollection', features: [] };
 
-function colorForLeg(mode: string, vehicleType?: string): string {
-  if (mode === 'transit' && vehicleType && CATEGORY_THEMES[vehicleType as keyof typeof CATEGORY_THEMES]) {
-    return CATEGORY_THEMES[vehicleType as keyof typeof CATEGORY_THEMES].hex;
+function colorForLeg(leg: TripOption['legs'][number]): string {
+  if (leg.mode === 'transit' || leg.mode === 'micromobility') {
+    return resolveTripLegVisual(leg).lineBg;
   }
-  if (mode === 'car') return '#2563EB';
-  if (mode === 'bike' || mode === 'micromobility') return '#059669';
-  if (mode === 'flight') return '#E11D48';
+  if (leg.mode === 'car') return '#2563EB';
+  if (leg.mode === 'bike') return '#059669';
+  if (leg.mode === 'flight') return '#E11D48';
   return '#475569';
 }
 
@@ -86,7 +86,7 @@ export function buildPlannedRouteGeoJson(
       if (leg.shape.length < 2) continue;
       const coords = leg.shape.map(([lat, lon]) => [lon, lat]);
       const isWalk = leg.mode === 'walk';
-      const color = colorForLeg(leg.mode, leg.vehicleType);
+      const color = colorForLeg(leg);
 
       lineFeatures.push({
         type: 'Feature',

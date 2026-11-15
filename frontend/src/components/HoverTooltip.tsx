@@ -19,13 +19,13 @@ export function HoverTooltip({ info }: { info: HoveredItemInfo | null }) {
   if (info.kind === 'airport') {
     return (
       <div
-        className="pointer-events-none fixed z-30 flex items-center gap-2 rounded-xl border border-neutral-200 bg-[#ffffff] px-2.5 py-1.5 text-neutral-900 shadow-sm"
+        className="pointer-events-none fixed z-30 flex items-center gap-2.5 liquid-glass-pill rounded-2xl px-3 py-2 text-neutral-900"
         style={{ left, top }}
       >
         <Plane className="h-3.5 w-3.5 shrink-0 text-[#E11D48]" />
         <div className="min-w-0">
           <div className="truncate text-xs font-semibold text-neutral-900">{info.name}</div>
-          <div className="font-mono text-[10px] text-neutral-600">
+          <div className="font-mono text-[10.5px] text-neutral-600">
             {info.iata}
             {info.city ? ` · ${info.city}` : ''} · Tabellone live
           </div>
@@ -37,14 +37,14 @@ export function HoverTooltip({ info }: { info: HoveredItemInfo | null }) {
   if (info.kind === 'stop') {
     return (
       <div
-        className="pointer-events-none fixed z-30 flex items-center gap-2 rounded-xl border border-neutral-200 bg-[#ffffff] px-2.5 py-1.5 text-neutral-900 shadow-sm"
+        className="pointer-events-none fixed z-30 flex items-center gap-2.5 liquid-glass-pill rounded-2xl px-3 py-2 text-neutral-900"
         style={{ left, top }}
       >
         <MapPin className="h-3.5 w-3.5 shrink-0 text-neutral-500" />
         <div className="min-w-0">
           <div className="truncate text-xs font-medium text-neutral-900">{info.stopName}</div>
           {info.etaLabel && (
-            <div className="text-[10px] text-neutral-600">{info.etaLabel}</div>
+            <div className="text-[10.5px] text-neutral-600">{info.etaLabel}</div>
           )}
         </div>
       </div>
@@ -54,13 +54,13 @@ export function HoverTooltip({ info }: { info: HoveredItemInfo | null }) {
   if (info.kind === 'fuel') {
     return (
       <div
-        className="pointer-events-none fixed z-30 flex items-center gap-2 rounded-xl border border-amber-200 bg-[#ffffff] px-2.5 py-1.5 text-neutral-900 shadow-sm"
+        className="pointer-events-none fixed z-30 flex items-center gap-2.5 liquid-glass-pill rounded-2xl px-3 py-2 text-neutral-900"
         style={{ left, top }}
       >
         <Fuel className="h-3.5 w-3.5 shrink-0 text-[#D97706]" />
         <div className="min-w-0">
           <div className="truncate text-xs font-semibold text-neutral-900">{info.brand}</div>
-          <div className="truncate font-mono text-[10px] text-neutral-600">
+          <div className="truncate font-mono text-[10.5px] text-neutral-600">
             {info.priceLabel ? `${info.priceLabel} · ` : ''}
             {info.name}
           </div>
@@ -72,13 +72,13 @@ export function HoverTooltip({ info }: { info: HoveredItemInfo | null }) {
   if (info.kind === 'webcam') {
     return (
       <div
-        className="pointer-events-none fixed z-30 flex items-center gap-2 rounded-xl border border-sky-200 bg-[#ffffff] px-2.5 py-1.5 text-neutral-900 shadow-sm"
+        className="pointer-events-none fixed z-30 flex items-center gap-2.5 liquid-glass-pill rounded-2xl px-3 py-2 text-neutral-900"
         style={{ left, top }}
       >
         <Camera className="h-3.5 w-3.5 shrink-0 text-sky-600" />
         <div className="min-w-0">
           <div className="truncate text-xs font-semibold text-neutral-900">{info.title}</div>
-          <div className="truncate text-[10px] text-neutral-600">
+          <div className="truncate text-[10.5px] text-neutral-600">
             {info.city ? `${info.city} · ` : ''}Webcam live
           </div>
         </div>
@@ -89,13 +89,13 @@ export function HoverTooltip({ info }: { info: HoveredItemInfo | null }) {
   if (info.kind === 'parking') {
     return (
       <div
-        className="pointer-events-none fixed z-30 flex items-center gap-2 rounded-xl border border-blue-200 bg-[#ffffff] px-2.5 py-1.5 text-neutral-900 shadow-sm"
+        className="pointer-events-none fixed z-30 flex items-center gap-2.5 liquid-glass-pill rounded-2xl px-3 py-2 text-neutral-900"
         style={{ left, top }}
       >
         <SquareParking className="h-3.5 w-3.5 shrink-0 text-blue-600" />
         <div className="min-w-0">
           <div className="truncate text-xs font-semibold text-neutral-900">{info.name}</div>
-          <div className="truncate text-[10px] text-neutral-600">
+          <div className="truncate text-[10.5px] text-neutral-600">
             {[info.city, info.freeLabel || 'Parcheggio live'].filter(Boolean).join(' · ')}
           </div>
         </div>
@@ -106,13 +106,13 @@ export function HoverTooltip({ info }: { info: HoveredItemInfo | null }) {
   if (info.kind === 'micromobility') {
     return (
       <div
-        className="pointer-events-none fixed z-30 flex items-center gap-2 rounded-xl border border-emerald-200 bg-[#ffffff] px-2.5 py-1.5 text-neutral-900 shadow-sm"
+        className="pointer-events-none fixed z-30 flex items-center gap-2.5 liquid-glass-pill rounded-2xl px-3 py-2 text-neutral-900"
         style={{ left, top }}
       >
         <Bike className="h-3.5 w-3.5 shrink-0 text-emerald-600" />
         <div className="min-w-0">
           <div className="truncate text-xs font-semibold text-neutral-900">{info.title}</div>
-          <div className="truncate text-[10px] text-neutral-600">
+          <div className="truncate text-[10.5px] text-neutral-600">
             {[info.operator, info.subtitle].filter(Boolean).join(' · ')}
           </div>
         </div>
@@ -129,7 +129,7 @@ export function HoverTooltip({ info }: { info: HoveredItemInfo | null }) {
 
   return (
     <div
-      className="pointer-events-none fixed z-30 flex items-center gap-2 rounded-xl border border-neutral-200 bg-[#ffffff] px-2.5 py-1.5 text-neutral-900 shadow-sm"
+      className="pointer-events-none fixed z-30 flex items-center gap-2.5 liquid-glass-pill rounded-2xl px-3 py-2 text-neutral-900"
       style={{ left, top }}
     >
       <VehicleGlyph
@@ -143,10 +143,10 @@ export function HoverTooltip({ info }: { info: HoveredItemInfo | null }) {
             {vehicle.callsign}
           </span>
           {vehicle.speed > 0.5 && (
-            <span className="font-mono text-[10px] text-neutral-500">{speedText}</span>
+            <span className="font-mono text-[10.5px] text-neutral-500">{speedText}</span>
           )}
         </div>
-        <div className="truncate text-[10px] text-neutral-600">
+        <div className="truncate text-[10.5px] text-neutral-600">
           {vehicle.meta?.operator || theme.singularLabel}
           {vehicle.meta?.city ? ` · ${vehicle.meta.city}` : ''}
         </div>

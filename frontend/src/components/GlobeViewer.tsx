@@ -39,6 +39,7 @@ export interface MapCoordinateClickQuery {
 
 interface GlobeViewerProps {
   mapStyle: MapStyle;
+  onMapStyleChange?: (style: MapStyle) => void;
   onCameraChange: (bbox: BoundingBox, altitude: number) => void;
   onSelectVehicle: (vehicleId: string | null) => void;
   onSelectStop?: (stop: StopSelection | null) => void;
@@ -100,6 +101,7 @@ function queryTopInteractivePickId(
 
 export function GlobeViewer({
   mapStyle,
+  onMapStyleChange,
   onCameraChange,
   onSelectVehicle,
   onSelectStop,
@@ -121,7 +123,9 @@ export function GlobeViewer({
   const containerRef = useRef<HTMLDivElement>(null);
   const [mapInstance, setMapInstance] = useState<maplibregl.Map | null>(null);
   const appliedMapStyleRef = useRef<MapStyle>(mapStyle);
+  const programmaticPitchUntilRef = useRef<number>(0);
 
+  const onMapStyleChangeRef = useRef(onMapStyleChange);
   const onCameraChangeRef = useRef(onCameraChange);
   const onSelectVehicleRef = useRef(onSelectVehicle);
   const onSelectStopRef = useRef(onSelectStop);
@@ -137,6 +141,7 @@ export function GlobeViewer({
   const onHoverPickRef = useRef(onHoverPick);
   const onUserPanStartRef = useRef(onUserPanStart);
 
+  onMapStyleChangeRef.current = onMapStyleChange;
   onCameraChangeRef.current = onCameraChange;
   onSelectVehicleRef.current = onSelectVehicle;
   onSelectStopRef.current = onSelectStop;
@@ -194,6 +199,23 @@ export function GlobeViewer({
       }
     };
 
+    const handlePitch = (ev: { originalEvent?: unknown }) => {
+      if (destroyed) return;
+      const now = Date.now();
+      const currentPitch = map.getPitch();
+      const isUserGesture = Boolean(ev?.originalEvent);
+      if (isUserGesture || now >= programmaticPitchUntilRef.current) {
+        if (appliedMapStyleRef.current === 'normal' && currentPitch >= 10 && isUserGesture) {
+          appliedMapStyleRef.current = '3d';
+          onMapStyleChangeRef.current?.('3d');
+        } else if (appliedMapStyleRef.current === '3d' && currentPitch <= 3) {
+          appliedMapStyleRef.current = 'normal';
+          onMapStyleChangeRef.current?.('normal');
+        }
+      }
+      syncBuildingsWithPitch();
+    };
+
     const handleStyleLoad = () => {
       if (destroyed) return;
       applyLightGlobeAtmosphere(map);
@@ -204,7 +226,8 @@ export function GlobeViewer({
     };
 
     map.on('style.load', handleStyleLoad);
-    map.on('pitch', syncBuildingsWithPitch);
+    map.on('pitch', handlePitch);
+    map.on('pitchend', handlePitch);
 
     let debounceTimer: number | null = null;
     const emitBounds = () => {
@@ -452,20 +475,48 @@ export function GlobeViewer({
   // Swap styles ('normal' | 'satellite' | '3d') & smoothly tilt camera for 3D buildings
   useEffect(() => {
     if (!mapInstance) return;
-    if (appliedMapStyleRef.current === mapStyle) return;
+    const prevStyle = appliedMapStyleRef.current;
+    if (prevStyle === mapStyle) return;
     appliedMapStyleRef.current = mapStyle;
+
+    const wasSatellite = prevStyle === 'satellite';
+    const isSatellite = mapStyle === 'satellite';
+    const want3d = mapStyle === '3d';
+    const currentPitch = mapInstance.getPitch();
+
+    if (!wasSatellite && !isSatellite) {
+      mapInstance.setMaxPitch(75);
+      try {
+        if (mapInstance.getLayer('building-3d')) {
+          mapInstance.setLayoutProperty(
+            'building-3d',
+            'visibility',
+            want3d || currentPitch > 8 ? 'visible' : 'none',
+          );
+        }
+      } catch {
+        // Ignore if layer is absent during style swaps
+      }
+      if (want3d && currentPitch < 18) {
+        programmaticPitchUntilRef.current = Date.now() + 850;
+        mapInstance.easeTo({ pitch: 48, duration: 700 });
+      } else if (!want3d && currentPitch > 1) {
+        programmaticPitchUntilRef.current = Date.now() + 700;
+        mapInstance.easeTo({ pitch: 0, duration: 550 });
+      }
+      return;
+    }
 
     let cancelled = false;
     void resolveMapLibreStyle(mapStyle).then((spec) => {
       if (cancelled) return;
-      const isSatellite = mapStyle === 'satellite';
       mapInstance.setMaxPitch(isSatellite ? 0 : 75);
       mapInstance.setStyle(spec);
-      const want3d = mapStyle === '3d';
-      const currentPitch = mapInstance.getPitch();
       if (want3d && currentPitch < 18) {
+        programmaticPitchUntilRef.current = Date.now() + 850;
         mapInstance.easeTo({ pitch: 48, duration: 700 });
       } else if (!want3d && currentPitch > 1) {
+        programmaticPitchUntilRef.current = Date.now() + 500;
         mapInstance.easeTo({ pitch: 0, duration: isSatellite ? 350 : 550 });
       }
     });
