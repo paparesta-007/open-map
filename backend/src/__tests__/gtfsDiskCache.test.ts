@@ -11,6 +11,7 @@ import {
   GtfsDiskCache,
   storageKeyForGtfsUrl,
 } from '../services/gtfsDiskCache.js';
+import { buildCompactGtfsIndex, queryStopsInBBoxFromIndex } from '../utils/gtfsParser.js';
 import { RouteGeometryService } from '../services/routeGeometryService.js';
 import { RouteService } from '../services/routeService.js';
 import { InMemorySpatialStore } from '../store/spatialStore.js';
@@ -520,5 +521,46 @@ describe('GtfsDiskCache & RouteService disk index integration', () => {
     const stopArrB = await cache2.lookupStopsArrivals('nyc-mta-ace', new Set(['S1']));
     expect(stopArrB?.get('S1')?.get('T100')?.sec).toBe(12 * 3600);
     expect(srv.counts().getCount).toBe(getsBeforeColdRead);
+  });
+
+  it('stores gzipped .tsv.gz buckets and compiled binary index.v8.gz with spatial stopGrid', async () => {
+    const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'gtfs-gzip-v8-'));
+    tempDirs.push(tmpDir);
+
+    const srv = await startRangeZipServer(makeSampleGtfsZip('v1'), '"etag-v8"');
+    servers.push(srv);
+
+    const cache = new GtfsDiskCache({ cacheDir: tmpDir, enabled: true, ttlMs: 60_000 });
+    const rawIndex = buildCompactGtfsIndex(
+      new Map([
+        ['stops.txt', 'stop_id,stop_name,stop_lat,stop_lon\nS1,"Porta Nuova",45.0625,7.6785\nS2,"Castello",45.0709,7.6857\n'],
+        ['trips.txt', 'route_id,service_id,trip_id,trip_headsign,direction_id,shape_id\n4U,SVC1,T100,"Falchera",0,SH1\n'],
+        ['shapes.txt', 'shape_id,shape_pt_lat,shape_pt_lon,shape_pt_sequence\nSH1,45.0625,7.6785,1\nSH1,45.0709,7.6857,2\n'],
+      ]),
+    );
+    await cache.saveCompiledIndex('torino-bin', srv.url, rawIndex);
+    await cache.ensureStopTimesIndexed('torino-bin', srv.url);
+
+    const key = storageKeyForGtfsUrl(srv.url);
+    const feedPath = path.join(tmpDir, key);
+    expect(fs.existsSync(path.join(feedPath, 'index.v8.gz'))).toBe(true);
+    expect(fs.existsSync(path.join(feedPath, 'static'))).toBe(false);
+
+    const tripBucketFiles = fs.readdirSync(path.join(feedPath, 'trips'));
+    expect(tripBucketFiles.length).toBeGreaterThan(0);
+    expect(tripBucketFiles.every((f) => f.endsWith('.tsv.gz'))).toBe(true);
+
+    // Cold reload restores Float32Array shapes and stopGrid cleanly
+    const cache2 = new GtfsDiskCache({ cacheDir: tmpDir, enabled: true, ttlMs: 60_000 });
+    const loaded = await cache2.loadCompiledIndex('torino-bin', srv.url);
+    expect(loaded).not.toBeNull();
+    expect(loaded!.shapes.get('SH1')).toBeInstanceOf(Float32Array);
+    expect(loaded!.stopGrid?.size).toBeGreaterThan(0);
+
+    const hits = queryStopsInBBoxFromIndex(loaded!, 45.06, 45.075, 7.67, 7.69);
+    expect(hits.map(([id]) => id).sort()).toEqual(['S1', 'S2']);
+
+    const rows = await cache2.lookupTripStops('torino-bin', 'T100');
+    expect(rows?.length).toBe(3);
   });
 });

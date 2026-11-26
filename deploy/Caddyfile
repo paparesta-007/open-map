@@ -1,0 +1,13 @@
+# Sostituisci api.tuodominio.it con il tuo sottodominio reale (es. api.miosito.it o miosito.duckdns.org)
+# Caddy gestisce automaticamente il certificato HTTPS Let's Encrypt e il proxy WebSocket (/ws).
+
+api.tuodominio.it {
+    encode zstd gzip
+
+    reverse_proxy 127.0.0.1:4000 {
+        header_up Host {host}
+        header_up X-Real-IP {remote_host}
+        header_up X-Forwarded-For {remote_host}
+        header_up X-Forwarded-Proto {scheme}
+    }
+}

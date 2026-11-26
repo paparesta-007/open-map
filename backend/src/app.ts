@@ -1,5 +1,9 @@
+import { promisify } from 'node:util';
+import zlib from 'node:zlib';
 import cors from '@fastify/cors';
 import Fastify, { type FastifyInstance } from 'fastify';
+
+const gzipAsync = promisify(zlib.gzip);
 import { DEFAULT_TRANSIT_FEEDS, type TransitFeedConfig } from './config/transitFeeds.js';
 import type { FlightEnrichmentService } from './services/flightEnrichmentService.js';
 import { AirportService } from './services/airportService.js';
@@ -49,6 +53,45 @@ export async function createServerApp(options?: {
 
   await fastify.register(cors, {
     origin: corsOrigin === '*' ? true : corsOrigin.split(',').map((s) => s.trim()),
+  });
+
+  // Production VM HTTP optimization: gzip compression for JSON/text payloads >= 1 KB + Cache-Control for semi-static endpoints
+  fastify.addHook('onSend', async (request, reply, payload) => {
+    const urlPath = request.url.split('?')[0];
+    if (
+      !reply.getHeader('cache-control') &&
+      (urlPath === '/api/stops/bbox' ||
+        urlPath === '/api/airports/bbox' ||
+        urlPath === '/api/lines/shape')
+    ) {
+      reply.header('cache-control', 'public, max-age=30, stale-while-revalidate=60');
+    }
+
+    const acceptEncoding = String(request.headers['accept-encoding'] || '');
+    if (!acceptEncoding.includes('gzip') || reply.getHeader('content-encoding')) {
+      return payload;
+    }
+
+    const contentType = String(reply.getHeader('content-type') || '');
+    const isCompressible =
+      contentType.includes('application/json') ||
+      contentType.includes('text/') ||
+      contentType === '';
+    if (!isCompressible) return payload;
+
+    const rawBuf =
+      typeof payload === 'string'
+        ? Buffer.from(payload, 'utf8')
+        : Buffer.isBuffer(payload)
+          ? payload
+          : null;
+    if (!rawBuf || rawBuf.length < 1024) return payload;
+
+    const compressed = await gzipAsync(rawBuf, { level: 6 });
+    reply.header('content-encoding', 'gzip');
+    reply.header('vary', 'Accept-Encoding');
+    reply.removeHeader('content-length');
+    return compressed;
   });
 
   const store = new InMemorySpatialStore(options?.ttlMs ?? 120_000);

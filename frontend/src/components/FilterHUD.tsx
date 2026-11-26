@@ -662,7 +662,7 @@ export function FilterHUD({
                   }
                 }}
                 placeholder="Cerca posti, fermate, linee..."
-                className="w-full bg-transparent py-2 pr-2 pl-2 text-[13.5px] text-[#14171C] placeholder-[#9CA3AF] outline-none md:text-xs"
+                className="w-full bg-transparent py-2 pr-2 pl-2 text-[16px] text-[#14171C] placeholder-[#9CA3AF] outline-none md:text-xs"
               />
               {search ? (
                 <button
@@ -1776,6 +1776,55 @@ export function FilterHUD({
                 })}
               </div>
 
+              {/* Tracking Mode Selector on Mobile (Normal / Fast / LiveSim) */}
+              {(onChangeTrackingMode || onToggleLiveSim) && (() => {
+                const activeMode: VehicleTrackingMode =
+                  trackingMode ?? (liveSimEnabled ? 'livesim' : 'normal');
+                const selectMode = (mode: VehicleTrackingMode) => {
+                  if (mode === 'livesim' && activeMode !== 'livesim') {
+                    setLiveSimInfoOpen(true);
+                  }
+                  if (onChangeTrackingMode) {
+                    onChangeTrackingMode(mode);
+                  } else if (onToggleLiveSim && activeMode === 'livesim') {
+                    onToggleLiveSim();
+                  }
+                };
+                return (
+                  <div className="mb-3">
+                    <div className="mb-1.5 px-1 text-[11px] font-semibold uppercase tracking-wider text-[#636366]">
+                      Modalità mappa e fluidità
+                    </div>
+                    <div className="liquid-glass-well grid grid-cols-3 gap-1 rounded-2xl p-1" role="group" aria-label="Modalità tracciamento">
+                      {(
+                        [
+                          { id: 'normal', label: 'Normale' },
+                          { id: 'fast', label: 'Fast' },
+                          { id: 'livesim', label: 'LiveSim' },
+                        ] as Array<{ id: VehicleTrackingMode; label: string }>
+                      ).map((m) => {
+                        const isActive = activeMode === m.id;
+                        return (
+                          <button
+                            key={m.id}
+                            type="button"
+                            aria-pressed={isActive}
+                            onClick={() => selectMode(m.id)}
+                            className={`min-h-[40px] rounded-xl px-2 py-1.5 text-[13px] transition cursor-pointer ${
+                              isActive
+                                ? 'bg-white font-semibold text-[#1D1D1F] shadow-xs'
+                                : 'font-medium text-[#636366]'
+                            }`}
+                          >
+                            {m.label}
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+                );
+              })()}
+
               {/* Accessible Toggles */}
               <div className="space-y-1 border-t border-black/[0.07] pt-2.5 text-[13.5px] text-[#1D1D1F]">
                 {onToggle3dModels && (
@@ -1868,13 +1917,13 @@ export function FilterHUD({
                   onClick={tab.onClick}
                   aria-pressed={tab.active}
                   aria-expanded={tab.id === 'map-options' ? optionsOpen : undefined}
-                  className={`relative z-10 flex min-h-[38px] flex-col items-center justify-center gap-0 rounded-[18px] px-1 py-1 text-[10px] leading-tight transition-colors duration-150 active:scale-95 focus:outline-none cursor-pointer ${
+                  className={`relative z-10 flex min-h-[46px] flex-col items-center justify-center gap-0.5 rounded-[18px] px-1 py-1.5 text-[11px] leading-tight transition-colors duration-150 active:scale-95 focus:outline-none cursor-pointer ${
                     tab.active
                       ? 'font-semibold text-[#1D1D1F]'
                       : 'font-medium text-[#636366]'
                   }`}
                 >
-                  <Icon className="h-3.5 w-3.5" />
+                  <Icon className="h-4 w-4" />
                   <span>{tab.label}</span>
                 </button>
               );

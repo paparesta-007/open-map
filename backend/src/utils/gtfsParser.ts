@@ -81,7 +81,63 @@ export interface CompactGtfsIndex {
   pathways?: Map<string, GtfsPathwayEdge[]>;
   /** Entrances (location_type=2) grouped by parent station_id */
   stationEntrances?: Map<string, string[]>;
+  /** 0.05-degree spatial grid indexing stop_ids for O(visible cells) bbox queries */
+  stopGrid?: Map<number, string[]>;
   createdAt: number;
+}
+
+const STOP_GRID_STEP_DEG = 0.05;
+const STOP_GRID_LON_STRIDE = 7200; // 360 / 0.05
+
+function stopGridCellKey(lat: number, lon: number): number {
+  const latIdx = Math.floor((Math.max(-90, Math.min(89.999999, lat)) + 90) / STOP_GRID_STEP_DEG);
+  const lonIdx = Math.floor((Math.max(-180, Math.min(179.999999, lon)) + 180) / STOP_GRID_STEP_DEG);
+  return latIdx * STOP_GRID_LON_STRIDE + lonIdx;
+}
+
+export function queryStopsInBBoxFromIndex(
+  idx: CompactGtfsIndex,
+  minLat: number,
+  maxLat: number,
+  minLon: number,
+  maxLon: number,
+): Array<[string, GtfsStopMeta]> {
+  const out: Array<[string, GtfsStopMeta]> = [];
+  if (!idx.stopGrid || idx.stopGrid.size === 0 || maxLat - minLat > 2.5 || maxLon - minLon > 2.5) {
+    for (const [stopId, meta] of idx.stops) {
+      if (meta.lat >= minLat && meta.lat <= maxLat && meta.lon >= minLon && meta.lon <= maxLon) {
+        out.push([stopId, meta]);
+      }
+    }
+    return out;
+  }
+
+  const latStart = Math.floor((Math.max(-90, Math.min(89.999999, minLat)) + 90) / STOP_GRID_STEP_DEG);
+  const latEnd = Math.floor((Math.max(-90, Math.min(89.999999, maxLat)) + 90) / STOP_GRID_STEP_DEG);
+  const lonStart = Math.floor((Math.max(-180, Math.min(179.999999, minLon)) + 180) / STOP_GRID_STEP_DEG);
+  const lonEnd = Math.floor((Math.max(-180, Math.min(179.999999, maxLon)) + 180) / STOP_GRID_STEP_DEG);
+
+  for (let la = latStart; la <= latEnd; la++) {
+    const rowBase = la * STOP_GRID_LON_STRIDE;
+    for (let lo = lonStart; lo <= lonEnd; lo++) {
+      const ids = idx.stopGrid.get(rowBase + lo);
+      if (!ids) continue;
+      for (let i = 0; i < ids.length; i++) {
+        const stopId = ids[i];
+        const meta = idx.stops.get(stopId);
+        if (
+          meta &&
+          meta.lat >= minLat &&
+          meta.lat <= maxLat &&
+          meta.lon >= minLon &&
+          meta.lon <= maxLon
+        ) {
+          out.push([stopId, meta]);
+        }
+      }
+    }
+  }
+  return out;
 }
 
 export function parseCsvLine(line: string): string[] {
@@ -419,6 +475,17 @@ export function buildCompactGtfsIndex(files: Map<string, string>): CompactGtfsIn
     }
   }
 
+  const stopGrid = new Map<number, string[]>();
+  for (const [stopId, sm] of stops) {
+    const key = stopGridCellKey(sm.lat, sm.lon);
+    let list = stopGrid.get(key);
+    if (!list) {
+      list = [];
+      stopGrid.set(key, list);
+    }
+    list.push(stopId);
+  }
+
   return {
     routes,
     stops,
@@ -432,6 +499,7 @@ export function buildCompactGtfsIndex(files: Map<string, string>): CompactGtfsIn
     levels: levels.size > 0 ? levels : undefined,
     pathways: pathways.size > 0 ? pathways : undefined,
     stationEntrances: stationEntrances.size > 0 ? stationEntrances : undefined,
+    stopGrid: stopGrid.size > 0 ? stopGrid : undefined,
     createdAt: Date.now(),
   };
 }

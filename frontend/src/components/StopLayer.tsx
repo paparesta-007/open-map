@@ -75,42 +75,87 @@ const EMPTY_FC: GeoJSON.FeatureCollection = {
 export function StopLayer({ map, bbox, altitude, selectedStopId, visible = true }: StopLayerProps) {
   const [stops, setStops] = useState<MapStopPin[]>([]);
   const fcRef = useRef<GeoJSON.FeatureCollection>(EMPTY_FC);
+  const fetchedCacheRef = useRef<{
+    bbox: BoundingBox;
+    onlyTrainStations: boolean;
+    fetchedAt: number;
+  } | null>(null);
 
   useEffect(() => {
     if (!visible || altitude > RAIL_STATION_MAX_ALTITUDE_M) {
+      fetchedCacheRef.current = null;
       setStops([]);
       return;
     }
 
     const onlyTrainStations = altitude > STOP_LAYER_MAX_ALTITUDE_M;
+
+    // Compute actual viewport bounds (not the 50km-padded aircraft bbox)
+    let viewBBox = bbox;
+    let centerLat = (bbox.minLat + bbox.maxLat) / 2;
+    let centerLon = (bbox.minLon + bbox.maxLon) / 2;
+    try {
+      const b = map.getBounds();
+      const c = map.getCenter();
+      if (b && c) {
+        centerLat = c.lat;
+        centerLon = c.lng;
+        if (onlyTrainStations) {
+          viewBBox = {
+            minLat: b.getSouth(),
+            maxLat: b.getNorth(),
+            minLon: b.getWest(),
+            maxLon: b.getEast(),
+          };
+        } else {
+          viewBBox = {
+            minLat: Math.max(b.getSouth(), c.lat - 0.12),
+            maxLat: Math.min(b.getNorth(), c.lat + 0.12),
+            minLon: Math.max(b.getWest(), c.lng - 0.16),
+            maxLon: Math.min(b.getEast(), c.lng + 0.16),
+          };
+        }
+      }
+    } catch {
+      // Fallback to provided bbox
+    }
+
+    // Reuse already-fetched padded area on small pans so StopLayer doesn't spam HTTP requests
+    const cached = fetchedCacheRef.current;
+    if (
+      cached &&
+      cached.onlyTrainStations === onlyTrainStations &&
+      Date.now() - cached.fetchedAt < 60_000 &&
+      viewBBox.minLat >= cached.bbox.minLat &&
+      viewBBox.maxLat <= cached.bbox.maxLat &&
+      viewBBox.minLon >= cached.bbox.minLon &&
+      viewBBox.maxLon <= cached.bbox.maxLon
+    ) {
+      return;
+    }
+
+    // Pad fetch box by 25% (capped safely below backend's 0.35°x0.45° regional rail threshold)
+    const latPad = (viewBBox.maxLat - viewBBox.minLat) * 0.25;
+    const lonPad = (viewBBox.maxLon - viewBBox.minLon) * 0.25;
+    const queryBBox: BoundingBox = onlyTrainStations
+      ? {
+          minLat: viewBBox.minLat - latPad,
+          maxLat: viewBBox.maxLat + latPad,
+          minLon: viewBBox.minLon - lonPad,
+          maxLon: viewBBox.maxLon + lonPad,
+        }
+      : {
+          minLat: Math.max(viewBBox.minLat - latPad, centerLat - 0.15),
+          maxLat: Math.min(viewBBox.maxLat + latPad, centerLat + 0.15),
+          minLon: Math.max(viewBBox.minLon - lonPad, centerLon - 0.2),
+          maxLon: Math.min(viewBBox.maxLon + lonPad, centerLon + 0.2),
+        };
+
+    const isCoarseMobile =
+      typeof window !== 'undefined' && Boolean(window.matchMedia?.('(pointer: coarse)').matches);
     const controller = new AbortController();
     const timer = window.setTimeout(async () => {
       try {
-        // Use actual viewport bounds (not the 50km-padded aircraft bbox) so urban bus/tram/metro stops are never suppressed by regional rail mode.
-        let queryBBox = bbox;
-        try {
-          const b = map.getBounds();
-          const c = map.getCenter();
-          if (b && c) {
-            if (onlyTrainStations) {
-              queryBBox = {
-                minLat: b.getSouth(),
-                maxLat: b.getNorth(),
-                minLon: b.getWest(),
-                maxLon: b.getEast(),
-              };
-            } else {
-              queryBBox = {
-                minLat: Math.max(b.getSouth(), c.lat - 0.12),
-                maxLat: Math.min(b.getNorth(), c.lat + 0.12),
-                minLon: Math.max(b.getWest(), c.lng - 0.16),
-                maxLon: Math.min(b.getEast(), c.lng + 0.16),
-              };
-            }
-          }
-        } catch {
-          // Fallback to provided bbox
-        }
         const params = new URLSearchParams({
           minLat: queryBBox.minLat.toFixed(5),
           maxLat: queryBBox.maxLat.toFixed(5),
@@ -126,12 +171,17 @@ export function StopLayer({ map, bbox, altitude, selectedStopId, visible = true 
         if (!res.ok) return;
         const json = (await res.json()) as { stops?: MapStopPin[] };
         if (!controller.signal.aborted) {
+          fetchedCacheRef.current = {
+            bbox: queryBBox,
+            onlyTrainStations,
+            fetchedAt: Date.now(),
+          };
           setStops(json.stops ?? []);
         }
       } catch {
         // Ignore abort / transient errors
       }
-    }, 180);
+    }, isCoarseMobile ? 260 : 180);
 
     return () => {
       controller.abort();
@@ -295,11 +345,15 @@ export function StopLayer({ map, bbox, altitude, selectedStopId, visible = true 
         }
       }
 
+      const maxStreetLabels =
+        typeof window !== 'undefined' && Boolean(window.matchMedia?.('(pointer: coarse)').matches)
+          ? 12
+          : 20;
       const pickId = `stop::${encodeURIComponent(s.stopId)}::${encodeURIComponent(s.stopName)}::${encodeURIComponent(s.stopCode || '')}::${encodeURIComponent(s.feedId)}::${s.lat}::${s.lon}`;
       const wantsLabel =
         isSelected ||
         (cellRank === 0 &&
-          ((showStreetLabels && i < 20) ||
+          ((showStreetLabels && i < maxStreetLabels) ||
             (s.vehicleType === 'train' && showRailLabels && i < 16)));
       const cleanName = formatStopMapLabel(s.stopName);
       const label = wantsLabel

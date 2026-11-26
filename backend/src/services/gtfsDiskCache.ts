@@ -3,11 +3,18 @@ import fs from 'node:fs';
 import fsp from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { parseCsvLine } from '../utils/gtfsParser.js';
+import { promisify } from 'node:util';
+import v8 from 'node:v8';
+import zlib from 'node:zlib';
+import { parseCsvLine, type CompactGtfsIndex } from '../utils/gtfsParser.js';
 import { streamZipEntryLines } from '../utils/zipSelectiveExtractor.js';
+
+const gzipAsync = promisify(zlib.gzip);
+const gunzipAsync = promisify(zlib.gunzip);
 
 const MODULE_DIR = path.dirname(fileURLToPath(import.meta.url));
 export const DEFAULT_GTFS_CACHE_DIR = path.resolve(MODULE_DIR, '../../.cache/gtfs');
+const COMPILED_INDEX_VERSION = 2;
 
 export interface DiskStopTimeEntry {
   stopId: string;
@@ -27,7 +34,9 @@ export interface FeedDiskMeta {
   lastModified?: string;
   contentLength?: string;
   indexedAt: number;
+  lastAccessedAt?: number;
   staticReady: boolean;
+  compiledIndexVersion?: number;
   stopTimesReady: boolean;
   bucketCount: number;
   rowCount?: number;
@@ -37,11 +46,18 @@ export interface GtfsDiskCacheOptions {
   cacheDir?: string;
   enabled?: boolean;
   ttlMs?: number;
+  maxDiskMb?: number;
 }
 
-const DEFAULT_TTL_MS = 6 * 60 * 60 * 1000;
+const DEFAULT_TTL_MS = Math.max(
+  60_000,
+  Number(process.env.GTFS_CACHE_TTL_MS || 24 * 60 * 60 * 1000),
+);
+const DEFAULT_MAX_DISK_MB = Math.max(0, Number(process.env.GTFS_CACHE_MAX_MB || 650));
 const BUCKET_COUNT = 64;
 const FLUSH_BATCH_ROWS = 16_000;
+const MAX_BUCKET_RAM_ENTRIES = 48;
+const MAX_BUCKET_RAM_BYTES = 32 * 1024 * 1024;
 
 function fnv1aBucket(value: string): string {
   let hash = 0x811c9dc5;
@@ -71,12 +87,16 @@ export class GtfsDiskCache {
   readonly cacheDir: string;
   readonly enabled: boolean;
   readonly ttlMs: number;
+  readonly maxDiskBytes: number;
 
   private readonly metaCache = new Map<string, FeedDiskMeta>();
   private readonly inFlightIndex = new Map<string, Promise<boolean>>();
   private readonly feedStorageKeys = new Map<string, string>();
+  private readonly bucketRamCache = new Map<string, { text: string; bytes: number }>();
+  private bucketRamBytes = 0;
   private feedMapLoaded = false;
   private feedMapWriteChain: Promise<void> = Promise.resolve();
+  private evictionInFlight = false;
 
   constructor(options?: GtfsDiskCacheOptions) {
     this.cacheDir =
@@ -86,6 +106,8 @@ export class GtfsDiskCache {
     this.enabled =
       options?.enabled ?? (!process.env.VITEST && process.env.GTFS_DISK_CACHE !== 'false');
     this.ttlMs = options?.ttlMs ?? DEFAULT_TTL_MS;
+    const maxMb = options?.maxDiskMb ?? DEFAULT_MAX_DISK_MB;
+    this.maxDiskBytes = maxMb > 0 ? maxMb * 1024 * 1024 : 0;
   }
 
   private feedMapPath(): string {
@@ -152,6 +174,159 @@ export class GtfsDiskCache {
 
   private stopsDir(storageKey: string): string {
     return path.join(this.storageDir(storageKey), 'stops');
+  }
+
+  private compiledIndexPath(storageKey: string): string {
+    return path.join(this.storageDir(storageKey), 'index.v8.gz');
+  }
+
+  private getBucketFromRam(cacheKey: string): string | undefined {
+    const hit = this.bucketRamCache.get(cacheKey);
+    if (!hit) return undefined;
+    // Refresh LRU position
+    this.bucketRamCache.delete(cacheKey);
+    this.bucketRamCache.set(cacheKey, hit);
+    return hit.text;
+  }
+
+  private setBucketInRam(cacheKey: string, text: string): void {
+    const bytes = text.length * 2;
+    if (bytes > MAX_BUCKET_RAM_BYTES / 2) return;
+    const existing = this.bucketRamCache.get(cacheKey);
+    if (existing) {
+      this.bucketRamBytes -= existing.bytes;
+      this.bucketRamCache.delete(cacheKey);
+    }
+    this.bucketRamCache.set(cacheKey, { text, bytes });
+    this.bucketRamBytes += bytes;
+    while (
+      this.bucketRamCache.size > MAX_BUCKET_RAM_ENTRIES ||
+      this.bucketRamBytes > MAX_BUCKET_RAM_BYTES
+    ) {
+      const oldestKey = this.bucketRamCache.keys().next().value;
+      if (oldestKey === undefined) break;
+      const oldest = this.bucketRamCache.get(oldestKey);
+      if (oldest) this.bucketRamBytes -= oldest.bytes;
+      this.bucketRamCache.delete(oldestKey);
+    }
+  }
+
+  private invalidateBucketRamForStorage(storageKey: string): void {
+    const prefix = `${this.storageDir(storageKey)}${path.sep}`;
+    for (const [k, v] of this.bucketRamCache) {
+      if (k.startsWith(prefix)) {
+        this.bucketRamBytes -= v.bytes;
+        this.bucketRamCache.delete(k);
+      }
+    }
+  }
+
+  private async readBucketContent(dirPath: string, bucket: string): Promise<string | null> {
+    const cacheKey = `${dirPath}${path.sep}b_${bucket}`;
+    const ramHit = this.getBucketFromRam(cacheKey);
+    if (ramHit !== undefined) return ramHit;
+
+    const gzPath = path.join(dirPath, `b_${bucket}.tsv.gz`);
+    try {
+      const gzBuf = await fsp.readFile(gzPath);
+      const rawBuf = await gunzipAsync(gzBuf);
+      const text = rawBuf.toString('utf8');
+      this.setBucketInRam(cacheKey, text);
+      return text;
+    } catch (err) {
+      if ((err as NodeJS.ErrnoException).code !== 'ENOENT') {
+        throw err;
+      }
+    }
+
+    // Backwards-compatible fallback for legacy uncompressed .tsv buckets
+    const rawPath = path.join(dirPath, `b_${bucket}.tsv`);
+    try {
+      const text = await fsp.readFile(rawPath, 'utf8');
+      this.setBucketInRam(cacheKey, text);
+      return text;
+    } catch (err) {
+      if ((err as NodeJS.ErrnoException).code === 'ENOENT') {
+        return null;
+      }
+      throw err;
+    }
+  }
+
+  private async compressDirBucketsToGzip(dirPath: string): Promise<void> {
+    const entries = await fsp.readdir(dirPath);
+    for (const name of entries) {
+      if (!name.endsWith('.tsv')) continue;
+      const rawPath = path.join(dirPath, name);
+      const rawBuf = await fsp.readFile(rawPath);
+      const gzBuf = await gzipAsync(rawBuf, { level: 6 });
+      await fsp.writeFile(`${rawPath}.gz`, gzBuf);
+      await fsp.unlink(rawPath);
+    }
+  }
+
+  private async computeDirSizeBytes(dirPath: string): Promise<number> {
+    let total = 0;
+    try {
+      const entries = await fsp.readdir(dirPath, { withFileTypes: true });
+      for (const e of entries) {
+        const full = path.join(dirPath, e.name);
+        if (e.isDirectory()) {
+          total += await this.computeDirSizeBytes(full);
+        } else if (e.isFile()) {
+          const st = await fsp.stat(full).catch(() => null);
+          if (st) total += st.size;
+        }
+      }
+    } catch {
+      // Ignore concurrent deletions
+    }
+    return total;
+  }
+
+  /**
+   * Enforces the configured VM disk budget by evicting least-recently-used feed cache directories
+   * whenever total cache size exceeds `maxDiskBytes`.
+   */
+  async enforceDiskBudget(protectStorageKey?: string): Promise<void> {
+    if (!this.enabled || this.maxDiskBytes <= 0 || this.evictionInFlight) return;
+    this.evictionInFlight = true;
+    try {
+      const entries = await fsp.readdir(this.cacheDir, { withFileTypes: true }).catch(() => []);
+      const dirs: Array<{ name: string; fullPath: string; size: number; lastUsed: number }> = [];
+      let totalBytes = 0;
+      for (const e of entries) {
+        if (!e.isDirectory() || e.name.startsWith('.')) continue;
+        const fullPath = path.join(this.cacheDir, e.name);
+        const size = await this.computeDirSizeBytes(fullPath);
+        totalBytes += size;
+        let lastUsed = 0;
+        try {
+          const raw = await fsp.readFile(path.join(fullPath, 'meta.json'), 'utf8');
+          const m = JSON.parse(raw) as FeedDiskMeta;
+          lastUsed = m.lastAccessedAt ?? m.indexedAt ?? 0;
+        } catch {
+          const st = await fsp.stat(fullPath).catch(() => null);
+          lastUsed = st?.mtimeMs ?? 0;
+        }
+        dirs.push({ name: e.name, fullPath, size, lastUsed });
+      }
+      if (totalBytes <= this.maxDiskBytes) return;
+
+      const targetBytes = Math.floor(this.maxDiskBytes * 0.85);
+      dirs.sort((a, b) => a.lastUsed - b.lastUsed);
+      const protectedSafe = protectStorageKey ? this.sanitizeKey(protectStorageKey) : undefined;
+      for (const d of dirs) {
+        if (totalBytes <= targetBytes) break;
+        if (protectedSafe && d.name === protectedSafe) continue;
+        await fsp.rm(d.fullPath, { recursive: true, force: true }).catch(() => undefined);
+        this.metaCache.delete(d.name);
+        this.invalidateBucketRamForStorage(d.name);
+        totalBytes -= d.size;
+      }
+    } finally {
+      this.evictionInFlight = false;
+    }
   }
 
   private async resolveReadKey(feedId: string, url?: string): Promise<string> {
@@ -246,6 +421,85 @@ export class GtfsDiskCache {
       return true;
     }
     return false;
+  }
+
+  /**
+   * Loads a pre-compiled binary `CompactGtfsIndex` (`v8.serialize` + `gzip`) from disk (~15-30ms)
+   * avoiding hundreds of milliseconds of CSV parsing on cold starts.
+   */
+  async loadCompiledIndex(
+    feedId: string,
+    url: string,
+    headers: Record<string, string> = {},
+  ): Promise<CompactGtfsIndex | null> {
+    if (!this.enabled) return null;
+    await this.rememberFeedUrlKey(feedId, url);
+    const storageKey = await this.resolveReadKey(feedId, url);
+    const meta = await this.readMeta(feedId, url);
+    if (!meta?.staticReady || meta.compiledIndexVersion !== COMPILED_INDEX_VERSION) return null;
+    const fresh = await this.ensureMetaStillFresh(storageKey, meta, url, headers);
+    if (!fresh) return null;
+
+    try {
+      const gzBuf = await fsp.readFile(this.compiledIndexPath(storageKey));
+      const rawBuf = await gunzipAsync(gzBuf);
+      const parsed = v8.deserialize(rawBuf) as CompactGtfsIndex;
+      if (parsed && parsed.stops instanceof Map && parsed.trips instanceof Map) {
+        parsed.createdAt = Date.now();
+        return parsed;
+      }
+      return null;
+    } catch {
+      return null;
+    }
+  }
+
+  /**
+   * Persists a compiled `CompactGtfsIndex` as a compact gzipped V8 snapshot (`index.v8.gz`),
+   * removing raw uncompressed `static/*.txt` files to save ~90-95% disk space.
+   */
+  async saveCompiledIndex(
+    feedId: string,
+    url: string,
+    index: CompactGtfsIndex,
+    headers: Record<string, string> = {},
+  ): Promise<void> {
+    if (!this.enabled) return;
+    try {
+      const storageKey = await this.rememberFeedUrlKey(feedId, url);
+      const dir = this.storageDir(storageKey);
+      await fsp.mkdir(dir, { recursive: true });
+      const rawBuf = v8.serialize(index);
+      const gzBuf = await gzipAsync(rawBuf, { level: 4 });
+      const targetPath = this.compiledIndexPath(storageKey);
+      const tmpPath = `${targetPath}.${process.pid}.${Date.now()}.tmp`;
+      await fsp.writeFile(tmpPath, gzBuf);
+      await fsp.rename(tmpPath, targetPath);
+
+      // Remove redundant raw static/*.txt files once binary snapshot is safely committed
+      await fsp.rm(this.staticDir(storageKey), { recursive: true, force: true }).catch(() => undefined);
+
+      const prev = await this.readMeta(feedId, url);
+      const remote = await this.fetchRemoteMetadata(url, headers);
+      const urlChanged = Boolean(prev && prev.url !== url);
+      await this.writeMeta(storageKey, {
+        feedId: storageKey,
+        url,
+        etag: remote.etag ?? prev?.etag,
+        lastModified: remote.lastModified ?? prev?.lastModified,
+        contentLength: remote.contentLength ?? prev?.contentLength,
+        indexedAt: Date.now(),
+        lastAccessedAt: Date.now(),
+        staticReady: true,
+        compiledIndexVersion: COMPILED_INDEX_VERSION,
+        stopTimesReady: urlChanged ? false : Boolean(prev?.stopTimesReady),
+        bucketCount: BUCKET_COUNT,
+        rowCount: prev?.rowCount,
+      });
+      void this.enforceDiskBudget(storageKey);
+    } catch {
+      // Disk write failure must not impact live API responses
+    }
   }
 
   async loadStaticFiles(
@@ -450,12 +704,18 @@ export class GtfsDiskCache {
           return false;
         }
 
+        await Promise.all([
+          this.compressDirBucketsToGzip(tmpTrips),
+          this.compressDirBucketsToGzip(tmpStops),
+        ]);
+
         const finalTrips = this.tripsDir(urlStorageKey);
         const finalStops = this.stopsDir(urlStorageKey);
         await fsp.rm(finalTrips, { recursive: true, force: true });
         await fsp.rm(finalStops, { recursive: true, force: true });
         await fsp.rename(tmpTrips, finalTrips);
         await fsp.rename(tmpStops, finalStops);
+        this.invalidateBucketRamForStorage(urlStorageKey);
 
         const prev = await this.readMeta(feedId, url);
         const remote = await this.fetchRemoteMetadata(url, headers);
@@ -466,11 +726,14 @@ export class GtfsDiskCache {
           lastModified: remote.lastModified ?? prev?.lastModified,
           contentLength: remote.contentLength ?? prev?.contentLength,
           indexedAt: Date.now(),
+          lastAccessedAt: Date.now(),
           staticReady: Boolean(prev?.staticReady),
+          compiledIndexVersion: prev?.compiledIndexVersion,
           stopTimesReady: true,
           bucketCount: BUCKET_COUNT,
           rowCount,
         });
+        void this.enforceDiskBudget(urlStorageKey);
         return true;
       } catch {
         await fsp.rm(tmpTrips, { recursive: true, force: true }).catch(() => undefined);
@@ -498,9 +761,9 @@ export class GtfsDiskCache {
     const meta = await this.readMeta(feedId);
     if (!meta?.stopTimesReady) return null;
 
-    const bucketPath = path.join(this.tripsDir(storageKey), `b_${fnv1aBucket(tripId)}.tsv`);
     try {
-      const content = await fsp.readFile(bucketPath, 'utf8');
+      const content = await this.readBucketContent(this.tripsDir(storageKey), fnv1aBucket(tripId));
+      if (content === null) return [];
       const prefix = `${tripId}\t`;
       const rows: DiskStopTimeEntry[] = [];
       let pos = 0;
@@ -525,10 +788,7 @@ export class GtfsDiskCache {
       }
       rows.sort((a, b) => a.sequence - b.sequence);
       return rows;
-    } catch (err) {
-      if ((err as NodeJS.ErrnoException).code === 'ENOENT') {
-        return [];
-      }
+    } catch {
       return null;
     }
   }
@@ -557,14 +817,8 @@ export class GtfsDiskCache {
     try {
       await Promise.all(
         Array.from(byBucket.entries()).map(async ([bucket, wantedTrips]) => {
-          const bucketPath = path.join(this.tripsDir(storageKey), `b_${bucket}.tsv`);
-          let content = '';
-          try {
-            content = await fsp.readFile(bucketPath, 'utf8');
-          } catch (err) {
-            if ((err as NodeJS.ErrnoException).code === 'ENOENT') return;
-            throw err;
-          }
+          const content = await this.readBucketContent(this.tripsDir(storageKey), bucket);
+          if (!content) return;
           let pos = 0;
           while (pos < content.length) {
             const nl = content.indexOf('\n', pos);
@@ -632,14 +886,8 @@ export class GtfsDiskCache {
     try {
       await Promise.all(
         Array.from(byBucket.entries()).map(async ([bucket, wantedStops]) => {
-          const bucketPath = path.join(this.stopsDir(storageKey), `b_${bucket}.tsv`);
-          let content = '';
-          try {
-            content = await fsp.readFile(bucketPath, 'utf8');
-          } catch (err) {
-            if ((err as NodeJS.ErrnoException).code === 'ENOENT') return;
-            throw err;
-          }
+          const content = await this.readBucketContent(this.stopsDir(storageKey), bucket);
+          if (!content) return;
           let pos = 0;
           while (pos < content.length) {
             const nl = content.indexOf('\n', pos);

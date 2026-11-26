@@ -846,8 +846,8 @@ export function VehicleLayer({
                 ? 0.78
                 : 0.84;
 
-      let labelBudget = MAX_VISIBLE_LABELS;
-      let surface3dBudget = MAX_SURFACE_3D_MODELS;
+      let labelBudget = isCoarseMobile ? 22 : MAX_VISIBLE_LABELS;
+      let surface3dBudget = isCoarseMobile ? 24 : MAX_SURFACE_3D_MODELS;
       const vehicleFeatures: GeoJSON.Feature[] = [];
       const coneFeatures: GeoJSON.Feature[] = [];
       const models3dFeatures: GeoJSON.Feature[] = [];

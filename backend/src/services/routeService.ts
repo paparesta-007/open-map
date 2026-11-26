@@ -38,6 +38,7 @@ import {
   getActiveServiceIdsForDate,
   getZonedDayInfo,
   parseCsvLine,
+  queryStopsInBBoxFromIndex,
   type CompactGtfsIndex,
   type GtfsStopMeta,
 } from '../utils/gtfsParser.js';
@@ -73,7 +74,10 @@ interface CachedTripUpdatesFeed {
   fetchedAt: number;
 }
 
-const STATIC_TTL_MS = 6 * 60 * 60 * 1000; // 6 hours
+const STATIC_TTL_MS = Math.max(
+  60_000,
+  Number(process.env.GTFS_STATIC_TTL_MS || 24 * 60 * 60 * 1000),
+); // 24 hours (configurable for VM)
 const TRIP_UPDATES_TTL_MS = 20_000;       // 20 seconds
 const RESOLVED_TTL_MS = 15_000;           // 15 seconds
 const STATIC_GTFS_FILES = [
@@ -889,6 +893,8 @@ export class RouteService {
     const prioritySet = new Set(PRIORITY_PREWARM_FEED_IDS);
     const targets: TransitFeedConfig[] = [];
 
+    const prewarmAll = process.env.GTFS_PREWARM_ALL === 'true';
+
     if (explicitIds) {
       for (const id of explicitIds) {
         const cfg = this.feedsById.get(id);
@@ -896,7 +902,7 @@ export class RouteService {
           targets.push(cfg);
         }
       }
-    } else {
+    } else if (prewarmAll) {
       for (const cfg of this.feedsById.values()) {
         if (!cfg.staticGtfsUrl || cfg.staticGtfsUrl.startsWith('http://localhost')) continue;
         targets.push(cfg);
@@ -906,6 +912,14 @@ export class RouteService {
         const bPrio = prioritySet.has(b.id) ? 0 : b.country === 'IT' ? 1 : 2;
         return aPrio - bPrio;
       });
+    } else {
+      // VM-friendly default: only prewarm priority feeds at startup; all other cities load on-demand
+      for (const id of PRIORITY_PREWARM_FEED_IDS) {
+        const cfg = this.feedsById.get(id);
+        if (cfg?.staticGtfsUrl && !cfg.staticGtfsUrl.startsWith('http://localhost')) {
+          targets.push(cfg);
+        }
+      }
     }
 
     if (targets.length === 0) return;
@@ -919,24 +933,32 @@ export class RouteService {
         if (warmInRam) {
           await this.loadStaticIndex(cfg);
         } else {
-          let files = await this.diskCache.loadStaticFiles(
+          const compiled = await this.diskCache.loadCompiledIndex(
             cfg.id,
             cfg.staticGtfsUrl!,
-            STATIC_GTFS_FILES,
             cfg.headers ?? {},
           );
-          if (!files) {
-            files = await fetchSelectiveZipEntries(
+          if (!compiled) {
+            let files = await this.diskCache.loadStaticFiles(
+              cfg.id,
               cfg.staticGtfsUrl!,
               STATIC_GTFS_FILES,
               cfg.headers ?? {},
-              22_000,
             );
+            if (!files) {
+              files = await fetchSelectiveZipEntries(
+                cfg.staticGtfsUrl!,
+                STATIC_GTFS_FILES,
+                cfg.headers ?? {},
+                22_000,
+              );
+            }
             if (files.size > 0) {
-              await this.diskCache.saveStaticFiles(
+              const built = buildCompactGtfsIndex(files);
+              await this.diskCache.saveCompiledIndex(
                 cfg.id,
                 cfg.staticGtfsUrl!,
-                files,
+                built,
                 cfg.headers ?? {},
               );
             }
@@ -1644,32 +1666,31 @@ export class RouteService {
         const idx = await this.loadStaticIndex(cfg);
         if (!idx) return;
 
-        for (const [stopId, meta] of idx.stops as Map<string, GtfsStopMeta>) {
-          if (
-            meta.lat >= bbox.minLat &&
-            meta.lat <= bbox.maxLat &&
-            meta.lon >= bbox.minLon &&
-            meta.lon <= bbox.maxLon
-          ) {
-            // Skip explicit platform sub-stops (:platform:1, :p:2) so tracks don't clutter station pins
-            if (/:(platform:|p:)/i.test(stopId)) continue;
-            // Skip parent :station wrapper if the canonical base stopId (used by trip-updates) is also present
-            const baseId = RouteService.canonicalStationBaseId(stopId);
-            if ((meta.locationType === 1 || /:station$/i.test(stopId)) && baseId !== stopId && idx.stops.has(baseId)) {
-              continue;
-            }
-            const vehicleType = this.resolveStopVehicleType(feedId, stopId, meta.name, cfg, idx);
-            rawStops.push({
-              stopId,
-              stopCode: meta.code,
-              stopName: meta.name,
-              desc: meta.desc,
-              feedId,
-              vehicleType,
-              lat: meta.lat,
-              lon: meta.lon,
-            });
+        for (const [stopId, meta] of queryStopsInBBoxFromIndex(
+          idx,
+          bbox.minLat,
+          bbox.maxLat,
+          bbox.minLon,
+          bbox.maxLon,
+        )) {
+          // Skip explicit platform sub-stops (:platform:1, :p:2) so tracks don't clutter station pins
+          if (/:(platform:|p:)/i.test(stopId)) continue;
+          // Skip parent :station wrapper if the canonical base stopId (used by trip-updates) is also present
+          const baseId = RouteService.canonicalStationBaseId(stopId);
+          if ((meta.locationType === 1 || /:station$/i.test(stopId)) && baseId !== stopId && idx.stops.has(baseId)) {
+            continue;
           }
+          const vehicleType = this.resolveStopVehicleType(feedId, stopId, meta.name, cfg, idx);
+          rawStops.push({
+            stopId,
+            stopCode: meta.code,
+            stopName: meta.name,
+            desc: meta.desc,
+            feedId,
+            vehicleType,
+            lat: meta.lat,
+            lon: meta.lon,
+          });
         }
       }),
     );
@@ -7528,32 +7549,35 @@ export class RouteService {
 
     const promise = (async () => {
       try {
-        let files = await this.diskCache.loadStaticFiles(
+        let index = await this.diskCache.loadCompiledIndex(
           feedCfg.id,
           feedCfg.staticGtfsUrl!,
-          STATIC_GTFS_FILES,
           feedCfg.headers ?? {},
         );
-        let fetchedFromNetwork = false;
-        if (!files) {
-          files = await fetchSelectiveZipEntries(
+        if (!index) {
+          let files = await this.diskCache.loadStaticFiles(
+            feedCfg.id,
             feedCfg.staticGtfsUrl!,
             STATIC_GTFS_FILES,
             feedCfg.headers ?? {},
-            22_000,
           );
-          fetchedFromNetwork = true;
-        }
-        if (files.size === 0) return null;
-        if (fetchedFromNetwork) {
-          await this.diskCache.saveStaticFiles(
+          if (!files) {
+            files = await fetchSelectiveZipEntries(
+              feedCfg.staticGtfsUrl!,
+              STATIC_GTFS_FILES,
+              feedCfg.headers ?? {},
+              22_000,
+            );
+          }
+          if (files.size === 0) return null;
+          index = buildCompactGtfsIndex(files);
+          await this.diskCache.saveCompiledIndex(
             feedCfg.id,
             feedCfg.staticGtfsUrl!,
-            files,
+            index,
             feedCfg.headers ?? {},
           );
         }
-        const index = buildCompactGtfsIndex(files);
         const overrides = this.stopTypeOverrides.get(feedCfg.id);
         if (overrides) {
           const metroIds = index.metroStopIds ?? new Set<string>();

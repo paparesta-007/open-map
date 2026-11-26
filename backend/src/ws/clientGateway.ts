@@ -11,6 +11,8 @@ interface ClientSession {
   filters: VehicleType[];
   search?: string;
   hasSubscribed: boolean;
+  lastSnapshotSig?: string;
+  lastSentAt?: number;
 }
 
 const VALID_TYPES = new Set<VehicleType>(['aircraft', 'ship', 'train', 'metro', 'tram', 'bus']);
@@ -44,7 +46,13 @@ export class ClientGateway {
   ) {
     this.store = store;
     this.broadcastIntervalMs = broadcastIntervalMs;
-    this.wss = new WebSocketServer({ server, path: '/ws' });
+    this.wss = new WebSocketServer({
+      server,
+      path: '/ws',
+      perMessageDeflate: {
+        threshold: 1024,
+      },
+    });
     this.setupListeners();
   }
 
@@ -92,6 +100,7 @@ export class ClientGateway {
               this.onViewportFocus?.(lat, lon, { aircraft: wantsAircraft, ship: wantsShip });
             }
 
+            session.lastSnapshotSig = undefined;
             this.sendSnapshot(session);
           }
         } catch {
@@ -126,6 +135,15 @@ export class ClientGateway {
 
   getClientCount(): number {
     return this.clients.size;
+  }
+
+  getActiveViewports(): BoundingBox[] {
+    const boxes: BoundingBox[] = [];
+    for (const session of this.clients.values()) {
+      if (session.ws.readyState !== WebSocket.OPEN || !session.hasSubscribed) continue;
+      boxes.push(session.bbox);
+    }
+    return boxes;
   }
 
   private computeSessionCenter(session: ClientSession): { lat: number; lon: number } {
@@ -244,10 +262,27 @@ export class ClientGateway {
       }
     }
 
+    const now = Date.now();
+    // Lightweight signature to skip redundant WebSocket frames when nothing moved in the viewport
+    let sig = `${vehicles.length}|`;
+    for (let i = 0; i < vehicles.length; i++) {
+      const v = vehicles[i];
+      sig += `${v.id}:${v.updatedAt}:${Math.round(v.lat * 1e4)},${Math.round(v.lon * 1e4)};`;
+    }
+    if (
+      session.lastSnapshotSig === sig &&
+      session.lastSentAt !== undefined &&
+      now - session.lastSentAt < 10_000
+    ) {
+      return;
+    }
+    session.lastSnapshotSig = sig;
+    session.lastSentAt = now;
+
     session.ws.send(
       JSON.stringify({
         type: 'snapshot',
-        timestamp: Date.now(),
+        timestamp: now,
         stats: this.store.getStats(),
         vehicles,
       }),

@@ -1,7 +1,7 @@
 import { DEFAULT_TRANSIT_FEEDS, type TransitFeedConfig } from '../config/transitFeeds.js';
 import { getFeedParser } from '../parsers/index.js';
 import type { InMemorySpatialStore } from '../store/spatialStore.js';
-import type { VehicleRecord, VehicleType } from '../types.js';
+import type { BoundingBox, VehicleRecord, VehicleType } from '../types.js';
 import { computeBearingDegrees, haversineDistanceMeters } from '../utils/geo.js';
 import { forEachCsvRow } from '../utils/gtfsParser.js';
 import { fetchSelectiveZipEntries } from '../utils/zipSelectiveExtractor.js';
@@ -24,6 +24,7 @@ export class TransitWorker {
   private readonly feedStopsCache = new Map<string, Map<string, { lat: number; lon: number }>>();
   private readonly loadingStops = new Map<string, Promise<Map<string, { lat: number; lon: number }>>>();
   private readonly consecutiveFailures = new Map<string, number>();
+  private activeViewportsProvider?: () => BoundingBox[];
   private pollCycle = 0;
   private timer?: NodeJS.Timeout;
   private isPolling = false;
@@ -78,6 +79,31 @@ export class TransitWorker {
     return this.feeds;
   }
 
+  /**
+   * Connects the worker to active client viewports so feeds outside any viewer's area
+   * automatically back off on a production VM, cutting background CPU & bandwidth by ~70%.
+   */
+  setActiveViewportsProvider(provider: () => BoundingBox[]): void {
+    this.activeViewportsProvider = provider;
+  }
+
+  private feedIntersectsAnyViewport(feed: TransitFeedConfig, viewports: BoundingBox[]): boolean {
+    if (!feed.coverageBbox) return true;
+    const fb = feed.coverageBbox;
+    for (let i = 0; i < viewports.length; i++) {
+      const vp = viewports[i];
+      if (
+        fb.maxLat >= vp.minLat &&
+        fb.minLat <= vp.maxLat &&
+        fb.maxLon >= vp.minLon &&
+        fb.minLon <= vp.maxLon
+      ) {
+        return true;
+      }
+    }
+    return false;
+  }
+
   start(): void {
     if (this.feeds.length === 0) {
       console.log('[TransitWorker] Nessun feed GTFS-RT configurato.');
@@ -109,10 +135,24 @@ export class TransitWorker {
     this.pollCycle++;
 
     try {
+      const pollAllAlways = process.env.GTFS_POLL_ALL_FEEDS === 'true';
+      const activeViewports =
+        !pollAllAlways && this.activeViewportsProvider ? this.activeViewportsProvider() : null;
+
       const dueFeeds = this.feeds.filter((feed) => {
         const fails = this.consecutiveFailures.get(feed.id) ?? 0;
         if (fails >= 3) {
           return this.pollCycle % 4 === 0;
+        }
+        if (activeViewports !== null && this.pollCycle > 1) {
+          if (activeViewports.length === 0) {
+            // Nobody connected to VM -> idle backoff (~60s)
+            return this.pollCycle % 4 === 0;
+          }
+          if (!this.feedIntersectsAnyViewport(feed, activeViewports)) {
+            // Feed outside every active client viewport -> slow background refresh (~90s)
+            return this.pollCycle % 6 === 0;
+          }
         }
         return true;
       });

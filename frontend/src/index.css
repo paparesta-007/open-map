@@ -135,6 +135,12 @@ body,
   }
 }
 
+button,
+a,
+select {
+  touch-action: manipulation;
+}
+
 button:focus-visible,
 a:focus-visible,
 select:focus-visible {

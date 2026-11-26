@@ -20,7 +20,14 @@ import { adaptLocalUrlForLan, isLanDevOrigin } from './useStopArrivals';
 
 const DEFAULT_WS_HOST =
   typeof window !== 'undefined' && window.location.hostname ? window.location.hostname : 'localhost';
-const RAW_ENV_WS = (import.meta.env.VITE_WS_URL as string | undefined) || '';
+const RAW_ENV_WS =
+  (import.meta.env.VITE_WS_URL as string | undefined) ||
+  ((import.meta.env.VITE_API_URL as string | undefined)
+    ? `${(import.meta.env.VITE_API_URL as string)
+        .replace(/\/+$/, '')
+        .replace(/^https:/i, 'wss:')
+        .replace(/^http:/i, 'ws:')}/ws`
+    : '');
 const WS_POINTS_LOCAL = !RAW_ENV_WS || /\/\/(localhost|127\.0\.0\.1)(?=[:/]|$)/i.test(RAW_ENV_WS);
 const DEFAULT_WS_URL =
   isLanDevOrigin() && WS_POINTS_LOCAL && typeof window !== 'undefined'

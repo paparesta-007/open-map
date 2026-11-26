@@ -42,6 +42,7 @@ async function bootstrap(): Promise<void> {
   });
 
   const transitWorker = new TransitWorker(store);
+  transitWorker.setActiveViewportsProvider(() => gateway.getActiveViewports());
   routeService.registerFeeds(transitWorker.getFeeds());
   const scheduleWorker = new ScheduleWorker(store, routeService);
 
