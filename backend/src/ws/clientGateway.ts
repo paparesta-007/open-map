@@ -24,12 +24,17 @@ const DEFAULT_BBOX: BoundingBox = {
   maxLon: 180,
 };
 
+export interface ViewportFocusTypes {
+  aircraft: boolean;
+  ship: boolean;
+}
+
 export class ClientGateway {
   private readonly store: InMemorySpatialStore;
   private readonly wss: WebSocketServer;
   private readonly clients = new Map<WebSocket, ClientSession>();
   private readonly broadcastIntervalMs: number;
-  private onViewportFocus?: (lat: number, lon: number) => void;
+  private onViewportFocus?: (lat: number, lon: number, activeTypes: ViewportFocusTypes) => void;
   private timer?: NodeJS.Timeout;
 
   constructor(
@@ -43,7 +48,9 @@ export class ClientGateway {
     this.setupListeners();
   }
 
-  setViewportFocusListener(listener: (lat: number, lon: number) => void): void {
+  setViewportFocusListener(
+    listener: (lat: number, lon: number, activeTypes: ViewportFocusTypes) => void,
+  ): void {
     this.onViewportFocus = listener;
   }
 
@@ -53,7 +60,7 @@ export class ClientGateway {
         ws,
         bbox: { ...DEFAULT_BBOX },
         altitude: 4_000_000,
-        filters: ['aircraft', 'ship', 'train', 'metro', 'tram', 'bus'],
+        filters: ['train', 'metro', 'tram', 'bus'],
         hasSubscribed: false,
       };
       this.clients.set(ws, session);
@@ -78,9 +85,11 @@ export class ClientGateway {
             }
             session.search = typeof msg.search === 'string' ? msg.search : undefined;
 
-            if (session.altitude < 3_500_000 && session.filters.includes('aircraft')) {
+            const wantsAircraft = session.filters.includes('aircraft');
+            const wantsShip = session.filters.includes('ship');
+            if (session.altitude < 3_500_000 && (wantsAircraft || wantsShip)) {
               const { lat, lon } = this.computeSessionCenter(session);
-              this.onViewportFocus?.(lat, lon);
+              this.onViewportFocus?.(lat, lon, { aircraft: wantsAircraft, ship: wantsShip });
             }
 
             this.sendSnapshot(session);
@@ -128,10 +137,17 @@ export class ClientGateway {
     return { lat, lon };
   }
 
-  getActiveFocusPoints(): HubPoint[] {
+  hasActiveSubscribersFor(type: VehicleType): boolean {
+    for (const session of this.clients.values()) {
+      if (session.filters.includes(type)) return true;
+    }
+    return false;
+  }
+
+  getActiveFocusPoints(type: 'aircraft' | 'ship' = 'aircraft'): HubPoint[] {
     const points: HubPoint[] = [];
     for (const session of this.clients.values()) {
-      if (!session.filters.includes('aircraft')) continue;
+      if (!session.filters.includes(type)) continue;
       if (session.altitude > 4_000_000) continue;
       const { lat, lon } = this.computeSessionCenter(session);
       points.push({ lat, lon, radiusNm: 250 });
@@ -155,29 +171,78 @@ export class ClientGateway {
                 ? 180
                 : 120;
 
-    // Medium/wide view declutter: show only trains & aircraft above 22km unless user isolated urban/ship filters;
-    // zoom in <= 22km to reveal all buses, pullman, trams, metros and ships without bloating snapshots/memory.
+    // Medium/wide view declutter: keep trains, long-distance coaches & aircraft as full icons above 22km,
+    // plus a capped sample of urban/regional vehicles up to 1.800km so regional views show crisp dots.
     const shouldDeclutter = session.hasSubscribed && !session.search?.trim();
     const hasMacroFilter =
       session.filters.includes('aircraft') || session.filters.includes('train');
-    const effectiveFilters = shouldDeclutter
-      ? session.filters.filter((type) => {
-          if (session.altitude > MEDIUM_VIEW_URBAN_ALTITUDE_M && hasMacroFilter) {
-            if (type === 'bus' || type === 'tram' || type === 'metro' || type === 'ship') {
-              return false;
-            }
-          }
-          if (type === 'train' && session.altitude > HIGH_VIEW_RAIL_ALTITUDE_M) {
-            return false;
-          }
-          return true;
-        })
+    const isRegionalDotZoom =
+      shouldDeclutter &&
+      session.altitude > MEDIUM_VIEW_URBAN_ALTITUDE_M &&
+      session.altitude <= HIGH_VIEW_RAIL_ALTITUDE_M &&
+      hasMacroFilter;
+    const isContinentalDeclutter =
+      shouldDeclutter && session.altitude > HIGH_VIEW_RAIL_ALTITUDE_M && hasMacroFilter;
+
+    const effectiveFilters = isContinentalDeclutter
+      ? session.filters.filter(
+          (type) =>
+            type !== 'bus' &&
+            type !== 'tram' &&
+            type !== 'metro' &&
+            type !== 'ship' &&
+            type !== 'train',
+        )
       : session.filters;
 
-    const vehicles =
-      effectiveFilters.length === 0
-        ? []
-        : this.store.queryBBox(session.bbox, effectiveFilters, maxResults, session.search);
+    let vehicles: ReturnType<InMemorySpatialStore['queryBBox']> = [];
+    if (effectiveFilters.length > 0) {
+      if (isRegionalDotZoom) {
+        const macroTypes = effectiveFilters.filter(
+          (t) => t === 'aircraft' || t === 'train',
+        );
+        const urbanDotTypes = effectiveFilters.filter(
+          (t) => t === 'bus' || t === 'tram' || t === 'metro' || t === 'ship',
+        );
+        const seen = new Set<string>();
+        const pushUnique = (list: typeof vehicles) => {
+          for (const v of list) {
+            if (!seen.has(v.id)) {
+              seen.add(v.id);
+              vehicles.push(v);
+            }
+          }
+        };
+        if (macroTypes.length > 0) {
+          pushUnique(
+            this.store.queryBBox(session.bbox, macroTypes, maxResults, session.search),
+          );
+        }
+        if (effectiveFilters.includes('bus')) {
+          pushUnique(
+            this.store.queryBBox(
+              session.bbox,
+              ['bus'],
+              Math.min(80, maxResults),
+              session.search,
+              true,
+            ),
+          );
+        }
+        if (urbanDotTypes.length > 0) {
+          pushUnique(
+            this.store.queryBBox(session.bbox, urbanDotTypes, 180, session.search),
+          );
+        }
+      } else {
+        vehicles = this.store.queryBBox(
+          session.bbox,
+          effectiveFilters,
+          maxResults,
+          session.search,
+        );
+      }
+    }
 
     session.ws.send(
       JSON.stringify({

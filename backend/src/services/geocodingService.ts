@@ -13,27 +13,46 @@ const LOCAL_CITY_GAZETTEER: LocalCityEntry[] = [
   { name: 'Torino', subtitle: 'Piemonte, Italia', lat: 45.0703, lon: 7.6869 },
   { name: 'Torino Porta Nuova', subtitle: 'Stazione FS, Torino', lat: 45.0616, lon: 7.6789 },
   { name: 'Torino Porta Susa', subtitle: 'Stazione AV/Metro, Torino', lat: 45.0725, lon: 7.6656 },
+  { name: 'Stazione Porta Nuova', subtitle: 'Stazione FS, Torino', lat: 45.0616, lon: 7.6789 },
+  { name: 'Stazione Porta Susa', subtitle: 'Stazione AV/Metro, Torino', lat: 45.0725, lon: 7.6656 },
+  { name: 'Carmagnola', subtitle: 'Piemonte, Italia', lat: 44.8478, lon: 7.7183 },
+  { name: 'Carmagnola Stazione', subtitle: 'Stazione FS, Carmagnola', lat: 44.8485, lon: 7.7174 },
   { name: 'Milano', subtitle: 'Lombardia, Italia', lat: 45.4642, lon: 9.19 },
   { name: 'Milano Centrale', subtitle: 'Stazione FS, Milano', lat: 45.4859, lon: 9.2043 },
+  { name: 'Stazione Centrale Milano', subtitle: 'Stazione FS, Milano', lat: 45.4859, lon: 9.2043 },
   { name: 'Roma', subtitle: 'Lazio, Italia', lat: 41.9028, lon: 12.4964 },
   { name: 'Roma Termini', subtitle: 'Stazione FS, Roma', lat: 41.9009, lon: 12.502 },
+  { name: 'Stazione Termini', subtitle: 'Stazione FS, Roma', lat: 41.9009, lon: 12.502 },
+  { name: 'Roma Tiburtina', subtitle: 'Stazione AV/FS, Roma', lat: 41.9102, lon: 12.5312 },
   { name: 'Napoli', subtitle: 'Campania, Italia', lat: 40.8518, lon: 14.2681 },
   { name: 'Napoli Centrale', subtitle: 'Stazione FS, Napoli', lat: 40.8528, lon: 14.2725 },
   { name: 'Genova', subtitle: 'Liguria, Italia', lat: 44.4056, lon: 8.9463 },
+  { name: 'Genova Piazza Principe', subtitle: 'Stazione FS, Genova', lat: 44.4172, lon: 8.9216 },
+  { name: 'Genova Brignole', subtitle: 'Stazione FS, Genova', lat: 44.4063, lon: 8.9472 },
   { name: 'Bologna', subtitle: 'Emilia-Romagna, Italia', lat: 44.4949, lon: 11.3426 },
+  { name: 'Bologna Centrale', subtitle: 'Stazione FS, Bologna', lat: 44.5058, lon: 11.3431 },
   { name: 'Firenze', subtitle: 'Toscana, Italia', lat: 43.7696, lon: 11.2558 },
+  { name: 'Firenze Santa Maria Novella', subtitle: 'Stazione FS, Firenze', lat: 43.7765, lon: 11.248 },
   { name: 'Venezia', subtitle: 'Veneto, Italia', lat: 45.4408, lon: 12.3155 },
+  { name: 'Venezia Santa Lucia', subtitle: 'Stazione FS, Venezia', lat: 45.4411, lon: 12.3211 },
+  { name: 'Venezia Mestre', subtitle: 'Stazione FS, Venezia Mestre', lat: 45.4828, lon: 12.2325 },
   { name: 'Verona', subtitle: 'Veneto, Italia', lat: 45.4384, lon: 10.9916 },
+  { name: 'Verona Porta Nuova', subtitle: 'Stazione FS, Verona', lat: 45.4287, lon: 10.9823 },
   { name: 'Padova', subtitle: 'Veneto, Italia', lat: 45.4064, lon: 11.8768 },
+  { name: 'Padova Stazione', subtitle: 'Stazione FS, Padova', lat: 45.4175, lon: 11.8797 },
   { name: 'Bari', subtitle: 'Puglia, Italia', lat: 41.1171, lon: 16.8719 },
+  { name: 'Bari Centrale', subtitle: 'Stazione FS, Bari', lat: 41.1179, lon: 16.8698 },
   { name: 'Palermo', subtitle: 'Sicilia, Italia', lat: 38.1157, lon: 13.3615 },
+  { name: 'Palermo Centrale', subtitle: 'Stazione FS, Palermo', lat: 38.1098, lon: 13.3672 },
   { name: 'Catania', subtitle: 'Sicilia, Italia', lat: 37.5079, lon: 15.083 },
+  { name: 'Catania Centrale', subtitle: 'Stazione FS, Catania', lat: 37.5076, lon: 15.0991 },
   { name: 'Cagliari', subtitle: 'Sardegna, Italia', lat: 39.2238, lon: 9.1217 },
   { name: 'Brescia', subtitle: 'Lombardia, Italia', lat: 45.5416, lon: 10.2118 },
   { name: 'Bergamo', subtitle: 'Lombardia, Italia', lat: 45.6983, lon: 9.6773 },
   { name: 'Parma', subtitle: 'Emilia-Romagna, Italia', lat: 44.8015, lon: 10.3279 },
   { name: 'Modena', subtitle: 'Emilia-Romagna, Italia', lat: 44.6471, lon: 10.9252 },
   { name: 'Trieste', subtitle: 'Friuli-Venezia Giulia, Italia', lat: 45.6495, lon: 13.7768 },
+  { name: 'Trieste Centrale', subtitle: 'Stazione FS, Trieste', lat: 45.6575, lon: 13.7725 },
   { name: 'Trento', subtitle: 'Trentino-Alto Adige, Italia', lat: 46.0748, lon: 11.1217 },
   { name: 'Bolzano', subtitle: 'Alto Adige, Italia', lat: 46.4983, lon: 11.3548 },
   { name: 'Aosta', subtitle: "Valle d'Aosta, Italia", lat: 45.7376, lon: 7.3156 },
@@ -225,12 +244,21 @@ export class GeocodingService {
     }
 
     const lower = clean.toLowerCase();
+    const queryTokens = lower.split(/\s+/).filter(Boolean);
+    const hasStationQuery = queryTokens.some((t) => /^(stazione|staz|fs|ferrovia|ferroviaria|treno)$/i.test(t));
 
     const localHits: Array<{ place: PlaceSearchResult; score: number }> = [];
     for (const c of LOCAL_CITY_GAZETTEER) {
       const nameL = c.name.toLowerCase();
-      if (!nameL.includes(lower) && !c.subtitle.toLowerCase().includes(lower)) continue;
+      const subL = c.subtitle.toLowerCase();
+      const haystack = `${nameL} ${subL}`;
+      const allTokensMatch = queryTokens.every((t) => haystack.includes(t));
+      if (!allTokensMatch && !nameL.includes(lower) && !subL.includes(lower)) continue;
+
+      const isStation = subL.includes('stazione') || nameL.includes('stazione');
       let score = nameL === lower ? 100 : nameL.startsWith(lower) ? 80 : 50;
+      if (allTokensMatch) score += 20;
+      if (hasStationQuery && isStation) score += 60;
       if (refLat !== undefined && refLon !== undefined) {
         const dKm = haversineDistanceMeters(refLat, refLon, c.lat, c.lon) / 1000;
         score -= Math.min(18, dKm * 0.02);
@@ -240,7 +268,7 @@ export class GeocodingService {
           id: `local:${nameL.replace(/\s+/g, '-')}`,
           name: c.name,
           subtitle: c.subtitle,
-          kind: c.subtitle.includes('Stazione') ? 'station' : 'city',
+          kind: isStation ? 'station' : 'city',
           lat: c.lat,
           lon: c.lon,
         },

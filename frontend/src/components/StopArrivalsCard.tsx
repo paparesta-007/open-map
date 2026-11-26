@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from 'react';
-import { Bell, CalendarClock, ChevronDown, ChevronUp, MapPin, X } from 'lucide-react';
+import { Bell, CalendarClock, ChevronDown, ChevronUp, MapPin, Maximize2, X } from 'lucide-react';
 import { CATEGORY_THEMES } from '../config/theme';
 import type { StopArrivalsResponse, StopSelection } from '../types';
 import { formatClockTime, formatCompactMinutes, formatDelayStatus } from '../utils/routeFormatting';
@@ -12,7 +12,25 @@ import { OperatorBadge, resolveOperatorLogo, resolveRoadmapColor } from '../util
 import { VehicleGlyph } from '../utils/vehicleIcons';
 import type { TripSelectionFallback } from '../App';
 import { CardActionBar } from './CardActionBar';
-import { ResponsiveSheet } from './ResponsiveSheet';
+import { PlatformBadge } from './PlatformBadge';
+import { ResponsiveSheet, useMobileSheet } from './ResponsiveSheet';
+
+function MobileStopExpandButton({ totalCount }: { totalCount: number }) {
+  const { isMobile, snap, requestSnap } = useMobileSheet();
+  if (!isMobile || snap === 'full' || totalCount <= 3) return null;
+  return (
+    <div className="px-4 py-2">
+      <button
+        type="button"
+        onClick={() => requestSnap('full')}
+        className="flex w-full items-center justify-center gap-1.5 rounded-full border border-black/[0.08] bg-black/[0.04] px-3 py-1.5 text-[12px] font-semibold text-[#1D1D1F] transition hover:bg-black/[0.08] cursor-pointer"
+      >
+        <Maximize2 className="h-3.5 w-3.5 text-[#636366]" />
+        <span>Mostra tutti gli orari ({totalCount})</span>
+      </button>
+    </div>
+  );
+}
 
 interface StopArrivalsCardProps {
   stop: StopSelection;
@@ -54,6 +72,14 @@ export function StopArrivalsCard({
   const [movementTab, setMovementTab] = useState<'departure' | 'arrival'>('departure');
   const [passedShownCount, setPassedShownCount] = useState(0);
   const [upcomingLimit, setUpcomingLimit] = useState(STOP_ARRIVALS_CHUNK);
+  const [ledToggle, setLedToggle] = useState(false);
+
+  useEffect(() => {
+    const timer = window.setInterval(() => {
+      setLedToggle((prev) => !prev);
+    }, 650);
+    return () => window.clearInterval(timer);
+  }, []);
 
   useEffect(() => {
     setMovementTab('departure');
@@ -110,8 +136,12 @@ export function StopArrivalsCard({
   const { passedArrivals, upcomingArrivals } = useMemo(() => {
     const passed: typeof lineFiltered = [];
     const upcoming: typeof lineFiltered = [];
+    const nowMs = Date.now();
     for (const a of lineFiltered) {
-      if (a.isPassed) passed.push(a);
+      const tMs = a.realTimeMs ?? a.scheduledTimeMs;
+      const isEffectivelyPassed =
+        a.isPassed || (typeof tMs === 'number' && tMs < nowMs - 90_000);
+      if (isEffectivelyPassed) passed.push({ ...a, isPassed: true });
       else upcoming.push(a);
     }
     const byTimeAsc = (
@@ -217,26 +247,44 @@ export function StopArrivalsCard({
     return { metroVisualByLine: byLine, stationMetroVisuals: deduped };
   }, [allArrivals, data?.lineShapes, lines, stationFeedId, stationLat, stationLon]);
 
+  const isTrainStop = useMemo(
+    () =>
+      Boolean(data?.arrivals.some((a) => a.vehicleType === 'train')) ||
+      Boolean(data?.lineShapes?.some((ls) => ls.vehicleType === 'train')) ||
+      /:(station|platform:|p:)/i.test(stop.stopId) ||
+      /train|rail|ferrovie|trenitalia|italo|sncf|rfi/i.test(stop.feedId || data?.feedId || '') ||
+      hasMovementTabs ||
+      /^(?:STAZIONE\s+|STAZ\.\s+|TORINO\s+PORTA|MILANO\s+CENTRALE|ROMA\s+TERMINI|FIRENZE\s+S\.M)/i.test(title.trim()),
+    [data?.arrivals, data?.feedId, data?.lineShapes, hasMovementTabs, stop.feedId, stop.stopId, title],
+  );
+
   const visibleSiblings = useMemo(
     () =>
-      (data?.siblingStops ?? [])
-        .filter((s) => Boolean(s.directionLabel) || !/:platform:/i.test(s.stopCode || s.stopId))
-        .slice(0, 3),
-    [data?.siblingStops],
+      isTrainStop
+        ? []
+        : (data?.siblingStops ?? [])
+            .filter(
+              (s) =>
+                typeof s.directionLabel === 'string' &&
+                !s.directionLabel.includes('StopPoint') &&
+                !/:platform:/i.test(s.stopCode || s.stopId),
+            )
+            .slice(0, 3),
+    [data?.siblingStops, isTrainStop],
   );
 
   return (
     <ResponsiveSheet onClose={onClose} initialSnap="half" ariaLabel="Orari fermata">
       {/* Header */}
-      <div className="border-b border-black/[0.06] px-4 pt-3 pb-2.5">
+      <div className="border-b border-black/[0.06] px-4 pt-2.5 pb-2">
         <div className="flex items-start justify-between gap-2">
-          <div className="min-w-0">
+          <div className="min-w-0 flex-1">
             <div className="flex flex-wrap items-center gap-1.5 text-xs text-neutral-500">
               <span className="inline-flex items-center gap-1 font-medium text-neutral-700">
                 <MapPin className="h-3.5 w-3.5 text-neutral-400" />
                 #{cleanCode}
               </span>
-              {data?.directionLabel && (
+              {!isTrainStop && data?.directionLabel && (
                 <span>· {data.directionLabel.replace(/^Dir\.\s*/i, '')}</span>
               )}
             </div>
@@ -265,53 +313,62 @@ export function StopArrivalsCard({
                 </div>
               )}
             </div>
-            <CardActionBar
-              isFavorite={isFavorite}
-              onToggleFavorite={onToggleFavorite}
-              onPlanFrom={onPlanFrom}
-              onPlanTo={onPlanTo}
-              onShare={onShare}
-            />
-            {onSelectStop && visibleSiblings.length > 0 && (
-              <div className="mt-2.5 flex items-center gap-1.5 overflow-x-auto no-scrollbar">
-                {visibleSiblings.map((sib) => {
-                  const sibCode = (sib.stopCode || sib.stopId).replace(/:platform:.*$/i, '');
-                  const label = sib.directionLabel
-                    ? sib.directionLabel.replace(/^Dir\.\s*/i, '')
-                    : `#${sibCode}`;
-                  return (
-                    <button
-                      key={`${sib.feedId}:${sib.stopId}`}
-                      type="button"
-                      onClick={() =>
-                        onSelectStop({
-                          stopId: sib.stopId,
-                          stopName: sib.stopName,
-                          stopCode: sib.stopCode,
-                          feedId: sib.feedId,
-                          lat: sib.lat,
-                          lon: sib.lon,
-                        })
-                      }
-                      title={`${sib.stopName}${sib.lines.length ? ` (${sib.lines.slice(0, 4).join(', ')})` : ''}`}
-                      className="shrink-0 rounded-full border border-black/[0.08] bg-white/65 px-2.5 py-1 text-xs font-medium text-neutral-700 transition hover:bg-white hover:text-neutral-900 cursor-pointer"
-                    >
-                      {label}
-                    </button>
-                  );
-                })}
-              </div>
-            )}
           </div>
 
           <button
             type="button"
             onClick={onClose}
-            className="flex h-8 w-8 items-center justify-center rounded-full bg-black/[0.05] text-neutral-500 transition hover:bg-black/[0.09] hover:text-neutral-900 cursor-pointer"
+            className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-black/[0.06] text-[#636366] transition hover:bg-black/[0.11] hover:text-[#1D1D1F] cursor-pointer"
             aria-label="Chiudi fermata"
           >
             <X className="h-4 w-4" />
           </button>
+        </div>
+
+        <div className="mt-1.5 flex flex-wrap items-center justify-between gap-1.5">
+          <CardActionBar
+            className="mt-0"
+            isFavorite={isFavorite}
+            onToggleFavorite={onToggleFavorite}
+            onPlanFrom={onPlanFrom}
+            onPlanTo={onPlanTo}
+            onShare={onShare}
+            coords={
+              stop.lat !== undefined && stop.lon !== undefined
+                ? { lat: stop.lat, lon: stop.lon }
+                : undefined
+            }
+          />
+          {!isTrainStop && onSelectStop && visibleSiblings.length > 0 && (
+            <div className="flex min-w-0 items-center gap-1 overflow-x-auto no-scrollbar">
+              {visibleSiblings.map((sib) => {
+                const sibCode = (sib.stopCode || sib.stopId).replace(/:platform:.*$/i, '');
+                const label = sib.directionLabel
+                  ? sib.directionLabel.replace(/^Dir\.\s*/i, '')
+                  : `#${sibCode}`;
+                return (
+                  <button
+                    key={`${sib.feedId}:${sib.stopId}`}
+                    type="button"
+                    onClick={() =>
+                      onSelectStop({
+                        stopId: sib.stopId,
+                        stopName: sib.stopName,
+                        stopCode: sib.stopCode,
+                        feedId: sib.feedId,
+                        lat: sib.lat,
+                        lon: sib.lon,
+                      })
+                    }
+                    title={`${sib.stopName}${sib.lines.length ? ` (${sib.lines.slice(0, 4).join(', ')})` : ''}`}
+                    className="shrink-0 rounded-full border border-black/[0.08] bg-white/80 px-2.5 py-1 text-[11.5px] font-medium text-neutral-700 transition hover:bg-white hover:text-neutral-900 cursor-pointer"
+                  >
+                    {label}
+                  </button>
+                );
+              })}
+            </div>
+          )}
         </div>
 
         {/* Departures / Arrivals Switcher (shown on stations/capolinea with terminating arrivals) */}
@@ -322,7 +379,7 @@ export function StopArrivalsCard({
               onClick={() => setMovementTab('departure')}
               className={`flex-1 rounded-full px-3 py-1 text-xs font-semibold transition cursor-pointer ${
                 effectiveMovementTab === 'departure'
-                  ? 'bg-neutral-900 text-white shadow-sm'
+                  ? 'bg-white text-neutral-900 shadow-xs'
                   : 'text-neutral-600 hover:text-neutral-900'
               }`}
             >
@@ -333,7 +390,7 @@ export function StopArrivalsCard({
               onClick={() => setMovementTab('arrival')}
               className={`flex-1 rounded-full px-3 py-1 text-xs font-semibold transition cursor-pointer ${
                 effectiveMovementTab === 'arrival'
-                  ? 'bg-neutral-900 text-white shadow-sm'
+                  ? 'bg-white text-neutral-900 shadow-xs'
                   : 'text-neutral-600 hover:text-neutral-900'
               }`}
             >
@@ -342,16 +399,21 @@ export function StopArrivalsCard({
           </div>
         )}
 
-        {/* Line Filter Chips */}
+      </div>
+
+      {/* Arrivals list */}
+      <div className="flex-1 overflow-y-auto divide-y divide-black/[0.06]">
+        {/* Line Filter Chips (scrolls with arrivals for better mobile space) */}
         {lines.length > 0 && (
-          <div className="mt-2 flex items-center gap-1.5 overflow-x-auto no-scrollbar">
+          <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar px-4 py-2">
             <button
               type="button"
               onClick={() => onSelectLine(null, data?.feedId || stop.feedId)}
+              aria-pressed={selectedLine === null}
               className={`shrink-0 rounded-full border px-2.5 py-0.5 text-xs font-semibold transition cursor-pointer ${
                 selectedLine === null
-                  ? 'border-neutral-900 bg-neutral-900 text-white'
-                  : 'border-black/[0.08] bg-white/65 text-neutral-700 hover:bg-white'
+                  ? 'border-neutral-900 bg-neutral-900 text-white shadow-sm'
+                  : 'border-black/[0.1] bg-white/70 text-neutral-600 hover:bg-white hover:text-neutral-900'
               }`}
             >
               Tutte ({movementScopedArrivals.length})
@@ -363,6 +425,7 @@ export function StopArrivalsCard({
                 <button
                   key={line}
                   type="button"
+                  aria-pressed={active}
                   onClick={() =>
                     onSelectLine(active ? null : line, data?.feedId || stop.feedId)
                   }
@@ -378,13 +441,15 @@ export function StopArrivalsCard({
                   className={`inline-flex shrink-0 items-center gap-1.5 rounded-full border px-2.5 py-0.5 text-xs font-bold transition cursor-pointer ${
                     metroVis
                       ? active
-                        ? 'ring-2 ring-neutral-900 ring-offset-1 shadow-xs'
+                        ? 'ring-2 ring-neutral-900 ring-offset-1 shadow-sm scale-[1.03]'
                         : selectedLine !== null
-                          ? 'opacity-70 hover:opacity-100'
+                          ? 'opacity-55 hover:opacity-100'
                           : 'hover:brightness-95'
                       : active
-                        ? 'border-neutral-900 bg-neutral-900 text-white'
-                        : 'border-black/[0.08] bg-white/65 text-neutral-800 hover:bg-white'
+                        ? 'border-neutral-900 bg-neutral-900 text-white shadow-sm ring-2 ring-neutral-900/20'
+                        : selectedLine !== null
+                          ? 'border-black/[0.08] bg-white/55 text-neutral-500 hover:bg-white hover:text-neutral-900'
+                          : 'border-black/[0.08] bg-white/75 text-neutral-800 hover:bg-white'
                   }`}
                 >
                   <span>{metroVis ? metroVis.code : line}</span>
@@ -409,10 +474,6 @@ export function StopArrivalsCard({
             )}
           </div>
         )}
-      </div>
-
-      {/* Arrivals list */}
-      <div className="flex-1 overflow-y-auto divide-y divide-black/[0.06]">
         {loading && arrivals.length === 0 ? (
           <div className="px-4 py-6 text-center text-sm text-neutral-500 animate-pulse">
             Caricamento mezzi in arrivo...
@@ -459,11 +520,29 @@ export function StopArrivalsCard({
               const prevMs = prevArr ? prevArr.realTimeMs ?? prevArr.scheduledTimeMs : undefined;
               const arrDayKey = typeof arrMs === 'number' ? new Date(arrMs).toDateString() : null;
               const prevDayKey = typeof prevMs === 'number' ? new Date(prevMs).toDateString() : null;
-              const showTomorrowBanner = Boolean(
+              let dayBannerLabel: string | null = null;
+              if (
                 arrDayKey &&
-                  arrDayKey !== todayDateKey &&
-                  arrDayKey !== prevDayKey,
-              );
+                arrDayKey !== todayDateKey &&
+                arrDayKey !== prevDayKey &&
+                typeof arrMs === 'number'
+              ) {
+                const startOfToday = new Date();
+                startOfToday.setHours(0, 0, 0, 0);
+                const startOfTomorrow = startOfToday.getTime() + 86400000;
+                const startOfDayAfter = startOfTomorrow + 86400000;
+                if (arrMs < startOfToday.getTime()) {
+                  dayBannerLabel = 'Ieri';
+                } else if (arrMs >= startOfTomorrow && arrMs < startOfDayAfter) {
+                  dayBannerLabel = 'Domani';
+                } else if (arrMs >= startOfDayAfter) {
+                  dayBannerLabel = new Date(arrMs).toLocaleDateString('it-IT', {
+                    weekday: 'short',
+                    day: 'numeric',
+                    month: 'short',
+                  });
+                }
+              }
 
               const theme = CATEGORY_THEMES[arr.vehicleType];
               const rta = formatClockTime(arr.realTimeMs);
@@ -558,9 +637,9 @@ export function StopArrivalsCard({
 
               return (
                 <div key={`${arr.tripId || arr.line}-${arr.stopId || idx}-${arrMs ?? idx}`}>
-                  {showTomorrowBanner && (
+                  {dayBannerLabel && (
                     <div className="border-b border-black/[0.05] bg-black/[0.03] px-4 py-1 text-[11px] font-semibold uppercase tracking-wide text-neutral-500">
-                      Domani
+                      {dayBannerLabel}
                     </div>
                   )}
                   <div
@@ -580,13 +659,13 @@ export function StopArrivalsCard({
                     } ${arr.isPassed ? 'opacity-55 hover:opacity-85 bg-black/[0.015]' : ''}`}
                   >
                     <div className="flex items-center justify-between gap-2">
-                      <div className="flex min-w-0 items-center gap-2">
+                      <div className="flex min-w-0 items-center gap-1.5">
                         {showOpLogo && opLogo && <OperatorBadge info={opLogo} size="xs" />}
                         {metroVis ? (
                           <MetroLineBadge visual={metroVis} size="sm" />
                         ) : (
                           <span
-                            className={`inline-flex shrink-0 items-center gap-1 rounded-lg px-2 py-0.5 text-xs font-bold ${
+                            className={`inline-flex h-[22px] shrink-0 items-center justify-center gap-1 rounded px-1.5 text-[11px] font-bold leading-none ${
                               opPillColor ? '' : theme.badgeClass
                             }`}
                             style={
@@ -603,13 +682,13 @@ export function StopArrivalsCard({
                               <VehicleGlyph
                                 type={arr.vehicleType}
                                 inverted={!opPillColor || opPillColor.fgHex === '#FFFFFF'}
-                                className="h-3.5 w-3.5"
+                                className="h-3 w-3"
                               />
                             )}
                             <span>{isGenericTrain ? 'TRENO' : arr.line}</span>
                           </span>
                         )}
-                        <span className="min-w-0 truncate text-[13.5px] font-medium text-neutral-900">
+                        <span className="min-w-0 truncate text-[13px] font-medium text-neutral-900">
                           {arr.movement === 'arrival' ? (
                             arr.origin ? (
                               <>
@@ -625,26 +704,72 @@ export function StopArrivalsCard({
                         </span>
                       </div>
 
-                      <div className="flex shrink-0 items-center gap-2">
-                        {arr.isLive && (
+                      <div className="flex shrink-0 items-center gap-1.5">
+                        {!arr.isPassed && arr.atPlatform ? (
                           <span
-                            className="h-2 w-2 rounded-full bg-[#15803D]"
-                            title="Posizione in tempo reale"
-                          />
-                        )}
-                        {countdown && (
-                          <span
-                            className={`tnum text-[14px] font-semibold ${
-                              isDelayedRta ? 'text-[#DC2626]' : 'text-neutral-900'
-                            }`}
+                            className="inline-flex items-center gap-1 px-1 py-0.5"
+                            title="Treno al binario in stazione"
                           >
-                            {countdown}
+                            <span
+                              className={`h-2.5 w-2.5 rounded-full transition-opacity duration-150 bg-[#15803D]  ${
+                                ledToggle ? 'opacity-100' : 'opacity-0'
+                              }`}
+                            />
+                            <span
+                              className={`h-2.5 w-2.5 rounded-full transition-opacity duration-150 bg-[#15803D] ${
+                                !ledToggle ? 'opacity-100' : 'opacity-0'
+                              }`}
+                            />
                           </span>
+                        ) : countdown === 'Ora' ? (
+                          <span className="tnum text-[13.5px] font-semibold text-[#059669]">
+                            Ora
+                          </span>
+                        ) : (
+                          <>
+                            {arr.isLive && (
+                              <span
+                                className="h-2 w-2 rounded-full bg-[#15803D]"
+                                title="Posizione in tempo reale"
+                              />
+                            )}
+                            {countdown && (
+                              <span
+                                className={`tnum text-[13.5px] font-semibold ${
+                                  isDelayedRta ? 'text-[#DC2626]' : 'text-neutral-900'
+                                }`}
+                              >
+                                <span>{countdown}</span>
+                                {typeof arr.delaySec === 'number' &&
+                                  Math.abs(arr.delaySec) >= 60 && (
+                                    <span
+                                      className={`ml-1 text-[12px] font-medium ${
+                                        isDelayedRta ? 'text-[#DC2626]' : 'text-[#7C3AED]'
+                                      }`}
+                                    >
+                                      ({arr.delaySec > 0 ? `+${Math.round(arr.delaySec / 60)}` : Math.round(arr.delaySec / 60)})
+                                    </span>
+                                  )}
+                              </span>
+                            )}
+                          </>
                         )}
                       </div>
                     </div>
 
-                    <div className="mt-1 flex items-center justify-between gap-2 text-[12.5px] text-neutral-500">
+                    <div className="mt-1 flex items-center justify-between gap-2 text-[12px] text-neutral-500">
+                      <div className="flex items-center gap-2 tnum">
+                        {(arr.platformLabel || arr.confirmedPlatform || arr.scheduledPlatform) && (
+                          <PlatformBadge
+                            platformLabel={arr.platformLabel}
+                            scheduledPlatform={arr.scheduledPlatform}
+                            confirmedPlatform={arr.confirmedPlatform}
+                            isPlatformConfirmed={arr.isPlatformConfirmed}
+                            compact
+                          />
+                        )}
+                       
+                      </div>
                       <div className="flex items-center gap-2 tnum">
                         {hasClockShift ? (
                           <>
@@ -661,34 +786,6 @@ export function StopArrivalsCard({
                           <span className={isDelayedRta ? 'font-semibold text-[#DC2626]' : 'text-neutral-700'}>
                             {rta ?? eta ?? '--:--'}
                           </span>
-                        )}
-                        {arr.platformLabel && (
-                          <span className="rounded-md border border-neutral-200 bg-neutral-50 px-1.5 py-0.5 text-[11px] font-medium text-neutral-700">
-                            {arr.platformLabel}
-                          </span>
-                        )}
-                      </div>
-                      <div className="flex items-center gap-2">
-                        {arr.isPassed ? (
-                          <span className="text-xs font-medium text-neutral-500">
-                            {delay.tone === 'cancelled'
-                              ? 'Annullato'
-                              : delay.tone === 'late' || delay.tone === 'early'
-                                ? `Passato · ${delay.label}`
-                                : 'Passato'}
-                          </span>
-                        ) : (
-                          delay.tone !== 'ontime' && (
-                            <span
-                              className={`text-xs font-semibold ${
-                                delay.tone === 'cancelled' || delay.tone === 'late'
-                                  ? 'text-[#DC2626]'
-                                  : 'text-[#7C3AED]'
-                              }`}
-                            >
-                              {delay.label}
-                            </span>
-                          )
                         )}
                         {canRemind && targetMs && (
                           <button
@@ -738,6 +835,7 @@ export function StopArrivalsCard({
                 )}
               </div>
             )}
+            <MobileStopExpandButton totalCount={arrivals.length} />
           </>
         )}
       </div>

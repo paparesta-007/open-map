@@ -172,7 +172,7 @@ export function FuelLayer({
           maxLat: queryMaxLat.toFixed(4),
           minLon: queryMinLon.toFixed(4),
           maxLon: queryMaxLon.toFixed(4),
-          max: altitude <= 4_000 ? '500' : '240',
+          max: altitude <= 4_000 ? '300' : '180',
         });
         if (fuelType) params.set('fuelType', fuelType);
         if (selfOnly) params.set('selfOnly', 'true');
@@ -278,7 +278,7 @@ export function FuelLayer({
         const pickId = `fuel::${encodeURIComponent(s.id)}::${encodeURIComponent(s.brand)}::${encodeURIComponent(s.name)}::${encodeURIComponent(parts.hoverSummary)}`;
         const iconImage = ensureFuelBrandSprite(map, s.brand);
 
-        const wantsLabel = isSelected || (hasAnyPrice && altitude <= 5_200);
+        const wantsLabel = isSelected || (hasAnyPrice && altitude <= 3_400);
 
         features.push({
           type: 'Feature',
@@ -311,6 +311,8 @@ export function FuelLayer({
         map.addSource(FUEL_SOURCE_ID, {
           type: 'geojson',
           data: fcRef.current,
+          maxzoom: 14,
+          buffer: 32,
         });
       }
       if (!map.getLayer(FUEL_PINS_LAYER_ID)) {
@@ -351,6 +353,8 @@ export function FuelLayer({
           map.addSource(FUEL_SOURCE_ID, {
             type: 'geojson',
             data: fcRef.current,
+            maxzoom: 14,
+            buffer: 32,
           });
         }
 

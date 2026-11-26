@@ -1,8 +1,13 @@
+import crypto from 'node:crypto';
 import fs from 'node:fs';
 import fsp from 'node:fs/promises';
 import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { parseCsvLine } from '../utils/gtfsParser.js';
 import { streamZipEntryLines } from '../utils/zipSelectiveExtractor.js';
+
+const MODULE_DIR = path.dirname(fileURLToPath(import.meta.url));
+export const DEFAULT_GTFS_CACHE_DIR = path.resolve(MODULE_DIR, '../../.cache/gtfs');
 
 export interface DiskStopTimeEntry {
   stopId: string;
@@ -57,6 +62,11 @@ function sanitizeTsvField(val: string): string {
   return val.replace(/[\t\r\n]/g, ' ').trim();
 }
 
+export function storageKeyForGtfsUrl(url: string): string {
+  const hash = crypto.createHash('sha256').update(url.trim()).digest('hex').slice(0, 16);
+  return `url_${hash}`;
+}
+
 export class GtfsDiskCache {
   readonly cacheDir: string;
   readonly enabled: boolean;
@@ -64,47 +74,108 @@ export class GtfsDiskCache {
 
   private readonly metaCache = new Map<string, FeedDiskMeta>();
   private readonly inFlightIndex = new Map<string, Promise<boolean>>();
+  private readonly feedStorageKeys = new Map<string, string>();
+  private feedMapLoaded = false;
+  private feedMapWriteChain: Promise<void> = Promise.resolve();
 
   constructor(options?: GtfsDiskCacheOptions) {
     this.cacheDir =
       options?.cacheDir ||
       process.env.GTFS_CACHE_DIR ||
-      path.resolve(process.cwd(), '.cache/gtfs');
+      DEFAULT_GTFS_CACHE_DIR;
     this.enabled =
       options?.enabled ?? (!process.env.VITEST && process.env.GTFS_DISK_CACHE !== 'false');
     this.ttlMs = options?.ttlMs ?? DEFAULT_TTL_MS;
   }
 
-  private feedDir(feedId: string): string {
-    const safe = feedId.replace(/[^a-zA-Z0-9._-]/g, '_');
-    return path.join(this.cacheDir, safe);
+  private feedMapPath(): string {
+    return path.join(this.cacheDir, '_feed-url-map.json');
   }
 
-  private metaPath(feedId: string): string {
-    return path.join(this.feedDir(feedId), 'meta.json');
+  private async ensureFeedMapLoaded(): Promise<void> {
+    if (this.feedMapLoaded) return;
+    this.feedMapLoaded = true;
+    try {
+      const raw = await fsp.readFile(this.feedMapPath(), 'utf8');
+      const parsed = JSON.parse(raw) as Record<string, string>;
+      if (parsed && typeof parsed === 'object') {
+        for (const [feedId, key] of Object.entries(parsed)) {
+          if (typeof key === 'string' && key && !this.feedStorageKeys.has(feedId)) {
+            this.feedStorageKeys.set(feedId, key);
+          }
+        }
+      }
+    } catch {
+      // No map persisted yet
+    }
   }
 
-  private staticDir(feedId: string): string {
-    return path.join(this.feedDir(feedId), 'static');
+  private async rememberFeedUrlKey(feedId: string, url: string): Promise<string> {
+    await this.ensureFeedMapLoaded();
+    const key = storageKeyForGtfsUrl(url);
+    if (this.feedStorageKeys.get(feedId) === key) return key;
+    this.feedStorageKeys.set(feedId, key);
+    this.feedMapWriteChain = this.feedMapWriteChain
+      .then(async () => {
+        await fsp.mkdir(this.cacheDir, { recursive: true });
+        const payload = Object.fromEntries(this.feedStorageKeys.entries());
+        const tmp = `${this.feedMapPath()}.${process.pid}.${Date.now()}.tmp`;
+        await fsp.writeFile(tmp, JSON.stringify(payload), 'utf8');
+        await fsp.rename(tmp, this.feedMapPath());
+      })
+      .catch(() => {
+        // Non-fatal: in-memory map remains valid
+      });
+    await this.feedMapWriteChain;
+    return key;
   }
 
-  private tripsDir(feedId: string): string {
-    return path.join(this.feedDir(feedId), 'trips');
+  private sanitizeKey(key: string): string {
+    return key.replace(/[^a-zA-Z0-9._-]/g, '_');
   }
 
-  private stopsDir(feedId: string): string {
-    return path.join(this.feedDir(feedId), 'stops');
+  private storageDir(storageKey: string): string {
+    return path.join(this.cacheDir, this.sanitizeKey(storageKey));
   }
 
-  async readMeta(feedId: string): Promise<FeedDiskMeta | null> {
+  private metaPath(storageKey: string): string {
+    return path.join(this.storageDir(storageKey), 'meta.json');
+  }
+
+  private staticDir(storageKey: string): string {
+    return path.join(this.storageDir(storageKey), 'static');
+  }
+
+  private tripsDir(storageKey: string): string {
+    return path.join(this.storageDir(storageKey), 'trips');
+  }
+
+  private stopsDir(storageKey: string): string {
+    return path.join(this.storageDir(storageKey), 'stops');
+  }
+
+  private async resolveReadKey(feedId: string, url?: string): Promise<string> {
+    await this.ensureFeedMapLoaded();
+    const mapped = url ? storageKeyForGtfsUrl(url) : this.feedStorageKeys.get(feedId);
+    if (mapped) {
+      if (fs.existsSync(this.metaPath(mapped))) return mapped;
+      // Smooth fallback to legacy per-feed directory if it exists and shared URL dir isn't populated yet
+      if (fs.existsSync(this.metaPath(feedId))) return feedId;
+      return mapped;
+    }
+    return feedId;
+  }
+
+  async readMeta(feedId: string, url?: string): Promise<FeedDiskMeta | null> {
     if (!this.enabled) return null;
-    const mem = this.metaCache.get(feedId);
+    const key = await this.resolveReadKey(feedId, url);
+    const mem = this.metaCache.get(key);
     if (mem) return mem;
     try {
-      const raw = await fsp.readFile(this.metaPath(feedId), 'utf8');
+      const raw = await fsp.readFile(this.metaPath(key), 'utf8');
       const parsed = JSON.parse(raw) as FeedDiskMeta;
       if (parsed && parsed.bucketCount === BUCKET_COUNT) {
-        this.metaCache.set(feedId, parsed);
+        this.metaCache.set(key, parsed);
         return parsed;
       }
     } catch {
@@ -113,12 +184,12 @@ export class GtfsDiskCache {
     return null;
   }
 
-  private async writeMeta(meta: FeedDiskMeta): Promise<void> {
-    await fsp.mkdir(this.feedDir(meta.feedId), { recursive: true });
-    const tmp = `${this.metaPath(meta.feedId)}.tmp`;
+  private async writeMeta(storageKey: string, meta: FeedDiskMeta): Promise<void> {
+    await fsp.mkdir(this.storageDir(storageKey), { recursive: true });
+    const tmp = `${this.metaPath(storageKey)}.tmp`;
     await fsp.writeFile(tmp, JSON.stringify(meta), 'utf8');
-    await fsp.rename(tmp, this.metaPath(meta.feedId));
-    this.metaCache.set(meta.feedId, meta);
+    await fsp.rename(tmp, this.metaPath(storageKey));
+    this.metaCache.set(storageKey, meta);
   }
 
   /**
@@ -152,6 +223,7 @@ export class GtfsDiskCache {
   }
 
   private async ensureMetaStillFresh(
+    storageKey: string,
     meta: FeedDiskMeta,
     url: string,
     headers: Record<string, string>,
@@ -170,7 +242,7 @@ export class GtfsDiskCache {
         (!meta.contentLength || !remote.contentLength || meta.contentLength === remote.contentLength),
     );
     if (sameEtag || sameLmLen) {
-      await this.writeMeta({ ...meta, indexedAt: Date.now() });
+      await this.writeMeta(storageKey, { ...meta, indexedAt: Date.now() });
       return true;
     }
     return false;
@@ -183,12 +255,14 @@ export class GtfsDiskCache {
     headers: Record<string, string> = {},
   ): Promise<Map<string, string> | null> {
     if (!this.enabled) return null;
-    const meta = await this.readMeta(feedId);
+    await this.rememberFeedUrlKey(feedId, url);
+    const storageKey = await this.resolveReadKey(feedId, url);
+    const meta = await this.readMeta(feedId, url);
     if (!meta?.staticReady) return null;
-    const fresh = await this.ensureMetaStillFresh(meta, url, headers);
+    const fresh = await this.ensureMetaStillFresh(storageKey, meta, url, headers);
     if (!fresh) return null;
 
-    const dir = this.staticDir(feedId);
+    const dir = this.staticDir(storageKey);
     const result = new Map<string, string>();
     try {
       await Promise.all(
@@ -213,18 +287,19 @@ export class GtfsDiskCache {
   ): Promise<void> {
     if (!this.enabled || files.size === 0) return;
     try {
-      const dir = this.staticDir(feedId);
+      const storageKey = await this.rememberFeedUrlKey(feedId, url);
+      const dir = this.staticDir(storageKey);
       await fsp.mkdir(dir, { recursive: true });
       await Promise.all(
         Array.from(files.entries()).map(([name, content]) =>
           fsp.writeFile(path.join(dir, path.basename(name)), content, 'utf8'),
         ),
       );
-      const prev = await this.readMeta(feedId);
+      const prev = await this.readMeta(feedId, url);
       const remote = await this.fetchRemoteMetadata(url, headers);
       const urlChanged = Boolean(prev && prev.url !== url);
-      await this.writeMeta({
-        feedId,
+      await this.writeMeta(storageKey, {
+        feedId: storageKey,
         url,
         etag: remote.etag ?? prev?.etag,
         lastModified: remote.lastModified ?? prev?.lastModified,
@@ -251,17 +326,19 @@ export class GtfsDiskCache {
   ): Promise<boolean> {
     if (!this.enabled || !url || url.startsWith('http://localhost')) return false;
 
-    const existingMeta = await this.readMeta(feedId);
+    const urlStorageKey = await this.rememberFeedUrlKey(feedId, url);
+    const existingKey = await this.resolveReadKey(feedId, url);
+    const existingMeta = await this.readMeta(feedId, url);
     if (existingMeta?.stopTimesReady) {
-      const fresh = await this.ensureMetaStillFresh(existingMeta, url, headers);
+      const fresh = await this.ensureMetaStillFresh(existingKey, existingMeta, url, headers);
       if (fresh) return true;
     }
 
-    const inflight = this.inFlightIndex.get(feedId);
+    const inflight = this.inFlightIndex.get(urlStorageKey);
     if (inflight) return inflight;
 
     const task = (async () => {
-      const baseDir = this.feedDir(feedId);
+      const baseDir = this.storageDir(urlStorageKey);
       const tmpTrips = path.join(baseDir, '.tmp_trips');
       const tmpStops = path.join(baseDir, '.tmp_stops');
       try {
@@ -373,17 +450,17 @@ export class GtfsDiskCache {
           return false;
         }
 
-        const finalTrips = this.tripsDir(feedId);
-        const finalStops = this.stopsDir(feedId);
+        const finalTrips = this.tripsDir(urlStorageKey);
+        const finalStops = this.stopsDir(urlStorageKey);
         await fsp.rm(finalTrips, { recursive: true, force: true });
         await fsp.rm(finalStops, { recursive: true, force: true });
         await fsp.rename(tmpTrips, finalTrips);
         await fsp.rename(tmpStops, finalStops);
 
-        const prev = await this.readMeta(feedId);
+        const prev = await this.readMeta(feedId, url);
         const remote = await this.fetchRemoteMetadata(url, headers);
-        await this.writeMeta({
-          feedId,
+        await this.writeMeta(urlStorageKey, {
+          feedId: urlStorageKey,
           url,
           etag: remote.etag ?? prev?.etag,
           lastModified: remote.lastModified ?? prev?.lastModified,
@@ -400,26 +477,28 @@ export class GtfsDiskCache {
         await fsp.rm(tmpStops, { recursive: true, force: true }).catch(() => undefined);
         return false;
       } finally {
-        this.inFlightIndex.delete(feedId);
+        this.inFlightIndex.delete(urlStorageKey);
       }
     })();
 
-    this.inFlightIndex.set(feedId, task);
+    this.inFlightIndex.set(urlStorageKey, task);
     return task;
   }
 
   async isStopTimesReady(feedId: string, url: string): Promise<boolean> {
     if (!this.enabled) return false;
-    const meta = await this.readMeta(feedId);
+    await this.rememberFeedUrlKey(feedId, url);
+    const meta = await this.readMeta(feedId, url);
     return Boolean(meta?.stopTimesReady && meta.url === url);
   }
 
   async lookupTripStops(feedId: string, tripId: string): Promise<DiskStopTimeEntry[] | null> {
     if (!this.enabled || !tripId) return null;
+    const storageKey = await this.resolveReadKey(feedId);
     const meta = await this.readMeta(feedId);
     if (!meta?.stopTimesReady) return null;
 
-    const bucketPath = path.join(this.tripsDir(feedId), `b_${fnv1aBucket(tripId)}.tsv`);
+    const bucketPath = path.join(this.tripsDir(storageKey), `b_${fnv1aBucket(tripId)}.tsv`);
     try {
       const content = await fsp.readFile(bucketPath, 'utf8');
       const prefix = `${tripId}\t`;
@@ -459,6 +538,7 @@ export class GtfsDiskCache {
     tripIds: Set<string>,
   ): Promise<Map<string, DiskStopTimeEntry[]> | null> {
     if (!this.enabled || tripIds.size === 0) return null;
+    const storageKey = await this.resolveReadKey(feedId);
     const meta = await this.readMeta(feedId);
     if (!meta?.stopTimesReady) return null;
 
@@ -477,7 +557,7 @@ export class GtfsDiskCache {
     try {
       await Promise.all(
         Array.from(byBucket.entries()).map(async ([bucket, wantedTrips]) => {
-          const bucketPath = path.join(this.tripsDir(feedId), `b_${bucket}.tsv`);
+          const bucketPath = path.join(this.tripsDir(storageKey), `b_${bucket}.tsv`);
           let content = '';
           try {
             content = await fsp.readFile(bucketPath, 'utf8');
@@ -529,6 +609,7 @@ export class GtfsDiskCache {
     stopIds: Set<string>,
   ): Promise<Map<string, Map<string, DiskStopArrivalEntry>> | null> {
     if (!this.enabled || stopIds.size === 0) return null;
+    const storageKey = await this.resolveReadKey(feedId);
     const meta = await this.readMeta(feedId);
     if (!meta?.stopTimesReady) return null;
 
@@ -551,7 +632,7 @@ export class GtfsDiskCache {
     try {
       await Promise.all(
         Array.from(byBucket.entries()).map(async ([bucket, wantedStops]) => {
-          const bucketPath = path.join(this.stopsDir(feedId), `b_${bucket}.tsv`);
+          const bucketPath = path.join(this.stopsDir(storageKey), `b_${bucket}.tsv`);
           let content = '';
           try {
             content = await fsp.readFile(bucketPath, 'utf8');

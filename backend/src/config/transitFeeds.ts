@@ -42,6 +42,7 @@ export interface FeedDefinitionJson {
   city: string;
   country?: string;
   providerType: 'gtfs-rt' | 'gtfs-schedule' | 'tfl-tube';
+  parser?: string;
   url?: string;
   fallbackUrl?: string;
   staticGtfsUrl?: string;
@@ -61,6 +62,7 @@ export interface TransitFeedConfig {
   city: string;
   country?: string;
   providerType?: 'gtfs-rt' | 'gtfs-schedule' | 'tfl-tube';
+  parser?: string;
   url: string;
   fallbackUrl?: string;
   staticGtfsUrl?: string;
@@ -253,6 +255,7 @@ function toTransitFeedConfig(def: FeedDefinitionJson): TransitFeedConfig {
     city: def.city,
     country: def.country,
     providerType: def.providerType,
+    parser: def.parser,
     url: def.url || def.staticGtfsUrl || '',
     fallbackUrl: def.fallbackUrl,
     staticGtfsUrl: def.staticGtfsUrl,

@@ -42,7 +42,7 @@ describe('vehicle3dGeometry', () => {
     expect(shipFeatures[7].properties?.height).toBeGreaterThan(7);
   });
 
-  it('builds a sculpted multi-tier 4-car 3D train with panoramic glass and roof pods', () => {
+  it('builds a sculpted multi-tier 8-car 3D train with panoramic glass and roof pods', () => {
     const features = buildVehicle3dFeatures({
       id: 'trenitalia:REG:3248',
       type: 'train',
@@ -61,7 +61,7 @@ describe('vehicle3dGeometry', () => {
     expect(features[1].geometry.type).toBe('Polygon');
     expect(features[2].geometry.type).toBe('MultiPolygon');
     if (features[2].geometry.type === 'MultiPolygon') {
-      expect(features[2].geometry.coordinates).toHaveLength(3);
+      expect(features[2].geometry.coordinates).toHaveLength(7);
     }
     expect(features[3].properties?.color).toBe('#18181B');
     expect(features[5].properties?.baseHeight).toBe(3.35);
@@ -123,6 +123,24 @@ describe('vehicle3dGeometry', () => {
     expect(sampled).not.toBeNull();
     expect(sampled!.frontHeading).toBeCloseTo(90, 0);
     expect(sampled!.rearHeading).toBeCloseTo(0, 0);
+
+    // Rejects reversed route shapes (> 60° divergence) when headingHintDeg is provided
+    const reversedShape: Array<[number, number]> = [
+      [45.002, 7.6],
+      [45.0, 7.6],
+    ];
+    expect(sampleRouteCurveHeadings(reversedShape, 45.001, 7.6, 18, 22, 0)).toBeNull();
+
+    // Picks the forward-aligned segment on overlapping bidirectional shapes
+    const bidirectionalShape: Array<[number, number]> = [
+      [45.002, 7.6],
+      [45.0, 7.6],
+      [45.0, 7.6],
+      [45.002, 7.6],
+    ];
+    const aligned = sampleRouteCurveHeadings(bidirectionalShape, 45.001, 7.6, 18, 22, 0);
+    expect(aligned).not.toBeNull();
+    expect(aligned!.frontHeading).toBeCloseTo(0, 0);
   });
 
   it('orients rectangular rings accurately along heading and filters viewport bounds', () => {

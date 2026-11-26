@@ -128,3 +128,62 @@ export function splitRouteAtVehicle(
     remaining: remaining.length >= 2 ? remaining : shape,
   };
 }
+
+export type TripSortBy = 'departure' | 'fastest' | 'cheapest' | 'fewest_transfers' | 'greenest';
+
+export interface SortableTripOption {
+  id: string;
+  modeSummary: string;
+  departureMs?: number;
+  totalDurationSec: number;
+  transfers: number;
+  estimatedCostEur?: number;
+  co2Grams?: number;
+}
+
+function isScheduledTripMode(mode: string): boolean {
+  return mode === 'transit' || mode === 'train' || mode === 'multimodal' || mode === 'flight';
+}
+
+export function sortTripOptions<T extends SortableTripOption>(
+  options: readonly T[],
+  sortBy: TripSortBy,
+  modeFilter: string,
+  earlierLoadedIds: readonly string[] = [],
+): T[] {
+  const bikeTier = (opt: T): number =>
+    modeFilter === 'all' &&
+    sortBy !== 'greenest' &&
+    (opt.modeSummary === 'bike' || opt.modeSummary === 'micromobility')
+      ? 1
+      : 0;
+
+  const earlierSet = new Set(earlierLoadedIds);
+  return [...options].sort((a, b) => {
+    const tierDiff = bikeTier(a) - bikeTier(b);
+    if (tierDiff !== 0) return tierDiff;
+    if (sortBy === 'departure') {
+      return (
+        (a.departureMs ?? Number.MAX_SAFE_INTEGER) - (b.departureMs ?? Number.MAX_SAFE_INTEGER) ||
+        a.totalDurationSec - b.totalDurationSec ||
+        a.transfers - b.transfers
+      );
+    }
+    if (sortBy === 'cheapest') {
+      return (a.estimatedCostEur ?? 999) - (b.estimatedCostEur ?? 999) || a.totalDurationSec - b.totalDurationSec;
+    }
+    if (sortBy === 'fewest_transfers') {
+      return a.transfers - b.transfers || a.totalDurationSec - b.totalDurationSec;
+    }
+    if (sortBy === 'greenest') {
+      return (a.co2Grams ?? 99_999) - (b.co2Grams ?? 99_999) || a.totalDurationSec - b.totalDurationSec;
+    }
+    const aEarlier = earlierSet.has(a.id) && isScheduledTripMode(a.modeSummary) ? 0 : 1;
+    const bEarlier = earlierSet.has(b.id) && isScheduledTripMode(b.modeSummary) ? 0 : 1;
+    if (aEarlier !== bEarlier) return aEarlier - bEarlier;
+    if (aEarlier === 0 && bEarlier === 0) {
+      return (a.departureMs ?? 0) - (b.departureMs ?? 0);
+    }
+    return a.totalDurationSec - b.totalDurationSec;
+  });
+}

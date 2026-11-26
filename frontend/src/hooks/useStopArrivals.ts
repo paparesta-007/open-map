@@ -1,14 +1,39 @@
 import { useEffect, useState } from 'react';
 import type { MapStopPin, StopArrivalsResponse, StopSelection, VehicleType } from '../types';
 
-export const API_HTTP_BASE =
+export function isLanDevOrigin(): boolean {
+  if (typeof window === 'undefined' || !import.meta.env.DEV) return false;
+  const host = window.location.hostname;
+  return Boolean(host && host !== 'localhost' && host !== '127.0.0.1');
+}
+
+export function adaptLocalUrlForLan(rawUrl: string): string {
+  if (typeof window === 'undefined') return rawUrl;
+  const host = window.location.hostname;
+  if (!host || host === 'localhost' || host === '127.0.0.1') return rawUrl;
+  return rawUrl.replace(/\/\/(localhost|127\.0\.0\.1)(?=[:/]|$)/i, `//${host}`);
+}
+
+const DEFAULT_HOST =
+  typeof window !== 'undefined' && window.location.hostname ? window.location.hostname : 'localhost';
+
+const RAW_ENV_HTTP =
   (import.meta.env.VITE_API_URL as string | undefined) ||
   ((import.meta.env.VITE_WS_URL as string | undefined)
     ? (import.meta.env.VITE_WS_URL as string)
         .replace(/^ws:/i, 'http:')
         .replace(/^wss:/i, 'https:')
         .replace(/\/ws\/?$/i, '')
-    : 'http://localhost:4000');
+    : '');
+
+const ENV_POINTS_LOCAL = !RAW_ENV_HTTP || /\/\/(localhost|127\.0\.0\.1)(?=[:/]|$)/i.test(RAW_ENV_HTTP);
+
+// In Vite dev on LAN (e.g. Android testing), route /api through Vite's same-origin proxy on port 5173
+// so port 4000 does not need to be opened in Windows Firewall.
+export const API_HTTP_BASE =
+  isLanDevOrigin() && ENV_POINTS_LOCAL
+    ? ''
+    : adaptLocalUrlForLan(RAW_ENV_HTTP || `http://${DEFAULT_HOST}:4000`);
 
 export async function lookupNearbyStop(
   lat: number,

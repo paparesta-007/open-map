@@ -74,13 +74,18 @@ export function AirportBoardCard({
               onPlanFrom={onPlanFrom}
               onPlanTo={onPlanTo}
               onShare={onShare}
+              coords={
+                board?.airport
+                  ? { lat: board.airport.lat, lon: board.airport.lon }
+                  : undefined
+              }
             />
           </div>
 
           <button
             type="button"
             onClick={onClose}
-            className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full text-[#6E6E73] transition hover:bg-neutral-100 hover:text-[#1D1D1F] cursor-pointer"
+            className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-black/[0.06] text-[#636366] transition hover:bg-black/[0.11] hover:text-[#1D1D1F] cursor-pointer"
             aria-label="Chiudi tabellone aeroporto"
           >
             <X className="h-4 w-4" />

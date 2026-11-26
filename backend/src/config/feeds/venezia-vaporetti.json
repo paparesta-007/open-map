@@ -6,7 +6,7 @@
   "country": "IT",
   "providerType": "gtfs-rt",
   "url": "https://proxy.busone.app/actv-nav/gtfs-rt/vehicle-positions.pb",
-  "staticGtfsUrl": "https://proxy.busone.app/actv-nav/gtfs.zip",
+  "staticGtfsUrl": "https://actv.avmspa.it/sites/default/files/attachments/opendata/navigazione/actv_nav.zip",
   "tripUpdatesUrl": "https://proxy.busone.app/actv-nav/gtfs-rt/trip-updates.pb",
   "headersPreset": "busone",
   "defaultType": "ship",

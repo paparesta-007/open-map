@@ -34,8 +34,45 @@ import {
 } from '../utils/operatorLogos';
 import { MetroLineBadge, resolveMetroLineVisual } from '../utils/metroIcons';
 import { VehicleGlyph } from '../utils/vehicleIcons';
+import { PlatformBadge } from './PlatformBadge';
 import { CardActionBar } from './CardActionBar';
-import { ResponsiveSheet } from './ResponsiveSheet';
+import { ResponsiveSheet, useMobileSheet } from './ResponsiveSheet';
+
+function BackActionButton({
+  onClick,
+  label,
+}: {
+  onClick: () => void;
+  label: string;
+}) {
+  const { isMobile } = useMobileSheet();
+  if (isMobile) {
+    return (
+      <button
+        type="button"
+        onClick={onClick}
+        aria-label={label}
+        title={label}
+        className="inline-flex h-8 shrink-0 items-center gap-1 rounded-full border border-black/[0.08] bg-black/[0.04] px-2.5 text-xs font-semibold text-[#1D1D1F] transition hover:bg-black/[0.08] cursor-pointer"
+      >
+        <ChevronLeft className="h-4 w-4" />
+        <span>Indietro</span>
+      </button>
+    );
+  }
+  return (
+    <div className="mb-2">
+      <button
+        type="button"
+        onClick={onClick}
+        className="inline-flex items-center gap-1.5 rounded-full border border-black/[0.08] bg-black/[0.04] px-3 py-1 text-xs font-semibold text-[#1D1D1F] transition hover:bg-black/[0.08] cursor-pointer"
+      >
+        <ChevronLeft className="h-3.5 w-3.5" />
+        <span>{label}</span>
+      </button>
+    </div>
+  );
+}
 
 interface TelemetryCardProps {
   vehicle: VehicleRecord;
@@ -50,6 +87,9 @@ interface TelemetryCardProps {
   onToggleFavorite?: () => void;
   onShare?: () => void;
   onOpenLineTimetable?: (feedId: string, line: string) => void;
+  onBackToStop?: () => void;
+  sourceStopName?: string;
+  onBackToTrip?: () => void;
   onClose: () => void;
 }
 
@@ -80,9 +120,9 @@ function computeStopTiming(
 }
 
 function formatUpdatedAgo(updatedAtMs: number, nowMs: number): string {
-  const diffSec = Math.max(0, Math.round((nowMs - updatedAtMs) / 1000));
-  if (diffSec < 45) return 'ora';
-  const mins = Math.round(diffSec / 60);
+  const diffSec = Math.max(0, Math.floor((nowMs - updatedAtMs) / 1000));
+  if (diffSec < 60) return `${diffSec}s fa`;
+  const mins = Math.floor(diffSec / 60);
   if (mins < 60) return `${mins} min fa`;
   const hrs = Math.floor(mins / 60);
   const remMins = mins % 60;
@@ -249,6 +289,9 @@ export function TelemetryCard({
   onToggleFavorite,
   onShare,
   onOpenLineTimetable,
+  onBackToStop,
+  sourceStopName,
+  onBackToTrip,
   onClose,
 }: TelemetryCardProps) {
   const feedId = vehicle.meta?.source || vehicle.id.split(':')[0] || undefined;
@@ -335,7 +378,7 @@ export function TelemetryCard({
 
   useEffect(() => {
     setNowClockMs(Date.now());
-    const id = window.setInterval(() => setNowClockMs(Date.now()), 15_000);
+    const id = window.setInterval(() => setNowClockMs(Date.now()), 1_000);
     return () => window.clearInterval(id);
   }, [vehicle.id, vehicle.updatedAt]);
 
@@ -368,9 +411,25 @@ export function TelemetryCard({
   return (
     <ResponsiveSheet onClose={onClose} initialSnap="half" ariaLabel="Dettagli mezzo live">
       {/* Pinned Drawer Header */}
-      <div className="shrink-0 border-b border-black/[0.07] px-5 pt-3.5 pb-3.5">
-        <div className="flex items-center justify-between gap-3">
-          <div className="flex min-w-0 items-center gap-3">
+      <div className="shrink-0 border-b border-black/[0.07] px-4 pt-2.5 pb-2.5 sm:px-5 sm:pt-3.5 sm:pb-3.5">
+        {(onBackToTrip || onBackToStop) && (
+          <div className="hidden md:block">
+            <BackActionButton
+              onClick={onBackToTrip ?? onBackToStop!}
+              label={onBackToTrip ? 'Torna al percorso' : `Torna a ${sourceStopName || 'stazione'}`}
+            />
+          </div>
+        )}
+        <div className="flex items-center justify-between gap-2.5">
+          <div className="flex min-w-0 items-center gap-2.5 sm:gap-3">
+            {(onBackToTrip || onBackToStop) && (
+              <div className="md:hidden shrink-0">
+                <BackActionButton
+                  onClick={onBackToTrip ?? onBackToStop!}
+                  label={onBackToTrip ? 'Torna al percorso' : `Torna a ${sourceStopName || 'stazione'}`}
+                />
+              </div>
+            )}
             {metroVisual ? (
               <MetroLineBadge visual={metroVisual} size="lg" />
             ) : opLogo?.iconUrl ? (
@@ -411,7 +470,7 @@ export function TelemetryCard({
                   }`}
                 />
               </div>
-              {(railServiceLabel || delayStatus || isCompletedTrip) && (
+              {(railServiceLabel || delayStatus || isCompletedTrip || (hasRealTime && !(isSurfaceTransit && (route?.destination || route?.routeLongName)))) && (
                 <div className="mt-0.5 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[13px] font-medium leading-snug">
                   {railServiceLabel && (
                     <span className="text-[#636366]">{railServiceLabel}</span>
@@ -428,6 +487,16 @@ export function TelemetryCard({
                   {delayStatus && (
                     <span className={statusTextClasses}>{delayStatus.label}</span>
                   )}
+                  {hasRealTime && !(isSurfaceTransit && (route?.destination || route?.routeLongName)) && (
+                    <>
+                      {(railServiceLabel || delayStatus || isCompletedTrip) && (
+                        <span className="text-neutral-300">·</span>
+                      )}
+                      <span className="text-[11.5px] font-medium text-[#8E8E93] tnum">
+                        Ultimo agg. {formatUpdatedAgo(vehicle.updatedAt, nowClockMs)}
+                      </span>
+                    </>
+                  )}
                 </div>
               )}
             </div>
@@ -436,37 +505,12 @@ export function TelemetryCard({
           <button
             type="button"
             onClick={onClose}
-            className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-black/[0.05] text-[#636366] transition hover:bg-black/[0.09] hover:text-[#1D1D1F] cursor-pointer"
-            aria-label="Chiudi scheda"
+            className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-black/[0.06] text-[#636366] transition hover:bg-black/[0.11] hover:text-[#1D1D1F] cursor-pointer"
+            aria-label="Chiudi scheda mezzo"
           >
             <X className="h-4 w-4" />
           </button>
         </div>
-
-      <div className='flex gap-4'>
-          <CardActionBar
-          isFavorite={isFavorite}
-          onToggleFavorite={onToggleFavorite}
-          onShare={onShare}
-        />
-
-        {isSurfaceTransit &&
-          onOpenLineTimetable &&
-          feedId &&
-          (route?.routeShortName || vehicle.meta?.routeId) && (
-            <button
-              type="button"
-              onClick={() =>
-                onOpenLineTimetable(feedId, route?.routeShortName || vehicle.meta!.routeId!)
-              }
-              className="mt-2.5 inline-flex min-h-[34px] items-center gap-1.5 rounded-full bg-[#007AFF]/12 px-3.5 py-1.5 text-[12.5px] font-medium text-[#007AFF] transition hover:bg-[#007AFF]/18 cursor-pointer"
-              title="Visualizza tabella oraria completa e fermate della linea"
-            >
-              <CalendarClock className="h-3.5 w-3.5 shrink-0" />
-              <span>Orari linea {route?.routeShortName || vehicle.meta?.routeId}</span>
-            </button>
-          )}
-      </div>
 
         {/* Aviation / Marine Primary Telemetry (Speed placed in secondary importance below) */}
         {!isSurfaceTransit && (
@@ -511,9 +555,11 @@ export function TelemetryCard({
                   <div>
                     <div className="flex items-center justify-between gap-2 text-[11px] font-semibold uppercase tracking-wider text-[#636366]">
                       <span>Direzione</span>
-                      <span className="normal-case font-medium tracking-normal text-[#8E8E93] tnum">
-                        Ultimo agg. {formatUpdatedAgo(vehicle.updatedAt, nowClockMs)}
-                      </span>
+                      {hasRealTime && (
+                        <span className="normal-case font-medium tracking-normal text-[#8E8E93] tnum">
+                          Ultimo agg. {formatUpdatedAgo(vehicle.updatedAt, nowClockMs)}
+                        </span>
+                      )}
                     </div>
                     <div className="mt-1 flex items-center gap-2 text-[15px] font-semibold leading-snug text-[#1D1D1F]">
                       <ArrowRight className="h-4 w-4 shrink-0" style={{ color: roadmapColor.hex }} />
@@ -521,6 +567,45 @@ export function TelemetryCard({
                         {route.destination || route.routeLongName}
                       </span>
                     </div>
+
+                    {/* High-priority live operational notices (max 1-2 key items) */}
+                    {(vehicle.meta?.lastDetectedStopName ||
+                      vehicle.meta?.officialNotice ||
+                      vehicle.meta?.anomalyType) && (
+                      <div className="mt-2 flex flex-wrap items-center gap-1.5 text-[12px]">
+                        {vehicle.meta?.anomalyType && (
+                          <span className="inline-flex items-center gap-1 rounded-md bg-rose-50 px-2 py-0.5 font-semibold text-rose-700 ring-1 ring-rose-200">
+                            <span className="h-1.5 w-1.5 rounded-full bg-rose-600" />
+                            {vehicle.meta.anomalyType}
+                          </span>
+                        )}
+                        {vehicle.meta?.lastDetectedStopName && !isCompletedTrip && (
+                          <span
+                            className="inline-flex items-center gap-1 rounded-md bg-neutral-100/90 px-2 py-0.5 font-medium text-neutral-700"
+                            title={
+                              vehicle.meta.lastDetectedTimeMs
+                                ? `Rilevato alle ${formatClockTime(vehicle.meta.lastDetectedTimeMs)}`
+                                : undefined
+                            }
+                          >
+                            <span className="font-normal text-neutral-400">Boa/Passaggio:</span>
+                            <span className="font-semibold text-neutral-800">
+                              {vehicle.meta.lastDetectedStopName}
+                            </span>
+                            {vehicle.meta.lastDetectedTimeMs && (
+                              <span className="text-[11px] text-neutral-500 tnum">
+                                ({formatClockTime(vehicle.meta.lastDetectedTimeMs)})
+                              </span>
+                            )}
+                          </span>
+                        )}
+                        {vehicle.meta?.officialNotice && !vehicle.meta?.anomalyType && (
+                          <span className="inline-flex items-center gap-1 rounded-md bg-amber-50 px-2 py-0.5 text-[11.5px] font-medium text-amber-800 ring-1 ring-amber-200/80">
+                            {vehicle.meta.officialNotice}
+                          </span>
+                        )}
+                      </div>
+                    )}
                   </div>
                 )}
 
@@ -587,10 +672,15 @@ export function TelemetryCard({
                               >
                                 <span className="truncate text-[13px] font-medium leading-snug text-[#636366]">
                                   {stop.name}
-                                  {stop.platformLabel && (
-                                    <span className="ml-2 rounded-md bg-black/[0.06] px-1.5 py-0.5 font-mono text-[10.5px] font-semibold text-[#3A3A3C]">
-                                      {stop.platformLabel}
-                                    </span>
+                                  {(stop.platformLabel || stop.confirmedPlatform || stop.scheduledPlatform) && (
+                                    <PlatformBadge
+                                      platformLabel={stop.platformLabel}
+                                      scheduledPlatform={stop.scheduledPlatform}
+                                      confirmedPlatform={stop.confirmedPlatform}
+                                      isPlatformConfirmed={stop.isPlatformConfirmed}
+                                      compact
+                                      className="ml-2"
+                                    />
                                   )}
                                 </span>
                                 <StopDelayBadge
@@ -683,10 +773,15 @@ export function TelemetryCard({
                                   }`}
                                 >
                                   {stop.name}
-                                  {stop.platformLabel && (
-                                    <span className="ml-2 rounded-md bg-black/[0.06] px-1.5 py-0.5 font-mono text-[10.5px] font-semibold text-[#3A3A3C]">
-                                      {stop.platformLabel}
-                                    </span>
+                                  {(stop.platformLabel || stop.confirmedPlatform || stop.scheduledPlatform) && (
+                                    <PlatformBadge
+                                      platformLabel={stop.platformLabel}
+                                      scheduledPlatform={stop.scheduledPlatform}
+                                      confirmedPlatform={stop.confirmedPlatform}
+                                      isPlatformConfirmed={stop.isPlatformConfirmed}
+                                      compact
+                                      className="ml-2"
+                                    />
                                   )}
                                 </span>
                                 <StopDelayBadge
@@ -1006,30 +1101,42 @@ export function TelemetryCard({
       </div>
 
       {/* Pinned Bottom Action Bar */}
-      <div className="shrink-0 border-t border-black/[0.07] px-5 py-3.5 flex items-center gap-2.5">
+      <div className="shrink-0 border-t border-black/[0.07] px-4 py-2.5 sm:px-5 sm:py-3 flex items-center gap-2">
         {canFitRoute && (
           <button
             type="button"
             onClick={onFitRoute}
-            className="flex min-h-[40px] flex-1 items-center justify-center gap-1.5 rounded-2xl border border-black/[0.09] bg-white/75 px-3.5 py-2 text-[13px] font-medium text-[#1D1D1F] transition hover:bg-white active:scale-[0.98] cursor-pointer md:min-h-[36px] md:text-xs"
+            className="flex min-h-[40px] flex-1 items-center justify-center gap-1.5 rounded-full border border-black/[0.09] bg-white/75 px-3.5 py-2 text-[13px] font-medium text-[#1D1D1F] transition hover:bg-white active:scale-[0.98] cursor-pointer md:min-h-[36px] md:text-xs"
           >
             <Maximize2 className="h-3.5 w-3.5 text-[#636366]" />
             Inquadra linea
           </button>
         )}
 
-        <button
-          type="button"
-          onClick={onToggleFollow}
-          className={`flex min-h-[40px] flex-1 items-center justify-center gap-1.5 rounded-2xl border px-3.5 py-2 text-[13px] font-medium transition active:scale-[0.98] cursor-pointer md:min-h-[36px] md:text-xs ${
-            followSelected
-              ? 'border-[#007AFF] bg-[#007AFF] text-white shadow-xs'
-              : 'border-black/[0.09] bg-white/75 text-[#1D1D1F] hover:bg-white'
-          }`}
-        >
-          <Crosshair className="h-3.5 w-3.5" />
-          {followSelected ? 'Seguendo' : 'Segui mezzo'}
-        </button>
+        <div className="ml-auto flex shrink-0 items-center gap-1.5">
+          <button
+            type="button"
+            onClick={onToggleFollow}
+            aria-pressed={followSelected}
+            aria-label={followSelected ? 'Smetti di seguire mezzo' : 'Segui mezzo'}
+            title={followSelected ? 'Seguendo mezzo (clicca per disattivare)' : 'Segui mezzo'}
+            className={`inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-full border transition active:scale-[0.97] cursor-pointer ${
+              followSelected
+                ? 'border-[#007AFF] bg-[#007AFF] text-white shadow-xs'
+                : 'border-black/[0.08] bg-white/90 text-neutral-700 shadow-2xs hover:bg-white hover:text-neutral-900'
+            }`}
+          >
+            <Crosshair className="h-3.5 w-3.5" />
+          </button>
+
+          <CardActionBar
+            className="mt-0"
+            isFavorite={isFavorite}
+            onToggleFavorite={onToggleFavorite}
+            onShare={onShare}
+            coords={{ lat: vehicle.lat, lon: vehicle.lon }}
+          />
+        </div>
       </div>
     </ResponsiveSheet>
   );

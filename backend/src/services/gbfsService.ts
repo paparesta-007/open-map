@@ -220,6 +220,83 @@ export const GBFS_SYSTEMS: GbfsSystemConfig[] = [
     centerLon: -3.7038,
     radiusKm: 22,
   },
+  {
+    id: 'bird-milan',
+    operator: 'Bird',
+    brandKey: 'bird',
+    city: 'Milano',
+    country: 'IT',
+    discoveryUrl: 'https://mds.bird.co/gbfs/v2/public/milan/gbfs.json',
+    centerLat: 45.4642,
+    centerLon: 9.19,
+    radiusKm: 18,
+  },
+  {
+    id: 'bird-florence',
+    operator: 'Bird',
+    brandKey: 'bird',
+    city: 'Firenze',
+    country: 'IT',
+    discoveryUrl: 'https://mds.bird.co/gbfs/v2/public/florence/gbfs.json',
+    centerLat: 43.7696,
+    centerLon: 11.2558,
+    radiusKm: 15,
+  },
+  {
+    id: 'cooltra-milan',
+    operator: 'Cooltra',
+    brandKey: 'cooltra',
+    city: 'Milano',
+    country: 'IT',
+    discoveryUrl: 'https://maas.zeus.cooltra.com/gbfs/milan/3.0/en/gbfs.json',
+    centerLat: 45.4642,
+    centerLon: 9.19,
+    radiusKm: 18,
+  },
+  {
+    id: 'cooltra-rome',
+    operator: 'Cooltra',
+    brandKey: 'cooltra',
+    city: 'Roma',
+    country: 'IT',
+    discoveryUrl: 'https://maas.zeus.cooltra.com/gbfs/rome/3.0/en/gbfs.json',
+    centerLat: 41.9028,
+    centerLon: 12.4964,
+    radiusKm: 22,
+  },
+  {
+    id: 'lime-naples',
+    operator: 'Lime',
+    brandKey: 'lime',
+    city: 'Napoli',
+    country: 'IT',
+    discoveryUrl: 'https://data.lime.bike/api/partners/v2/gbfs/naples/gbfs.json',
+    centerLat: 40.8518,
+    centerLon: 14.2681,
+    radiusKm: 16,
+  },
+  {
+    id: 'lime-bari',
+    operator: 'Lime',
+    brandKey: 'lime',
+    city: 'Bari',
+    country: 'IT',
+    discoveryUrl: 'https://data.lime.bike/api/partners/v2/gbfs/bari/gbfs.json',
+    centerLat: 41.1171,
+    centerLon: 16.8719,
+    radiusKm: 15,
+  },
+  {
+    id: 'amicarnapoli',
+    operator: 'Amicarnapoli',
+    brandKey: 'amicar',
+    city: 'Napoli',
+    country: 'IT',
+    discoveryUrl: 'https://www.amicarnapoli.it/gbfs/gbfs.json',
+    centerLat: 40.8518,
+    centerLon: 14.2681,
+    radiusKm: 20,
+  },
 ];
 
 export interface GbfsVehicleTypeInfo {
@@ -278,6 +355,7 @@ export function classifyGbfsVehicleCategory(
   const pt = (propulsionType || '').toLowerCase();
   const tn = (typeName || '').toLowerCase();
 
+  if (ff.includes('car') || tn.includes('auto') || brandKey === 'amicar') return 'car';
   if (ff.includes('moped') || ff === 'scooter_seated') return 'moped';
   if (ff.includes('scooter') || tn.includes('monopattino') || tn.includes('scooter')) return 'scooter';
   if (ff.includes('bicycle') || ff.includes('cargo')) {

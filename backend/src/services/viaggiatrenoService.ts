@@ -2,17 +2,23 @@ const VIAGGIATRENO_BASE =
   'http://www.viaggiatreno.it/infomobilitamobile/resteasy/viaggiatreno';
 const STATION_CACHE_TTL_MS = 24 * 60 * 60_000;
 const BOARD_CACHE_TTL_MS = 30_000;
-const TIMEOUT_MS = 1100;
+const TIMEOUT_MS = 1800;
+const DETAIL_TIMEOUT_MS = 4000;
 
 export interface ViaggiatrenoTrainHint {
   trainNumber: string;
   category?: string;
   platform?: string;
+  scheduledPlatform?: string;
+  confirmedPlatform?: string;
+  isPlatformConfirmed?: boolean;
+  atPlatform?: boolean;
   delayMin?: number;
   delaySec?: number;
   scheduledTimeMs?: number;
   realTimeMs?: number;
   cancelled?: boolean;
+  arrived?: boolean;
   origin?: string;
   destination?: string;
   board?: 'departure' | 'arrival' | 'through';
@@ -27,12 +33,18 @@ export interface ViaggiatrenoDetailedStatus {
   cancelled?: boolean;
   arrived?: boolean;
   lastDetectedStopName?: string;
+  lastDetectedTimeMs?: number;
+  officialNotice?: string;
+  anomalyType?: string;
   stops: Array<{
     name: string;
     scheduledTimeMs?: number;
     realTimeMs?: number;
     delaySec?: number;
     platform?: string;
+    scheduledPlatform?: string;
+    confirmedPlatform?: string;
+    isPlatformConfirmed?: boolean;
   }>;
 }
 
@@ -41,14 +53,48 @@ interface CachedBoard {
   expiresAt: number;
 }
 
+const EXONYM_TO_ITALIAN: Record<string, string> = {
+  turin: 'torino',
+  milan: 'milano',
+  mailand: 'milano',
+  rome: 'roma',
+  rom: 'roma',
+  venice: 'venezia',
+  venise: 'venezia',
+  venedig: 'venezia',
+  florence: 'firenze',
+  florenz: 'firenze',
+  naples: 'napoli',
+  neapel: 'napoli',
+  genoa: 'genova',
+  genes: 'genova',
+  genua: 'genova',
+  padua: 'padova',
+  padoue: 'padova',
+  mantua: 'mantova',
+  syracuse: 'siracusa',
+  bologne: 'bologna',
+  verone: 'verona',
+  modene: 'modena',
+  parme: 'parma',
+  pise: 'pisa',
+  trente: 'trento',
+  bozen: 'bolzano',
+};
+
 function normalizeStationKey(name: string): string {
-  return name
+  const cleaned = name
     .normalize('NFD')
     .replace(/[\u0300-\u036f]/g, '')
     .toLowerCase()
-    .replace(/^(stazione(\s+di)?|fs)\s+/i, '')
+    .replace(/^(stazione(\s+di)?|gare(\s+de)?|bhf|fs)\s+/i, '')
     .replace(/[^a-z0-9]+/g, ' ')
     .trim();
+  if (!cleaned) return '';
+  return cleaned
+    .split(' ')
+    .map((tok) => EXONYM_TO_ITALIAN[tok] ?? tok)
+    .join(' ');
 }
 
 export class ViaggiatrenoService {
@@ -76,39 +122,75 @@ export class ViaggiatrenoService {
     }
 
     try {
-      const url = `${VIAGGIATRENO_BASE}/cercaStazione/${encodeURIComponent(normTarget)}`;
-      const res = await this.fetchImpl(url, {
+      let url = `${VIAGGIATRENO_BASE}/cercaStazione/${encodeURIComponent(normTarget)}`;
+      let res = await this.fetchImpl(url, {
         headers: { Accept: 'application/json', 'User-Agent': 'Mozilla/5.0' },
         signal: AbortSignal.timeout(TIMEOUT_MS),
       });
-      if (!res.ok) {
-        if (res.status >= 500) this.cooldownUntil = Date.now() + 60_000;
-        return null;
+      let list = res.ok
+        ? ((await res.json()) as Array<{ id?: string; nomeLungo?: string; nomeBreve?: string }>)
+        : [];
+
+      // Fallback: if multi-word query returned empty (e.g. "venezia s lucia"), try first word or longest token
+      if ((!Array.isArray(list) || list.length === 0) && normTarget.includes(' ')) {
+        const tokens = normTarget.split(' ');
+        const probes = [
+          tokens[0],
+          ...tokens.slice(1).sort((a, b) => b.length - a.length),
+        ].filter((t, i, arr) => t.length >= 3 && arr.indexOf(t) === i);
+        for (const probe of probes) {
+          url = `${VIAGGIATRENO_BASE}/cercaStazione/${encodeURIComponent(probe)}`;
+          res = await this.fetchImpl(url, {
+            headers: { Accept: 'application/json', 'User-Agent': 'Mozilla/5.0' },
+            signal: AbortSignal.timeout(TIMEOUT_MS),
+          });
+          if (res.ok) {
+            const cand = (await res.json()) as Array<{ id?: string; nomeLungo?: string; nomeBreve?: string }>;
+            if (Array.isArray(cand) && cand.length > 0) {
+              list = cand;
+              break;
+            }
+          }
+        }
       }
-      const list = (await res.json()) as Array<{
-        id?: string;
-        nomeLungo?: string;
-        nomeBreve?: string;
-      }>;
+
       if (!Array.isArray(list) || list.length === 0) {
         this.stationIdCache.set(normTarget, { id: null, expiresAt: Date.now() + STATION_CACHE_TTL_MS });
         return null;
       }
 
+      const targetTokens = normTarget.split(' ').filter((t) => t.length >= 2);
       let bestId: string | null = null;
       let bestScore = -1;
       for (const item of list) {
         if (!item.id) continue;
         const nLong = normalizeStationKey(item.nomeLungo || '');
         const nShort = normalizeStationKey(item.nomeBreve || '');
-        let score = 1;
-        if (nLong === normTarget || nShort === normTarget) score = 100;
-        else if (nLong.startsWith(normTarget) || nShort.startsWith(normTarget)) score = 60;
-        else if (nLong.includes(normTarget)) score = 30;
+        let score = 0;
+        if (nLong === normTarget || nShort === normTarget) {
+          score = 1000;
+        } else if (nLong.startsWith(`${normTarget} `) || nShort.startsWith(`${normTarget} `)) {
+          score = 600 - Math.min(200, Math.abs(nLong.length - normTarget.length));
+        } else if (nLong.startsWith(normTarget) || nShort.startsWith(normTarget)) {
+          score = 450 - Math.min(200, Math.abs(nLong.length - normTarget.length));
+        } else if (nLong.includes(normTarget)) {
+          score = 300 - Math.min(150, Math.abs(nLong.length - normTarget.length));
+        } else if (targetTokens.length >= 2) {
+          const longTokens = new Set(nLong.split(' '));
+          const matched = targetTokens.filter((t) => longTokens.has(t)).length;
+          if (matched > 0) {
+            score = matched * 100 - Math.min(50, Math.abs(nLong.length - normTarget.length));
+          }
+        } else if (list.length === 1) {
+          score = 50;
+        }
         if (score > bestScore) {
           bestScore = score;
           bestId = item.id;
         }
+      }
+      if (bestScore < 50) {
+        bestId = null;
       }
 
       this.stationIdCache.set(normTarget, { id: bestId, expiresAt: Date.now() + STATION_CACHE_TTL_MS });
@@ -159,12 +241,29 @@ export class ViaggiatrenoService {
                 ? row.compNumeroTreno.trim().split(/\s+/)[0]?.toUpperCase()
                 : undefined;
 
+          const fmtPlat = (val?: string) => {
+            if (!val) return undefined;
+            return /^bin/i.test(val) ? val : `Bin. ${val}`;
+          };
+
           const effDep = String(row.binarioEffettivoPartenzaDescrizione || '').trim();
           const effArr = String(row.binarioEffettivoArrivoDescrizione || '').trim();
-          // Only report confirmed real-time platform ("binarioEffettivo*"); never fall back to scheduled/planned track.
-          const platform = isArrival
-            ? effArr || effDep || undefined
-            : effDep || effArr || undefined;
+          const progDep = String(row.binarioProgrammatoPartenzaDescrizione || '').trim();
+          const progArr = String(row.binarioProgrammatoArrivoDescrizione || '').trim();
+
+          const confirmed = fmtPlat(
+            isArrival
+              ? effArr || effDep || undefined
+              : effDep || effArr || undefined,
+          );
+          const scheduled = fmtPlat(
+            isArrival
+              ? progArr || progDep || undefined
+              : progDep || progArr || undefined,
+          );
+          const platform = confirmed || scheduled;
+          const isPlatformConfirmed = Boolean(confirmed);
+          const atPlatform = Boolean(row.inStazione);
 
           const rawRitardo = typeof row.ritardo === 'number' && Number.isFinite(row.ritardo)
             ? Math.round(row.ritardo)
@@ -181,6 +280,7 @@ export class ViaggiatrenoService {
               ? scheduledTimeMs + delaySec * 1000
               : scheduledTimeMs;
           const cancelled = row.provvedimento === 1 || row.provvedimento === '1';
+          const arrived = Boolean(row.arrivato);
           const destination =
             typeof row.destinazione === 'string' && row.destinazione.trim()
               ? row.destinazione.trim()
@@ -202,11 +302,16 @@ export class ViaggiatrenoService {
             trainNumber,
             category: category || prev?.category,
             platform: platform || prev?.platform,
+            scheduledPlatform: scheduled || prev?.scheduledPlatform,
+            confirmedPlatform: confirmed || prev?.confirmedPlatform,
+            isPlatformConfirmed: isPlatformConfirmed || Boolean(prev?.isPlatformConfirmed),
+            atPlatform: atPlatform || Boolean(prev?.atPlatform),
             delayMin: rawRitardo ?? prev?.delayMin,
             delaySec: delaySec ?? prev?.delaySec,
             scheduledTimeMs: scheduledTimeMs ?? prev?.scheduledTimeMs,
             realTimeMs: realTimeMs ?? prev?.realTimeMs,
             cancelled: cancelled || prev?.cancelled,
+            arrived: arrived || prev?.arrived,
             origin: origin || prev?.origin,
             destination: destination || prev?.destination,
             board: nextBoard,
@@ -232,12 +337,17 @@ export class ViaggiatrenoService {
     }
   }
 
-  async getTrainStatusByNumber(trainNumber: string): Promise<ViaggiatrenoDetailedStatus | null> {
+  async getTrainStatusByNumber(
+    trainNumber: string,
+    originHint?: string,
+  ): Promise<ViaggiatrenoDetailedStatus | null> {
     if (Date.now() < this.cooldownUntil) return null;
     const cleanNum = trainNumber.replace(/\D/g, '').trim();
     if (!cleanNum) return null;
 
-    const cached = this.trainStatusCache.get(cleanNum);
+    const normOrigin = originHint ? normalizeStationKey(originHint) : '';
+    const cacheKey = normOrigin ? `${cleanNum}|${normOrigin}` : cleanNum;
+    const cached = this.trainStatusCache.get(cacheKey);
     if (cached && cached.expiresAt > Date.now()) {
       return cached.status;
     }
@@ -245,20 +355,28 @@ export class ViaggiatrenoService {
     try {
       const autoUrl = `${VIAGGIATRENO_BASE}/cercaNumeroTrenoTrenoAutocomplete/${encodeURIComponent(cleanNum)}`;
       const autoRes = await this.fetchImpl(autoUrl, {
-        headers: { Accept: 'application/json', 'User-Agent': 'Mozilla/5.0' },
-        signal: AbortSignal.timeout(TIMEOUT_MS),
+        headers: { Accept: '*/*', 'User-Agent': 'Mozilla/5.0' },
+        signal: AbortSignal.timeout(DETAIL_TIMEOUT_MS),
       });
       if (!autoRes.ok) return null;
       const autoText = await autoRes.text();
-      const firstLine = autoText
+      const lines = autoText
         .split(/\r?\n/)
         .map((l) => l.trim())
-        .find((l) => l.includes('|'));
-      if (!firstLine) {
-        this.trainStatusCache.set(cleanNum, { status: null, expiresAt: Date.now() + BOARD_CACHE_TTL_MS });
+        .filter((l) => l.includes('|'));
+      if (lines.length === 0) {
+        this.trainStatusCache.set(cacheKey, { status: null, expiresAt: Date.now() + BOARD_CACHE_TTL_MS });
         return null;
       }
-      const rhs = firstLine.split('|')[1]?.trim() || '';
+      let chosenLine = lines[0];
+      if (normOrigin && lines.length > 1) {
+        const matchedLine = lines.find((l) => {
+          const lhs = normalizeStationKey(l.split('|')[0] || '');
+          return lhs.includes(normOrigin);
+        });
+        if (matchedLine) chosenLine = matchedLine;
+      }
+      const rhs = chosenLine.split('|')[1]?.trim() || '';
       const parts = rhs.split('-');
       const originCode = parts[1];
       const depEpoch = parts[2];
@@ -270,7 +388,7 @@ export class ViaggiatrenoService {
       const detailUrl = `${VIAGGIATRENO_BASE}/andamentoTreno/${pathSuffix}`;
       const detailRes = await this.fetchImpl(detailUrl, {
         headers: { Accept: 'application/json', 'User-Agent': 'Mozilla/5.0' },
-        signal: AbortSignal.timeout(TIMEOUT_MS),
+        signal: AbortSignal.timeout(DETAIL_TIMEOUT_MS),
       });
       if (!detailRes.ok) return null;
       const data = (await detailRes.json()) as Record<string, unknown> | null;
@@ -288,6 +406,33 @@ export class ViaggiatrenoService {
         !/--/.test(data.stazioneUltimoRilevamento)
           ? data.stazioneUltimoRilevamento.trim()
           : undefined;
+      const rawLastDetectedTime = Number(data.oraUltimoRilevamento ?? NaN);
+      const lastDetectedTimeMs =
+        Number.isFinite(rawLastDetectedTime) && rawLastDetectedTime > 1_000_000_000_000
+          ? rawLastDetectedTime
+          : undefined;
+
+      const subTitle =
+        typeof data.subTitle === 'string' && data.subTitle.trim()
+          ? data.subTitle.trim()
+          : undefined;
+      const compRitardoFirst =
+        Array.isArray(data.compRitardo) && typeof data.compRitardo[0] === 'string'
+          ? data.compRitardo[0].replace(/<[^>]*>/g, '').trim()
+          : undefined;
+      const officialNotice = subTitle || (compRitardoFirst && compRitardoFirst !== 'in orario' ? compRitardoFirst : undefined);
+
+      const rawTipo = typeof data.tipoTreno === 'string' ? data.tipoTreno.trim().toUpperCase() : undefined;
+      const anomalyType =
+        rawTipo && rawTipo !== 'PG'
+          ? rawTipo === 'ST'
+            ? 'Soppressione totale'
+            : rawTipo === 'SI' || rawTipo === 'SF'
+              ? 'Soppressione parziale'
+              : rawTipo === 'DV'
+                ? 'Deviazione percorso'
+                : rawTipo
+          : undefined;
 
       const rawFermate = Array.isArray(data.fermate)
         ? (data.fermate as Array<Record<string, unknown>>)
@@ -302,18 +447,31 @@ export class ViaggiatrenoService {
           typeof f.ritardo === 'number' && Number.isFinite(f.ritardo)
             ? Math.round(f.ritardo) * 60
             : undefined;
-        // Only report confirmed real-time platform ("binarioEffettivo*"); leave blank if unconfirmed.
-        const plat = String(
+        const fmtPlat = (val?: string) => {
+          if (!val) return undefined;
+          return /^bin/i.test(val) ? val : `Bin. ${val}`;
+        };
+        const effPlat = String(
           f.binarioEffettivoPartenzaDescrizione ||
             f.binarioEffettivoArrivoDescrizione ||
             '',
         ).trim();
+        const progPlat = String(
+          f.binarioProgrammatoPartenzaDescrizione ||
+            f.binarioProgrammatoArrivoDescrizione ||
+            '',
+        ).trim();
+        const confirmed = fmtPlat(effPlat);
+        const scheduled = fmtPlat(progPlat);
         stops.push({
           name: sName,
           scheduledTimeMs: Number.isFinite(sched) && sched > 1_000_000_000_000 ? sched : undefined,
           realTimeMs: Number.isFinite(eff) && eff > 1_000_000_000_000 ? eff : undefined,
           delaySec: fDelay,
-          platform: plat || undefined,
+          platform: confirmed || scheduled,
+          scheduledPlatform: scheduled,
+          confirmedPlatform: confirmed,
+          isPlatformConfirmed: Boolean(confirmed),
         });
       }
 
@@ -326,9 +484,12 @@ export class ViaggiatrenoService {
         cancelled: cancelled || undefined,
         arrived,
         lastDetectedStopName,
+        lastDetectedTimeMs,
+        officialNotice,
+        anomalyType,
         stops,
       };
-      this.trainStatusCache.set(cleanNum, {
+      this.trainStatusCache.set(cacheKey, {
         status,
         expiresAt: Date.now() + BOARD_CACHE_TTL_MS,
       });

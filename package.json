@@ -4,7 +4,7 @@
   "private": true,
   "description": "Globo 3D Real-Time Multimodale (Aerei, Navi, Bus) senza Redis",
   "scripts": {
-    "dev": "node -e \"import('node:child_process').then(({spawn})=>{const opts={stdio:'inherit',shell:true};spawn('npm',['--prefix','backend','run','dev'],opts);spawn('npm',['--prefix','frontend','run','dev'],opts);})\"",
+    "dev": "node -e \"import('node:child_process').then(({spawn})=>{const opts={stdio:'inherit',shell:true};const extra=process.argv.slice(1);spawn('npm',['--prefix','backend','run','dev'],opts);spawn('npm',['--prefix','frontend','run','dev',...(extra.length?['--', ...extra]:[])],opts);})\" --",
     "dev:backend": "npm --prefix backend run dev",
     "dev:frontend": "npm --prefix frontend run dev",
     "build": "npm --prefix backend run build && npm --prefix frontend run build",

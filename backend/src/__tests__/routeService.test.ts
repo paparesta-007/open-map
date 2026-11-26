@@ -835,7 +835,7 @@ describe('RouteService & TransitFeed Classifiers', () => {
     const matched26114 = board.arrivals.find((a) => a.tripId === 'T_26114');
     const matched26118 = board.arrivals.find((a) => a.tripId === 'T_26118');
     expect(matched26114?.platformLabel).toBe('Bin. 4');
-    expect(matched26114?.line).toBe('SFM');
+    expect(matched26114?.line).toBe('SFM 26114');
     expect(matched26118?.platformLabel).toBeUndefined();
   });
 
@@ -1704,28 +1704,32 @@ describe('RouteService & TransitFeed Classifiers', () => {
   });
 
   it('ignores protobuf default stopSequence === 0 so buses/trams at mid-route are not anchored at the terminus', async () => {
-    const store = new InMemorySpatialStore(60_000);
-    // Vehicle physically near stop 3 (45.060, 7.680), while stopSequence is protobuf-default 0
-    store.upsert({
-      id: 'torino-gtt:9315',
-      type: 'bus',
-      callsign: 'Linea 2 · 9315',
-      lat: 45.060,
-      lon: 7.680,
-      altitude: 0,
-      speed: 8,
-      heading: 180,
-      updatedAt: Date.now(),
-      meta: {
-        operator: 'GTT Torino',
-        city: 'Torino',
-        routeId: '2',
-        rawRouteId: '2U',
-        tripId: 'T_2_1',
-        stopSequence: 0,
-        source: 'torino-gtt',
-      },
-    });
+    const fixedNow = new Date('2026-11-23T11:15:00+01:00').getTime();
+    vi.useFakeTimers();
+    vi.setSystemTime(fixedNow);
+    try {
+      const store = new InMemorySpatialStore(60_000);
+      // Vehicle physically near stop 3 (45.060, 7.680), while stopSequence is protobuf-default 0
+      store.upsert({
+        id: 'torino-gtt:9315',
+        type: 'bus',
+        callsign: 'Linea 2 · 9315',
+        lat: 45.060,
+        lon: 7.680,
+        altitude: 0,
+        speed: 8,
+        heading: 180,
+        updatedAt: fixedNow,
+        meta: {
+          operator: 'GTT Torino',
+          city: 'Torino',
+          routeId: '2',
+          rawRouteId: '2U',
+          tripId: 'T_2_1',
+          stopSequence: 0,
+          source: 'torino-gtt',
+        },
+      });
 
     const routeService = new RouteService(
       store,
@@ -1779,5 +1783,8 @@ describe('RouteService & TransitFeed Classifiers', () => {
     expect(details).not.toBeNull();
     expect(details!.previousStops.length).toBeGreaterThanOrEqual(2);
     expect(details!.nextStop?.id).toBe('S3');
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });

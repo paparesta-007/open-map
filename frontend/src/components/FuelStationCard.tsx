@@ -75,42 +75,42 @@ export function FuelStationCard({
     const isMainSelf = Boolean(item?.self);
 
     return (
-      <div className={`rounded-2xl border px-3.5 py-3 ${boxCls}`}>
+      <div className={`rounded-xl sm:rounded-2xl border px-2.5 py-2 sm:px-3.5 sm:py-3 ${boxCls}`}>
         <div className="flex items-center justify-between gap-1">
-          <span className="text-[13px] font-semibold tracking-tight">{label}</span>
+          <span className="truncate text-[12px] sm:text-[13px] font-semibold tracking-tight">{label}</span>
           {main && (
-            <span className={`rounded-full px-2 py-0.5 text-[10.5px] font-semibold ${tagCls}`}>
-              {isMainSelf ? 'Self' : 'Servito'}
+            <span className={`rounded-full px-1.5 py-0.5 text-[10px] sm:px-2 sm:text-[10.5px] font-semibold ${tagCls}`}>
+              {isMainSelf ? 'Self' : 'Serv.'}
             </span>
           )}
         </div>
         {main ? (
           <>
-            <div className="mt-1.5 tabular-nums text-[20px] font-bold leading-none text-[#1D1D1F]">
+            <div className="mt-1 tabular-nums text-[17px] sm:text-[20px] font-bold leading-none text-[#1D1D1F]">
               {main.price.toFixed(3)}{' '}
-              <span className="text-[12px] font-medium text-[#6E6E73]">{item?.unit}</span>
+              <span className="text-[11px] sm:text-[12px] font-medium text-[#6E6E73]">{item?.unit}</span>
             </div>
             {item?.self && item?.servito ? (
-              <div className={`mt-1.5 text-[12px] font-medium ${subCls}`}>
-                Servito: <span className="tabular-nums font-semibold">{item.servito.price.toFixed(3)}</span>
+              <div className={`mt-1 text-[11px] sm:text-[12px] font-medium ${subCls}`}>
+                Serv.: <span className="tabular-nums font-semibold">{item.servito.price.toFixed(3)}</span>
               </div>
             ) : (
-              <div className={`mt-1.5 text-[11.5px] ${subCls}`}>
-                {main.updatedAt ? `Agg. ${main.updatedAt.split(' ')[0]}` : '—'}
+              <div className={`mt-1 text-[10.5px] sm:text-[11.5px] ${subCls}`}>
+                {main.updatedAt ? `Agg. ${main.updatedAt.split(' ')[0].replace(/\/\d{4}$/, '')}` : '—'}
               </div>
             )}
           </>
         ) : (
-          <div className="mt-2 tabular-nums text-[15px] font-semibold text-neutral-400">—</div>
+          <div className="mt-1.5 tabular-nums text-[14px] sm:text-[15px] font-semibold text-neutral-400">—</div>
         )}
       </div>
     );
   };
 
   return (
-    <ResponsiveSheet onClose={onClose} initialSnap="half" ariaLabel="Dettagli distributore">
+    <ResponsiveSheet onClose={onClose} initialSnap="half" fitContent ariaLabel="Dettagli distributore">
       {/* Header */}
-      <div className="border-b border-black/[0.06] px-5 py-4">
+      <div className="border-b border-black/[0.06] px-4 py-3 sm:px-5 sm:py-4">
         <div className="flex items-start justify-between gap-3">
           <div className="min-w-0">
             <div className="flex flex-wrap items-center gap-1.5">
@@ -164,13 +164,14 @@ export function FuelStationCard({
               onPlanFrom={onPlanFrom}
               onPlanTo={onPlanTo}
               onShare={onShare}
+              coords={{ lat: station.lat, lon: station.lon }}
             />
           </div>
 
           <button
             type="button"
             onClick={onClose}
-            className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full text-[#6E6E73] transition hover:bg-neutral-100 hover:text-[#1D1D1F] cursor-pointer"
+            className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-black/[0.06] text-[#636366] transition hover:bg-black/[0.11] hover:text-[#1D1D1F] cursor-pointer"
             aria-label="Chiudi distributore"
           >
             <X className="h-4 w-4" />
@@ -179,23 +180,58 @@ export function FuelStationCard({
       </div>
 
       {/* Fuel prices grid */}
-      <div className="flex-1 overflow-y-auto px-5 py-4 space-y-2.5">
+      <div className="flex-1 overflow-y-auto px-4 py-3 sm:px-5 sm:py-4 space-y-2">
         {station.prices.length === 0 ? (
-          <div className="py-5 text-center text-[13px] text-[#6E6E73]">
+          <div className="py-4 text-center text-[13px] text-[#6E6E73]">
             Nessun prezzo comunicato di recente.
           </div>
         ) : (
           <>
-            {/* Row 1: Benzina (Yellow) & Gasolio (Green) */}
+            {/* Row 1: Benzina (Yellow) & Gasolio (Green) — 3-col compact if 1 extra fuel */}
             {(benzina || gasolio) && (
-              <div className="grid grid-cols-2 gap-2.5">
+              <div
+                className={`grid gap-2 ${
+                  others.length === 1 && benzina && gasolio ? 'grid-cols-3' : 'grid-cols-2'
+                }`}
+              >
                 {renderPrimaryTile('Benzina', benzina, 'yellow')}
                 {renderPrimaryTile('Gasolio', gasolio, 'green')}
+                {others.length === 1 && benzina && gasolio && (() => {
+                  const item = others[0];
+                  const main = item.self ?? item.servito;
+                  if (!main) return null;
+                  return (
+                    <div
+                      key={item.fuel}
+                      className="rounded-xl sm:rounded-2xl border border-neutral-200/80 bg-neutral-50/80 px-2.5 py-2 sm:px-3.5 sm:py-3"
+                    >
+                      <div className="flex items-center justify-between gap-1">
+                        <span className="truncate text-[12px] sm:text-[13px] font-semibold text-[#1D1D1F]">
+                          {item.fuel}
+                        </span>
+                        <span className="shrink-0 text-[10px] font-medium text-[#6E6E73]">
+                          {item.self ? 'Self' : 'Serv.'}
+                        </span>
+                      </div>
+                      <div className="mt-1 tabular-nums text-[17px] sm:text-[20px] font-bold leading-none text-[#1D1D1F]">
+                        {main.price.toFixed(3)}{' '}
+                        <span className="text-[11px] font-medium text-[#6E6E73]">{item.unit}</span>
+                      </div>
+                      <div className="mt-1 text-[10.5px] sm:text-[11.5px] text-[#6E6E73]">
+                        {item.self && item.servito
+                          ? `Serv.: ${item.servito.price.toFixed(3)}`
+                          : main.updatedAt
+                            ? `Agg. ${main.updatedAt.split(' ')[0].replace(/\/\d{4}$/, '')}`
+                            : '—'}
+                      </div>
+                    </div>
+                  );
+                })()}
               </div>
             )}
 
             {/* Row 2+: AdBlue, HVO, GPL, Metano & special fuels */}
-            {others.length > 0 && (
+            {(others.length > 1 || (!benzina && !gasolio && others.length > 0)) && (
               <div className="grid grid-cols-2 gap-2">
                 {others.map((item) => {
                   const main = item.self ?? item.servito;
@@ -205,7 +241,7 @@ export function FuelStationCard({
                   return (
                     <div
                       key={item.fuel}
-                      className={`rounded-2xl border px-3 py-2.5 ${
+                      className={`rounded-xl sm:rounded-2xl border px-2.5 py-2 sm:px-3 sm:py-2.5 ${
                         isAdBlue
                           ? 'border-sky-200 bg-sky-50/70'
                           : isHvo
@@ -214,10 +250,10 @@ export function FuelStationCard({
                       }`}
                     >
                       <div className="flex items-center justify-between gap-1">
-                        <span className="truncate text-[12.5px] font-semibold text-[#1D1D1F]">
+                        <span className="truncate text-[12px] sm:text-[12.5px] font-semibold text-[#1D1D1F]">
                           {item.fuel}
                         </span>
-                        <span className="shrink-0 text-[11px] font-medium text-[#6E6E73]">
+                        <span className="shrink-0 text-[10.5px] font-medium text-[#6E6E73]">
                           {item.self ? 'Self' : 'Serv.'}
                         </span>
                       </div>
@@ -226,8 +262,8 @@ export function FuelStationCard({
                         <span className="text-[11px] font-normal text-[#6E6E73]">{item.unit}</span>
                       </div>
                       {item.self && item.servito && (
-                        <div className="mt-0.5 text-[11.5px] text-[#6E6E73]">
-                          Servito: <span className="tabular-nums font-medium">{item.servito.price.toFixed(3)}</span>
+                        <div className="mt-0.5 text-[11px] text-[#6E6E73]">
+                          Serv.: <span className="tabular-nums font-medium">{item.servito.price.toFixed(3)}</span>
                         </div>
                       )}
                     </div>
@@ -240,7 +276,7 @@ export function FuelStationCard({
       </div>
 
       {/* MIMIT IODL 2.0 footer */}
-      <div className="border-t border-black/[0.06] px-5 py-2.5 text-[11.5px] text-[#6E6E73] flex items-center justify-between gap-2">
+      <div className="border-t border-black/[0.06] px-4 py-2 sm:px-5 sm:py-2.5 text-[11px] text-[#6E6E73] flex items-center justify-between gap-2">
         <span>Fonte MIMIT</span>
         {extractedAt && <span className="tabular-nums">{extractedAt}</span>}
       </div>

@@ -19,8 +19,10 @@ import type {
   LineTimetableResponse,
   LineTimetableStop,
   LineTimetableTrip,
+  MapStopPin,
   StopLineShape,
   StopSelection,
+  UnifiedSearchResponse,
   VehicleType,
 } from '../types';
 import { MetroLineBadge, resolveMetroLineVisual } from '../utils/metroIcons';
@@ -42,6 +44,7 @@ import {
   normStopKey,
 } from '../utils/timetableStops';
 import { VehicleGlyph } from '../utils/vehicleIcons';
+import { PlatformBadge } from './PlatformBadge';
 import { ResponsiveSheet, type SheetSnap } from './ResponsiveSheet';
 
 export interface TimetableTarget {
@@ -77,6 +80,24 @@ interface LineTimetablePanelProps {
 }
 
 type DirectoryTypeFilter = 'all' | 'bus' | 'tram' | 'metro' | 'train' | 'ship';
+type SearchScopeTab = 'all' | 'lines' | 'stops';
+
+function cleanTimetableStopName(rawName: string): string {
+  const trimmed = rawName.trim();
+  const m = trimmed.match(/^fermata\s+\d+\s*[-–:]\s*(.+)$/i);
+  if (m?.[1]) return `Fermata ${m[1].trim()}`;
+  const bare = trimmed.match(/^\d{2,6}\s*[-–:]\s*(.+)$/);
+  if (bare?.[1]) return `Fermata ${bare[1].trim()}`;
+  return trimmed;
+}
+
+const STOP_TYPE_BADGE: Record<string, { label: string; cls: string }> = {
+  train: { label: 'Treno', cls: 'bg-red-50 text-red-700 border-red-200/80' },
+  metro: { label: 'Metro', cls: 'bg-pink-50 text-pink-700 border-pink-200/80' },
+  tram: { label: 'Tram', cls: 'bg-emerald-50 text-emerald-700 border-emerald-200/80' },
+  bus: { label: 'Bus', cls: 'bg-blue-50 text-blue-700 border-blue-200/80' },
+  ship: { label: 'Nave', cls: 'bg-amber-50 text-amber-700 border-amber-200/80' },
+};
 
 interface UnifiedTripRow {
   branchIdx: number;
@@ -105,6 +126,10 @@ export function LineTimetablePanel({
   const [areaLoading, setAreaLoading] = useState(false);
   const [dirTypeFilter, setDirTypeFilter] = useState<DirectoryTypeFilter>('all');
   const [dirSearch, setDirSearch] = useState('');
+  const [dirSearchScope, setDirSearchScope] = useState<SearchScopeTab>('all');
+  const [searchStops, setSearchStops] = useState<MapStopPin[]>([]);
+  const [searchLines, setSearchLines] = useState<LineSearchResult[]>([]);
+  const [searchLoading, setSearchLoading] = useState(false);
 
   const [timetable, setTimetable] = useState<LineTimetableResponse | null>(null);
   const [ttLoading, setTtLoading] = useState(false);
@@ -148,6 +173,53 @@ export function LineTimetablePanel({
 
     return () => controller.abort();
   }, [target, viewportCenter.lat, viewportCenter.lon, refreshNonce]);
+
+  // Search transit stops & lines only (excluding generic places/POIs) when user types in the single Orari input
+  useEffect(() => {
+    if (target) return;
+    const q = dirSearch.trim();
+    if (q.length < 2) {
+      setSearchStops([]);
+      setSearchLines([]);
+      setSearchLoading(false);
+      return;
+    }
+
+    const controller = new AbortController();
+    setSearchLoading(true);
+    const timer = window.setTimeout(async () => {
+      try {
+        const params = new URLSearchParams({
+          q,
+          lat: viewportCenter.lat.toFixed(5),
+          lon: viewportCenter.lon.toFixed(5),
+        });
+        const res = await fetch(`${API_HTTP_BASE}/api/search?${params.toString()}`, {
+          signal: controller.signal,
+        });
+        if (!res.ok || controller.signal.aborted) return;
+        const json = (await res.json()) as UnifiedSearchResponse;
+        if (!controller.signal.aborted) {
+          setSearchStops(Array.isArray(json.stops) ? json.stops : []);
+          setSearchLines(Array.isArray(json.routes) ? json.routes : []);
+        }
+      } catch {
+        if (!controller.signal.aborted) {
+          setSearchStops([]);
+          setSearchLines([]);
+        }
+      } finally {
+        if (!controller.signal.aborted) {
+          setSearchLoading(false);
+        }
+      }
+    }, 180);
+
+    return () => {
+      controller.abort();
+      window.clearTimeout(timer);
+    };
+  }, [target, dirSearch, viewportCenter.lat, viewportCenter.lon]);
 
   // Load selected line's daily + live timetable (auto-refresh every 20s)
   useEffect(() => {
@@ -536,7 +608,7 @@ export function LineTimetablePanel({
             )}
             <div className="min-w-0">
               <h2 className="truncate text-[18px] font-semibold tracking-tight text-[#1D1D1F]">
-                {target ? `Orari · Linea ${target.line}` : 'Orari linee'}
+                {target ? `Orari · Linea ${target.line}` : 'Orari'}
               </h2>
               {timetable ? (
                 <p className="mt-0.5 truncate text-[13px] text-[#6E6E73]">
@@ -545,7 +617,7 @@ export function LineTimetablePanel({
                 </p>
               ) : !target ? (
                 <p className="mt-0.5 truncate text-[12.5px] text-[#6E6E73]">
-                  Scegli una linea per vedere partenze e fermate
+                  Cerca fermate, stazioni o linee bus, tram, metro e treni
                 </p>
               ) : null}
             </div>
@@ -556,15 +628,15 @@ export function LineTimetablePanel({
               type="button"
               onClick={() => setRefreshNonce((n) => n + 1)}
               title="Aggiorna orari live"
-              className="flex h-8 w-8 items-center justify-center rounded-full bg-black/[0.05] text-[#6E6E73] hover:bg-black/[0.09] hover:text-[#1D1D1F] transition cursor-pointer"
+              className="flex h-8 w-8 items-center justify-center rounded-full bg-black/[0.06] text-[#636366] hover:bg-black/[0.11] hover:text-[#1D1D1F] transition cursor-pointer"
             >
-              <RefreshCw className={`h-4 w-4 ${ttLoading || areaLoading ? 'animate-spin' : ''}`} />
+              <RefreshCw className={`h-4 w-4 ${ttLoading || areaLoading || searchLoading ? 'animate-spin' : ''}`} />
             </button>
             <button
               type="button"
               onClick={onClose}
               aria-label="Chiudi orari"
-              className="flex h-8 w-8 items-center justify-center rounded-full bg-black/[0.05] text-[#6E6E73] hover:bg-black/[0.09] hover:text-[#1D1D1F] transition cursor-pointer"
+              className="flex h-8 w-8 items-center justify-center rounded-full bg-black/[0.06] text-[#636366] hover:bg-black/[0.11] hover:text-[#1D1D1F] transition cursor-pointer"
             >
               <X className="h-4 w-4" />
             </button>
@@ -573,17 +645,30 @@ export function LineTimetablePanel({
 
         {/* Directory Controls OR Line Controls */}
         {!target ? (
-          <div className="mt-3.5 space-y-2.5">
-            <div className="flex items-center rounded-xl border border-black/[0.06] bg-black/[0.045] px-3 py-2 focus-within:bg-white/85 focus-within:ring-2 focus-within:ring-[#007AFF]/20 transition">
-              <Search className="h-4 w-4 text-neutral-400 shrink-0" />
+          <div className="mt-3 space-y-2.5">
+            <div className="flex items-center gap-2 rounded-2xl border border-black/[0.08] bg-white/80 px-3 py-2.5 shadow-2xs focus-within:border-[#007AFF]/40 focus-within:bg-white focus-within:ring-2 focus-within:ring-[#007AFF]/15 transition">
+              <Search className="h-4 w-4 text-[#007AFF] shrink-0" />
               <input
                 type="text"
                 value={dirSearch}
                 onFocus={() => setSheetSnap('full')}
-                onChange={(e) => setDirSearch(e.target.value)}
-                placeholder="Cerca linea, operatore o tratta (4, 58, M1, RV...)"
-                className="w-full bg-transparent px-2.5 text-[15px] md:text-[13.5px] text-[#1D1D1F] placeholder-neutral-400 outline-none"
+                onChange={(e) => {
+                  setDirSearch(e.target.value);
+                  if (!e.target.value.trim()) setDirSearchScope('all');
+                }}
+                placeholder="Cerca fermata, stazione o linea..."
+                className="w-full bg-transparent text-[15px] md:text-[13.5px] text-[#1D1D1F] placeholder-neutral-400 outline-none"
               />
+              {dirSearch && (
+                <button
+                  type="button"
+                  onClick={() => setDirSearch('')}
+                  aria-label="Cancella ricerca"
+                  className="flex h-5 w-5 shrink-0 items-center justify-center rounded-full bg-black/[0.06] text-neutral-500 hover:bg-black/[0.1] hover:text-neutral-800 cursor-pointer"
+                >
+                  <X className="h-3 w-3" />
+                </button>
+              )}
             </div>
 
             <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar">
@@ -733,7 +818,236 @@ export function LineTimetablePanel({
       {/* Body */}
       <div className="flex-1 overflow-y-auto px-5 py-3.5 space-y-3">
         {!target ? (
-          areaLoading ? (
+          dirSearch.trim().length >= 2 ? (
+            (() => {
+              const qLower = dirSearch.trim().toLowerCase();
+              const filteredStops = searchStops.filter(
+                (s) => dirTypeFilter === 'all' || s.vehicleType === dirTypeFilter,
+              );
+              const areaLineKeys = new Set(
+                filteredDirectory.map((l) => `${l.feedId}:${l.routeId}:${l.line}`),
+              );
+              const mergedLinesMap = new Map<string, LineSearchResult>();
+              for (const l of filteredDirectory) {
+                const k = `${l.feedId}:${l.routeId}:${l.line}`;
+                if (!mergedLinesMap.has(k)) mergedLinesMap.set(k, l);
+              }
+              for (const l of searchLines) {
+                if (dirTypeFilter !== 'all' && l.vehicleType !== dirTypeFilter) continue;
+                const k = `${l.feedId}:${l.routeId}:${l.line}`;
+                if (!mergedLinesMap.has(k)) mergedLinesMap.set(k, l);
+              }
+              const mergedLines = Array.from(mergedLinesMap.values()).sort((a, b) => {
+                const al = a.line.toLowerCase();
+                const bl = b.line.toLowerCase();
+                const aExact = al === qLower ? 3 : al.startsWith(qLower) ? 2 : 0;
+                const bExact = bl === qLower ? 3 : bl.startsWith(qLower) ? 2 : 0;
+                if (aExact !== bExact) return bExact - aExact;
+                const aLocal = areaLineKeys.has(`${a.feedId}:${a.routeId}:${a.line}`) ? 1 : 0;
+                const bLocal = areaLineKeys.has(`${b.feedId}:${b.routeId}:${b.line}`) ? 1 : 0;
+                if (aLocal !== bLocal) return bLocal - aLocal;
+                return a.line.localeCompare(b.line, 'it', { numeric: true });
+              });
+
+              if (searchLoading && filteredStops.length === 0 && mergedLines.length === 0) {
+                return (
+                  <div className="py-10 text-center text-[13px] text-[#6E6E73] animate-pulse">
+                    Ricerca fermate e linee in corso...
+                  </div>
+                );
+              }
+
+              if (filteredStops.length === 0 && mergedLines.length === 0) {
+                return (
+                  <div className="rounded-2xl border border-neutral-200/80 bg-neutral-50 p-5 text-center text-[13px] text-[#6E6E73]">
+                    Nessuna fermata, stazione o linea trovata per "{dirSearch.trim()}".
+                  </div>
+                );
+              }
+
+              const showLinesSection =
+                mergedLines.length > 0 && (dirSearchScope === 'all' || dirSearchScope === 'lines');
+              const showStopsSection =
+                filteredStops.length > 0 && (dirSearchScope === 'all' || dirSearchScope === 'stops');
+              const visibleLines = dirSearchScope === 'all' ? mergedLines.slice(0, 5) : mergedLines;
+              const visibleStops =
+                dirSearchScope === 'all' ? filteredStops.slice(0, 5) : filteredStops;
+
+              return (
+                <div className="space-y-3">
+                  {/* Clean scope switcher so lines & stops never fight in a single long scroll */}
+                  <div className="flex items-center gap-1.5 rounded-xl bg-neutral-100/90 p-1">
+                    {(
+                      [
+                        { id: 'all', label: 'Tutti' },
+                        { id: 'lines', label: `Linee (${mergedLines.length})` },
+                        { id: 'stops', label: `Fermate (${filteredStops.length})` },
+                      ] as Array<{ id: SearchScopeTab; label: string }>
+                    ).map((tab) => (
+                      <button
+                        key={tab.id}
+                        type="button"
+                        onClick={() => setDirSearchScope(tab.id)}
+                        className={`flex-1 rounded-lg px-2.5 py-1 text-[12px] font-semibold transition cursor-pointer ${
+                          dirSearchScope === tab.id
+                            ? 'bg-white text-[#1D1D1F] shadow-xs'
+                            : 'text-[#6E6E73] hover:text-[#1D1D1F]'
+                        }`}
+                      >
+                        {tab.label}
+                      </button>
+                    ))}
+                  </div>
+
+                  {showLinesSection && (
+                    <div>
+                      <div className="mb-1.5 flex items-center justify-between px-1">
+                        <span className="text-[11px] font-semibold uppercase tracking-wider text-[#636366]">
+                          Linee ({mergedLines.length})
+                        </span>
+                        {dirSearchScope === 'all' && mergedLines.length > visibleLines.length && (
+                          <button
+                            type="button"
+                            onClick={() => setDirSearchScope('lines')}
+                            className="text-[11.5px] font-semibold text-[#007AFF] hover:underline cursor-pointer"
+                          >
+                            Vedi tutte ({mergedLines.length})
+                          </button>
+                        )}
+                      </div>
+                      <div className="overflow-hidden rounded-2xl border border-neutral-200/90 bg-white divide-y divide-neutral-100">
+                        {visibleLines.map((item) => {
+                          const itemLogo = resolveOperatorLogo({
+                            vehicleType: item.vehicleType,
+                            operator: item.operator,
+                            line: item.line,
+                            feedId: item.feedId,
+                          });
+                          const itemMetroVis =
+                            item.vehicleType === 'metro'
+                              ? resolveMetroLineVisual({
+                                  vehicleType: 'metro',
+                                  operator: item.operator,
+                                  line: item.line,
+                                  feedId: item.feedId,
+                                  city: item.city,
+                                })
+                              : null;
+                          const itemColor = resolveRoadmapColor({
+                            vehicleType: item.vehicleType,
+                            operator: item.operator,
+                            line: item.line,
+                            feedId: item.feedId,
+                            city: item.city,
+                          });
+                          return (
+                            <button
+                              key={`${item.feedId}-${item.routeId}-${item.line}`}
+                              type="button"
+                              onClick={() =>
+                                onSelectTarget({
+                                  feedId: item.feedId,
+                                  line: item.line,
+                                  label: item.longName,
+                                })
+                              }
+                              className="flex w-full items-center justify-between gap-3 px-4 py-2.5 text-left transition hover:bg-neutral-50 cursor-pointer"
+                            >
+                              <div className="flex min-w-0 items-center gap-2.5">
+                                {itemLogo?.iconUrl && <OperatorBadge info={itemLogo} size="xs" />}
+                                {itemMetroVis ? (
+                                  <MetroLineBadge visual={itemMetroVis} size="sm" />
+                                ) : (
+                                  <span
+                                    className="inline-flex shrink-0 items-center gap-1 rounded-lg border border-black/10 px-2.5 py-1 text-[12.5px] font-bold"
+                                    style={{ backgroundColor: itemColor.hex, color: itemColor.fgHex }}
+                                  >
+                                    {item.vehicleType !== 'train' && (
+                                      <VehicleGlyph
+                                        type={item.vehicleType}
+                                        inverted={itemColor.fgHex === '#FFFFFF'}
+                                        className="h-3.5 w-3.5"
+                                      />
+                                    )}
+                                    <span>{item.line}</span>
+                                  </span>
+                                )}
+                                <div className="min-w-0">
+                                  <div className="truncate text-[13.5px] font-medium text-[#1D1D1F]">
+                                    {item.longName || `Linea ${item.line}`}
+                                  </div>
+                                  <div className="mt-0.5 truncate text-[12px] text-[#6E6E73]">
+                                    {item.city} · {item.operator}
+                                  </div>
+                                </div>
+                              </div>
+                              <ChevronRight className="h-4 w-4 text-neutral-300" />
+                            </button>
+                          );
+                        })}
+                      </div>
+                    </div>
+                  )}
+
+                  {showStopsSection && (
+                    <div>
+                      <div className="mb-1.5 flex items-center justify-between px-1">
+                        <span className="text-[11px] font-semibold uppercase tracking-wider text-[#636366]">
+                          Fermate e Stazioni ({filteredStops.length})
+                        </span>
+                        {dirSearchScope === 'all' && filteredStops.length > visibleStops.length && (
+                          <button
+                            type="button"
+                            onClick={() => setDirSearchScope('stops')}
+                            className="text-[11.5px] font-semibold text-[#007AFF] hover:underline cursor-pointer"
+                          >
+                            Vedi tutte ({filteredStops.length})
+                          </button>
+                        )}
+                      </div>
+                      <div className="overflow-hidden rounded-2xl border border-neutral-200/90 bg-white divide-y divide-neutral-100">
+                        {visibleStops.map((s) => {
+                          const typeBadge = STOP_TYPE_BADGE[s.vehicleType] ?? STOP_TYPE_BADGE.bus;
+                          return (
+                            <button
+                              key={`${s.feedId}:${s.stopId}`}
+                              type="button"
+                              onClick={() => onSelectStop?.(s)}
+                              className="flex w-full items-center justify-between gap-3 px-4 py-2.5 text-left transition hover:bg-neutral-50 cursor-pointer"
+                            >
+                              <div className="flex min-w-0 items-center gap-2.5">
+                                <span className="inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-full bg-black/[0.05] text-neutral-700">
+                                  <VehicleGlyph type={s.vehicleType} className="h-3.5 w-3.5" />
+                                </span>
+                                <div className="min-w-0">
+                                  <div className="flex items-center gap-1.5 min-w-0">
+                                    <span className="truncate text-[13.5px] font-medium text-[#1D1D1F]">
+                                      {cleanTimetableStopName(s.stopName)}
+                                    </span>
+                                    <span
+                                      className={`shrink-0 rounded border px-1.5 py-0.2 text-[10px] font-semibold ${typeBadge.cls}`}
+                                    >
+                                      {typeBadge.label}
+                                    </span>
+                                  </div>
+                                  {s.desc && (
+                                    <div className="mt-0.5 truncate text-[11.5px] text-[#6E6E73]">
+                                      {s.desc}
+                                    </div>
+                                  )}
+                                </div>
+                              </div>
+                              <ChevronRight className="h-4 w-4 shrink-0 text-neutral-300" />
+                            </button>
+                          );
+                        })}
+                      </div>
+                    </div>
+                  )}
+                </div>
+              );
+            })()
+          ) : areaLoading ? (
             <div className="py-10 text-center text-[13px] text-[#6E6E73] animate-pulse">
               Caricamento linee attive nella zona...
             </div>
@@ -1058,10 +1372,14 @@ export function LineTimetablePanel({
                                 />
                               )}
 
-                              {trip.platformLabel && (
-                                <span className="shrink-0 rounded-md bg-neutral-100 px-1.5 py-0.5 text-[11px] font-semibold text-[#1D1D1F]">
-                                  {trip.platformLabel}
-                                </span>
+                              {(trip.platformLabel || trip.confirmedPlatform || trip.scheduledPlatform) && (
+                                <PlatformBadge
+                                  platformLabel={trip.platformLabel}
+                                  scheduledPlatform={trip.scheduledPlatform}
+                                  confirmedPlatform={trip.confirmedPlatform}
+                                  isPlatformConfirmed={trip.isPlatformConfirmed}
+                                  compact
+                                />
                               )}
                             </div>
 

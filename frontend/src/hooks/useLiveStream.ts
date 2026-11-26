@@ -16,7 +16,16 @@ interface SubscriptionState {
   search: string;
 }
 
-const DEFAULT_WS_URL = import.meta.env.VITE_WS_URL || 'ws://localhost:4000/ws';
+import { adaptLocalUrlForLan, isLanDevOrigin } from './useStopArrivals';
+
+const DEFAULT_WS_HOST =
+  typeof window !== 'undefined' && window.location.hostname ? window.location.hostname : 'localhost';
+const RAW_ENV_WS = (import.meta.env.VITE_WS_URL as string | undefined) || '';
+const WS_POINTS_LOCAL = !RAW_ENV_WS || /\/\/(localhost|127\.0\.0\.1)(?=[:/]|$)/i.test(RAW_ENV_WS);
+const DEFAULT_WS_URL =
+  isLanDevOrigin() && WS_POINTS_LOCAL && typeof window !== 'undefined'
+    ? `${window.location.protocol === 'https:' ? 'wss:' : 'ws:'}//${window.location.host}/ws`
+    : adaptLocalUrlForLan(RAW_ENV_WS || `ws://${DEFAULT_WS_HOST}:4000/ws`);
 
 const EMPTY_STATS: StoreStats = {
   aircraft: 0,

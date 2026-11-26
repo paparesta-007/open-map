@@ -1,18 +1,8 @@
 import { useEffect, useState } from 'react';
 import type { VehicleRouteDetails } from '../types';
+import { API_HTTP_BASE } from './useStopArrivals';
 
-function resolveApiBaseUrl(): string {
-  const explicit = import.meta.env.VITE_API_URL;
-  if (explicit) return explicit.replace(/\/$/, '');
-
-  const wsUrl = import.meta.env.VITE_WS_URL || 'ws://localhost:4000/ws';
-  return wsUrl
-    .replace(/^wss:/i, 'https:')
-    .replace(/^ws:/i, 'http:')
-    .replace(/\/ws\/?$/i, '');
-}
-
-const API_BASE = resolveApiBaseUrl();
+const API_BASE = API_HTTP_BASE;
 
 export function useVehicleRoute(selectedId: string | null) {
   const [route, setRoute] = useState<VehicleRouteDetails | null>(null);

@@ -1,7 +1,13 @@
 import React from 'react';
 import type { Map as MapLibreMap } from 'maplibre-gl';
 import { CATEGORY_THEMES } from '../config/theme';
-import type { GbfsBrandKey, MicromobilityVehicleCategory, VehicleRecord, VehicleType } from '../types';
+import type {
+  EverydayPoiCategory,
+  GbfsBrandKey,
+  MicromobilityVehicleCategory,
+  VehicleRecord,
+  VehicleType,
+} from '../types';
 import { OPERATOR_LOGOS, type OperatorLogoKey } from './operatorLogos';
 
 export type IconVariant =
@@ -28,7 +34,7 @@ function createHiDpiCanvas(draw: (ctx: CanvasRenderingContext2D) => void): HTMLC
     ctx.clearRect(0, 0, ICON_SIZE, ICON_SIZE);
     ctx.imageSmoothingEnabled = true;
     ctx.imageSmoothingQuality = 'high';
-    ctx.scale(2, 2); // 2x supersampling over 64x64 space (128x128 @ pixelRatio 3 = razor sharp)
+    ctx.scale(2, 2); // 2x supersampling over 64x64 space (128x128 @ pixelRatio 3 = razor sharp HiDPI)
     ctx.lineJoin = 'round';
     ctx.lineCap = 'round';
     draw(ctx);
@@ -257,49 +263,30 @@ function drawCleanCircleBadge(
   return createHiDpiCanvas((ctx) => {
     const cx = 32;
     const cy = 32;
-    const radius = 23;
+    const radius = 21.5;
 
     ctx.beginPath();
     ctx.arc(cx, cy, radius, 0, Math.PI * 2);
-    ctx.lineWidth = 4.2;
+    ctx.lineWidth = 4.6;
     ctx.strokeStyle = '#ffffff';
     ctx.stroke();
 
     ctx.fillStyle = hex;
     ctx.fill();
 
-    ctx.lineWidth = 1.2;
+    ctx.lineWidth = 1.4;
     ctx.strokeStyle = customHex ? 'rgba(0, 0, 0, 0.25)' : strokeHex;
     ctx.stroke();
 
-    const cleanText = text.trim().slice(0, 6) || (type === 'metro' ? 'M' : type === 'tram' ? 'T' : 'B');
-    let fontSize =
-      cleanText.length === 1
-        ? 23.5
-        : cleanText.length === 2
-          ? 20.0
-          : cleanText.length === 3
-            ? 16.5
-            : cleanText.length === 4
-              ? 13.5
-              : cleanText.length === 5
-                ? 11.2
-                : 9.6;
-
-    // Minimal padding: maximize readable text area up to 96% of inner circle width
-    const maxInnerWidth = (radius - 1.8) * 2 * 0.96;
-    ctx.font = `800 ${fontSize}px -apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif`;
-    let measured = ctx.measureText(cleanText).width;
-    while (measured > maxInnerWidth && fontSize > 7.5) {
-      fontSize -= 0.4;
-      ctx.font = `800 ${fontSize}px -apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif`;
-      measured = ctx.measureText(cleanText).width;
-    }
+    const cleanText = text.trim().slice(0, 5) || (type === 'metro' ? 'M' : type === 'tram' ? 'T' : 'B');
+    const fontSize =
+      cleanText.length <= 2 ? 17.5 : cleanText.length === 3 ? 14 : cleanText.length === 4 ? 11.5 : 9.8;
 
     ctx.fillStyle = fgHex;
+    ctx.font = `800 ${fontSize}px Inter, system-ui, -apple-system, sans-serif`;
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
-    ctx.fillText(cleanText, cx, cy + 0.6);
+    ctx.fillText(cleanText, cx, cy + 0.8);
   });
 }
 
@@ -1038,22 +1025,27 @@ function loadFuelBrandImageData(key: FuelBrandKey): Promise<ImageData | null> {
           return;
         }
         const badgeCanvas = createHiDpiCanvas((ctx) => {
-          ctx.fillStyle = '#ffffff';
-          ctx.strokeStyle = '#E5E7EB';
-          ctx.lineWidth = 2;
+          ctx.save();
           ctx.beginPath();
-          ctx.roundRect(10, 10, 44, 44, 12);
-          ctx.fill();
-          ctx.stroke();
+          ctx.roundRect(10, 10, 44, 44, 10);
+          ctx.clip();
 
-          // Fit brand PNG cleanly inside 36x36 inner padded area of 64x64 logical badge
-          const maxDim = 36;
-          const scale = Math.min(maxDim / w, maxDim / h);
+          // Fill clipped badge edge-to-edge without white inner padding
+          const target = 44;
+          const scale = Math.max(target / w, target / h);
           const dw = w * scale;
           const dh = h * scale;
           const dx = 32 - dw / 2;
           const dy = 32 - dh / 2;
           ctx.drawImage(img, dx, dy, dw, dh);
+          ctx.restore();
+
+          // Razor-thin white outer border
+          ctx.strokeStyle = '#ffffff';
+          ctx.lineWidth = 1.4;
+          ctx.beginPath();
+          ctx.roundRect(10, 10, 44, 44, 10);
+          ctx.stroke();
         });
         const ctx = badgeCanvas.getContext('2d', { willReadFrequently: true });
         if (!ctx) {
@@ -1144,28 +1136,23 @@ function registerFuelBrandSprite(map: MapLibreMap, key: FuelBrandKey): string {
 function buildFuelBrandCanvas(key: FuelBrandKey): HTMLCanvasElement {
   const st = FUEL_BRAND_STYLES[key];
   return createHiDpiCanvas((ctx) => {
-    ctx.fillStyle = '#ffffff';
-    ctx.beginPath();
-    ctx.roundRect(12, 12, 40, 40, 11);
-    ctx.fill();
-
     ctx.fillStyle = st.bg;
-    ctx.strokeStyle = st.border;
-    ctx.lineWidth = 2.6;
+    ctx.strokeStyle = '#ffffff';
+    ctx.lineWidth = 1.4;
     ctx.beginPath();
-    ctx.roundRect(14, 14, 36, 36, 9);
+    ctx.roundRect(10, 10, 44, 44, 10);
     ctx.fill();
     ctx.stroke();
 
     if (st.accent) {
       ctx.fillStyle = st.accent;
       ctx.beginPath();
-      ctx.roundRect(18, 42, 28, 3.5, 1.5);
+      ctx.roundRect(15, 44, 34, 3.5, 1.5);
       ctx.fill();
     }
 
     ctx.fillStyle = st.textColor;
-    const fontSize = st.text.length >= 4 ? 11 : 14;
+    const fontSize = st.text.length >= 4 ? 11.5 : 15;
     ctx.font = `900 ${fontSize}px "Inter", "Segoe UI", system-ui, sans-serif`;
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
@@ -1240,6 +1227,7 @@ const MICROMOBILITY_BRAND_PALETTE: Record<
   nextbike: { bg: '#005BBB', border: '#DBEAFE', fg: '#FFFFFF', badge: 'N' },
   veronabike: { bg: '#16A34A', border: '#DCFCE7', fg: '#FFFFFF', badge: 'VB' },
   zeus: { bg: '#F59E0B', border: '#78350F', fg: '#111827', badge: 'Z' },
+  amicar: { bg: '#2563EB', border: '#DBEAFE', fg: '#FFFFFF', badge: 'AC' },
 };
 
 function drawMicromobilityGlyph(
@@ -1297,6 +1285,22 @@ function drawMicromobilityGlyph(
     ctx.moveTo(36, 29);
     ctx.lineTo(38, 23.5);
     ctx.stroke();
+    return;
+  }
+
+  if (category === 'car') {
+    ctx.lineWidth = 2.2;
+    ctx.beginPath();
+    ctx.roundRect(21, 31, 22, 8, 2.5);
+    ctx.moveTo(24.5, 31);
+    ctx.lineTo(27.5, 26);
+    ctx.lineTo(36.5, 26);
+    ctx.lineTo(39.5, 31);
+    ctx.stroke();
+    ctx.beginPath();
+    ctx.arc(25.5, 40.5, 2.3, 0, Math.PI * 2);
+    ctx.arc(38.5, 40.5, 2.3, 0, Math.PI * 2);
+    ctx.fill();
     return;
   }
 
@@ -1376,6 +1380,137 @@ export function getMicromobilityBrandAccent(brandKey: GbfsBrandKey): {
 } {
   const p = MICROMOBILITY_BRAND_PALETTE[brandKey] ?? MICROMOBILITY_BRAND_PALETTE.lime;
   return { bg: p.bg, border: p.border, fg: p.fg };
+}
+
+export type EverydaySpriteKey =
+  | 'poi:ev_ok'
+  | 'poi:ev_warn'
+  | 'poi:ev_neutral'
+  | 'poi:air_ok'
+  | 'poi:air_warn'
+  | 'poi:air_critical'
+  | 'poi:traffic_ok'
+  | 'poi:traffic_warn'
+  | 'poi:traffic_critical'
+  | 'poi:locker'
+  | 'poi:alert_warn'
+  | 'poi:alert_critical'
+  | 'poi:pharmacy'
+  | 'poi:aed'
+  | 'poi:water';
+
+const EVERYDAY_SPRITE_STYLES: Record<EverydaySpriteKey, { bg: string; glyph: string }> = {
+  'poi:ev_ok': { bg: '#059669', glyph: '⚡' },
+  'poi:ev_warn': { bg: '#D97706', glyph: '⚡' },
+  'poi:ev_neutral': { bg: '#0D9488', glyph: '⚡' },
+  'poi:air_ok': { bg: '#0284C7', glyph: 'A' },
+  'poi:air_warn': { bg: '#D97706', glyph: 'A' },
+  'poi:air_critical': { bg: '#DC2626', glyph: 'A' },
+  'poi:traffic_ok': { bg: '#16A34A', glyph: 'T' },
+  'poi:traffic_warn': { bg: '#D97706', glyph: 'T' },
+  'poi:traffic_critical': { bg: '#DC2626', glyph: 'T' },
+  'poi:locker': { bg: '#CA8A04', glyph: 'P' },
+  'poi:alert_warn': { bg: '#EA580C', glyph: '!' },
+  'poi:alert_critical': { bg: '#B91C1C', glyph: '!' },
+  'poi:pharmacy': { bg: '#15803D', glyph: '+' },
+  'poi:aed': { bg: '#E11D48', glyph: '♥' },
+  'poi:water': { bg: '#0EA5E9', glyph: '💧' },
+};
+
+function buildEverydayPoiPinCanvas(key: EverydaySpriteKey): HTMLCanvasElement {
+  const cfg = EVERYDAY_SPRITE_STYLES[key];
+  return createHiDpiCanvas((ctx) => {
+    ctx.fillStyle = 'rgba(15, 23, 42, 0.22)';
+    ctx.beginPath();
+    ctx.arc(32, 33.5, 17, 0, Math.PI * 2);
+    ctx.fill();
+
+    ctx.fillStyle = '#FFFFFF';
+    ctx.beginPath();
+    ctx.arc(32, 32, 16.5, 0, Math.PI * 2);
+    ctx.fill();
+
+    ctx.fillStyle = cfg.bg;
+    ctx.beginPath();
+    ctx.arc(32, 32, 13.5, 0, Math.PI * 2);
+    ctx.fill();
+
+    ctx.fillStyle = '#FFFFFF';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    if (key.startsWith('poi:ev')) {
+      ctx.beginPath();
+      ctx.moveTo(33.5, 22);
+      ctx.lineTo(26.5, 33);
+      ctx.lineTo(31.5, 33);
+      ctx.lineTo(29.8, 42);
+      ctx.lineTo(37.5, 30.5);
+      ctx.lineTo(32.5, 30.5);
+      ctx.closePath();
+      ctx.fill();
+    } else if (key === 'poi:pharmacy') {
+      ctx.fillRect(29.8, 24.5, 4.4, 15);
+      ctx.fillRect(24.5, 29.8, 15, 4.4);
+    } else if (key === 'poi:water') {
+      ctx.beginPath();
+      ctx.moveTo(32, 22.5);
+      ctx.bezierCurveTo(38, 29.5, 39, 34, 37.5, 37.5);
+      ctx.arc(32, 35.5, 5.8, 0.25, Math.PI - 0.25, false);
+      ctx.bezierCurveTo(25, 34, 26, 29.5, 32, 22.5);
+      ctx.fill();
+    } else if (key === 'poi:aed') {
+      ctx.beginPath();
+      ctx.moveTo(32, 40.5);
+      ctx.bezierCurveTo(22.5, 34, 23, 25.5, 28, 24.8);
+      ctx.bezierCurveTo(30.4, 24.5, 32, 26.8, 32, 27.6);
+      ctx.bezierCurveTo(32, 26.8, 33.6, 24.5, 36, 24.8);
+      ctx.bezierCurveTo(41, 25.5, 41.5, 34, 32, 40.5);
+      ctx.fill();
+    } else {
+      ctx.font = '900 14.5px "Inter", "Segoe UI", system-ui, sans-serif';
+      ctx.fillText(cfg.glyph, 32, 32.8);
+    }
+  });
+}
+
+export function resolveEverydaySpriteId(
+  category: EverydayPoiCategory,
+  status?: 'ok' | 'warn' | 'critical' | 'neutral',
+): EverydaySpriteKey {
+  if (category === 'ev') {
+    if (status === 'ok') return 'poi:ev_ok';
+    if (status === 'warn' || status === 'critical') return 'poi:ev_warn';
+    return 'poi:ev_neutral';
+  }
+  if (category === 'air') {
+    if (status === 'critical') return 'poi:air_critical';
+    if (status === 'warn') return 'poi:air_warn';
+    return 'poi:air_ok';
+  }
+  if (category === 'traffic') {
+    if (status === 'critical') return 'poi:traffic_critical';
+    if (status === 'warn') return 'poi:traffic_warn';
+    return 'poi:traffic_ok';
+  }
+  if (category === 'alert') {
+    return status === 'critical' ? 'poi:alert_critical' : 'poi:alert_warn';
+  }
+  if (category === 'locker') return 'poi:locker';
+  if (category === 'pharmacy') return 'poi:pharmacy';
+  if (category === 'aed') return 'poi:aed';
+  return 'poi:water';
+}
+
+export function ensureEverydayPoiSprite(
+  map: MapLibreMap,
+  category: EverydayPoiCategory,
+  status?: 'ok' | 'warn' | 'critical' | 'neutral',
+): EverydaySpriteKey {
+  const spriteId = resolveEverydaySpriteId(category, status);
+  if (map.isStyleLoaded() && !map.hasImage(spriteId)) {
+    registerCanvasSprite(map, spriteId, buildEverydayPoiPinCanvas(spriteId), 3);
+  }
+  return spriteId;
 }
 
 function buildStopPinCanvas(t: VehicleType): HTMLCanvasElement {
@@ -1470,7 +1605,11 @@ export function ensureStaticMapSprites(map: MapLibreMap): void {
       registerCanvasSprite(map, `micro:${brand}:scooter`, buildMicromobilityPinCanvas(brand, 'scooter'));
       registerCanvasSprite(map, `micro:${brand}:bike`, buildMicromobilityPinCanvas(brand, 'bike'));
       registerCanvasSprite(map, `micro:${brand}:moped`, buildMicromobilityPinCanvas(brand, 'moped'));
+      registerCanvasSprite(map, `micro:${brand}:car`, buildMicromobilityPinCanvas(brand, 'car'));
       registerCanvasSprite(map, `micro:${brand}:station`, buildMicromobilityPinCanvas(brand, 'station'));
+    }
+    for (const poiKey of Object.keys(EVERYDAY_SPRITE_STYLES) as EverydaySpriteKey[]) {
+      registerCanvasSprite(map, poiKey, buildEverydayPoiPinCanvas(poiKey), 3);
     }
   } finally {
     activeEnsureSpritesMaps.delete(map);
@@ -1480,8 +1619,8 @@ export function ensureStaticMapSprites(map: MapLibreMap): void {
 /**
  * Lazily registers a razor-sharp 3x HiDPI circular line badge (e.g. "4", "15", "M1") in MapLibre's sprite atlas.
  */
-const MAX_DYNAMIC_BADGES_PER_MAP = 220;
-const dynamicBadgeLruByMap = new WeakMap<MapLibreMap, string[]>();
+const MAX_DYNAMIC_BADGES_PER_MAP = 900;
+const dynamicBadgeLruByMap = new WeakMap<MapLibreMap, Set<string>>();
 
 export function ensureNumberedCircleSprite(
   map: MapLibreMap,
@@ -1490,25 +1629,29 @@ export function ensureNumberedCircleSprite(
   customHex?: string,
   customFgHex?: string,
 ): string {
-  const cleanLabel = label.trim().slice(0, 6) || (type === 'metro' ? 'M' : type === 'tram' ? 'T' : 'B');
+  const cleanLabel = label.trim().slice(0, 5) || (type === 'metro' ? 'M' : type === 'tram' ? 'T' : 'B');
   const hexTag = customHex ? `:${customHex.replace('#', '').toLowerCase()}` : '';
   const spriteId = `badge:${type}:${cleanLabel}${hexTag}`;
 
-  let queue = dynamicBadgeLruByMap.get(map);
-  if (!queue) {
-    queue = [];
-    dynamicBadgeLruByMap.set(map, queue);
+  let lru = dynamicBadgeLruByMap.get(map);
+  if (!lru) {
+    lru = new Set<string>();
+    dynamicBadgeLruByMap.set(map, lru);
   }
 
-  const existingIdx = queue.indexOf(spriteId);
-  if (existingIdx !== -1) {
-    queue.splice(existingIdx, 1);
+  if (lru.has(spriteId)) {
+    lru.delete(spriteId);
   }
-  queue.push(spriteId);
+  lru.add(spriteId);
 
-  if (queue.length > MAX_DYNAMIC_BADGES_PER_MAP) {
-    const oldest = queue.shift();
+  if (map.hasImage(spriteId)) {
+    return spriteId;
+  }
+
+  if (lru.size > MAX_DYNAMIC_BADGES_PER_MAP) {
+    const oldest = lru.values().next().value as string | undefined;
     if (oldest && oldest !== spriteId) {
+      lru.delete(oldest);
       try {
         if (map.hasImage(oldest)) map.removeImage(oldest);
       } catch {

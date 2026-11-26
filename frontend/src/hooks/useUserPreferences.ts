@@ -4,6 +4,7 @@ import type {
   FavoriteItem,
   RecentTripRecord,
   TripPlannerPoint,
+  VehicleTrackingMode,
 } from '../types';
 
 const KEYS = {
@@ -14,6 +15,7 @@ const KEYS = {
   recentTrips: 'lt_recent_trips_v1',
   reminders: 'lt_reminders_v1',
   liveSim: 'lt_livesim_v2',
+  trackingMode: 'lt_tracking_mode_v1',
 } as const;
 
 function readJson<T>(key: string, fallback: T): T {
@@ -56,17 +58,22 @@ export function useUserPreferences(options?: {
   const [reminders, setReminders] = useState<DepartureReminder[]>(() =>
     readJson<DepartureReminder[]>(KEYS.reminders, []),
   );
-  const [liveSimEnabled, setLiveSimEnabled] = useState<boolean>(() =>
-    readJson<boolean>(KEYS.liveSim, false),
-  );
+  const [trackingMode, setTrackingModeState] = useState<VehicleTrackingMode>(() => {
+    const saved = readJson<VehicleTrackingMode | null>(KEYS.trackingMode, null);
+    if (saved === 'fast' || saved === 'normal' || saved === 'livesim') return saved;
+    return readJson<boolean>(KEYS.liveSim, false) ? 'livesim' : 'normal';
+  });
 
-  const toggleLiveSim = useCallback(() => {
-    setLiveSimEnabled((prev) => {
-      const next = !prev;
-      writeJson(KEYS.liveSim, next);
-      return next;
-    });
+  const setTrackingMode = useCallback((mode: VehicleTrackingMode) => {
+    setTrackingModeState(mode);
+    writeJson(KEYS.trackingMode, mode);
+    writeJson(KEYS.liveSim, mode === 'livesim');
   }, []);
+
+  const liveSimEnabled = trackingMode === 'livesim';
+  const toggleLiveSim = useCallback(() => {
+    setTrackingMode(trackingMode === 'livesim' ? 'normal' : 'livesim');
+  }, [trackingMode, setTrackingMode]);
 
   const toggleFavorite = useCallback((item: Omit<FavoriteItem, 'savedAt'>) => {
     setFavorites((prev) => {
@@ -223,6 +230,8 @@ export function useUserPreferences(options?: {
     reminders,
     addReminder,
     removeReminder,
+    trackingMode,
+    setTrackingMode,
     liveSimEnabled,
     toggleLiveSim,
     resetAllPreferences,

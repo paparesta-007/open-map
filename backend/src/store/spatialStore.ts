@@ -172,6 +172,7 @@ export class InMemorySpatialStore {
     types?: VehicleType[],
     maxResults = 4000,
     search?: string,
+    longDistanceBusOnly = false,
   ): VehicleRecord[] {
     const now = Date.now();
     const minLat = clamp(Math.min(bbox.minLat, bbox.maxLat), -90, 90);
@@ -185,6 +186,7 @@ export class InMemorySpatialStore {
     const checkAndPush = (v: VehicleRecord) => {
       if (now - v.updatedAt > this.ttlMs) return;
       if (typeFilter && !typeFilter.has(v.type)) return;
+      if (longDistanceBusOnly && v.type === 'bus' && !v.meta?.isLongDistance) return;
       if (v.lat < minLat || v.lat > maxLat) return;
       if (!isInLonRange(v.lon, minLon, maxLon)) return;
       if (query) {

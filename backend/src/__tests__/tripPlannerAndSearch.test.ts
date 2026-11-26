@@ -2,7 +2,7 @@ import { describe, expect, it, vi } from 'vitest';
 import { createServerApp } from '../app.js';
 import type { TransitFeedConfig } from '../config/transitFeeds.js';
 import { AirportService } from '../services/airportService.js';
-import { RouteService } from '../services/routeService.js';
+import { RouteService, deduplicateStationArrivals } from '../services/routeService.js';
 import { TripPlannerService, estimateParkingSearchSec } from '../services/tripPlannerService.js';
 import { InMemorySpatialStore } from '../store/spatialStore.js';
 import { buildCompactGtfsIndex } from '../utils/gtfsParser.js';
@@ -665,5 +665,105 @@ describe('Unified Search, Nearby Hub & Multi-Modal Trip Planner A->B', () => {
     expect(tramLeg?.toName).toContain('PORTA NUOVA');
     // Must NEVER choose Madama Cristina backtracking for the same trip
     expect(opts.some((o) => o.legs.some((l) => l.toName.includes('MADAMA CRISTINA')))).toBe(false);
+  });
+
+  it('matches railway stations when searching with "stazione" and disables flight options', async () => {
+    const reg: TransitFeedConfig[] = [
+      {
+        id: 'italia-trenitalia',
+        operator: 'Trenitalia',
+        city: 'Rete Nazionale',
+        defaultType: 'train',
+        url: 'http://localhost/ti.pb',
+      },
+      {
+        id: 'torino-gtt',
+        operator: 'GTT',
+        city: 'Torino',
+        defaultType: 'bus',
+        url: 'http://localhost/gtt.pb',
+      },
+    ];
+
+    const store = new InMemorySpatialStore();
+    const rs = new RouteService(store, reg);
+    rs.seedStaticIndex('italia-trenitalia', {
+      stops: new Map([
+        ['00601', { name: 'CARMAGNOLA', code: '00601', lat: 44.8485, lon: 7.7174 }],
+        ['08409', { name: 'ROMA TERMINI', code: '08409', lat: 41.9009, lon: 12.502 }],
+        ['00219', { name: 'TORINO PORTA NUOVA', code: '00219', lat: 45.0616, lon: 7.6789 }],
+      ]),
+      routes: new Map([['FR', { shortName: 'FR', longName: 'Frecciarossa', routeType: 2 }]]),
+      trips: new Map([
+        [
+          'T_FR_9759',
+          {
+            routeId: 'FR',
+            serviceId: 'S1',
+            headsign: 'TRIESTE CENTRALE / VENEZIA S.LUCIA',
+          },
+        ],
+      ]),
+      calendar: new Map(),
+      calendarDates: new Map(),
+      shapes: new Map(),
+    });
+
+    rs.seedStaticIndex('torino-gtt', {
+      stops: new Map([
+        ['16397', { name: 'Fermata 16397 - CARMAGNOLA (STAZIONE FS)', code: '16397', lat: 44.847, lon: 7.717 }],
+      ]),
+      routes: new Map(),
+      trips: new Map(),
+      calendar: new Map(),
+      calendarDates: new Map(),
+      shapes: new Map(),
+    });
+
+    // 1. "carmagnola stazione" -> must rank Trenitalia train station above bus stop
+    const stopsCarm = await rs.searchStops('carmagnola stazione');
+    expect(stopsCarm.length).toBeGreaterThanOrEqual(1);
+    expect(stopsCarm[0].stopName).toBe('CARMAGNOLA');
+    expect(stopsCarm[0].vehicleType).toBe('train');
+
+    // 2. "stazione termini" -> must match ROMA TERMINI train station
+    const stopsTerm = await rs.searchStops('stazione termini');
+    expect(stopsTerm.length).toBeGreaterThanOrEqual(1);
+    expect(stopsTerm[0].stopName).toBe('ROMA TERMINI');
+    expect(stopsTerm[0].vehicleType).toBe('train');
+
+    // 3. Dual destination high-speed train check
+    const arrivals = deduplicateStationArrivals(
+      [
+        {
+          feedId: 'italia-trenitalia',
+          line: 'FR 9759',
+          destination: 'TRIESTE CENTRALE / VENEZIA S.LUCIA',
+          vehicleType: 'train',
+          scheduledTimeMs: Date.now() + 600_000,
+          realTimeMs: Date.now() + 600_000,
+          tripId: 'T_FR_9759',
+        },
+      ],
+      true,
+    );
+    expect(arrivals.length).toBe(1);
+    expect(arrivals[0].destination).toBe('TRIESTE CENTRALE');
+
+    // 4. Trip planner must never generate flight options
+    const planner = new TripPlannerService({
+      store,
+      routeService: rs,
+      airportService: new AirportService(),
+      fuelPriceService: { findNearestStation: () => null } as any,
+      gbfsService: { getMicromobilityInBounds: async () => ({ total: 0, systems: [], items: [] }) } as any,
+      parkingService: { getParkingsInBounds: () => ({ total: 0, parkings: [] }) } as any,
+    });
+    const plan = await planner.planTrip(
+      { lat: 44.8485, lon: 7.7174, name: 'Carmagnola' },
+      { lat: 41.9009, lon: 12.502, name: 'Roma Termini' },
+      { departureMs: Date.now() },
+    );
+    expect(plan.options.some((o) => o.modeSummary === 'flight')).toBe(false);
   });
 });

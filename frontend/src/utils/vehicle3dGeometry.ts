@@ -121,6 +121,8 @@ function computeLocalBearingDeg(lat1: number, lon1: number, lat2: number, lon2: 
 
 /**
  * Samples true road/rail curve headings ahead & behind a vehicle along its route polyline shape.
+ * When `headingHintDeg` is provided, rejects shapes that diverge strongly (> 60°) from the
+ * vehicle's actual heading (e.g. reversed terminus shapes or coarse stop-to-stop polylines).
  */
 export function sampleRouteCurveHeadings(
   shape: Array<[number, number]>,
@@ -128,13 +130,16 @@ export function sampleRouteCurveHeadings(
   lon: number,
   frontSpanM = 12,
   rearSpanM = 12,
+  headingHintDeg?: number,
 ): { frontHeading: number; rearHeading: number } | null {
   if (shape.length < 2) return null;
 
+  const hasHint = headingHintDeg !== undefined && Number.isFinite(headingHintDeg);
   const cosLat = Math.max(0.15, Math.cos((lat * Math.PI) / 180));
   let bestIdx = 0;
   let bestT = 0;
-  let bestDistSq = Infinity;
+  let bestScoreM = Infinity;
+  let bestDistM = Infinity;
 
   for (let i = 0; i < shape.length - 1; i++) {
     const ax = shape[i][1] * cosLat;
@@ -150,16 +155,26 @@ export function sampleRouteCurveHeadings(
     const t = lenSq > 1e-12 ? Math.max(0, Math.min(1, ((px - ax) * abx + (py - ay) * aby) / lenSq)) : 0;
     const cx = ax + abx * t;
     const cy = ay + aby * t;
-    const distSq = (px - cx) ** 2 + (py - cy) ** 2;
-    if (distSq < bestDistSq) {
-      bestDistSq = distSq;
+    const distM = Math.hypot(px - cx, py - cy) * METERS_PER_DEG_LAT;
+
+    let scoreM = distM;
+    if (hasHint) {
+      const segBearing = computeLocalBearingDeg(shape[i][0], shape[i][1], shape[i + 1][0], shape[i + 1][1]);
+      if (segBearing !== null && Math.abs(normalizeSignedDegrees(segBearing - headingHintDeg!)) > 90) {
+        scoreM += 140;
+      }
+    }
+
+    if (scoreM < bestScoreM) {
+      bestScoreM = scoreM;
+      bestDistM = distM;
       bestIdx = i;
       bestT = t;
     }
   }
 
   // Only bind to curve headings when vehicle lies within ~75m of the snapped shape
-  if (Math.sqrt(bestDistSq) * METERS_PER_DEG_LAT > 75) {
+  if (bestDistM > 75) {
     return null;
   }
 
@@ -171,9 +186,16 @@ export function sampleRouteCurveHeadings(
   const rearHeading = computeLocalBearingDeg(behindPt[0], behindPt[1], centerPt[0], centerPt[1]);
   if (frontHeading === null && rearHeading === null) return null;
 
+  const resolvedFront = frontHeading ?? rearHeading!;
+  const resolvedRear = rearHeading ?? frontHeading!;
+
+  if (hasHint && Math.abs(normalizeSignedDegrees(resolvedFront - headingHintDeg!)) > 60) {
+    return null;
+  }
+
   return {
-    frontHeading: frontHeading ?? rearHeading!,
-    rearHeading: rearHeading ?? frontHeading!,
+    frontHeading: resolvedFront,
+    rearHeading: resolvedRear,
   };
 }
 
@@ -365,52 +387,55 @@ export function buildVehicle3dFeatures(input: Vehicle3dBuildInput): GeoJSON.Feat
     const crownLayerColor = isWhiteLivery ? '#FFFFFF' : crownColor;
     const roofPodColor = isWhiteLivery ? crownColor : isSelected ? '#FEF2F2' : '#E5E5E5';
 
-    // Progressive articulation along hinge joints: lead loco -> coach 1 -> coach 2 -> coach 3
-    const h0 = heading;
-    const h1 = lerpDeg(heading, rearHeading, 0.32);
-    const h2 = lerpDeg(heading, rearHeading, 0.68);
-    const h3 = rearHeading;
+    // 8-car articulated consist: lead loco (car 0) + 6 intermediate passenger coaches (cars 1-6) + rear cab car (car 7)
+    const CAR_COUNT = 8;
+    const COACH_STEP_M = 13.6;
+    const positions: Array<[number, number]> = [[lat, lon]];
+    const headings: number[] = [heading];
 
-    const p0: [number, number] = [lat, lon];
-    const p1 = projectLatLonAlongHeading(p0[0], p0[1], h0, -13.6);
-    const p2 = projectLatLonAlongHeading(p1[0], p1[1], h1, -13.6);
-    const p3 = projectLatLonAlongHeading(p2[0], p2[1], h2, -13.6);
+    for (let i = 1; i < CAR_COUNT; i++) {
+      const t = i / (CAR_COUNT - 1);
+      const carH = lerpDeg(heading, rearHeading, t);
+      headings.push(carH);
+      const prevP = positions[i - 1];
+      const prevH = headings[i - 1];
+      const nextP = projectLatLonAlongHeading(prevP[0], prevP[1], prevH, -COACH_STEP_M);
+      positions.push(nextP);
+    }
 
-    const chassisRings = [
-      buildChamferedBoxRing(p0[0], p0[1], h0, 13.0, 0.4, 1.24, 1.2, 0.25, 0.58, 0.9),
-      buildOrientedBoxRing(p1[0], p1[1], h1, 13.0, 0.4, 1.22),
-      buildOrientedBoxRing(p2[0], p2[1], h2, 13.0, 0.4, 1.22),
-      buildChamferedBoxRing(p3[0], p3[1], h3, 13.0, 0.4, 1.22, 0.25, 0.7, 0.9, 0.72),
-    ];
+    const chassisRings: Array<Array<[number, number]>> = [];
+    const coachHullRings: Array<Array<[number, number]>> = [];
+    const glassRings: Array<Array<[number, number]>> = [];
+    const crownRings: Array<Array<[number, number]>> = [];
+    const roofPodRings: Array<Array<[number, number]>> = [];
 
-    const locoHullRing = buildChamferedBoxRing(p0[0], p0[1], h0, 13.8, 0.2, 1.44, 3.0, 0.2, 0.42, 0.96);
-    const coachHullRings = [
-      buildChamferedBoxRing(p1[0], p1[1], h1, 13.2, 0.2, 1.42, 0.35, 0.35, 0.9, 0.9),
-      buildChamferedBoxRing(p2[0], p2[1], h2, 13.2, 0.2, 1.42, 0.35, 0.35, 0.9, 0.9),
-      buildChamferedBoxRing(p3[0], p3[1], h3, 13.2, 0.2, 1.42, 0.35, 0.9, 0.9, 0.7),
-    ];
+    // Lead loco (index 0)
+    chassisRings.push(buildChamferedBoxRing(positions[0][0], positions[0][1], headings[0], 13.0, 0.4, 1.24, 1.2, 0.25, 0.58, 0.9));
+    const locoHullRing = buildChamferedBoxRing(positions[0][0], positions[0][1], headings[0], 13.8, 0.2, 1.44, 3.0, 0.2, 0.42, 0.96);
+    glassRings.push(buildChamferedBoxRing(positions[0][0], positions[0][1], headings[0], 12.9, 0.45, 1.38, 2.2, 0.2, 0.44, 0.96));
+    crownRings.push(buildChamferedBoxRing(positions[0][0], positions[0][1], headings[0], 11.4, 0.35, 1.28, 1.6, 0.2, 0.5, 0.95));
+    roofPodRings.push(buildOrientedBoxRing(positions[0][0], positions[0][1], headings[0], 9.2, 2.4, 0.74));
 
-    // Dark tinted panoramic passenger window belt
-    const glassRings = [
-      buildChamferedBoxRing(p0[0], p0[1], h0, 12.9, 0.45, 1.38, 2.2, 0.2, 0.44, 0.96),
-      buildOrientedBoxRing(p1[0], p1[1], h1, 12.7, 0.65, 1.37),
-      buildOrientedBoxRing(p2[0], p2[1], h2, 12.7, 0.65, 1.37),
-      buildOrientedBoxRing(p3[0], p3[1], h3, 12.7, 0.85, 1.37),
-    ];
+    // Intermediate coaches & rear cab (indices 1 to 7)
+    for (let i = 1; i < CAR_COUNT; i++) {
+      const p = positions[i];
+      const h = headings[i];
+      const isRear = i === CAR_COUNT - 1;
 
-    const crownRings = [
-      buildChamferedBoxRing(p0[0], p0[1], h0, 11.4, 0.35, 1.28, 1.6, 0.2, 0.5, 0.95),
-      buildChamferedBoxRing(p1[0], p1[1], h1, 12.8, 0.35, 1.28, 0.3, 0.3, 0.92, 0.92),
-      buildChamferedBoxRing(p2[0], p2[1], h2, 12.8, 0.35, 1.28, 0.3, 0.3, 0.92, 0.92),
-      buildChamferedBoxRing(p3[0], p3[1], h3, 12.8, 0.5, 1.28, 0.3, 0.7, 0.92, 0.78),
-    ];
-
-    const roofPodRings = [
-      buildOrientedBoxRing(p0[0], p0[1], h0, 9.2, 2.4, 0.74),
-      buildOrientedBoxRing(p1[0], p1[1], h1, 10.6, 2.8, 0.72),
-      buildOrientedBoxRing(p2[0], p2[1], h2, 10.6, 2.8, 0.72),
-      buildOrientedBoxRing(p3[0], p3[1], h3, 10.6, 2.8, 0.72),
-    ];
+      if (isRear) {
+        chassisRings.push(buildChamferedBoxRing(p[0], p[1], h, 13.0, 0.4, 1.22, 0.25, 0.7, 0.9, 0.72));
+        coachHullRings.push(buildChamferedBoxRing(p[0], p[1], h, 13.2, 0.2, 1.42, 0.35, 0.9, 0.9, 0.7));
+        glassRings.push(buildOrientedBoxRing(p[0], p[1], h, 12.7, 0.85, 1.37));
+        crownRings.push(buildChamferedBoxRing(p[0], p[1], h, 12.8, 0.5, 1.28, 0.3, 0.7, 0.92, 0.78));
+        roofPodRings.push(buildOrientedBoxRing(p[0], p[1], h, 10.6, 2.8, 0.72));
+      } else {
+        chassisRings.push(buildOrientedBoxRing(p[0], p[1], h, 13.0, 0.4, 1.22));
+        coachHullRings.push(buildChamferedBoxRing(p[0], p[1], h, 13.2, 0.2, 1.42, 0.35, 0.35, 0.9, 0.9));
+        glassRings.push(buildOrientedBoxRing(p[0], p[1], h, 12.7, 0.65, 1.37));
+        crownRings.push(buildChamferedBoxRing(p[0], p[1], h, 12.8, 0.35, 1.28, 0.3, 0.3, 0.92, 0.92));
+        roofPodRings.push(buildOrientedBoxRing(p[0], p[1], h, 10.6, 2.8, 0.72));
+      }
+    }
 
     return [
       {
@@ -447,8 +472,9 @@ export function buildVehicle3dFeatures(input: Vehicle3dBuildInput): GeoJSON.Feat
   }
 
   if (type === 'tram') {
-    const tramLower = isSelected ? '#16A34A' : isHovered ? '#15803D' : '#15803D';
-    const tramCrown = isSelected ? '#4ADE80' : '#22C55E';
+    const tramLower = input.mainColor || (isSelected ? '#16A34A' : isHovered ? '#15803D' : '#15803D');
+    const tramCrown = input.crownColor || (isSelected ? '#4ADE80' : '#22C55E');
+    const tramSkirt = input.mainColor ? '#18181B' : '#14532D';
 
     // Center articulation joint sits at (lat, lon): front car extends ahead at `heading`,
     // rear car pivots backward along `rearHeading` so curves bend smoothly instead of cutting corners!
@@ -484,7 +510,7 @@ export function buildVehicle3dFeatures(input: Vehicle3dBuildInput): GeoJSON.Feat
       {
         type: 'Feature',
         geometry: { type: 'MultiPolygon', coordinates: skirtRings.map((r) => [r]) },
-        properties: { pickId: id, color: '#14532D', height: 0.42, baseHeight: 0 },
+        properties: { pickId: id, color: tramSkirt, height: 0.42, baseHeight: 0 },
       },
       {
         type: 'Feature',

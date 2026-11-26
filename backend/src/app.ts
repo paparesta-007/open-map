@@ -4,12 +4,14 @@ import { DEFAULT_TRANSIT_FEEDS, type TransitFeedConfig } from './config/transitF
 import type { FlightEnrichmentService } from './services/flightEnrichmentService.js';
 import { AirportService } from './services/airportService.js';
 import { FuelPriceService } from './services/fuelPriceService.js';
+import { EverydayService } from './services/everydayService.js';
 import { GbfsService } from './services/gbfsService.js';
 import { GeocodingService } from './services/geocodingService.js';
 import { ParkingService } from './services/parkingService.js';
 import { RouteService } from './services/routeService.js';
 import { TripPlannerService } from './services/tripPlannerService.js';
 import { WebcamService } from './services/webcamService.js';
+import type { EverydayEssentialsSubfilter, EverydayLayerKey } from './types.js';
 import { InMemorySpatialStore } from './store/spatialStore.js';
 import { ClientGateway } from './ws/clientGateway.js';
 
@@ -25,6 +27,7 @@ export interface AppContext {
   webcamService: WebcamService;
   geocodingService: GeocodingService;
   tripPlannerService: TripPlannerService;
+  everydayService: EverydayService;
 }
 
 export async function createServerApp(options?: {
@@ -39,6 +42,7 @@ export async function createServerApp(options?: {
   webcamService?: WebcamService;
   geocodingService?: GeocodingService;
   tripPlannerService?: TripPlannerService;
+  everydayService?: EverydayService;
 }): Promise<AppContext> {
   const fastify = Fastify({ logger: false, routerOptions: { maxParamLength: 512 } });
   const corsOrigin = options?.corsOrigin ?? process.env.CORS_ORIGIN ?? 'http://localhost:5173';
@@ -62,6 +66,7 @@ export async function createServerApp(options?: {
   const parkingService = options?.parkingService ?? new ParkingService();
   const webcamService = options?.webcamService ?? new WebcamService();
   const geocodingService = options?.geocodingService ?? new GeocodingService();
+  const everydayService = options?.everydayService ?? new EverydayService();
   const tripPlannerService =
     options?.tripPlannerService ??
     new TripPlannerService({
@@ -505,6 +510,21 @@ export async function createServerApp(options?: {
     };
   });
 
+  fastify.get<{ Params: { id: string }; Querystring: { t?: string; refresh?: string } }>(
+    '/api/webcams/:id/preview',
+    async (req, reply) => {
+      const id = decodeURIComponent(req.params.id);
+      const bypassCache = req.query.refresh === '1';
+      const preview = await webcamService.getWebcamPreview(id, bypassCache);
+      if (!preview) {
+        return reply.code(404).send({ error: 'Anteprima webcam non disponibile' });
+      }
+      reply.header('Content-Type', preview.contentType);
+      reply.header('Cache-Control', 'public, max-age=30');
+      return reply.send(preview.buffer);
+    },
+  );
+
   fastify.get<{ Params: { id: string } }>('/api/webcams/:id', async (req, reply) => {
     const cam = await webcamService.getWebcamById(decodeURIComponent(req.params.id));
     if (!cam) {
@@ -665,7 +685,8 @@ export async function createServerApp(options?: {
   });
 
   fastify.get<{
-    Querystring: { fromLat?: string;
+    Querystring: {
+      fromLat?: string;
       fromLon?: string;
       fromName?: string;
       toLat?: string;
@@ -673,6 +694,8 @@ export async function createServerApp(options?: {
       toName?: string;
       departureMs?: string;
       arriveByMs?: string;
+      sort?: string;
+      mode?: string;
     };
   }>('/api/plan', async (req, reply) => {
     const fromLat = Number(req.query.fromLat);
@@ -690,6 +713,8 @@ export async function createServerApp(options?: {
       {
         departureMs: Number.isFinite(departureMs) ? departureMs : undefined,
         arriveByMs: Number.isFinite(arriveByMs) ? arriveByMs : undefined,
+        sort: req.query.sort as any,
+        mode: req.query.mode as any,
       },
     );
   });
@@ -710,6 +735,57 @@ export async function createServerApp(options?: {
     );
   });
 
+  fastify.get<{
+    Querystring: {
+      minLat?: string;
+      maxLat?: string;
+      minLon?: string;
+      maxLon?: string;
+      layers?: string;
+      essentialsType?: string;
+      max?: string;
+    };
+  }>('/api/everyday/bbox', async (req) => {
+    const minLat = Number(req.query.minLat);
+    const maxLat = Number(req.query.maxLat);
+    const minLon = Number(req.query.minLon);
+    const maxLon = Number(req.query.maxLon);
+    if (![minLat, maxLat, minLon, maxLon].every(Number.isFinite)) {
+      return { total: 0, counts: {}, items: [], ztlZones: [] };
+    }
+    const layers = (req.query.layers || '')
+      .split(',')
+      .map((s) => s.trim())
+      .filter(Boolean) as EverydayLayerKey[];
+    const essentialsType = (req.query.essentialsType || 'all') as EverydayEssentialsSubfilter;
+    const maxRaw = Number(req.query.max);
+    const maxTotal = Number.isFinite(maxRaw) ? Math.min(480, Math.max(40, maxRaw)) : 320;
+    return everydayService.getInBounds(
+      { minLat, maxLat, minLon, maxLon },
+      layers,
+      { essentialsSubfilter: essentialsType, maxTotal },
+    );
+  });
+
+  fastify.get<{ Params: { id: string } }>('/api/everyday/:id', async (req, reply) => {
+    const item = everydayService.getById(decodeURIComponent(req.params.id));
+    if (!item) {
+      return reply.code(404).send({ error: 'Punto non trovato in cache' });
+    }
+    return { item };
+  });
+
+  fastify.get<{
+    Querystring: { lat?: string; lon?: string };
+  }>('/api/environment/point', async (req, reply) => {
+    const lat = Number(req.query.lat);
+    const lon = Number(req.query.lon);
+    if (!Number.isFinite(lat) || !Number.isFinite(lon)) {
+      return reply.code(400).send({ error: 'Coordinate non valide' });
+    }
+    return everydayService.getEnvironmentPoint(lat, lon);
+  });
+
   return {
     fastify,
     store,
@@ -722,5 +798,6 @@ export async function createServerApp(options?: {
     webcamService,
     geocodingService,
     tripPlannerService,
+    everydayService,
   };
 }

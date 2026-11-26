@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import type { GeoJSONSource, Map as MapLibreMap } from 'maplibre-gl';
 import type { BoundingBox, MapStopPin } from '../types';
 import {
@@ -9,19 +9,51 @@ import {
 } from '../utils/mapStyles';
 import { ensureStaticMapSprites } from '../utils/vehicleIcons';
 
-const HTTP_BASE =
-  (import.meta.env.VITE_API_URL as string | undefined) ||
-  ((import.meta.env.VITE_WS_URL as string | undefined)
-    ? (import.meta.env.VITE_WS_URL as string)
-        .replace(/^ws:/i, 'http:')
-        .replace(/^wss:/i, 'https:')
-        .replace(/\/ws\/?$/i, '')
-    : 'http://localhost:4000');
+import { API_HTTP_BASE as HTTP_BASE } from '../hooks/useStopArrivals';
 
 const STOP_LAYER_MAX_ALTITUDE_M = 8_500;
 const RAIL_STATION_MAX_ALTITUDE_M = 55_000;
 const STOP_LABEL_MAX_ALTITUDE_M = 1_750;
 const RAIL_LABEL_MAX_ALTITUDE_M = 8_500;
+const STOP_UNIFORM_ALTITUDE_M = 1_200;
+const STOP_CROWD_CELL_PX = 52;
+
+function hashStopId(stopId: string): number {
+  let h = 0;
+  for (let i = 0; i < stopId.length; i++) {
+    h = (h * 31 + stopId.charCodeAt(i)) >>> 0;
+  }
+  return h;
+}
+
+function formatStopMapLabel(rawName: string): string {
+  const trimmed = rawName.trim();
+  const fermataWithId = trimmed.match(/^fermata\s+\d+\s*[-–:]\s*(.+)$/i);
+  if (fermataWithId?.[1]) {
+    return `Fermata ${fermataWithId[1].trim()}`;
+  }
+  const bareIdPrefix = trimmed.match(/^\d{2,6}\s*[-–:]\s*(.+)$/);
+  if (bareIdPrefix?.[1]) {
+    return `Fermata ${bareIdPrefix[1].trim()}`;
+  }
+  return trimmed;
+}
+
+function getStopHierarchyScore(stop: MapStopPin, isSelected: boolean): number {
+  if (isSelected) return 10_000;
+  switch (stop.vehicleType) {
+    case 'train':
+      return 400;
+    case 'metro':
+      return 300;
+    case 'tram':
+      return 200;
+    case 'bus':
+      return 100;
+    default:
+      return 50;
+  }
+}
 
 const STOPS_SOURCE_ID = 'stops-source';
 const STOPS_ICONS_LAYER_ID = 'stops-icons-layer';
@@ -54,11 +86,36 @@ export function StopLayer({ map, bbox, altitude, selectedStopId, visible = true 
     const controller = new AbortController();
     const timer = window.setTimeout(async () => {
       try {
+        // Use actual viewport bounds (not the 50km-padded aircraft bbox) so urban bus/tram/metro stops are never suppressed by regional rail mode.
+        let queryBBox = bbox;
+        try {
+          const b = map.getBounds();
+          const c = map.getCenter();
+          if (b && c) {
+            if (onlyTrainStations) {
+              queryBBox = {
+                minLat: b.getSouth(),
+                maxLat: b.getNorth(),
+                minLon: b.getWest(),
+                maxLon: b.getEast(),
+              };
+            } else {
+              queryBBox = {
+                minLat: Math.max(b.getSouth(), c.lat - 0.12),
+                maxLat: Math.min(b.getNorth(), c.lat + 0.12),
+                minLon: Math.max(b.getWest(), c.lng - 0.16),
+                maxLon: Math.min(b.getEast(), c.lng + 0.16),
+              };
+            }
+          }
+        } catch {
+          // Fallback to provided bbox
+        }
         const params = new URLSearchParams({
-          minLat: bbox.minLat.toFixed(5),
-          maxLat: bbox.maxLat.toFixed(5),
-          minLon: bbox.minLon.toFixed(5),
-          maxLon: bbox.maxLon.toFixed(5),
+          minLat: queryBBox.minLat.toFixed(5),
+          maxLat: queryBBox.maxLat.toFixed(5),
+          minLon: queryBBox.minLon.toFixed(5),
+          maxLon: queryBBox.maxLon.toFixed(5),
         });
         if (onlyTrainStations) {
           params.set('onlyTrainStations', 'true');
@@ -82,59 +139,9 @@ export function StopLayer({ map, bbox, altitude, selectedStopId, visible = true 
     };
   }, [bbox.minLat, bbox.maxLat, bbox.minLon, bbox.maxLon, altitude, visible]);
 
-  useEffect(() => {
-    const showStreetLabels = altitude <= STOP_LABEL_MAX_ALTITUDE_M;
-    const showRailLabels = altitude <= RAIL_LABEL_MAX_ALTITUDE_M;
-
-    const features: GeoJSON.Feature[] = [];
-    for (let i = 0; i < stops.length; i++) {
-      const s = stops[i];
-      const isSelected = s.stopId === selectedStopId;
-      const pickId = `stop::${encodeURIComponent(s.stopId)}::${encodeURIComponent(s.stopName)}::${encodeURIComponent(s.stopCode || '')}::${encodeURIComponent(s.feedId)}::${s.lat}::${s.lon}`;
-      const wantsLabel =
-        isSelected ||
-        (showStreetLabels && i < 20) ||
-        (s.vehicleType === 'train' && showRailLabels && i < 16);
-      const rawLabel = s.stopName;
-      const label = wantsLabel
-        ? rawLabel.length > 22
-          ? `${rawLabel.slice(0, 21)}…`
-          : rawLabel
-        : '';
-
-      const isValidType = s.vehicleType in { aircraft: 1, train: 1, tram: 1, metro: 1, bus: 1, ship: 1 };
-      const isItalianMetro =
-        s.vehicleType === 'metro' &&
-        (s.lat >= 36.4 && s.lat <= 47.2 && s.lon >= 6.5 && s.lon <= 18.8);
-      const iconId = isItalianMetro
-        ? 'stop:metro_it'
-        : `stop:${isValidType ? s.vehicleType : 'bus'}`;
-
-      features.push({
-        type: 'Feature',
-        geometry: {
-          type: 'Point',
-          coordinates: [s.lon, s.lat],
-        },
-        properties: {
-          pickId,
-          iconId,
-          iconScale: isSelected ? 0.72 : isItalianMetro ? 0.58 : s.vehicleType === 'train' ? 0.56 : 0.48,
-          label,
-          isSelected: isSelected ? 1 : 0,
-        },
-      });
-    }
-
-    fcRef.current = { type: 'FeatureCollection', features };
-    const src = map.getSource(STOPS_SOURCE_ID) as GeoJSONSource | undefined;
-    if (src) {
-      src.setData(fcRef.current);
-    }
-  }, [map, stops, altitude, selectedStopId]);
-
-  useEffect(() => {
-    const syncLayers = () => {
+  const syncLayers = useCallback(() => {
+    try {
+      if (!map.getStyle()) return;
       ensureStaticMapSprites(map);
       ensureOverlayAnchors(map);
 
@@ -142,6 +149,8 @@ export function StopLayer({ map, bbox, altitude, selectedStopId, visible = true 
         map.addSource(STOPS_SOURCE_ID, {
           type: 'geojson',
           data: fcRef.current,
+          maxzoom: 14,
+          buffer: 32,
         });
       }
 
@@ -191,9 +200,158 @@ export function StopLayer({ map, bbox, altitude, selectedStopId, visible = true 
           OVERLAY_ANCHORS.STOPS,
         );
       }
+    } catch {
+      // Style may still be initializing; style.load listener below will retry
+    }
+  }, [map]);
+
+  useEffect(() => {
+    const showStreetLabels = altitude <= STOP_LABEL_MAX_ALTITUDE_M;
+    const showRailLabels = altitude <= RAIL_LABEL_MAX_ALTITUDE_M;
+    const crowdWeight =
+      altitude <= STOP_UNIFORM_ALTITUDE_M
+        ? 0
+        : Math.min(
+            1,
+            (altitude - STOP_UNIFORM_ALTITUDE_M) /
+              (STOP_LAYER_MAX_ALTITUDE_M - STOP_UNIFORM_ALTITUDE_M),
+          );
+
+    // Group stops into approximate screen-pixel cells so dense stop clusters shrink & thin at wider zoom,
+    // then expand cleanly back to full size when zoomed in.
+    const center = map.getCenter();
+    const zoom = map.getZoom();
+    const cosLat = Math.max(0.2, Math.cos((center.lat * Math.PI) / 180));
+    const worldPx = 512 * Math.pow(2, zoom);
+    const pxPerLon = worldPx / 360;
+    const pxPerLat = (worldPx / 360) / cosLat;
+
+    type IndexedStop = {
+      stop: MapStopPin;
+      index: number;
+      isSelected: boolean;
+      score: number;
+      cellKey: string;
     };
 
-    if (map.isStyleLoaded()) {
+    const indexed: IndexedStop[] = stops.map((s, idx) => {
+      const isSelected = s.stopId === selectedStopId;
+      const sx = (s.lon - center.lng) * pxPerLon;
+      const sy = -(s.lat - center.lat) * pxPerLat;
+      const cx = Math.floor(sx / STOP_CROWD_CELL_PX);
+      const cy = Math.floor(sy / STOP_CROWD_CELL_PX);
+      return {
+        stop: s,
+        index: idx,
+        isSelected,
+        score: getStopHierarchyScore(s, isSelected),
+        cellKey: `${cx},${cy}`,
+      };
+    });
+
+    const cells = new Map<string, IndexedStop[]>();
+    if (crowdWeight > 0) {
+      for (const item of indexed) {
+        let arr = cells.get(item.cellKey);
+        if (!arr) {
+          arr = [];
+          cells.set(item.cellKey, arr);
+        }
+        arr.push(item);
+      }
+      for (const arr of cells.values()) {
+        if (arr.length > 1) {
+          arr.sort((a, b) => b.score - a.score || a.index - b.index);
+        }
+      }
+    }
+
+    const features: GeoJSON.Feature[] = [];
+    for (let i = 0; i < indexed.length; i++) {
+      const item = indexed[i];
+      const s = item.stop;
+      const isSelected = item.isSelected;
+
+      let densityMult = 1;
+      let cellRank = 0;
+      if (crowdWeight > 0 && !isSelected) {
+        const isSurfaceStop = s.vehicleType !== 'train' && s.vehicleType !== 'metro';
+        if (isSurfaceStop && altitude > 3_500 && hashStopId(s.stopId) % 4 === 0) {
+          continue;
+        }
+        const cell = cells.get(item.cellKey);
+        if (cell && cell.length > 1) {
+          cellRank = cell.indexOf(item);
+          if (
+            isSurfaceStop &&
+            ((cellRank >= 2 && altitude > 1_800) || (cellRank >= 1 && altitude > 2_400))
+          ) {
+            continue;
+          }
+          if (cellRank >= 1) {
+            const shrink = Math.min(0.48, 0.22 + cellRank * 0.14);
+            densityMult = 1 - crowdWeight * shrink;
+          }
+        }
+      }
+
+      const pickId = `stop::${encodeURIComponent(s.stopId)}::${encodeURIComponent(s.stopName)}::${encodeURIComponent(s.stopCode || '')}::${encodeURIComponent(s.feedId)}::${s.lat}::${s.lon}`;
+      const wantsLabel =
+        isSelected ||
+        (cellRank === 0 &&
+          ((showStreetLabels && i < 20) ||
+            (s.vehicleType === 'train' && showRailLabels && i < 16)));
+      const cleanName = formatStopMapLabel(s.stopName);
+      const label = wantsLabel
+        ? cleanName.length > 28
+          ? `${cleanName.slice(0, 27)}…`
+          : cleanName
+        : '';
+
+      const isValidType = s.vehicleType in { aircraft: 1, train: 1, tram: 1, metro: 1, bus: 1, ship: 1 };
+      const isItalianMetro =
+        s.vehicleType === 'metro' &&
+        (s.lat >= 36.4 && s.lat <= 47.2 && s.lon >= 6.5 && s.lon <= 18.8);
+      const iconId = isItalianMetro
+        ? 'stop:metro_it'
+        : `stop:${isValidType ? s.vehicleType : 'bus'}`;
+
+      const baseScale = isSelected
+        ? 0.72
+        : isItalianMetro
+          ? 0.58
+          : s.vehicleType === 'train'
+            ? 0.56
+            : 0.52;
+
+      features.push({
+        type: 'Feature',
+        geometry: {
+          type: 'Point',
+          coordinates: [s.lon, s.lat],
+        },
+        properties: {
+          pickId,
+          iconId,
+          iconScale: Number((baseScale * densityMult).toFixed(3)),
+          label,
+          isSelected: isSelected ? 1 : 0,
+        },
+      });
+    }
+
+    fcRef.current = { type: 'FeatureCollection', features };
+    if (visible && stops.length > 0 && map.getStyle() && !map.getLayer(STOPS_ICONS_LAYER_ID)) {
+      syncLayers();
+    }
+    const src = map.getSource(STOPS_SOURCE_ID) as GeoJSONSource | undefined;
+    if (src) {
+      src.setData(fcRef.current);
+    }
+  }, [map, stops, altitude, selectedStopId, visible, syncLayers]);
+
+  useEffect(() => {
+    if (map.getStyle()) {
       syncLayers();
     }
     map.on('style.load', syncLayers);
@@ -204,7 +362,7 @@ export function StopLayer({ map, bbox, altitude, selectedStopId, visible = true 
       safeRemoveLayer(map, STOPS_ICONS_LAYER_ID);
       safeRemoveSource(map, STOPS_SOURCE_ID);
     };
-  }, [map]);
+  }, [map, syncLayers]);
 
   return null;
 }

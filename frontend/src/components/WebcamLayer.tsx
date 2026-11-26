@@ -234,15 +234,26 @@ export function WebcamLayer({
       }
     };
 
+    const handleStyleData = () => {
+      try {
+        if (!map.getStyle()) return;
+        if (!map.getSource(WEBCAM_SOURCE_ID) || !map.getLayer(WEBCAM_PINS_LAYER_ID)) {
+          syncLayers();
+        }
+      } catch {
+        // Ignore transient style state during transitions
+      }
+    };
+
     syncLayers();
     map.on('style.load', syncLayers);
-    map.on('styledata', syncLayers);
+    map.on('styledata', handleStyleData);
     map.on('load', syncLayers);
     map.on('click', WEBCAM_CLUSTERS_LAYER_ID, handleClusterClick);
 
     return () => {
       map.off('style.load', syncLayers);
-      map.off('styledata', syncLayers);
+      map.off('styledata', handleStyleData);
       map.off('load', syncLayers);
       map.off('click', WEBCAM_CLUSTERS_LAYER_ID, handleClusterClick);
     };

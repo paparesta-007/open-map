@@ -13,46 +13,119 @@ export interface WebcamRecord {
   previewUrl?: string;
   playerUrl?: string;
   externalUrl?: string;
-  source: 'windy' | 'live-streams' | 'italy-public';
+  source: 'windy' | 'live-streams' | 'italy-public' | 'torinometeo' | 'opendatahub';
   updatedAt: number;
 }
 
 const WINDY_API_BASE = 'https://api.windy.com/webcams/api/v3/webcams';
-const LIVE_STREAMS_GEOJSON_URL =
-  'https://raw.githubusercontent.com/GeoDataViewer/Live-Environment-Streams/main/webcams.geojson';
+const TORINOMETEO_WEBCAMS_API = 'https://webcam.torinometeo.org/api/webcams/';
+const OPENDATAHUB_WEBCAMS_API =
+  'https://tourism.opendatahub.com/v1/WebcamInfo?pagenumber=1&pagesize=200&active=true';
+
 const CELL_CACHE_TTL_MS = 5 * 60_000;
-const GEOJSON_CACHE_TTL_MS = 60 * 60_000;
+const TORINOMETEO_CACHE_TTL_MS = 10 * 60_000;
+const OPENDATAHUB_CACHE_TTL_MS = 60 * 60_000;
+const PREVIEW_CACHE_TTL_MS = 45_000;
+const MAX_PREVIEW_CACHE_ENTRIES = 120;
 
 /**
- * Curated Italian public/scenic/weather live webcams so the Webcam layer works
- * immediately out-of-the-box even when WINDY_API_KEY is not configured.
+ * Curated Italian public/scenic/weather live webcams with verified snapshot URLs
+ * so the Webcam layer works immediately out-of-the-box even without WINDY_API_KEY.
  */
 const BASELINE_ITALY_WEBCAMS: Omit<WebcamRecord, 'updatedAt'>[] = [
+  // --- Torino & Area Metropolitana ---
   {
     id: 'it:torino-mole',
-    title: 'Torino · Mole Antonelliana & Arco Alpino',
+    title: 'Torino · Panorama Città & Arco Alpino',
     city: 'Torino',
     region: 'Piemonte',
     country: 'IT',
     category: 'Città / Panorama',
     lat: 45.0691,
     lon: 7.6932,
-    previewUrl: 'https://www.webcamtorino.com/cam/mole.jpg',
-    externalUrl: 'https://www.skylinewebcams.com/it/webcam/italia/piemonte/torino/torino.html',
+    previewUrl: 'https://images-webcams.windy.com/08/1617476408/current/full/1617476408.jpg',
+    externalUrl: 'https://www.torinometeo.org/webcam/torino-panorama/',
     source: 'italy-public',
   },
   {
-    id: 'it:torino-castello',
-    title: 'Torino · Piazza Castello Live',
+    id: 'it:torino-parco-regio',
+    title: 'Torino · Parco Regio',
     city: 'Torino',
     region: 'Piemonte',
     country: 'IT',
-    category: 'Città / Centro',
-    lat: 45.0709,
-    lon: 7.6857,
-    externalUrl: 'https://www.skylinewebcams.com/it/webcam/italia/piemonte/torino/piazza-castello.html',
+    category: 'Città / Panorama',
+    lat: 45.0836,
+    lon: 7.6912,
+    previewUrl: 'https://cdn.skylinewebcams.com/live6274.jpg',
+    externalUrl: 'https://www.skylinewebcams.com/it/webcam/italia/piemonte/torino/parco-regio.html',
     source: 'italy-public',
   },
+  {
+    id: 'it:torino-moncalieri',
+    title: 'Moncalieri · Vista su Torino Sud',
+    city: 'Moncalieri',
+    region: 'Piemonte',
+    country: 'IT',
+    category: 'Città / Meteo',
+    lat: 45.0008,
+    lon: 7.6847,
+    previewUrl: 'http://www.nimbus.it/moncalieri/monc_vistamini.jpg',
+    externalUrl: 'https://www.torinometeo.org/webcam-torino/',
+    source: 'italy-public',
+  },
+  {
+    id: 'it:torino-castagneto-po',
+    title: 'Castagneto Po · Collina Torinese',
+    city: 'Castagneto Po',
+    region: 'Piemonte',
+    country: 'IT',
+    category: 'Collina / Meteo',
+    lat: 45.1586,
+    lon: 7.8878,
+    previewUrl: 'http://www.osservatoriometeorologicodicastagnetopo.biz/webcam/current.jpg',
+    externalUrl: 'http://www.osservatoriometeorologicodicastagnetopo.biz/',
+    source: 'italy-public',
+  },
+  {
+    id: 'it:torino-giaveno',
+    title: 'Giaveno · Val Sangone',
+    city: 'Giaveno',
+    region: 'Piemonte',
+    country: 'IT',
+    category: 'Montagna / Valle',
+    lat: 45.0419,
+    lon: 7.3519,
+    previewUrl: 'https://cdn.skylinewebcams.com/live2866.jpg',
+    externalUrl: 'https://www.skylinewebcams.com/it/webcam/italia/piemonte/torino/giaveno-val-sangone.html',
+    source: 'italy-public',
+  },
+  {
+    id: 'it:torino-sestriere',
+    title: 'Sestriere · Vialattea',
+    city: 'Sestriere',
+    region: 'Piemonte',
+    country: 'IT',
+    category: 'Montagna / Sci',
+    lat: 44.9574,
+    lon: 6.8794,
+    previewUrl: 'https://cdn.skylinewebcams.com/live3622.jpg',
+    externalUrl: 'https://www.skylinewebcams.com/it/webcam/italia/piemonte/torino/sestriere-seggiovia-cit-roc.html',
+    source: 'italy-public',
+  },
+  {
+    id: 'it:torino-bardonecchia',
+    title: 'Bardonecchia · Alpi Cozie',
+    city: 'Bardonecchia',
+    region: 'Piemonte',
+    country: 'IT',
+    category: 'Montagna / Sci',
+    lat: 45.0781,
+    lon: 6.7019,
+    previewUrl: 'https://cdn.skylinewebcams.com/live3608.jpg',
+    externalUrl: 'https://www.skylinewebcams.com/it/webcam/italia/piemonte/torino/bardonecchia.html',
+    source: 'italy-public',
+  },
+  // --- Altre Città Italiane ---
   {
     id: 'it:milano-duomo',
     title: 'Milano · Piazza del Duomo',
@@ -62,7 +135,34 @@ const BASELINE_ITALY_WEBCAMS: Omit<WebcamRecord, 'updatedAt'>[] = [
     category: 'Città / Centro',
     lat: 45.4642,
     lon: 9.1900,
-    externalUrl: 'https://www.skylinewebcams.com/it/webcam/italia/lombardia/milano/duomo-di-milano.html',
+    previewUrl: 'https://cdn.skylinewebcams.com/live395.jpg',
+    externalUrl: 'https://www.skylinewebcams.com/it/webcam/italia/lombardia/milano/duomo-milano.html',
+    source: 'italy-public',
+  },
+  {
+    id: 'it:milano-citylife',
+    title: 'Milano · Skyline & CityLife',
+    city: 'Milano',
+    region: 'Lombardia',
+    country: 'IT',
+    category: 'Città / Meteo',
+    lat: 45.4778,
+    lon: 9.1558,
+    previewUrl: 'https://cdn.skylinewebcams.com/live434.jpg',
+    externalUrl: 'https://www.skylinewebcams.com/it/webcam/italia/lombardia/milano/skyline-milano-city-life.html',
+    source: 'italy-public',
+  },
+  {
+    id: 'it:milano-san-babila',
+    title: 'Milano · Piazza San Babila',
+    city: 'Milano',
+    region: 'Lombardia',
+    country: 'IT',
+    category: 'Città / Centro',
+    lat: 45.4666,
+    lon: 9.1976,
+    previewUrl: 'https://cdn.skylinewebcams.com/live750.jpg',
+    externalUrl: 'https://www.skylinewebcams.com/it/webcam/italia/lombardia/milano/piazza-san-babila.html',
     source: 'italy-public',
   },
   {
@@ -74,31 +174,73 @@ const BASELINE_ITALY_WEBCAMS: Omit<WebcamRecord, 'updatedAt'>[] = [
     category: 'Città / Monumenti',
     lat: 41.8902,
     lon: 12.4922,
-    externalUrl: 'https://www.skylinewebcams.com/it/webcam/italia/lazio/roma/colosseo.html',
+    previewUrl: 'https://cdn.skylinewebcams.com/live1151.jpg',
+    externalUrl: 'https://www.skylinewebcams.com/it/webcam/italia/lazio/roma/roma-colosseo.html',
+    source: 'italy-public',
+  },
+  {
+    id: 'it:roma-trevi',
+    title: 'Roma · Fontana di Trevi',
+    city: 'Roma',
+    region: 'Lazio',
+    country: 'IT',
+    category: 'Città / Monumenti',
+    lat: 41.9009,
+    lon: 12.4833,
+    previewUrl: 'https://cdn.skylinewebcams.com/live286.jpg',
+    externalUrl: 'https://www.skylinewebcams.com/it/webcam/italia/lazio/roma/fontana-di-trevi.html',
     source: 'italy-public',
   },
   {
     id: 'it:roma-venezia',
-    title: 'Roma · Piazza Venezia',
+    title: 'Roma · Piazza Venezia & Altare della Patria',
     city: 'Roma',
     region: 'Lazio',
     country: 'IT',
     category: 'Traffico / Città',
     lat: 41.8959,
     lon: 12.4823,
+    previewUrl: 'https://cdn.skylinewebcams.com/live607.jpg',
     externalUrl: 'https://www.skylinewebcams.com/it/webcam/italia/lazio/roma/piazza-venezia.html',
     source: 'italy-public',
   },
   {
+    id: 'it:roma-spagna',
+    title: 'Roma · Piazza di Spagna',
+    city: 'Roma',
+    region: 'Lazio',
+    country: 'IT',
+    category: 'Città / Centro',
+    lat: 41.9057,
+    lon: 12.4823,
+    previewUrl: 'https://cdn.skylinewebcams.com/live205.jpg',
+    externalUrl: 'https://www.skylinewebcams.com/it/webcam/italia/lazio/roma/piazza-di-spagna.html',
+    source: 'italy-public',
+  },
+  {
     id: 'it:venezia-san-marco',
-    title: 'Venezia · Bacino di San Marco',
+    title: 'Venezia · Piazza San Marco',
     city: 'Venezia',
     region: 'Veneto',
     country: 'IT',
-    category: 'Laguna / Porto',
-    lat: 45.4337,
-    lon: 12.3404,
+    category: 'Laguna / Centro',
+    lat: 45.4342,
+    lon: 12.3388,
+    previewUrl: 'https://cdn.skylinewebcams.com/live522.jpg',
     externalUrl: 'https://www.skylinewebcams.com/it/webcam/italia/veneto/venezia/piazza-san-marco.html',
+    source: 'italy-public',
+  },
+  {
+    id: 'it:venezia-rialto',
+    title: 'Venezia · Ponte di Rialto & Canal Grande',
+    city: 'Venezia',
+    region: 'Veneto',
+    country: 'IT',
+    category: 'Laguna / Canale',
+    lat: 45.4380,
+    lon: 12.3359,
+    previewUrl: 'https://cdn.skylinewebcams.com/live416.jpg',
+    externalUrl: 'https://www.skylinewebcams.com/it/webcam/italia/veneto/venezia/rialto-canal-grande.html',
     source: 'italy-public',
   },
   {
@@ -110,55 +252,112 @@ const BASELINE_ITALY_WEBCAMS: Omit<WebcamRecord, 'updatedAt'>[] = [
     category: 'Città / Fiume',
     lat: 43.7680,
     lon: 11.2531,
+    previewUrl: 'https://cdn.skylinewebcams.com/live369.jpg',
     externalUrl: 'https://www.skylinewebcams.com/it/webcam/italia/toscana/firenze/ponte-vecchio.html',
     source: 'italy-public',
   },
   {
-    id: 'it:genova-porto',
-    title: 'Genova · Porto Antico & Lanterna',
-    city: 'Genova',
-    region: 'Liguria',
+    id: 'it:firenze-duomo',
+    title: 'Firenze · Piazza del Duomo',
+    city: 'Firenze',
+    region: 'Toscana',
     country: 'IT',
-    category: 'Porto / Mare',
-    lat: 44.4095,
-    lon: 8.9267,
-    externalUrl: 'https://www.skylinewebcams.com/it/webcam/italia/liguria/genova/porto-antico.html',
+    category: 'Città / Monumenti',
+    lat: 43.7731,
+    lon: 11.2560,
+    previewUrl: 'https://cdn.skylinewebcams.com/live990.jpg',
+    externalUrl: 'https://www.skylinewebcams.com/it/webcam/italia/toscana/firenze/piazza-duomo-firenze.html',
     source: 'italy-public',
   },
   {
-    id: 'it:napoli-vesuvio',
-    title: 'Napoli · Golfo e Vesuvio',
+    id: 'it:genova-vernazzola',
+    title: 'Genova · Vernazzola & Riviera',
+    city: 'Genova',
+    region: 'Liguria',
+    country: 'IT',
+    category: 'Mare / Costa',
+    lat: 44.3894,
+    lon: 8.9854,
+    previewUrl: 'https://cdn.skylinewebcams.com/live1750.jpg',
+    externalUrl: 'https://www.skylinewebcams.com/it/webcam/italia/liguria/genova/vernazzola.html',
+    source: 'italy-public',
+  },
+  {
+    id: 'it:genova-camogli',
+    title: 'Camogli · Golfo Paradiso',
+    city: 'Camogli',
+    region: 'Liguria',
+    country: 'IT',
+    category: 'Porto / Mare',
+    lat: 44.3490,
+    lon: 9.1544,
+    previewUrl: 'https://cdn.skylinewebcams.com/live520.jpg',
+    externalUrl: 'https://www.skylinewebcams.com/it/webcam/italia/liguria/genova/camogli.html',
+    source: 'italy-public',
+  },
+  {
+    id: 'it:napoli-maschio',
+    title: 'Napoli · Maschio Angioino & Golfo',
     city: 'Napoli',
     region: 'Campania',
     country: 'IT',
-    category: 'Mare / Meteo',
-    lat: 40.8295,
-    lon: 14.2450,
-    externalUrl: 'https://www.skylinewebcams.com/it/webcam/italia/campania/napoli/vesuvio.html',
+    category: 'Città / Porto',
+    lat: 40.8385,
+    lon: 14.2537,
+    previewUrl: 'https://cdn.skylinewebcams.com/live3716.jpg',
+    externalUrl: 'https://www.skylinewebcams.com/it/webcam/italia/campania/napoli/castel-nuovo-maschio-angioino.html',
+    source: 'italy-public',
+  },
+  {
+    id: 'it:napoli-posillipo',
+    title: 'Napoli · Posillipo & Vesuvio',
+    city: 'Napoli',
+    region: 'Campania',
+    country: 'IT',
+    category: 'Mare / Panorama',
+    lat: 40.8124,
+    lon: 14.2059,
+    previewUrl: 'https://cdn.skylinewebcams.com/live1248.jpg',
+    externalUrl: 'https://www.skylinewebcams.com/it/webcam/italia/campania/napoli/napoli-posillipo.html',
     source: 'italy-public',
   },
   {
     id: 'it:bologna-maggiore',
-    title: 'Bologna · Piazza Maggiore',
+    title: 'Bologna · Torri degli Asinelli e Garisenda',
     city: 'Bologna',
     region: 'Emilia-Romagna',
     country: 'IT',
     category: 'Città / Centro',
-    lat: 44.4938,
-    lon: 11.3430,
-    externalUrl: 'https://www.skylinewebcams.com/it/webcam/italia/emilia-romagna/bologna/piazza-maggiore.html',
+    lat: 44.4942,
+    lon: 11.3465,
+    previewUrl: 'https://cdn.skylinewebcams.com/live23.jpg',
+    externalUrl: 'https://www.skylinewebcams.com/it/webcam/italia/emilia-romagna/bologna/bologna-torre-degli-asinelli.html',
     source: 'italy-public',
   },
   {
     id: 'it:courmayeur-bianco',
-    title: 'Courmayeur · Monte Bianco',
+    title: 'Courmayeur · Val Ferret & Monte Bianco',
     city: 'Courmayeur',
     region: "Valle d'Aosta",
     country: 'IT',
     category: 'Montagna / Meteo',
     lat: 45.7969,
     lon: 6.9689,
-    externalUrl: 'https://www.skylinewebcams.com/it/webcam/italia/valle-daosta/aosta/courmayeur-monte-bianco.html',
+    previewUrl: 'https://cdn.skylinewebcams.com/live282.jpg',
+    externalUrl: 'https://www.skylinewebcams.com/it/webcam/italia/valle-daosta/aosta/courmayeur-val-ferret.html',
+    source: 'italy-public',
+  },
+  {
+    id: 'it:cervinia',
+    title: 'Breuil-Cervinia · Monte Cervino',
+    city: 'Valtournenche',
+    region: "Valle d'Aosta",
+    country: 'IT',
+    category: 'Montagna / Sci',
+    lat: 45.9344,
+    lon: 7.6311,
+    previewUrl: 'https://cdn.skylinewebcams.com/live1181.jpg',
+    externalUrl: 'https://www.skylinewebcams.com/it/webcam/italia/valle-daosta/aosta/breuil-cervinia-valtournenche.html',
     source: 'italy-public',
   },
   {
@@ -170,7 +369,8 @@ const BASELINE_ITALY_WEBCAMS: Omit<WebcamRecord, 'updatedAt'>[] = [
     category: 'Mare / Spiaggia',
     lat: 38.2063,
     lon: 13.3249,
-    externalUrl: 'https://www.skylinewebcams.com/it/webcam/italia/sicilia/palermo/mondello.html',
+    previewUrl: 'https://cdn.skylinewebcams.com/live571.jpg',
+    externalUrl: 'https://www.skylinewebcams.com/it/webcam/italia/sicilia/palermo/spiaggia-mondello.html',
     source: 'italy-public',
   },
 ];
@@ -199,12 +399,46 @@ interface WindyWebcamItem {
   };
 }
 
+interface TorinoMeteoItem {
+  id?: number;
+  page_title?: string;
+  sub_domain?: string;
+  view?: string;
+  stream_url?: string | null;
+  mapcenter_lat?: number;
+  mapcenter_lon?: number;
+  tm_slug?: string | null;
+}
+
+interface OpenDataHubItem {
+  Id?: string;
+  Active?: boolean;
+  Detail?: {
+    it?: { Title?: string };
+    en?: { Title?: string };
+    de?: { Title?: string };
+  };
+  GpsInfo?: Array<{ Latitude?: number; Longitude?: number }>;
+  ImageGallery?: Array<{ ImageUrl?: string }>;
+  WebCamProperties?: {
+    WebcamUrl?: string;
+    StreamUrl?: string;
+    PreviewUrl?: string;
+  };
+}
+
 export class WebcamService {
   private readonly windyKey?: string;
   private readonly cellCache = new Map<string, { fetchedAt: number; items: WebcamRecord[] }>();
   private readonly byId = new Map<string, WebcamRecord>();
-  private openGeoJsonItems: WebcamRecord[] = [];
-  private openGeoJsonFetchedAt = 0;
+  private readonly previewCache = new Map<
+    string,
+    { fetchedAt: number; buffer: Buffer; contentType: string }
+  >();
+  private torinoMeteoItems: WebcamRecord[] = [];
+  private torinoMeteoFetchedAt = 0;
+  private openDataHubItems: WebcamRecord[] = [];
+  private openDataHubFetchedAt = 0;
 
   constructor(options?: { windyApiKey?: string }) {
     this.windyKey = options?.windyApiKey ?? process.env.WINDY_API_KEY;
@@ -238,53 +472,110 @@ export class WebcamService {
     return rec;
   }
 
-  private async ensureOpenGeoJson(): Promise<void> {
+  private async ensureTorinoMeteo(): Promise<void> {
     const now = Date.now();
-    if (now - this.openGeoJsonFetchedAt < GEOJSON_CACHE_TTL_MS && this.openGeoJsonItems.length > 0) {
+    if (now - this.torinoMeteoFetchedAt < TORINOMETEO_CACHE_TTL_MS && this.torinoMeteoItems.length > 0) {
       return;
     }
-    this.openGeoJsonFetchedAt = now;
+    this.torinoMeteoFetchedAt = now;
     try {
-      const res = await fetch(LIVE_STREAMS_GEOJSON_URL, {
-        headers: { 'User-Agent': 'GlobalTransit3D/1.0' },
+      const res = await fetch(TORINOMETEO_WEBCAMS_API, {
+        headers: { 'User-Agent': 'GlobalTransit3D/1.0', Accept: 'application/json' },
         signal: AbortSignal.timeout(5_000),
       });
       if (!res.ok) return;
-      const json = (await res.json()) as {
-        features?: Array<{
-          geometry?: { type?: string; coordinates?: unknown };
-          properties?: Record<string, unknown>;
-        }>;
-      };
+      const json = (await res.json()) as { items?: TorinoMeteoItem[] };
       const items: WebcamRecord[] = [];
-      for (let i = 0; i < (json.features?.length ?? 0); i++) {
-        const f = json.features![i];
-        const coords = Array.isArray(f.geometry?.coordinates) ? f.geometry!.coordinates : undefined;
-        const lon = typeof coords?.[0] === 'number' ? coords[0] : NaN;
-        const lat = typeof coords?.[1] === 'number' ? coords[1] : NaN;
-        if (!Number.isFinite(lat) || !Number.isFinite(lon)) continue;
-        const p = f.properties ?? {};
-        const title = String(p.title || p.name || p.location || `Stream #${i}`).trim();
+      for (const cam of json.items ?? []) {
+        if (!cam.id || typeof cam.mapcenter_lat !== 'number' || typeof cam.mapcenter_lon !== 'number') {
+          continue;
+        }
+        const city = (cam.page_title || `TorinoMeteo #${cam.id}`).trim();
+        const viewSuffix = cam.view?.trim() ? ` · ${cam.view.trim()}` : '';
+        const slugValid = cam.tm_slug && cam.tm_slug !== 'NULL';
+        const externalUrl = cam.sub_domain
+          ? `https://${cam.sub_domain}.cam.torinometeo.org/`
+          : slugValid
+            ? `https://www.torinometeo.org/webcam/${cam.tm_slug}/`
+            : 'https://www.torinometeo.org/webcam/';
+
+        const streamId = cam.stream_url?.trim();
+        const playerUrl =
+          streamId && /^[A-Za-z0-9_-]{10,}$/.test(streamId)
+            ? `https://www.youtube.com/embed/live_stream?channel=${encodeURIComponent(streamId)}`
+            : undefined;
+
         const rec: WebcamRecord = {
-          id: `stream:${String(p.id || i)}`,
-          title,
-          city: typeof p.city === 'string' ? p.city : undefined,
-          region: typeof p.region === 'string' ? p.region : undefined,
-          country: typeof p.country === 'string' ? p.country : 'IT',
-          category: typeof p.category === 'string' ? p.category : 'Live Stream',
-          lat,
-          lon,
-          previewUrl: typeof p.preview === 'string' ? p.preview : typeof p.image === 'string' ? p.image : undefined,
-          playerUrl: typeof p.playerUrl === 'string' ? p.playerUrl : typeof p.url === 'string' ? p.url : undefined,
-          externalUrl: typeof p.url === 'string' ? p.url : undefined,
-          source: 'live-streams',
+          id: `tm:${cam.id}`,
+          title: `${city}${viewSuffix}`,
+          city,
+          region: 'Piemonte',
+          country: 'IT',
+          category: city.toLowerCase().includes('torino') ? 'Città / Meteo' : 'Piemonte / Meteo',
+          lat: cam.mapcenter_lat,
+          lon: cam.mapcenter_lon,
+          previewUrl: `https://webcam.torinometeo.org/api/webcams/${cam.id}/last/`,
+          playerUrl,
+          externalUrl,
+          source: 'torinometeo',
           updatedAt: now,
         };
         items.push(rec);
         this.byId.set(rec.id, rec);
       }
       if (items.length > 0) {
-        this.openGeoJsonItems = items;
+        this.torinoMeteoItems = items;
+      }
+    } catch {
+      // Non-fatal: baseline Italian webcams remain available
+    }
+  }
+
+  private async ensureOpenDataHub(): Promise<void> {
+    const now = Date.now();
+    if (now - this.openDataHubFetchedAt < OPENDATAHUB_CACHE_TTL_MS && this.openDataHubItems.length > 0) {
+      return;
+    }
+    this.openDataHubFetchedAt = now;
+    try {
+      const res = await fetch(OPENDATAHUB_WEBCAMS_API, {
+        headers: { 'User-Agent': 'GlobalTransit3D/1.0', Accept: 'application/json' },
+        signal: AbortSignal.timeout(6_000),
+      });
+      if (!res.ok) return;
+      const json = (await res.json()) as { Items?: OpenDataHubItem[] };
+      const items: WebcamRecord[] = [];
+      for (const cam of json.Items ?? []) {
+        if (cam.Active === false || !cam.Id) continue;
+        const gps = cam.GpsInfo?.[0];
+        if (!gps || typeof gps.Latitude !== 'number' || typeof gps.Longitude !== 'number') continue;
+        const previewUrl =
+          cam.WebCamProperties?.PreviewUrl || cam.ImageGallery?.[0]?.ImageUrl || undefined;
+        if (!previewUrl) continue;
+        const title = (
+          cam.Detail?.it?.Title ||
+          cam.Detail?.en?.Title ||
+          cam.Detail?.de?.Title ||
+          cam.Id
+        ).trim();
+        const rec: WebcamRecord = {
+          id: `odh:${cam.Id}`,
+          title,
+          region: 'Trentino-Alto Adige',
+          country: 'IT',
+          category: 'Alpi / Meteo',
+          lat: gps.Latitude,
+          lon: gps.Longitude,
+          previewUrl,
+          externalUrl: cam.WebCamProperties?.WebcamUrl || undefined,
+          source: 'opendatahub',
+          updatedAt: now,
+        };
+        items.push(rec);
+        this.byId.set(rec.id, rec);
+      }
+      if (items.length > 0) {
+        this.openDataHubItems = items;
       }
     } catch {
       // Non-fatal: baseline Italian webcams remain available
@@ -329,8 +620,9 @@ export class WebcamService {
   }
 
   async getWebcamsInBounds(bbox: BoundingBox, max = 180): Promise<WebcamRecord[]> {
-    const [, windyItems] = await Promise.all([
-      this.ensureOpenGeoJson(),
+    const [, , windyItems] = await Promise.all([
+      this.ensureTorinoMeteo(),
+      this.ensureOpenDataHub(),
       this.fetchWindyForBBox(bbox),
     ]);
 
@@ -349,7 +641,10 @@ export class WebcamService {
     for (const c of BASELINE_ITALY_WEBCAMS) {
       addIfInside({ ...c, updatedAt: Date.now() });
     }
-    for (const c of this.openGeoJsonItems) {
+    for (const c of this.torinoMeteoItems) {
+      addIfInside(c);
+    }
+    for (const c of this.openDataHubItems) {
       addIfInside(c);
     }
     for (const c of windyItems) {
@@ -365,7 +660,11 @@ export class WebcamService {
     const tokens = q.split(/\s+/).filter(Boolean);
     const results: WebcamRecord[] = [];
     const seen = new Set<string>();
-    const all = [...BASELINE_ITALY_WEBCAMS.map((c) => ({ ...c, updatedAt: Date.now() })), ...this.openGeoJsonItems];
+    const all = [
+      ...BASELINE_ITALY_WEBCAMS.map((c) => ({ ...c, updatedAt: Date.now() })),
+      ...this.torinoMeteoItems,
+      ...this.openDataHubItems,
+    ];
     for (const cam of all) {
       if (seen.has(cam.id)) continue;
       const hay = `${cam.title} ${cam.city || ''} ${cam.region || ''}`.toLowerCase();
@@ -400,6 +699,51 @@ export class WebcamService {
         // Fall through to cached copy
       }
     }
+    if (id.startsWith('tm:') && this.torinoMeteoItems.length === 0) {
+      await this.ensureTorinoMeteo();
+    } else if (id.startsWith('odh:') && this.openDataHubItems.length === 0) {
+      await this.ensureOpenDataHub();
+    }
     return this.byId.get(id) ?? null;
+  }
+
+  async getWebcamPreview(
+    id: string,
+    bypassCache = false,
+  ): Promise<{ buffer: Buffer; contentType: string } | null> {
+    const cam = await this.getWebcamById(id);
+    if (!cam?.previewUrl) return null;
+
+    const now = Date.now();
+    const cached = this.previewCache.get(id);
+    if (!bypassCache && cached && now - cached.fetchedAt < PREVIEW_CACHE_TTL_MS) {
+      return { buffer: cached.buffer, contentType: cached.contentType };
+    }
+
+    try {
+      const res = await fetch(cam.previewUrl, {
+        headers: {
+          'User-Agent': 'Mozilla/5.0 (compatible; GlobalTransit3D/1.0)',
+          Accept: 'image/avif,image/webp,image/apng,image/*,*/*;q=0.8',
+        },
+        redirect: 'follow',
+        signal: AbortSignal.timeout(6_500),
+      });
+      if (!res.ok) return null;
+      const contentType = res.headers.get('content-type') || 'image/jpeg';
+      if (!contentType.toLowerCase().startsWith('image/')) return null;
+
+      const buffer = Buffer.from(await res.arrayBuffer());
+      if (buffer.length === 0) return null;
+
+      if (this.previewCache.size >= MAX_PREVIEW_CACHE_ENTRIES) {
+        const oldestKey = this.previewCache.keys().next().value;
+        if (oldestKey) this.previewCache.delete(oldestKey);
+      }
+      this.previewCache.set(id, { fetchedAt: now, buffer, contentType });
+      return { buffer, contentType };
+    } catch {
+      return cached ? { buffer: cached.buffer, contentType: cached.contentType } : null;
+    }
   }
 }

@@ -14,8 +14,8 @@ export type SheetSnap = 'peek' | 'half' | 'full';
 export function getSnapHeights(viewportH: number): Record<SheetSnap, number> {
   const safeH = Math.max(420, viewportH || 780);
   return {
-    peek: Math.min(136, Math.max(106, Math.round(safeH * 0.19))),
-    half: Math.round(safeH * 0.56),
+    peek: Math.min(132, Math.max(102, Math.round(safeH * 0.18))),
+    half: Math.round(safeH * 0.45),
     full: Math.round(safeH * 0.92),
   };
 }
@@ -105,6 +105,7 @@ interface ResponsiveSheetProps {
   snap?: SheetSnap;
   onSnapChange?: (snap: SheetSnap) => void;
   forcedSnap?: SheetSnap | null;
+  fitContent?: boolean;
   ariaLabel?: string;
   desktopClassName?: string;
 }
@@ -119,6 +120,7 @@ export function ResponsiveSheet({
   snap: controlledSnap,
   onSnapChange,
   forcedSnap = null,
+  fitContent = false,
   ariaLabel,
   desktopClassName = DEFAULT_DESKTOP_CLASS,
 }: ResponsiveSheetProps) {
@@ -127,6 +129,51 @@ export function ResponsiveSheet({
   const [viewportH, setViewportH] = useState<number>(() =>
     typeof window !== 'undefined' ? window.innerHeight : 780,
   );
+  const [entered, setEntered] = useState(false);
+  const [exiting, setExiting] = useState(false);
+  const closeTimerRef = useRef<number | null>(null);
+
+  const triggerClose = useCallback(() => {
+    if (!onClose) return;
+    if (!isMobile) {
+      onClose();
+      return;
+    }
+    if (exiting) return;
+    setExiting(true);
+    if (closeTimerRef.current !== null) {
+      window.clearTimeout(closeTimerRef.current);
+    }
+    closeTimerRef.current = window.setTimeout(() => {
+      closeTimerRef.current = null;
+      onClose();
+    }, 260);
+  }, [exiting, isMobile, onClose]);
+
+  useEffect(() => {
+    return () => {
+      if (closeTimerRef.current !== null) {
+        window.clearTimeout(closeTimerRef.current);
+      }
+    };
+  }, []);
+
+  useEffect(() => {
+    if (!onClose) return;
+    const onDismiss = () => triggerClose();
+    window.addEventListener('livetracking:dismiss-sheet', onDismiss);
+    return () => window.removeEventListener('livetracking:dismiss-sheet', onDismiss);
+  }, [onClose, triggerClose]);
+
+  useEffect(() => {
+    if (!isMobile) {
+      setEntered(true);
+      return;
+    }
+    setExiting(false);
+    const raf = requestAnimationFrame(() => setEntered(true));
+    return () => cancelAnimationFrame(raf);
+  }, [isMobile]);
   const [dragHeight, setDragHeight] = useState<number | null>(null);
 
   const setSnap = useCallback(
@@ -240,12 +287,12 @@ export function ResponsiveSheet({
         canDismiss: Boolean(onClose),
       });
       if (resolved === 'dismiss') {
-        onClose?.();
+        triggerClose();
       } else {
         setSnap(resolved);
       }
     },
-    [dragHeight, onClose, viewportH],
+    [dragHeight, triggerClose, viewportH],
   );
 
   if (!isMobile) {
@@ -275,11 +322,17 @@ export function ResponsiveSheet({
     >
       <aside
         aria-label={ariaLabel}
-        style={{ height: `${targetHeight}px` }}
-        className={`liquid-glass-sheet pointer-events-auto fixed inset-x-0 bottom-0 z-30 flex w-full flex-col overflow-hidden border-t text-[#1D1D1F] pb-[env(safe-area-inset-bottom)] [&>*]:overscroll-contain after:pointer-events-none after:absolute after:inset-x-0 after:top-full after:h-8 after:bg-white/80 ${cornerClass} ${
+        style={
+          fitContent && !isDragging && activeSnap === 'half'
+            ? { maxHeight: `${targetHeight}px` }
+            : { height: `${targetHeight}px` }
+        }
+        className={`liquid-glass-sheet pointer-events-auto fixed inset-x-0 bottom-0 z-30 flex w-full flex-col overflow-hidden border-t text-[#1D1D1F] pb-[env(safe-area-inset-bottom)] [&>*]:overscroll-contain after:pointer-events-none after:absolute after:inset-x-0 after:top-full after:h-8 after:bg-white/80 will-change-[transform,height] ${cornerClass} ${
+          entered && !exiting ? 'translate-y-0' : 'translate-y-full'
+        } ${
           isDragging
             ? 'transition-none'
-            : 'transition-[height,border-radius] duration-300 ease-[cubic-bezier(0.22,1,0.36,1)]'
+            : 'transition-[transform,height,max-height,border-radius] duration-300 ease-[cubic-bezier(0.22,1,0.36,1)]'
         }`}
       >
         {/* Native-feeling Grabber Bar with generous 28px+ touch target */}
@@ -299,7 +352,7 @@ export function ResponsiveSheet({
             if (e.key === 'ArrowUp') {
               setSnap((prev) => (prev === 'peek' ? 'half' : 'full'));
             } else if (e.key === 'ArrowDown') {
-              if (activeSnap === 'peek' && onClose) onClose();
+              if (activeSnap === 'peek' && onClose) triggerClose();
               else setSnap((prev) => (prev === 'full' ? 'half' : 'peek'));
             }
           }}

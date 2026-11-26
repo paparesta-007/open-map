@@ -1,5 +1,5 @@
-import GtfsRealtimeBindings from 'gtfs-realtime-bindings';
 import { DEFAULT_TRANSIT_FEEDS, type TransitFeedConfig } from '../config/transitFeeds.js';
+import { getFeedParser } from '../parsers/index.js';
 import type { InMemorySpatialStore } from '../store/spatialStore.js';
 import type { VehicleRecord, VehicleType } from '../types.js';
 import { computeBearingDegrees, haversineDistanceMeters } from '../utils/geo.js';
@@ -125,32 +125,6 @@ export class TransitWorker {
     }
   }
 
-  private async fetchFeedBuffer(feedCfg: TransitFeedConfig): Promise<ArrayBuffer> {
-    const urls = feedCfg.fallbackUrl ? [feedCfg.url, feedCfg.fallbackUrl] : [feedCfg.url];
-    let lastErr: unknown;
-
-    for (const targetUrl of urls) {
-      try {
-        const res = await fetch(targetUrl, {
-          headers: {
-            Accept: 'application/x-protobuf, application/octet-stream',
-            'User-Agent': 'GlobalTransit3D/1.0',
-            ...(feedCfg.headers ?? {}),
-          },
-          signal: AbortSignal.timeout(14000),
-        });
-        if (!res.ok) {
-          throw new Error(`HTTP ${res.status}`);
-        }
-        return await res.arrayBuffer();
-      } catch (err) {
-        lastErr = err;
-      }
-    }
-
-    throw lastErr instanceof Error ? lastErr : new Error(String(lastErr));
-  }
-
   private async getFeedStopsMap(
     feedCfg: TransitFeedConfig,
   ): Promise<Map<string, { lat: number; lon: number }>> {
@@ -198,97 +172,45 @@ export class TransitWorker {
 
   private async pollFeed(feedCfg: TransitFeedConfig): Promise<void> {
     try {
-      const buffer = await this.fetchFeedBuffer(feedCfg);
-      const feed = GtfsRealtimeBindings.transit_realtime.FeedMessage.decode(
-        new Uint8Array(buffer),
-      );
+      const parser = getFeedParser(feedCfg);
+      const entities = await parser.fetchAndParse(feedCfg, {
+        getFeedStopsMap: (cfg) => this.getFeedStopsMap(cfg),
+      });
 
-      // Collect next stops from TripUpdates in the same feed (used when VehiclePosition omits GPS lat/lon, e.g. NYC MTA Subway)
-      const nextStopsByTrip = new Map<string, string[]>();
-      let needsStopLookup = false;
-      for (const entity of feed.entity) {
-        if (entity.tripUpdate?.trip?.tripId && entity.tripUpdate.stopTimeUpdate?.length) {
-          nextStopsByTrip.set(
-            entity.tripUpdate.trip.tripId,
-            entity.tripUpdate.stopTimeUpdate
-              .map((s) => s.stopId || '')
-              .filter(Boolean),
-          );
-        }
-        if (entity.vehicle && !entity.vehicle.position && entity.vehicle.stopId) {
-          needsStopLookup = true;
-        }
-      }
-
-      const stopCoords = needsStopLookup ? await this.getFeedStopsMap(feedCfg) : null;
       const now = Date.now();
       const batch: VehicleRecord[] = [];
 
-      for (const entity of feed.entity) {
-        const vp = entity.vehicle;
-        if (!vp) continue;
-
-        let lat = vp.position?.latitude;
-        let lon = vp.position?.longitude;
-        let resolvedFromStop = false;
-
-        if (
-          (typeof lat !== 'number' || typeof lon !== 'number' || (lat === 0 && lon === 0)) &&
-          vp.stopId &&
-          stopCoords
-        ) {
-          const st = stopCoords.get(vp.stopId);
-          if (st) {
-            lat = st.lat;
-            lon = st.lon;
-            resolvedFromStop = true;
-          }
-        }
-
-        if (typeof lat !== 'number' || typeof lon !== 'number') continue;
-        if (Math.abs(lat) > 90 || Math.abs(lon) > 180) continue;
-        if (lat === 0 && lon === 0) continue;
-
-        const rawVehicleId = String(vp.vehicle?.id || entity.id || batch.length);
-        const rawLabel = (vp.vehicle?.label || '').trim();
-        const rawRoute = (vp.trip?.routeId || '').trim();
-        const tripId = vp.trip?.tripId || undefined;
-        const directionId =
-          typeof vp.trip?.directionId === 'number' ? vp.trip.directionId : undefined;
+      for (const entity of entities) {
+        const { lat, lon, rawVehicleId, rawLabel, rawRouteId, tripId, directionId } = entity;
 
         const classified = feedCfg.classify
-          ? feedCfg.classify(rawRoute, rawLabel)
+          ? feedCfg.classify(rawRouteId, rawLabel)
           : {
               type: feedCfg.defaultType,
-              cleanRoute: rawRoute || undefined,
-              callsign: rawRoute ? `Linea ${rawRoute}` : rawLabel || rawVehicleId,
+              cleanRoute: rawRouteId || undefined,
+              callsign: rawRouteId ? `Linea ${rawRouteId}` : rawLabel || rawVehicleId,
             };
 
         const id = `${feedCfg.id}:${rawVehicleId}`;
         const prev = this.store.get(id);
 
         let speed =
-          typeof vp.position?.speed === 'number' && vp.position.speed > 0
-            ? vp.position.speed
-            : resolvedFromStop
+          typeof entity.speed === 'number' && entity.speed > 0
+            ? entity.speed
+            : entity.resolvedFromStop
               ? 12
               : 0;
         const reportedBearing =
-          typeof vp.position?.bearing === 'number' && vp.position.bearing > 0
-            ? vp.position.bearing
-            : undefined;
+          typeof entity.bearing === 'number' && entity.bearing > 0 ? entity.bearing : undefined;
         let heading = reportedBearing ?? prev?.heading ?? 0;
 
-        if (resolvedFromStop && tripId && stopCoords && vp.stopId) {
-          const tripStops = nextStopsByTrip.get(tripId);
-          if (tripStops && tripStops.length >= 2) {
-            const idx = tripStops.indexOf(vp.stopId);
-            const nextId = idx >= 0 && idx + 1 < tripStops.length ? tripStops[idx + 1] : tripStops[1];
-            const nextCoord = nextId ? stopCoords.get(nextId) : undefined;
-            if (nextCoord) {
-              heading = computeBearingDegrees(lat, lon, nextCoord.lat, nextCoord.lon);
-            }
-          }
+        if (entity.resolvedFromStop && entity.nextStopCoord) {
+          heading = computeBearingDegrees(
+            lat,
+            lon,
+            entity.nextStopCoord.lat,
+            entity.nextStopCoord.lon,
+          );
         }
 
         if (prev) {
@@ -302,13 +224,20 @@ export class TransitWorker {
               if (reportedBearing === undefined) {
                 heading = computeBearingDegrees(prev.lat, prev.lon, lat, lon);
               }
-            } else if (distM <= 2 && typeof vp.position?.speed !== 'number' && !resolvedFromStop) {
+            } else if (distM <= 2 && typeof entity.speed !== 'number' && !entity.resolvedFromStop) {
               speed = 0;
               // Keep previous heading while stopped at traffic light/station
               heading = prev.heading;
             }
           }
         }
+
+        const isLongDistanceBus =
+          classified.type === 'bus' &&
+          (speed >= 19 ||
+            /flixbus|itabus|marinobus|eurolines|blablabus|blablacar|regiojet|alsa|ouibus|megabus|sindbad|intercity/i.test(
+              `${feedCfg.operator} ${feedCfg.id} ${feedCfg.city}`,
+            ));
 
         batch.push({
           id,
@@ -324,19 +253,14 @@ export class TransitWorker {
             operator: feedCfg.operator,
             city: feedCfg.city,
             routeId: classified.cleanRoute,
-            rawRouteId: rawRoute || undefined,
+            rawRouteId: rawRouteId || undefined,
             tripId,
             directionId,
             vehicleRawId: rawVehicleId,
-            stopId: vp.stopId || undefined,
-            stopSequence:
-              typeof vp.currentStopSequence === 'number' && vp.currentStopSequence > 0
-                ? vp.currentStopSequence
-                : undefined,
-            currentStatus:
-              vp.currentStatus !== undefined && vp.currentStatus !== null
-                ? String(vp.currentStatus)
-                : undefined,
+            stopId: entity.stopId,
+            stopSequence: entity.stopSequence,
+            currentStatus: entity.currentStatus,
+            ...(isLongDistanceBus ? { isLongDistance: true } : {}),
             source: feedCfg.id,
           },
         });

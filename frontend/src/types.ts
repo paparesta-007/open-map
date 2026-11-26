@@ -2,6 +2,8 @@ export type VehicleType = 'aircraft' | 'ship' | 'train' | 'metro' | 'tram' | 'bu
 
 export type MapStyle = 'normal' | 'satellite' | '3d';
 
+export type VehicleTrackingMode = 'fast' | 'normal' | 'livesim';
+
 export type AircraftSizeCategory = 'heavy' | 'medium' | 'regional' | 'light' | 'helicopter';
 
 export interface VehicleMeta {
@@ -27,8 +29,12 @@ export interface VehicleMeta {
   aircraftSize?: AircraftSizeCategory;
   isHelicopter?: boolean;
   isScheduled?: boolean;
+  isLongDistance?: boolean;
   tripStatus?: 'live' | 'passed_stop' | 'completed' | 'scheduled';
   lastDetectedStopName?: string;
+  lastDetectedTimeMs?: number;
+  officialNotice?: string;
+  anomalyType?: string;
   source?: string;
 }
 
@@ -83,8 +89,16 @@ export interface RouteStopInfo {
   delaySec?: number;
   isPassed?: boolean;
   isNext?: boolean;
-  /** Confirmed real-time platform/track label (e.g. "Bin. 4"), omitted when unconfirmed */
+  /** Active or confirmed platform/track label (e.g. "Bin. 4") */
   platformLabel?: string;
+  /** Scheduled / planned platform/track (e.g. "Bin. 4") */
+  scheduledPlatform?: string;
+  /** Confirmed live platform/track (e.g. "Bin. 4") */
+  confirmedPlatform?: string;
+  /** Whether platform is confirmed in real-time (true) or scheduled/planned (false) */
+  isPlatformConfirmed?: boolean;
+  /** Whether the train/vehicle is currently physically stopped at the station/platform */
+  atPlatform?: boolean;
 }
 
 export interface FlightAirportInfo {
@@ -221,6 +235,16 @@ export type HoveredItemInfo =
       subtitle?: string;
       x: number;
       y: number;
+    }
+  | {
+      kind: 'everyday';
+      id: string;
+      category: EverydayPoiCategory;
+      title: string;
+      subtitle?: string;
+      badge?: string;
+      x: number;
+      y: number;
     };
 
 export interface FitBoundsTarget {
@@ -276,6 +300,10 @@ export interface StopArrivalInfo {
   stopId?: string;
   stopCode?: string;
   platformLabel?: string;
+  scheduledPlatform?: string;
+  confirmedPlatform?: string;
+  isPlatformConfirmed?: boolean;
+  atPlatform?: boolean;
   scheduledTimeMs?: number;
   realTimeMs?: number;
   delaySec?: number;
@@ -394,7 +422,7 @@ export interface WebcamRecord {
   previewUrl?: string;
   playerUrl?: string;
   externalUrl?: string;
-  source: 'windy' | 'live-streams' | 'italy-public';
+  source: 'windy' | 'live-streams' | 'italy-public' | 'torinometeo' | 'opendatahub';
   updatedAt: number;
 }
 
@@ -438,7 +466,7 @@ export interface ParkingsResponse {
   parkings: ParkingRecord[];
 }
 
-export type MicromobilityVehicleCategory = 'scooter' | 'bike' | 'ebike' | 'moped' | 'station';
+export type MicromobilityVehicleCategory = 'scooter' | 'bike' | 'ebike' | 'moped' | 'car' | 'station';
 
 export type GbfsBrandKey =
   | 'lime'
@@ -448,7 +476,8 @@ export type GbfsBrandKey =
   | 'bikemi'
   | 'nextbike'
   | 'veronabike'
-  | 'zeus';
+  | 'zeus'
+  | 'amicar';
 
 export interface MicromobilityRecord {
   id: string;
@@ -559,7 +588,12 @@ export interface TripLeg {
   delaySec?: number;
   isLive?: boolean;
   vehicleId?: string;
+  tripId?: string;
+  canInspectLive?: boolean;
   platformLabel?: string;
+  scheduledPlatform?: string;
+  confirmedPlatform?: string;
+  isPlatformConfirmed?: boolean;
   shape: Array<[number, number]>;
   steps?: RouteStepInstruction[];
 }
@@ -585,7 +619,26 @@ export interface CoincidenceSummary {
   transfers: TransferSyncInfo[];
 }
 
-export type TripOptionCategory = 'fastest' | 'cheapest' | 'greenest' | 'direct' | 'live';
+export type TripOptionCategory =
+  | 'fastest'
+  | 'safest'
+  | 'cheapest'
+  | 'greenest'
+  | 'direct'
+  | 'live';
+
+export type TripSortMode =
+  | 'recommended'
+  | 'fastest'
+  | 'safest'
+  | 'departure'
+  | 'fewest_transfers'
+  | 'cheapest'
+  | 'greenest';
+
+export type TripModeFilter = 'all' | 'transit' | 'train' | 'car' | 'bike' | 'walk';
+
+export type TripSafetyLevel = 'assured' | 'tight' | 'at_risk' | 'missed';
 
 export type TripOptionSummaryMode =
   | 'transit'
@@ -601,8 +654,11 @@ export type TripOptionSummaryMode =
 export interface TripOption {
   id: string;
   modeSummary: TripOptionSummaryMode;
+  modeBucket?: 'scheduled' | 'instant';
   title: string;
   subtitle: string;
+  originStopHint?: string;
+  walkMinutes?: number;
   totalDurationSec: number;
   totalDistanceMeters: number;
   walkingDistanceMeters: number;
@@ -612,6 +668,11 @@ export interface TripOption {
   estimatedCostEur?: number;
   co2Grams?: number;
   hasLiveData?: boolean;
+  safetyLevel?: TripSafetyLevel;
+  safetyBadge?: string;
+  minTransferMarginSec?: number;
+  reliabilityPct?: number;
+  recommendationLabel?: string;
   tags: TripOptionCategory[];
   legs: TripLeg[];
   coincidenceSummary?: CoincidenceSummary;
@@ -635,6 +696,11 @@ export interface TripPlanResponse {
   arriveByMs?: number;
   computedAtMs?: number;
   straightDistanceMeters: number;
+  recommendedOptionId?: string;
+  appliedSort?: TripSortMode;
+  appliedMode?: TripModeFilter;
+  availableModes?: Array<{ id: TripModeFilter; label: string; count: number }>;
+  sortTabs?: Array<{ id: TripSortMode; label: string }>;
   options: TripOption[];
   warnings?: string[];
 }
@@ -664,6 +730,9 @@ export interface LineTimetableTrip {
   isCancelled?: boolean;
   isPassed: boolean;
   platformLabel?: string;
+  scheduledPlatform?: string;
+  confirmedPlatform?: string;
+  isPlatformConfirmed?: boolean;
   stopEpochMs: Array<number | null>;
 }
 
@@ -745,4 +814,110 @@ export interface DepartureReminder {
   targetMs: number;
   notifyBeforeMin: number;
   fired?: boolean;
+}
+
+export type EverydayLayerKey = 'ev' | 'air' | 'traffic' | 'locker' | 'alerts' | 'essentials';
+
+export type EverydayEssentialsSubfilter = 'all' | 'pharmacy' | 'aed' | 'water';
+
+export type EverydayPoiCategory =
+  | 'ev'
+  | 'air'
+  | 'traffic'
+  | 'locker'
+  | 'alert'
+  | 'pharmacy'
+  | 'aed'
+  | 'water';
+
+export interface EverydayPoiRecord {
+  id: string;
+  layer: EverydayLayerKey;
+  category: EverydayPoiCategory;
+  title: string;
+  subtitle?: string;
+  lat: number;
+  lon: number;
+  source: string;
+  status?: 'ok' | 'warn' | 'critical' | 'neutral';
+  badge?: string;
+  updatedAt?: string;
+  url?: string;
+  address?: string;
+  phone?: string;
+  openingHours?: string;
+  metrics?: Record<string, string | number | boolean | null>;
+}
+
+export interface ZtlZonePolygon {
+  id: string;
+  name: string;
+  city: string;
+  source: string;
+  activeNow?: boolean;
+  statusLabel?: string;
+  scheduleText?: string;
+  geometry:
+    | {
+        type: 'Polygon';
+        coordinates: number[][][];
+      }
+    | {
+        type: 'MultiPolygon';
+        coordinates: number[][][][];
+      };
+}
+
+export interface EverydayOverlayResponse {
+  total: number;
+  counts: Partial<Record<EverydayLayerKey, number>>;
+  items: EverydayPoiRecord[];
+  ztlZones: ZtlZonePolygon[];
+}
+
+export interface EnvironmentPointSummary {
+  lat: number;
+  lon: number;
+  updatedAt: string;
+  weather?: {
+    tempC: number | null;
+    apparentTempC: number | null;
+    humidityPct: number | null;
+    windKmh: number | null;
+    precipMm: number | null;
+    weatherCode: number | null;
+    label: string;
+    forecastMaxC: number | null;
+    forecastMinC: number | null;
+    precipProbMaxPct: number | null;
+    uvIndexMax: number | null;
+    source: string;
+  };
+  airQuality?: {
+    europeanAqi: number | null;
+    aqiLabel: string;
+    pm25: number | null;
+    pm10: number | null;
+    no2: number | null;
+    o3: number | null;
+    source: string;
+  };
+  pollen?: {
+    grass: number | null;
+    birch: number | null;
+    olive: number | null;
+    ragweed: number | null;
+    alder: number | null;
+    summaryLabel: string;
+    source: string;
+  };
+  antiSmog?: {
+    level: string;
+    color: 'verde' | 'giallo' | 'arancio' | 'rosso' | 'unknown';
+    validity?: string;
+    city: string;
+    note?: string;
+    source: string;
+  };
+  nearestAirSensor?: EverydayPoiRecord;
 }

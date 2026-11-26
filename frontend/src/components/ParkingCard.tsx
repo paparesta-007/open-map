@@ -83,7 +83,7 @@ export function ParkingCard({
   const updatedText = formatUpdatedAt(parking.updatedAt);
 
   return (
-    <ResponsiveSheet onClose={onClose} initialSnap="half" ariaLabel="Dettagli parcheggio">
+    <ResponsiveSheet onClose={onClose} initialSnap="half" fitContent ariaLabel="Dettagli parcheggio">
       {/* Header */}
       <div className="border-b border-black/[0.06] px-5 py-4">
         <div className="flex items-start justify-between gap-3">
@@ -110,13 +110,14 @@ export function ParkingCard({
               onPlanFrom={onPlanFrom}
               onPlanTo={onPlanTo}
               onShare={onShare}
+              coords={{ lat: parking.lat, lon: parking.lon }}
             />
           </div>
           <button
             type="button"
             onClick={onClose}
             aria-label="Chiudi parcheggio"
-            className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full text-[#6E6E73] transition hover:bg-neutral-100 hover:text-[#1D1D1F] cursor-pointer"
+            className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-black/[0.06] text-[#636366] transition hover:bg-black/[0.11] hover:text-[#1D1D1F] cursor-pointer"
           >
             <X className="h-4 w-4" />
           </button>

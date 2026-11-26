@@ -13,6 +13,7 @@ import {
   applyLightGlobeAtmosphere,
   ensureOverlayAnchors,
   resolveMapLibreStyle,
+  suppressBaseTransitPoisOnMap,
 } from '../utils/mapStyles';
 import { ensureStaticMapSprites } from '../utils/vehicleIcons';
 
@@ -49,6 +50,7 @@ interface GlobeViewerProps {
   onSelectParking?: (parkingId: string | null) => void;
   onSelectMicromobility?: (itemId: string | null) => void;
   onSelectWebcam?: (webcamId: string | null) => void;
+  onSelectEverydayPoi?: (poiId: string | null) => void;
   onFuelCoordinateClick?: (lat: number, lon: number) => void;
   onMapCoordinateClick?: (query: MapCoordinateClickQuery) => void;
   mapPickActive?: boolean;
@@ -63,6 +65,8 @@ interface GlobeViewerProps {
 const INTERACTIVE_LAYER_IDS = [
   'vehicles-icons-layer',
   'vehicles-circles-layer',
+  'vehicles-badge-circles-layer',
+  'vehicles-badge-texts-layer',
   'vehicles-labels-layer',
   'vehicles-dots-layer',
   'vehicles-3d-layer',
@@ -74,6 +78,7 @@ const INTERACTIVE_LAYER_IDS = [
   'fuel-labels-layer',
   'parking-pins-layer',
   'micromobility-pins-symbol',
+  'everyday-poi-pins-layer',
   'webcam-pins-layer',
   'route-stops-layer',
 ];
@@ -84,6 +89,15 @@ const STOP_INTERACTIVE_LAYERS = new Set([
   'route-stops-layer',
 ]);
 
+function isLayerQueryable(map: maplibregl.Map, layerId: string): boolean {
+  if (!map.getLayer(layerId)) return false;
+  try {
+    return map.getLayoutProperty(layerId, 'visibility') !== 'none';
+  } catch {
+    return true;
+  }
+}
+
 function queryTopInteractivePickId(
   map: maplibregl.Map,
   point: maplibregl.Point,
@@ -91,10 +105,10 @@ function queryTopInteractivePickId(
   stopHitRadiusPx = 1,
 ): string | null {
   const nonStopLayers = INTERACTIVE_LAYER_IDS.filter(
-    (id) => !STOP_INTERACTIVE_LAYERS.has(id) && Boolean(map.getLayer(id)),
+    (id) => !STOP_INTERACTIVE_LAYERS.has(id) && isLayerQueryable(map, id),
   );
   const stopLayers = INTERACTIVE_LAYER_IDS.filter(
-    (id) => STOP_INTERACTIVE_LAYERS.has(id) && Boolean(map.getLayer(id)),
+    (id) => STOP_INTERACTIVE_LAYERS.has(id) && isLayerQueryable(map, id),
   );
 
   // Query vehicles, airports & overlays with comfortable click tolerance,
@@ -132,6 +146,7 @@ export function GlobeViewer({
   onSelectParking,
   onSelectMicromobility,
   onSelectWebcam,
+  onSelectEverydayPoi,
   onFuelCoordinateClick,
   onMapCoordinateClick,
   mapPickActive = false,
@@ -156,6 +171,7 @@ export function GlobeViewer({
   const onSelectParkingRef = useRef(onSelectParking);
   const onSelectMicromobilityRef = useRef(onSelectMicromobility);
   const onSelectWebcamRef = useRef(onSelectWebcam);
+  const onSelectEverydayPoiRef = useRef(onSelectEverydayPoi);
   const onFuelCoordinateClickRef = useRef(onFuelCoordinateClick);
   const onMapCoordinateClickRef = useRef(onMapCoordinateClick);
   const mapPickActiveRef = useRef(mapPickActive);
@@ -172,6 +188,7 @@ export function GlobeViewer({
   onSelectParkingRef.current = onSelectParking;
   onSelectMicromobilityRef.current = onSelectMicromobility;
   onSelectWebcamRef.current = onSelectWebcam;
+  onSelectEverydayPoiRef.current = onSelectEverydayPoi;
   onFuelCoordinateClickRef.current = onFuelCoordinateClick;
   onMapCoordinateClickRef.current = onMapCoordinateClick;
   mapPickActiveRef.current = mapPickActive;
@@ -190,6 +207,9 @@ export function GlobeViewer({
 
     const initialZoom = altitudeMetersToZoom(1_550_000, 42.6);
     const isInitialSatellite = appliedMapStyleRef.current === 'satellite';
+    const isTouchDevice =
+      typeof window !== 'undefined' &&
+      Boolean(window.matchMedia?.('(pointer: coarse)').matches);
     const map = new maplibregl.Map({
       container,
       style: 'https://tiles.openfreemap.org/styles/liberty',
@@ -198,9 +218,20 @@ export function GlobeViewer({
       pitch: appliedMapStyleRef.current === '3d' ? 48 : 0,
       bearing: 0,
       maxPitch: isInitialSatellite ? 0 : 75,
-      pixelRatio: Math.min(window.devicePixelRatio || 1, 2),
+      pixelRatio: Math.min(window.devicePixelRatio || 1, isTouchDevice ? 1.15 : 1.5),
+      fadeDuration: 0,
+      cancelPendingTileRequestsWhileZooming: true,
+      renderWorldCopies: false,
       attributionControl: { compact: true },
     });
+
+    const handleViewportResize = () => {
+      if (!destroyed) map.resize();
+    };
+    const resizeObserver =
+      typeof ResizeObserver !== 'undefined' ? new ResizeObserver(handleViewportResize) : null;
+    resizeObserver?.observe(container);
+    window.visualViewport?.addEventListener('resize', handleViewportResize);
 
     map.addControl(
       new maplibregl.NavigationControl({ showCompass: true, showZoom: true, visualizePitch: true }),
@@ -241,6 +272,7 @@ export function GlobeViewer({
     const handleStyleLoad = () => {
       if (destroyed) return;
       applyLightGlobeAtmosphere(map);
+      suppressBaseTransitPoisOnMap(map);
       map.setMaxPitch(appliedMapStyleRef.current === 'satellite' ? 0 : 75);
       syncBuildingsWithPitch();
       ensureStaticMapSprites(map);
@@ -283,7 +315,15 @@ export function GlobeViewer({
         onPickCoordinateRef.current(e.lngLat.lat, e.lngLat.lng);
         return;
       }
-      const pickId = queryTopInteractivePickId(map, e.point, 5, 3);
+      const isTouch =
+        typeof window !== 'undefined' &&
+        Boolean(window.matchMedia?.('(pointer: coarse)').matches);
+      const pickId = queryTopInteractivePickId(
+        map,
+        e.point,
+        isTouch ? 14 : 5,
+        isTouch ? 8 : 3,
+      );
 
       if (pickId) {
         if (pickId.startsWith('stop::')) {
@@ -329,6 +369,7 @@ export function GlobeViewer({
             onSelectFuelStationRef.current?.(null);
             onSelectMicromobilityRef.current?.(null);
             onSelectWebcamRef.current?.(null);
+            onSelectEverydayPoiRef.current?.(null);
             onSelectParkingRef.current?.(decodeURIComponent(rawParkingId));
           }
         } else if (pickId.startsWith('micro::')) {
@@ -340,6 +381,7 @@ export function GlobeViewer({
             onSelectFuelStationRef.current?.(null);
             onSelectParkingRef.current?.(null);
             onSelectWebcamRef.current?.(null);
+            onSelectEverydayPoiRef.current?.(null);
             onSelectMicromobilityRef.current?.(decodeURIComponent(rawMicroId));
           }
         } else if (pickId.startsWith('webcam::')) {
@@ -351,7 +393,20 @@ export function GlobeViewer({
             onSelectFuelStationRef.current?.(null);
             onSelectParkingRef.current?.(null);
             onSelectMicromobilityRef.current?.(null);
+            onSelectEverydayPoiRef.current?.(null);
             onSelectWebcamRef.current?.(decodeURIComponent(rawWebcamId));
+          }
+        } else if (pickId.startsWith('poi::')) {
+          const [, rawPoiId = ''] = pickId.split('::');
+          if (rawPoiId) {
+            onSelectVehicleRef.current(null);
+            onSelectStopRef.current?.(null);
+            onSelectAirportRef.current?.(null);
+            onSelectFuelStationRef.current?.(null);
+            onSelectParkingRef.current?.(null);
+            onSelectMicromobilityRef.current?.(null);
+            onSelectWebcamRef.current?.(null);
+            onSelectEverydayPoiRef.current?.(decodeURIComponent(rawPoiId));
           }
         } else {
           onSelectAirportRef.current?.(null);
@@ -359,6 +414,7 @@ export function GlobeViewer({
           onSelectParkingRef.current?.(null);
           onSelectMicromobilityRef.current?.(null);
           onSelectWebcamRef.current?.(null);
+          onSelectEverydayPoiRef.current?.(null);
           onSelectVehicleRef.current(pickId);
         }
         return;
@@ -370,6 +426,7 @@ export function GlobeViewer({
       onSelectParkingRef.current?.(null);
       onSelectMicromobilityRef.current?.(null);
       onSelectWebcamRef.current?.(null);
+      onSelectEverydayPoiRef.current?.(null);
 
       const { altitude } = computeCameraBounds(map);
       if (altitude < 65_000 && onMapCoordinateClickRef.current) {
@@ -464,22 +521,43 @@ export function GlobeViewer({
     });
 
     let lastHoverMs = 0;
+    let lastHoverPickId: string | null = null;
+    let lastHoverX = 0;
+    let lastHoverY = 0;
     map.on('mousemove', (e) => {
-      if (destroyed) return;
-      if ((e.originalEvent && e.originalEvent.buttons !== 0) || map.isMoving()) return;
+      if (destroyed || mapPickActiveRef.current) return;
+      if (
+        (e.originalEvent && e.originalEvent.buttons !== 0) ||
+        map.isMoving() ||
+        map.isZooming() ||
+        map.isRotating()
+      ) {
+        return;
+      }
       const now = performance.now();
-      if (now - lastHoverMs < 65) return;
+      if (now - lastHoverMs < 160) return;
       lastHoverMs = now;
 
       const pickId = queryTopInteractivePickId(map, e.point, 3);
       if (pickId) {
+        if (
+          pickId === lastHoverPickId &&
+          Math.abs(e.point.x - lastHoverX) < 4 &&
+          Math.abs(e.point.y - lastHoverY) < 4
+        ) {
+          return;
+        }
+        lastHoverPickId = pickId;
+        lastHoverX = e.point.x;
+        lastHoverY = e.point.y;
         map.getCanvas().style.cursor = 'pointer';
         onHoverPickRef.current({
           id: pickId,
           x: e.point.x,
           y: e.point.y,
         });
-      } else {
+      } else if (lastHoverPickId !== null) {
+        lastHoverPickId = null;
         map.getCanvas().style.cursor = 'grab';
         onHoverPickRef.current(null);
       }
@@ -489,6 +567,8 @@ export function GlobeViewer({
 
     return () => {
       destroyed = true;
+      resizeObserver?.disconnect();
+      window.visualViewport?.removeEventListener('resize', handleViewportResize);
       if (debounceTimer !== null) window.clearTimeout(debounceTimer);
       setMapInstance(null);
       map.remove();

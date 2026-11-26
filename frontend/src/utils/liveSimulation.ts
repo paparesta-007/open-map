@@ -58,24 +58,6 @@ export function compileSimRoutePath(
       Math.abs(cur[0] - prev[0]) > 1e-6 ||
       Math.abs(cur[1] - prev[1]) > 1e-6
     ) {
-      const { distMeters } = fastSegmentMetersAndBearing(
-        prev[0],
-        prev[1],
-        cur[0],
-        cur[1],
-      );
-      // For long highway / coach segments with sparse GTFS shapes (>1.2km),
-      // subdivide into ~450m segments to prevent angle snapping and straight-line cut artifacts
-      if (distMeters > 1200 && distMeters < 100_000) {
-        const steps = Math.min(30, Math.ceil(distMeters / 450));
-        for (let s = 1; s < steps; s++) {
-          const t = s / steps;
-          coords.push([
-            prev[0] + (cur[0] - prev[0]) * t,
-            prev[1] + (cur[1] - prev[1]) * t,
-          ]);
-        }
-      }
       coords.push(cur);
     }
   }
@@ -236,31 +218,8 @@ export function getMaxRealisticSpeedMs(v: VehicleRecord): number {
 }
 
 /**
- * Computes time-of-day traffic congestion multiplier for urban road transit (bus/tram)
- * without requiring external paid API calls.
- */
-export function getTimeOfDayTrafficMultiplier(nowEpochMs = Date.now()): number {
-  const d = new Date(nowEpochMs);
-  const hour = d.getHours() + d.getMinutes() / 60;
-  // Morning rush hour: 07:30 - 09:30
-  if (hour >= 7.5 && hour <= 9.5) return 0.76;
-  // Midday off-peak: 09:30 - 12:00
-  if (hour > 9.5 && hour < 12.0) return 0.94;
-  // Lunch rush: 12:00 - 14:00
-  if (hour >= 12.0 && hour <= 14.0) return 0.85;
-  // Afternoon off-peak: 14:00 - 17:00
-  if (hour > 14.0 && hour < 17.0) return 0.92;
-  // Evening rush: 17:00 - 19:30
-  if (hour >= 17.0 && hour <= 19.5) return 0.74;
-  // Evening: 19:30 - 21:30
-  if (hour > 19.5 && hour < 21.5) return 1.02;
-  // Night free-flow: 21:30 - 06:30
-  return 1.12;
-}
-
-/**
  * Computes effective simulation speed (m/s) from real-time GPS speed, empirical inter-update displacement,
- * upcoming-stop ETA / dwell time context, and time-of-day traffic dynamics.
+ * and optional upcoming-stop ETA / delay context.
  */
 export function resolveLiveSimSpeedMs(params: {
   record: VehicleRecord;
@@ -295,10 +254,10 @@ export function resolveLiveSimSpeedMs(params: {
     nextStopEtaMs !== undefined &&
     distToNextStopMeters !== undefined &&
     nowEpochMs !== undefined &&
-    distToNextStopMeters > 15 &&
+    distToNextStopMeters > 20 &&
     distToNextStopMeters < 150_000
   ) {
-    const remainingSec = Math.max(6, (nextStopEtaMs - nowEpochMs) / 1000);
+    const remainingSec = Math.max(8, (nextStopEtaMs - nowEpochMs) / 1000);
     const schedPace = Math.min(maxCap, distToNextStopMeters / remainingSec);
     if (baseSpeed <= 0.5 && schedPace > 1.2) {
       baseSpeed = schedPace;
@@ -307,43 +266,8 @@ export function resolveLiveSimSpeedMs(params: {
     }
   }
 
-  // Apply time-of-day traffic multiplier for urban road transit (buses/trams on public streets)
-  const isSurfaceRoad = record.type === 'bus' || record.type === 'tram';
-  if (isSurfaceRoad && baseSpeed > 0 && !isCoach) {
-    const trafficMult = getTimeOfDayTrafficMultiplier(nowEpochMs ?? Date.now());
-    baseSpeed = Math.min(maxCap, Math.max(1.0, baseSpeed * trafficMult));
-  }
-
-  let speedMs = baseSpeed;
-
-  // 4. Stop platform approach & dwell time:
-  // When approaching within 50 meters of upcoming stop, decelerate smoothly, and dwell if at platform
-  if (
-    distToNextStopMeters !== undefined &&
-    distToNextStopMeters >= 0 &&
-    distToNextStopMeters <= 50 &&
-    (record.type === 'bus' || record.type === 'tram' || record.type === 'train' || record.type === 'metro')
-  ) {
-    if (distToNextStopMeters <= 12) {
-      // Vehicle is at the stop platform: dwell while boarding
-      if (
-        nextStopEtaMs !== undefined &&
-        nowEpochMs !== undefined &&
-        nowEpochMs >= nextStopEtaMs - 35_000 &&
-        nowEpochMs <= nextStopEtaMs + 25_000
-      ) {
-        speedMs = 0; // Dwelling at stop
-      } else {
-        speedMs = Math.min(speedMs, 1.5);
-      }
-    } else {
-      // Smooth deceleration curve into stop: 12m to 50m
-      const brakeFactor = Math.max(0.2, Math.sqrt(distToNextStopMeters / 50));
-      speedMs = Math.min(speedMs, Math.max(1.5, speedMs * brakeFactor));
-    }
-  }
-
   // Gentle speed decay after > 16s without a fresh GPS ping so vehicles decelerate into stops instead of overshooting
+  let speedMs = baseSpeed;
   if (simDtSec > 16 && speedMs > 0) {
     const excessRatio = Math.min(1, (simDtSec - 16) / Math.max(12, maxHorizonSec - 16));
     speedMs *= 1 - excessRatio * 0.55;
@@ -365,7 +289,6 @@ interface CacheEntry {
   path: CompiledSimPath | null;
   expiresAt: number;
   nextStopEtaMs?: number;
-  nextStopDistMeters?: number;
 }
 
 /**
@@ -400,11 +323,6 @@ export class SimRouteCache {
     const compiled = coords && coords.length >= 2 ? compileSimRoutePath(coords) : null;
     const nextStop = stops?.find((s) => !s.isPassed) ?? stops?.find((s) => s.isNext);
     const nextStopEtaMs = nextStop?.realTimeMs ?? nextStop?.arrivalTimeMs ?? nextStop?.scheduledTimeMs;
-    const nextStopProj =
-      compiled && nextStop && Number.isFinite(nextStop.lat) && Number.isFinite(nextStop.lon)
-        ? projectPointOntoSimPath(compiled, nextStop.lat, nextStop.lon)
-        : null;
-    const nextStopDistMeters = nextStopProj ? nextStopProj.distAlongMeters : undefined;
 
     if (this.entries.has(key)) {
       this.entries.delete(key);
@@ -419,7 +337,6 @@ export class SimRouteCache {
       path: compiled,
       expiresAt: Date.now() + (compiled ? POSITIVE_TTL_MS : NEGATIVE_TTL_MS),
       nextStopEtaMs,
-      nextStopDistMeters,
     });
   }
 

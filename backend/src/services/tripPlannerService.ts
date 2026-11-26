@@ -7,10 +7,13 @@ import type {
   ParkingRecord,
   RouteStepInstruction,
   TripLeg,
+  TripModeFilter,
   TripOption,
   TripOptionSummaryMode,
   TripPlanResponse,
   TripPlannerPoint,
+  TripSafetyLevel,
+  TripSortMode,
 } from '../types.js';
 import { haversineDistanceMeters } from '../utils/geo.js';
 import type { AirportService } from './airportService.js';
@@ -112,6 +115,282 @@ function translateOsrmStep(step: any): RouteStepInstruction {
   };
 }
 
+export const TRIP_SORT_TABS: Array<{ id: TripSortMode; label: string }> = [
+  { id: 'recommended', label: 'Consigliato' },
+  { id: 'fastest', label: 'Più veloce' },
+  { id: 'safest', label: 'Assicurato' },
+  { id: 'fewest_transfers', label: 'Meno cambi' },
+  { id: 'cheapest', label: 'Economico' },
+  { id: 'departure', label: 'Partenza' },
+];
+
+const SCHEDULED_SUMMARY_MODES = new Set<TripOptionSummaryMode>([
+  'transit',
+  'train',
+  'multimodal',
+  'flight',
+]);
+
+function computeMinTransferMarginSec(opt: TripOption): number | undefined {
+  const margins: number[] = [];
+  if (opt.coincidenceSummary?.transfers?.length) {
+    for (const tr of opt.coincidenceSummary.transfers) {
+      if (Number.isFinite(tr.liveMarginSec)) {
+        margins.push(Math.round(tr.liveMarginSec));
+      }
+    }
+  }
+  const transitLegs = opt.legs.filter((l) => l.mode === 'transit');
+  for (let i = 0; i < transitLegs.length - 1; i++) {
+    const prev = transitLegs[i];
+    const next = transitLegs[i + 1];
+    if (typeof prev.arrivalMs === 'number' && typeof next.departureMs === 'number') {
+      margins.push(Math.round((next.departureMs - prev.arrivalMs) / 1000));
+    }
+  }
+  if (margins.length === 0) return undefined;
+  return Math.min(...margins);
+}
+
+/**
+ * Enriches computed trip options with backend-calculated safety/assurance metadata,
+ * reliability score, human-friendly badges, and best balanced recommendation.
+ */
+export function enrichTripOptions(options: TripOption[]): {
+  options: TripOption[];
+  recommendedOptionId?: string;
+} {
+  const enriched = options.map((raw) => {
+    const opt: TripOption = { ...raw, tags: [...raw.tags] };
+    const isScheduled = SCHEDULED_SUMMARY_MODES.has(opt.modeSummary);
+    opt.modeBucket = isScheduled ? 'scheduled' : 'instant';
+    opt.walkMinutes =
+      opt.walkingDistanceMeters >= 120
+        ? Math.max(1, Math.round(opt.walkingDistanceMeters / 72))
+        : 0;
+    opt.originStopHint = opt.subtitle.split(' → ')[0]?.trim() || opt.subtitle;
+
+    const minMarginSec = computeMinTransferMarginSec(opt);
+    opt.minTransferMarginSec = minMarginSec;
+
+    const syncStatus = opt.coincidenceSummary?.status;
+    let safetyLevel: TripSafetyLevel = 'assured';
+    if (syncStatus === 'missed') {
+      safetyLevel = 'missed';
+    } else if (
+      syncStatus === 'at_risk' ||
+      (typeof minMarginSec === 'number' && minMarginSec < 120)
+    ) {
+      safetyLevel = 'at_risk';
+    } else if (
+      syncStatus === 'tight' ||
+      (typeof minMarginSec === 'number' && minMarginSec < 300)
+    ) {
+      safetyLevel = 'tight';
+    } else {
+      safetyLevel = 'assured';
+    }
+    opt.safetyLevel = safetyLevel;
+
+    let reliability = opt.hasLiveData ? 95 : 85;
+    if (opt.transfers === 0) reliability += 3;
+    if (opt.transfers > 1) reliability -= (opt.transfers - 1) * 5;
+    if (safetyLevel === 'tight') reliability -= 16;
+    else if (safetyLevel === 'at_risk') reliability -= 34;
+    else if (safetyLevel === 'missed') reliability -= 56;
+    if (syncStatus === 'rescued') reliability -= 8;
+    opt.reliabilityPct = Math.max(25, Math.min(99, reliability));
+
+    if (!isScheduled) {
+      if (opt.modeSummary === 'car_park' && opt.selectedParking) {
+        opt.safetyBadge = `${opt.selectedParking.freeSpots ?? 0} posti liberi`;
+      } else {
+        opt.safetyBadge = opt.hasLiveData ? 'Live pronto' : 'Autonomo';
+      }
+    } else if (safetyLevel === 'missed') {
+      opt.safetyBadge = 'Coincidenza persa';
+    } else if (safetyLevel === 'at_risk') {
+      const m = typeof minMarginSec === 'number' ? Math.max(0, Math.round(minMarginSec / 60)) : 1;
+      opt.safetyBadge = `A rischio · ${m}m cambio`;
+    } else if (safetyLevel === 'tight') {
+      const m = typeof minMarginSec === 'number' ? Math.max(1, Math.round(minMarginSec / 60)) : 3;
+      opt.safetyBadge = `Cambio stretto · ${m}m`;
+    } else if (syncStatus === 'rescued') {
+      opt.safetyBadge = 'Recuperato';
+    } else if (opt.transfers === 0) {
+      opt.safetyBadge = opt.hasLiveData ? 'Diretto · Live' : 'Diretto';
+    } else if (typeof minMarginSec === 'number') {
+      opt.safetyBadge = `Sicuro · +${Math.max(5, Math.round(minMarginSec / 60))}m cambio`;
+    } else {
+      opt.safetyBadge = 'Sicuro';
+    }
+
+    return opt;
+  });
+
+  if (enriched.length === 0) {
+    return { options: enriched };
+  }
+
+  // Fastest & Safest tags across options
+  const fastestOpt = [...enriched].sort((a, b) => a.totalDurationSec - b.totalDurationSec)[0];
+  if (fastestOpt && !fastestOpt.tags.includes('fastest')) {
+    fastestOpt.tags.push('fastest');
+  }
+
+  const assuredTransit = enriched.filter(
+    (o) => o.modeBucket === 'scheduled' && o.safetyLevel === 'assured',
+  );
+  const safestPool =
+    assuredTransit.length > 0
+      ? assuredTransit
+      : enriched.filter((o) => o.safetyLevel === 'assured');
+  if (safestPool.length > 0) {
+    const safestOpt = [...safestPool].sort(
+      (a, b) =>
+        (b.reliabilityPct ?? 0) - (a.reliabilityPct ?? 0) ||
+        a.transfers - b.transfers ||
+        a.totalDurationSec - b.totalDurationSec,
+    )[0];
+    if (safestOpt && !safestOpt.tags.includes('safest')) {
+      safestOpt.tags.push('safest');
+    }
+  }
+
+  // Pick single best balanced recommendation (avoids risky/tight transfers!)
+  const safetyPenaltySec: Record<TripSafetyLevel, number> = {
+    assured: 0,
+    tight: 900, // 15m penalty vs assured
+    at_risk: 2_400, // 40m penalty
+    missed: 4_800,
+  };
+  const recPool = enriched.filter((o) => o.modeBucket === 'scheduled');
+  const candidates = recPool.length > 0 ? recPool : enriched;
+  const recommended = [...candidates].sort((a, b) => {
+    const scoreA =
+      a.totalDurationSec +
+      safetyPenaltySec[a.safetyLevel ?? 'assured'] +
+      a.transfers * 240 -
+      (a.hasLiveData ? 120 : 0);
+    const scoreB =
+      b.totalDurationSec +
+      safetyPenaltySec[b.safetyLevel ?? 'assured'] +
+      b.transfers * 240 -
+      (b.hasLiveData ? 120 : 0);
+    return scoreA - scoreB;
+  })[0];
+
+  if (recommended) {
+    recommended.recommendationLabel =
+      recommended.safetyLevel === 'assured' ? 'Consigliato · Sicuro' : 'Consigliato';
+  }
+
+  return {
+    options: enriched,
+    recommendedOptionId: recommended?.id,
+  };
+}
+
+export function computeAvailableModes(
+  options: readonly TripOption[],
+): Array<{ id: TripModeFilter; label: string; count: number }> {
+  const tabs: Array<{ id: TripModeFilter; label: string; count: number }> = [
+    { id: 'all', label: `Tutte (${options.length})`, count: options.length },
+  ];
+  const transitCount = options.filter(
+    (o) => o.modeSummary === 'transit' || o.modeSummary === 'train' || o.modeSummary === 'multimodal',
+  ).length;
+  if (transitCount > 0) tabs.push({ id: 'transit', label: 'Mezzi', count: transitCount });
+  const trainCount = options.filter((o) => o.modeSummary === 'train').length;
+  if (trainCount > 0) tabs.push({ id: 'train', label: 'Treni', count: trainCount });
+  const carCount = options.filter((o) => o.modeSummary === 'car' || o.modeSummary === 'car_park').length;
+  if (carCount > 0) tabs.push({ id: 'car', label: 'Auto', count: carCount });
+  const bikeCount = options.filter((o) => o.modeSummary === 'bike' || o.modeSummary === 'micromobility').length;
+  if (bikeCount > 0) tabs.push({ id: 'bike', label: 'Bici', count: bikeCount });
+  const walkCount = options.filter((o) => o.modeSummary === 'walk').length;
+  if (walkCount > 0) tabs.push({ id: 'walk', label: 'Piedi', count: walkCount });
+  return tabs;
+}
+
+export function rankAndFilterTripOptions(
+  options: readonly TripOption[],
+  sort: TripSortMode = 'recommended',
+  mode: TripModeFilter = 'all',
+  recommendedOptionId?: string,
+): TripOption[] {
+  const filtered = options.filter((opt) => {
+    if (mode === 'all') return true;
+    if (mode === 'transit') {
+      return opt.modeSummary === 'transit' || opt.modeSummary === 'train' || opt.modeSummary === 'multimodal';
+    }
+    if (mode === 'train') return opt.modeSummary === 'train';
+    if (mode === 'car') return opt.modeSummary === 'car' || opt.modeSummary === 'car_park';
+    if (mode === 'bike') return opt.modeSummary === 'bike' || opt.modeSummary === 'micromobility';
+    if (mode === 'walk') return opt.modeSummary === 'walk';
+    return true;
+  });
+
+  const safetyRank: Record<TripSafetyLevel, number> = {
+    assured: 0,
+    tight: 1,
+    at_risk: 2,
+    missed: 3,
+  };
+  const bikeTier = (opt: TripOption): number =>
+    mode === 'all' && sort !== 'greenest' && (opt.modeSummary === 'bike' || opt.modeSummary === 'micromobility')
+      ? 1
+      : 0;
+
+  return [...filtered].sort((a, b) => {
+    const tierDiff = bikeTier(a) - bikeTier(b);
+    if (tierDiff !== 0) return tierDiff;
+
+    if (sort === 'safest') {
+      return (
+        safetyRank[a.safetyLevel ?? 'assured'] - safetyRank[b.safetyLevel ?? 'assured'] ||
+        (b.reliabilityPct ?? 0) - (a.reliabilityPct ?? 0) ||
+        a.transfers - b.transfers ||
+        a.totalDurationSec - b.totalDurationSec
+      );
+    }
+    if (sort === 'fastest') {
+      return (
+        a.totalDurationSec - b.totalDurationSec ||
+        safetyRank[a.safetyLevel ?? 'assured'] - safetyRank[b.safetyLevel ?? 'assured']
+      );
+    }
+    if (sort === 'departure') {
+      return (
+        (a.departureMs ?? Number.MAX_SAFE_INTEGER) - (b.departureMs ?? Number.MAX_SAFE_INTEGER) ||
+        a.totalDurationSec - b.totalDurationSec
+      );
+    }
+    if (sort === 'cheapest') {
+      return (a.estimatedCostEur ?? 999) - (b.estimatedCostEur ?? 999) || a.totalDurationSec - b.totalDurationSec;
+    }
+    if (sort === 'fewest_transfers') {
+      return (
+        a.transfers - b.transfers ||
+        safetyRank[a.safetyLevel ?? 'assured'] - safetyRank[b.safetyLevel ?? 'assured'] ||
+        a.totalDurationSec - b.totalDurationSec
+      );
+    }
+    if (sort === 'greenest') {
+      return (a.co2Grams ?? 99_999) - (b.co2Grams ?? 99_999) || a.totalDurationSec - b.totalDurationSec;
+    }
+
+    // 'recommended': put recommendedOptionId first, then assured before risky, then departure/duration
+    const aRec = a.id === recommendedOptionId ? 0 : 1;
+    const bRec = b.id === recommendedOptionId ? 0 : 1;
+    if (aRec !== bRec) return aRec - bRec;
+    return (
+      safetyRank[a.safetyLevel ?? 'assured'] - safetyRank[b.safetyLevel ?? 'assured'] ||
+      (a.departureMs ?? Number.MAX_SAFE_INTEGER) - (b.departureMs ?? Number.MAX_SAFE_INTEGER) ||
+      a.totalDurationSec - b.totalDurationSec
+    );
+  });
+}
+
 export class TripPlannerService {
   private readonly store: InMemorySpatialStore;
   private readonly routeService: RouteService;
@@ -120,6 +399,10 @@ export class TripPlannerService {
   private readonly gbfsService: GbfsService;
   private readonly parkingService: ParkingService;
   private readonly allowRemoteOsrm: boolean;
+  private readonly planCache = new Map<
+    string,
+    { expiresAt: number; rawOptions: TripOption[]; recommendedOptionId?: string; warnings?: string[]; straightDistanceMeters: number }
+  >();
 
   constructor(deps: {
     store: InMemorySpatialStore;
@@ -197,8 +480,28 @@ export class TripPlannerService {
   async planTrip(
     from: TripPlannerPoint,
     to: TripPlannerPoint,
-    options?: { departureMs?: number; arriveByMs?: number },
+    options?: {
+      departureMs?: number;
+      arriveByMs?: number;
+      sort?: TripSortMode;
+      mode?: TripModeFilter;
+    },
   ): Promise<TripPlanResponse> {
+    const validSorts: TripSortMode[] = [
+      'recommended',
+      'fastest',
+      'safest',
+      'departure',
+      'fewest_transfers',
+      'cheapest',
+      'greenest',
+    ];
+    const validModes: TripModeFilter[] = ['all', 'transit', 'train', 'car', 'bike', 'walk'];
+    const appliedSort: TripSortMode =
+      options?.sort && validSorts.includes(options.sort) ? options.sort : 'recommended';
+    const appliedMode: TripModeFilter =
+      options?.mode && validModes.includes(options.mode) ? options.mode : 'all';
+
     const arriveByMs =
       typeof options?.arriveByMs === 'number' && Number.isFinite(options.arriveByMs)
         ? options.arriveByMs
@@ -206,6 +509,32 @@ export class TripPlannerService {
     const departureMs =
       options?.departureMs ??
       (arriveByMs !== undefined ? Math.max(Date.now(), arriveByMs - 90 * 60_000) : Date.now());
+    const cacheKey = `${from.lat.toFixed(4)}:${from.lon.toFixed(4)}:${to.lat.toFixed(4)}:${to.lon.toFixed(4)}:${Math.round(departureMs / 30_000)}:${arriveByMs ? Math.round(arriveByMs / 30_000) : 'now'}`;
+    const cached = this.planCache.get(cacheKey);
+    if (cached && cached.expiresAt > Date.now()) {
+      const sorted = rankAndFilterTripOptions(
+        cached.rawOptions,
+        appliedSort,
+        appliedMode,
+        cached.recommendedOptionId,
+      );
+      return {
+        from,
+        to,
+        departureMs,
+        arriveByMs,
+        computedAtMs: Date.now(),
+        straightDistanceMeters: cached.straightDistanceMeters,
+        recommendedOptionId: cached.recommendedOptionId,
+        appliedSort,
+        appliedMode,
+        availableModes: computeAvailableModes(cached.rawOptions),
+        sortTabs: TRIP_SORT_TABS,
+        options: sorted,
+        warnings: cached.warnings,
+      };
+    }
+
     const straightDistanceMeters = Math.round(
       haversineDistanceMeters(from.lat, from.lon, to.lat, to.lon),
     );
@@ -219,6 +548,10 @@ export class TripPlannerService {
         arriveByMs,
         computedAtMs: Date.now(),
         straightDistanceMeters,
+        appliedSort,
+        appliedMode,
+        availableModes: [],
+        sortTabs: TRIP_SORT_TABS,
         options: [],
         warnings: ['Origine e destinazione coincidono quasi sullo stesso punto.'],
       };
@@ -623,118 +956,8 @@ export class TripPlannerService {
       });
     }
 
-    // 5. Flight option (medium/long haul > 160 km)
-    if (distKm >= 160) {
-      const findNearestAp = (lat: number, lon: number): AirportPin | null => {
-        const box = this.airportService.getAirportsInBounds({
-          minLat: lat - 1.35,
-          maxLat: lat + 1.35,
-          minLon: lon - 1.85,
-          maxLon: lon + 1.85,
-        });
-        if (box.length === 0) return null;
-        return [...box].sort(
-          (a, b) =>
-            haversineDistanceMeters(lat, lon, a.lat, a.lon) -
-            haversineDistanceMeters(lat, lon, b.lat, b.lon),
-        )[0];
-      };
-
-      const apFrom = findNearestAp(from.lat, from.lon);
-      const apTo = findNearestAp(to.lat, to.lon);
-      if (apFrom && apTo && apFrom.iata !== apTo.iata) {
-        const airDistM = Math.round(haversineDistanceMeters(apFrom.lat, apFrom.lon, apTo.lat, apTo.lon));
-        const flySec = Math.round(airDistM / 215) + 1_200; // ~775 km/h + taxiing
-        const checkInMarginSec = 4_500; // 75m airport transfer/check-in overhead
-        const apTransfer1Sec = Math.max(
-          900,
-          Math.round(haversineDistanceMeters(from.lat, from.lon, apFrom.lat, apFrom.lon) / 14),
-        );
-        const apTransfer2Sec = Math.max(
-          900,
-          Math.round(haversineDistanceMeters(apTo.lat, apTo.lon, to.lat, to.lon) / 14),
-        );
-        const totalAirSec = apTransfer1Sec + checkInMarginSec + flySec + apTransfer2Sec;
-
-        // Check if any live flight is currently flying that corridor
-        const liveMatch = this.store
-          .queryBBox({ minLat: -90, maxLat: 90, minLon: -180, maxLon: 180 }, ['aircraft'], 10_000)
-          .find(
-            (v) =>
-              v.type === 'aircraft' &&
-              v.meta?.origin?.toUpperCase() === apFrom.iata.toUpperCase() &&
-              v.meta?.destination?.toUpperCase() === apTo.iata.toUpperCase(),
-          );
-
-        allOptions.push({
-          id: `flight-${apFrom.iata}-${apTo.iata}`,
-          modeSummary: 'flight',
-          title: `Aereo ${apFrom.iata} → ${apTo.iata}`,
-          subtitle: liveMatch
-            ? `Volo attivo ${liveMatch.callsign} · ~${Math.round(flySec / 60)}m di volo`
-            : `Volo stimato ${apFrom.city} → ${apTo.city} (+75m imbarco)`,
-          totalDurationSec: totalAirSec,
-          totalDistanceMeters: airDistM,
-          walkingDistanceMeters: 0,
-          transfers: 2,
-          departureMs,
-          arrivalMs: departureMs + totalAirSec * 1000,
-          estimatedCostEur: Math.round(Math.max(45, Math.min(220, (airDistM / 1000) * 0.19))),
-          co2Grams: Math.round((airDistM / 1000) * 165),
-          hasLiveData: Boolean(liveMatch),
-          tags: liveMatch ? ['live'] : [],
-          legs: [
-            {
-              mode: 'car',
-              fromName: fromLabel,
-              toName: `${apFrom.name} (${apFrom.iata})`,
-              fromLat: from.lat,
-              fromLon: from.lon,
-              toLat: apFrom.lat,
-              toLon: apFrom.lon,
-              distanceMeters: Math.round(haversineDistanceMeters(from.lat, from.lon, apFrom.lat, apFrom.lon)),
-              durationSec: apTransfer1Sec,
-              shape: [
-                [from.lat, from.lon],
-                [apFrom.lat, apFrom.lon],
-              ],
-            },
-            {
-              mode: 'flight',
-              vehicleType: 'aircraft',
-              fromName: `${apFrom.city} (${apFrom.iata})`,
-              toName: `${apTo.city} (${apTo.iata})`,
-              fromLat: apFrom.lat,
-              fromLon: apFrom.lon,
-              toLat: apTo.lat,
-              toLon: apTo.lon,
-              distanceMeters: airDistM,
-              durationSec: flySec,
-              line: liveMatch?.callsign || `${apFrom.iata}-${apTo.iata}`,
-              operator: liveMatch?.meta?.operator,
-              isLive: Boolean(liveMatch),
-              vehicleId: liveMatch?.id,
-              shape: buildFlightArc(apFrom.lat, apFrom.lon, apTo.lat, apTo.lon),
-            },
-            {
-              mode: 'car',
-              fromName: `${apTo.name} (${apTo.iata})`,
-              toName: toLabel,
-              fromLat: apTo.lat,
-              fromLon: apTo.lon,
-              toLat: to.lat,
-              toLon: to.lon,
-              distanceMeters: Math.round(haversineDistanceMeters(apTo.lat, apTo.lon, to.lat, to.lon)),
-              durationSec: apTransfer2Sec,
-              shape: [
-                [apTo.lat, apTo.lon],
-                [to.lat, to.lon],
-              ],
-            },
-          ],
-        });
-      }
-    }
+    // 5. Flight option is completely disabled per user request
+    void distKm;
 
     // Apply best KPI tags cleanly across all computed options
     if (allOptions.length > 0) {
@@ -769,6 +992,7 @@ export class TripPlannerService {
     allOptions.sort(
       (a, b) =>
         tierRank(a.modeSummary) - tierRank(b.modeSummary) ||
+        (a.departureMs ?? Number.MAX_SAFE_INTEGER) - (b.departureMs ?? Number.MAX_SAFE_INTEGER) ||
         a.totalDurationSec - b.totalDurationSec,
     );
 
@@ -778,6 +1002,27 @@ export class TripPlannerService {
       );
     }
 
+    const { options: enrichedOptions, recommendedOptionId } = enrichTripOptions(allOptions);
+    const finalWarnings = warnings.length > 0 ? warnings : undefined;
+    this.planCache.set(cacheKey, {
+      expiresAt: Date.now() + 25_000,
+      rawOptions: enrichedOptions,
+      recommendedOptionId,
+      warnings: finalWarnings,
+      straightDistanceMeters,
+    });
+    if (this.planCache.size > 30) {
+      const oldest = this.planCache.keys().next().value;
+      if (oldest !== undefined) this.planCache.delete(oldest);
+    }
+
+    const sortedOptions = rankAndFilterTripOptions(
+      enrichedOptions,
+      appliedSort,
+      appliedMode,
+      recommendedOptionId,
+    );
+
     return {
       from,
       to,
@@ -785,8 +1030,13 @@ export class TripPlannerService {
       arriveByMs,
       computedAtMs: Date.now(),
       straightDistanceMeters,
-      options: allOptions,
-      warnings: warnings.length > 0 ? warnings : undefined,
+      recommendedOptionId,
+      appliedSort,
+      appliedMode,
+      availableModes: computeAvailableModes(enrichedOptions),
+      sortTabs: TRIP_SORT_TABS,
+      options: sortedOptions,
+      warnings: finalWarnings,
     };
   }
 

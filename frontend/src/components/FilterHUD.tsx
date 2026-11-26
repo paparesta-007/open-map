@@ -1,5 +1,7 @@
 import { useEffect, useMemo, useRef, useState, type RefObject } from 'react';
 import {
+  Activity,
+  AlertTriangle,
   Bike,
   Briefcase,
   CalendarClock,
@@ -7,11 +9,13 @@ import {
   Clock,
   Compass,
   Fuel,
+  HeartPulse,
   Home,
   Keyboard,
   Layers,
   LocateFixed,
   MapPin,
+  Package,
   Plane,
   RotateCcw,
   Route,
@@ -20,7 +24,9 @@ import {
   SquareParking,
   Star,
   Trash2,
+  Wind,
   X,
+  Zap,
 } from 'lucide-react';
 import {
   ALL_VEHICLE_TYPES,
@@ -30,6 +36,8 @@ import type { ConnectionStatus } from '../hooks/useLiveStream';
 import { API_HTTP_BASE } from '../hooks/useStopArrivals';
 import type {
   AirportPin,
+  EverydayEssentialsSubfilter,
+  EverydayLayerKey,
   FavoriteItem,
   FuelStationRecord,
   LineSearchResult,
@@ -43,6 +51,7 @@ import type {
   TripPlannerPoint,
   UnifiedSearchResponse,
   VehicleRecord,
+  VehicleTrackingMode,
   VehicleType,
   WebcamRecord,
 } from '../types';
@@ -128,6 +137,8 @@ interface FilterHUDProps {
   nearbyOpen?: boolean;
   onOpenTimetable?: () => void;
   timetableOpen?: boolean;
+  trackingMode?: VehicleTrackingMode;
+  onChangeTrackingMode?: (mode: VehicleTrackingMode) => void;
   liveSimEnabled?: boolean;
   onToggleLiveSim?: () => void;
   favorites?: FavoriteItem[];
@@ -150,6 +161,11 @@ interface FilterHUDProps {
   onToggleWebcams?: () => void;
   onFuelTypeChange?: (fuelType: string) => void;
   onToggleFuelSelf?: () => void;
+  onToggleFuelTypeChange?: never;
+  everydayLayers?: EverydayLayerKey[];
+  essentialsSubfilter?: EverydayEssentialsSubfilter;
+  onToggleEverydayLayer?: (layer: EverydayLayerKey) => void;
+  onEssentialsSubfilterChange?: (sub: EverydayEssentialsSubfilter) => void;
   viewportCenter?: { lat: number; lon: number };
   cameraAltitude?: number;
   stats: StoreStats;
@@ -228,6 +244,8 @@ export function FilterHUD({
   nearbyOpen = false,
   onOpenTimetable,
   timetableOpen = false,
+  trackingMode,
+  onChangeTrackingMode,
   liveSimEnabled = false,
   onToggleLiveSim,
   favorites = [],
@@ -238,7 +256,7 @@ export function FilterHUD({
   onSelectSavedPlace,
   onClearRecentSearches,
   onResetPreferences,
-  showFuel = true,
+  showFuel = false,
   showParkings = true,
   showMicromobility = false,
   showWebcams = false,
@@ -250,6 +268,10 @@ export function FilterHUD({
   onToggleWebcams,
   onFuelTypeChange,
   onToggleFuelSelf,
+  everydayLayers = [],
+  essentialsSubfilter = 'all',
+  onToggleEverydayLayer,
+  onEssentialsSubfilterChange,
   viewportCenter,
   cameraAltitude = 0,
   stats,
@@ -484,7 +506,8 @@ export function FilterHUD({
     (showFuel ? 1 : 0) +
     (showParkings ? 1 : 0) +
     (showMicromobility ? 1 : 0) +
-    (showWebcams ? 1 : 0);
+    (showWebcams ? 1 : 0) +
+    everydayLayers.length;
 
   const primaryTabs = useMemo(
     () =>
@@ -569,7 +592,7 @@ export function FilterHUD({
     <>
       {/* Top-Left Apple Liquid Glass Command Strip */}
       <div className="pointer-events-none fixed top-[max(0.75rem,env(safe-area-inset-top))] left-3 right-3 z-20 flex flex-col gap-2 md:right-auto md:top-3.5 md:left-4 md:max-w-[calc(100vw-2rem)]">
-        <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center gap-1.5 md:flex-nowrap md:gap-2">
           {/* Search Bar + Floating Dropdown */}
           <div ref={searchBoxContainerRef} className="pointer-events-auto relative flex-1 md:flex-none">
             <div className="liquid-glass-pill flex h-11 w-full items-center rounded-full transition focus-within:ring-2 focus-within:ring-[#007AFF]/45 md:h-9 md:w-[272px]">
@@ -638,8 +661,8 @@ export function FilterHUD({
                     inputRef.current?.blur();
                   }
                 }}
-                placeholder="Cerca negozi, posti, fermate, linee..."
-                className="w-full bg-transparent py-2 pr-2 pl-2.5 text-[15px] text-[#14171C] placeholder-[#9CA3AF] outline-none md:pl-2 md:text-xs"
+                placeholder="Cerca posti, fermate, linee..."
+                className="w-full bg-transparent py-2 pr-2 pl-2 text-[13.5px] text-[#14171C] placeholder-[#9CA3AF] outline-none md:text-xs"
               />
               {search ? (
                 <button
@@ -1186,37 +1209,84 @@ export function FilterHUD({
             </div>
           )}
 
-          {onToggleLiveSim && (
-            <button
-              type="button"
-              onClick={() => {
-                if (liveSimEnabled) {
-                  onToggleLiveSim();
-                } else {
-                  setLiveSimInfoOpen(true);
-                }
-              }}
-              aria-pressed={liveSimEnabled}
-              title={
-                liveSimEnabled
-                  ? 'LiveSim attivo: movimento fluido lungo strade e percorsi reali tra un GPS e l’altro (clicca per disattivare)'
-                  : 'Attiva LiveSim: stima movimento continuo lungo la mappa usando GPS, velocità e ritardi'
+          {(onChangeTrackingMode || onToggleLiveSim) && (() => {
+            const activeMode: VehicleTrackingMode =
+              trackingMode ?? (liveSimEnabled ? 'livesim' : 'normal');
+            const selectMode = (mode: VehicleTrackingMode) => {
+              if (mode === 'livesim' && activeMode !== 'livesim') {
+                setLiveSimInfoOpen(true);
+                return;
               }
-              className={`liquid-glass-pill pointer-events-auto inline-flex h-9 shrink-0 items-center gap-1.5 rounded-full px-3 text-[12px] transition-all duration-150 cursor-pointer ${
-                liveSimEnabled
-                  ? 'border-[#10B981]/35 bg-white/90 font-semibold text-[#065F46] shadow-xs ring-1 ring-[#10B981]/20'
-                  : 'font-medium text-[#636366] hover:text-[#1D1D1F]'
-              }`}
-            >
-              <span
-                aria-hidden="true"
-                className={`h-2 w-2 shrink-0 rounded-full ${
-                  liveSimEnabled ? 'bg-[#10B981] animate-pulse' : 'bg-[#8E8E93]/60'
-                }`}
-              />
-              <span>LiveSim</span>
-            </button>
-          )}
+              if (onChangeTrackingMode) {
+                onChangeTrackingMode(mode);
+              } else if (onToggleLiveSim && activeMode === 'livesim') {
+                onToggleLiveSim();
+              }
+            };
+            return (
+              <div
+                role="group"
+                aria-label="Modalità tracciamento mezzi"
+                className="liquid-glass-pill pointer-events-auto inline-flex h-9 shrink-0 items-center gap-0.5 rounded-full p-0.5"
+              >
+                <button
+                  type="button"
+                  onClick={() => selectMode('fast')}
+                  aria-pressed={activeMode === 'fast'}
+                  title="Modalità Fast: solo posizioni GPS dirette senza animazioni o 3D per massime prestazioni, con tutti i mezzi e tutte le info"
+                  className={`inline-flex h-8 items-center gap-1 rounded-full px-2.5 text-[11.5px] transition-all duration-150 cursor-pointer ${
+                    activeMode === 'fast'
+                      ? 'bg-white/95 font-semibold text-[#0F172A] shadow-xs ring-1 ring-black/10'
+                      : 'font-medium text-[#636366] hover:text-[#1D1D1F]'
+                  }`}
+                >
+                  <span
+                    aria-hidden="true"
+                    className={`h-1.5 w-1.5 shrink-0 rounded-full ${
+                      activeMode === 'fast' ? 'bg-[#F59E0B]' : 'bg-[#8E8E93]/50'
+                    }`}
+                  />
+                  <span>Fast</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => selectMode('normal')}
+                  aria-pressed={activeMode === 'normal'}
+                  title="Modalità Normal: interpolazione fluida standard tra gli aggiornamenti GPS"
+                  className={`inline-flex h-8 items-center rounded-full px-2.5 text-[11.5px] transition-all duration-150 cursor-pointer ${
+                    activeMode === 'normal'
+                      ? 'bg-white/95 font-semibold text-[#0F172A] shadow-xs ring-1 ring-black/10'
+                      : 'font-medium text-[#636366] hover:text-[#1D1D1F]'
+                  }`}
+                >
+                  Normal
+                </button>
+                <button
+                  type="button"
+                  onClick={() => selectMode('livesim')}
+                  aria-pressed={activeMode === 'livesim'}
+                  title={
+                    activeMode === 'livesim'
+                      ? 'LiveSim attivo: simula movimento continuo lungo strade e percorsi reali'
+                      : 'Attiva LiveSim: stima movimento continuo lungo la mappa usando GPS, velocità e ritardi'
+                  }
+                  className={`inline-flex h-8 items-center gap-1 rounded-full px-2.5 text-[11.5px] transition-all duration-150 cursor-pointer ${
+                    activeMode === 'livesim'
+                      ? 'bg-white/95 font-semibold text-[#065F46] shadow-xs ring-1 ring-[#10B981]/25'
+                      : 'font-medium text-[#636366] hover:text-[#1D1D1F]'
+                  }`}
+                >
+                  <span
+                    aria-hidden="true"
+                    className={`h-1.5 w-1.5 shrink-0 rounded-full ${
+                      activeMode === 'livesim' ? 'bg-[#10B981] animate-pulse' : 'bg-[#8E8E93]/50'
+                    }`}
+                  />
+                  <span>LiveSim</span>
+                </button>
+              </div>
+            );
+          })()}
         </div>
 
         {cameraAltitude > 65_000 && (
@@ -1375,7 +1445,70 @@ export function FilterHUD({
                       <span>Webcam</span>
                     </button>
                   )}
+
+                  {onToggleEverydayLayer &&
+                    (
+                      [
+                        { id: 'ev', label: 'Colonnine EV', icon: Zap },
+                        { id: 'air', label: 'Aria & Meteo', icon: Wind },
+                        { id: 'traffic', label: 'Traffico & ZTL', icon: Activity },
+                        { id: 'locker', label: 'Locker Pacchi', icon: Package },
+                        { id: 'alerts', label: 'Allerte & Sismi', icon: AlertTriangle },
+                        { id: 'essentials', label: 'Essenziali', icon: HeartPulse },
+                      ] as const
+                    ).map((layerDef) => {
+                      const active = everydayLayers.includes(layerDef.id);
+                      const LayerIcon = layerDef.icon;
+                      return (
+                        <button
+                          key={layerDef.id}
+                          type="button"
+                          aria-pressed={active}
+                          onClick={() => onToggleEverydayLayer(layerDef.id)}
+                          className={`flex min-h-[44px] items-center gap-2.5 rounded-2xl border px-3 py-2 text-[13px] font-medium transition active:scale-[0.98] cursor-pointer md:min-h-[38px] md:text-[12.5px] ${
+                            active
+                              ? 'border-[#1D1D1F] bg-[#1D1D1F] text-white shadow-xs'
+                              : 'border-transparent bg-black/[0.045] text-[#636366] hover:bg-black/[0.08] hover:text-[#1D1D1F]'
+                          }`}
+                        >
+                          <LayerIcon className="h-4 w-4 shrink-0" />
+                          <span className="truncate">{layerDef.label}</span>
+                        </button>
+                      );
+                    })}
                 </div>
+
+                {/* Essentials Sub-selector */}
+                {everydayLayers.includes('essentials') && onEssentialsSubfilterChange && (
+                  <div className="mt-3 rounded-2xl bg-black/[0.045] p-2.5 space-y-2">
+                    <div className="text-[11.5px] font-medium text-[#636366]">
+                      Filtra servizi essenziali
+                    </div>
+                    <div className="grid grid-cols-4 gap-1">
+                      {(
+                        [
+                          { id: 'all', label: 'Tutti' },
+                          { id: 'pharmacy', label: 'Farmacie' },
+                          { id: 'aed', label: 'DAE' },
+                          { id: 'water', label: 'Acqua' },
+                        ] as const
+                      ).map((opt) => (
+                        <button
+                          key={opt.id}
+                          type="button"
+                          onClick={() => onEssentialsSubfilterChange(opt.id)}
+                          className={`min-h-[34px] rounded-xl px-1.5 text-[12px] font-medium transition cursor-pointer ${
+                            essentialsSubfilter === opt.id
+                              ? 'bg-[#1D1D1F] font-semibold text-white shadow-xs'
+                              : 'text-[#636366] hover:text-[#1D1D1F]'
+                          }`}
+                        >
+                          {opt.label}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                )}
 
                 {/* Fuel Sub-selector integrated cleanly inside the modal */}
                 {showFuel && onFuelTypeChange && (
@@ -1589,7 +1722,7 @@ export function FilterHUD({
 
       {/* Dedicated Compact Mobile Liquid Glass Bottom Dock */}
       {!hasRightDrawer && (
-        <div className="pointer-events-none fixed inset-x-3 bottom-[max(0.75rem,env(safe-area-inset-bottom))] z-20 flex flex-col gap-2 md:hidden">
+        <div className="pointer-events-none fixed inset-x-4 bottom-[max(0.5rem,env(safe-area-inset-bottom))] z-20 flex flex-col gap-2 md:hidden">
           {optionsOpen && (
             <div className="liquid-glass-sheet pointer-events-auto max-h-[60dvh] overflow-y-auto overscroll-contain rounded-[26px] border p-4 shadow-xl">
               <div className="mb-3 flex items-center justify-between">
@@ -1711,18 +1844,18 @@ export function FilterHUD({
           {/* Compact Ergonomic Liquid Glass Mobile Dock — Smooth Sliding Pill */}
           <nav
             aria-label="Azioni rapide mappa"
-            className="liquid-glass-pill pointer-events-auto relative grid items-center rounded-[26px] p-1"
+            className="liquid-glass-pill pointer-events-auto relative grid items-center rounded-[22px] p-0.5"
             style={{
               gridTemplateColumns: `repeat(${mobileDockTabs.length}, minmax(0, 1fr))`,
             }}
           >
             <span
               aria-hidden="true"
-              className={`liquid-glass-active-seg pointer-events-none absolute top-1 bottom-1 left-1 rounded-[22px] transition-[transform,opacity] duration-150 ease-[cubic-bezier(0.22,1,0.36,1)] ${
+              className={`liquid-glass-active-seg pointer-events-none absolute top-0.5 bottom-0.5 left-0.5 rounded-[18px] transition-[transform,opacity] duration-150 ease-[cubic-bezier(0.22,1,0.36,1)] ${
                 activeMobileDockIndex >= 0 ? 'opacity-100 scale-100' : 'opacity-0 scale-95'
               }`}
               style={{
-                width: `calc((100% - 0.5rem) / ${mobileDockTabs.length})`,
+                width: `calc((100% - 0.25rem) / ${mobileDockTabs.length})`,
                 transform: `translateX(${Math.max(0, activeMobileDockIndex) * 100}%)`,
               }}
             />
@@ -1735,13 +1868,13 @@ export function FilterHUD({
                   onClick={tab.onClick}
                   aria-pressed={tab.active}
                   aria-expanded={tab.id === 'map-options' ? optionsOpen : undefined}
-                  className={`relative z-10 flex min-h-[46px] flex-col items-center justify-center gap-0.5 rounded-[22px] px-1 text-[11px] transition-colors duration-150 active:scale-95 focus:outline-none cursor-pointer ${
+                  className={`relative z-10 flex min-h-[38px] flex-col items-center justify-center gap-0 rounded-[18px] px-1 py-1 text-[10px] leading-tight transition-colors duration-150 active:scale-95 focus:outline-none cursor-pointer ${
                     tab.active
                       ? 'font-semibold text-[#1D1D1F]'
                       : 'font-medium text-[#636366]'
                   }`}
                 >
-                  <Icon className="h-4.5 w-4.5" />
+                  <Icon className="h-3.5 w-3.5" />
                   <span>{tab.label}</span>
                 </button>
               );
@@ -1750,7 +1883,7 @@ export function FilterHUD({
         </div>
       )}
 
-      {liveSimInfoOpen && onToggleLiveSim && (
+      {liveSimInfoOpen && (onChangeTrackingMode || onToggleLiveSim) && (
         <div
           className="fixed inset-0 z-50 flex items-center justify-center bg-black/20 p-4 backdrop-blur-[2px]"
           onClick={() => setLiveSimInfoOpen(false)}
@@ -1796,7 +1929,11 @@ export function FilterHUD({
                 type="button"
                 onClick={() => {
                   setLiveSimInfoOpen(false);
-                  if (!liveSimEnabled) onToggleLiveSim();
+                  if (onChangeTrackingMode) {
+                    onChangeTrackingMode('livesim');
+                  } else if (!liveSimEnabled && onToggleLiveSim) {
+                    onToggleLiveSim();
+                  }
                 }}
                 className="h-10 rounded-full bg-[#10B981] text-[13px] font-semibold text-white shadow-xs transition-colors hover:bg-[#059669] cursor-pointer"
               >

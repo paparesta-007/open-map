@@ -25,14 +25,20 @@ async function bootstrap(): Promise<void> {
   store.startCleanup();
 
   const flightWorker = new FlightWorker(store, {
-    getFocusPoints: () => gateway.getActiveFocusPoints(),
+    getFocusPoints: () => gateway.getActiveFocusPoints('aircraft'),
+    shouldPoll: () => gateway.hasActiveSubscribersFor('aircraft'),
   });
   const shipWorker = new ShipWorker(store, {
-    getFocusPoints: () => gateway.getActiveFocusPoints(),
+    getFocusPoints: () => gateway.getActiveFocusPoints('ship'),
+    shouldPoll: () => gateway.hasActiveSubscribersFor('ship'),
   });
-  gateway.setViewportFocusListener((lat, lon) => {
-    flightWorker.triggerViewportFetch(lat, lon);
-    shipWorker.triggerViewportFetch(lat, lon);
+  gateway.setViewportFocusListener((lat, lon, activeTypes) => {
+    if (activeTypes.aircraft) {
+      flightWorker.triggerViewportFetch(lat, lon);
+    }
+    if (activeTypes.ship) {
+      shipWorker.triggerViewportFetch(lat, lon);
+    }
   });
 
   const transitWorker = new TransitWorker(store);

@@ -5,8 +5,7 @@
   "city": "Torino",
   "country": "IT",
   "providerType": "gtfs-schedule",
-  "staticGtfsUrl": "https://proxy.busone.app/gtt/gtfs.zip",
-  "headersPreset": "busone",
+  "staticGtfsUrl": "https://www.gtt.to.it/open_data/gtt_gtfs.zip",
   "defaultType": "metro",
   "schedule": {
     "mode": "metro-only",

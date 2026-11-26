@@ -84,6 +84,69 @@ function cloneStyle(style: StyleSpecification): StyleSpecification {
   return JSON.parse(JSON.stringify(style)) as StyleSpecification;
 }
 
+const TRANSIT_CLASS_EXCLUSION = [
+  '!',
+  ['in', ['get', 'class'], ['literal', ['bus', 'rail', 'railway', 'ferry', 'aerialway']]],
+];
+
+const TRANSIT_SUBCLASS_EXCLUSION = [
+  '!',
+  [
+    'in',
+    ['get', 'subclass'],
+    [
+      'literal',
+      [
+        'bus_stop',
+        'tram_stop',
+        'subway',
+        'station',
+        'halt',
+        'ferry_terminal',
+        'bus_station',
+      ],
+    ],
+  ],
+];
+
+function buildPoiFilterWithoutTransit(existingFilter: unknown): unknown {
+  return existingFilter
+    ? ['all', existingFilter, TRANSIT_CLASS_EXCLUSION, TRANSIT_SUBCLASS_EXCLUSION]
+    : ['all', TRANSIT_CLASS_EXCLUSION, TRANSIT_SUBCLASS_EXCLUSION];
+}
+
+function suppressBaseTransitPoiLayer(layer: StyleSpecification['layers'][number]): void {
+  if (layer.type !== 'symbol') return;
+  const sourceLayer = (layer as { 'source-layer'?: string })['source-layer'];
+  if (sourceLayer !== 'poi') return;
+  const existingFilter = (layer as { filter?: unknown }).filter;
+  (layer as { filter?: unknown }).filter = buildPoiFilterWithoutTransit(existingFilter);
+}
+
+/**
+ * Removes OpenFreeMap's built-in transit POI layers (`poi_transit`) and filters out
+ * bus/tram/rail stop POIs from generic `poi_r*` layers on an active MapLibre map instance.
+ */
+export function suppressBaseTransitPoisOnMap(map: MapLibreMap): void {
+  try {
+    if (map.getLayer('poi_transit')) {
+      map.removeLayer('poi_transit');
+    }
+    for (const poiLayerId of ['poi_r1', 'poi_r7', 'poi_r20']) {
+      if (!map.getLayer(poiLayerId)) continue;
+      const existing = map.getFilter(poiLayerId);
+      const serialized = JSON.stringify(existing ?? '');
+      if (serialized.includes('bus_stop')) continue;
+      map.setFilter(
+        poiLayerId,
+        buildPoiFilterWithoutTransit(existing) as Parameters<MapLibreMap['setFilter']>[1],
+      );
+    }
+  } catch {
+    // Ignore if style is still transitioning
+  }
+}
+
 export async function resolveMapLibreStyle(mode: MapStyle): Promise<StyleSpecification> {
   let base: StyleSpecification;
   try {
@@ -102,8 +165,9 @@ export async function resolveMapLibreStyle(mode: MapStyle): Promise<StyleSpecifi
       return false;
     });
 
-    // Enhance halo contrast on labels over satellite imagery
+    // Enhance halo contrast on labels over satellite imagery and suppress base transit POIs
     for (const layer of labelAndTransitLayers) {
+      suppressBaseTransitPoiLayer(layer);
       if (layer.type === 'symbol') {
         layer.paint = {
           ...(layer.paint ?? {}),
@@ -141,8 +205,11 @@ export async function resolveMapLibreStyle(mode: MapStyle): Promise<StyleSpecifi
     };
   }
 
-  // 'normal' or '3d': suppress base map poi_transit icons (our StopLayer/AirportLayer handles stops cleanly without 50m duplicates)
+  // 'normal' or '3d': suppress base map poi_transit and poi transit icons (our StopLayer/AirportLayer handles stops cleanly without duplicates)
   base.layers = base.layers.filter((l) => l.id !== 'poi_transit');
+  for (const layer of base.layers) {
+    suppressBaseTransitPoiLayer(layer);
+  }
   const has3dLayer = base.layers.some(
     (l) => l.type === 'fill-extrusion' || l.id === 'building-3d',
   );

@@ -1,22 +1,10 @@
 import type { BoundingBox, ParkingRecord } from '../types';
 
 export function computeParkingLimitForAltitude(altitude: number): number {
-  if (!Number.isFinite(altitude) || altitude <= 3_500) return Number.POSITIVE_INFINITY;
-  if (altitude <= 6_500) return 36;
-  if (altitude <= 11_000) return 18;
-  return 8;
-}
-
-function getParkingImportanceScore(p: ParkingRecord): number {
-  let score = 0;
-  // Real-time dynamic occupancy data gets highest priority
-  if (p.freeSpots !== null && p.freeSpots > 0) score += 50;
-  else if (p.freeSpots === 0) score += 20; // Full parkings are still informative
-  // Larger capacity parkings get higher weight
-  if (p.totalSpots && p.totalSpots > 0) {
-    score += Math.min(30, Math.round(Math.log10(p.totalSpots) * 10));
-  }
-  return score;
+  if (!Number.isFinite(altitude) || altitude <= 2_000) return Number.POSITIVE_INFINITY;
+  if (altitude <= 4_000) return 60;
+  if (altitude <= 7_500) return 24;
+  return 10;
 }
 
 function isInsideBounds(lat: number, lon: number, b: BoundingBox): boolean {
@@ -24,8 +12,27 @@ function isInsideBounds(lat: number, lon: number, b: BoundingBox): boolean {
 }
 
 /**
+ * Rates parking importance so top spots (real-time free spots known, open, higher capacity)
+ * are prioritized in sparse zoomed-out views.
+ */
+function getParkingScore(p: ParkingRecord): number {
+  let score = 0;
+  if (p.freeSpots !== null) {
+    score += 100; // Prioritize live occupancy data
+    if (p.freeSpots > 0) score += 20;
+  }
+  if (p.availability === 'ok' || p.availability === 'low') {
+    score += 40;
+  }
+  if (typeof p.totalSpots === 'number' && p.totalSpots > 0) {
+    score += Math.min(30, Math.round(p.totalSpots / 20));
+  }
+  return score;
+}
+
+/**
  * Selects a spatially balanced subset of parkings for the active camera altitude
- * so zoomed-out city views remain clean (~8-18 distributed pins) while zoomed-in views
+ * so zoomed-out city views remain clean (~10 distributed pins) while zoomed-in views
  * reveal progressively more parkings up to all parkings in range.
  */
 export function selectParkingsForAltitude(
@@ -76,8 +83,8 @@ export function selectParkingsForAltitude(
 
   const latSpan = Math.max(1e-5, spreadBounds.maxLat - spreadBounds.minLat);
   const lonSpan = Math.max(1e-5, spreadBounds.maxLon - spreadBounds.minLon);
-  const cols = Math.max(2, Math.min(6, Math.ceil(Math.sqrt(limit * 1.3))));
-  const rows = Math.max(2, Math.min(6, Math.ceil((limit * 1.2) / cols)));
+  const cols = Math.max(2, Math.min(8, Math.ceil(Math.sqrt(limit * 1.4))));
+  const rows = Math.max(2, Math.min(8, Math.ceil((limit * 1.2) / cols)));
 
   const cells = new Map<string, ParkingRecord[]>();
   for (const p of pool) {
@@ -97,9 +104,9 @@ export function selectParkingsForAltitude(
   const centerLon = (spreadBounds.minLon + spreadBounds.maxLon) / 2;
 
   const compareParkings = (a: ParkingRecord, b: ParkingRecord): number => {
-    const sa = getParkingImportanceScore(a);
-    const sb = getParkingImportanceScore(b);
-    if (sa !== sb) return sb - sa;
+    const sa = getParkingScore(a);
+    const sb = getParkingScore(b);
+    if (sa !== sb) return sb - sa; // Higher score first
     const da = (a.lat - centerLat) ** 2 + (a.lon - centerLon) ** 2;
     const db = (b.lat - centerLat) ** 2 + (b.lon - centerLon) ** 2;
     if (da !== db) return da - db;

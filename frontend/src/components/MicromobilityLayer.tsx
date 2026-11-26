@@ -3,6 +3,7 @@ import type { GeoJSONSource, LayerSpecification, Map as MapLibreMap } from 'mapl
 import type { BoundingBox, MicromobilityRecord, MicromobilityResponse } from '../types';
 import { API_HTTP_BASE } from '../hooks/useStopArrivals';
 import { OVERLAY_ANCHORS } from '../utils/mapStyles';
+import { buildFeatureSignature, spatialThinByAltitude } from '../utils/spatialThin';
 import { ensureMicromobilitySprite, ensureStaticMapSprites } from '../utils/vehicleIcons';
 
 interface MicromobilityLayerProps {
@@ -25,13 +26,15 @@ export function formatMicromobilityHoverSubtitle(item: MicromobilityRecord): str
     return `${bikes}${docks}`;
   }
   const catLabel =
-    item.category === 'ebike'
-      ? 'E-Bike'
-      : item.category === 'bike'
-        ? 'Bici'
-        : item.category === 'moped'
-          ? 'Scooter'
-          : 'Monopattino';
+    item.category === 'car'
+      ? 'Auto sharing'
+      : item.category === 'ebike'
+        ? 'E-Bike'
+        : item.category === 'bike'
+          ? 'Bici'
+          : item.category === 'moped'
+            ? 'Scooter'
+            : 'Monopattino';
   const bat = item.batteryPct !== null ? ` · ${item.batteryPct}%` : '';
   const km =
     item.rangeMeters !== null && item.rangeMeters > 0
@@ -111,6 +114,7 @@ export function MicromobilityLayer({
   const [items, setItems] = useState<MicromobilityRecord[]>([]);
   const fetchAbortRef = useRef<AbortController | null>(null);
   const lastFetchKeyRef = useRef('');
+  const lastRenderSigRef = useRef('');
   const onCacheRef = useRef(onMicromobilityCache);
   onCacheRef.current = onMicromobilityCache;
 
@@ -198,11 +202,22 @@ export function MicromobilityLayer({
       if (!src) return;
 
       if (!shouldShow || items.length === 0) {
-        src.setData({ type: 'FeatureCollection', features: [] });
+        if (lastRenderSigRef.current !== 'EMPTY') {
+          lastRenderSigRef.current = 'EMPTY';
+          src.setData({ type: 'FeatureCollection', features: [] });
+        }
         return;
       }
 
-      const features = buildMicromobilityFeatures(items, selectedMicromobilityId, (item) =>
+      const thinnedItems = spatialThinByAltitude(items, altitude, {
+        selectedId: selectedMicromobilityId,
+        maxItems: 65,
+      });
+      const sig = buildFeatureSignature(thinnedItems, selectedMicromobilityId ?? '');
+      if (sig === lastRenderSigRef.current) return;
+      lastRenderSigRef.current = sig;
+
+      const features = buildMicromobilityFeatures(thinnedItems, selectedMicromobilityId, (item) =>
         ensureMicromobilitySprite(map, item.brandKey, item.category),
       );
       src.setData({ type: 'FeatureCollection', features });
@@ -212,6 +227,7 @@ export function MicromobilityLayer({
       try {
         if (!map.getStyle()) return;
         if (!map.getSource(SOURCE_ID) || !map.getLayer(SYMBOL_LAYER_ID)) {
+          lastRenderSigRef.current = '';
           syncLayers();
         }
       } catch {
@@ -220,14 +236,16 @@ export function MicromobilityLayer({
     };
 
     syncLayers();
-    map.on('style.load', syncLayers);
+    map.on('style.load', () => {
+      lastRenderSigRef.current = '';
+      syncLayers();
+    });
     map.on('styledata', handleStyleData);
 
     return () => {
-      map.off('style.load', syncLayers);
       map.off('styledata', handleStyleData);
     };
-  }, [map, items, shouldShow, selectedMicromobilityId]);
+  }, [map, items, altitude, shouldShow, selectedMicromobilityId]);
 
   return null;
 }

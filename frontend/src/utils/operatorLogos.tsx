@@ -936,6 +936,16 @@ export function resolveOperatorLogo(q: ResolveOperatorQuery): OperatorLogoInfo |
 export function resolveRailServiceLabel(q: ResolveOperatorQuery): string | null {
   if (q.vehicleType && q.vehicleType !== 'train') return null;
   const text = [q.callsign, q.line, q.routeId].filter(Boolean).join(' ').trim();
+  const fullText = [text, q.operator, q.source, q.feedId].filter(Boolean).join(' ').trim();
+  if (!fullText) return null;
+
+  if (
+    /\bitalo\b|\bntv\b/i.test(fullText) ||
+    q.source === 'italia-italo' ||
+    q.feedId === 'italia-italo'
+  ) {
+    return 'Italo AV';
+  }
   if (!text) return null;
 
   const sfmMatch = /\bSFM\s*([1-9A-Z])?\b/i.exec(text);
@@ -987,7 +997,7 @@ export function OperatorBadge({
         ? 'h-10 max-w-[78px] w-auto rounded-lg px-1.5 py-1'
         : 'h-10 w-auto rounded-md'
       : size === 'xs'
-        ? 'h-4 w-5 rounded-sm px-0.5'
+        ? 'h-[22px] min-w-[24px] max-w-[36px] w-auto rounded px-1'
         : size === 'md'
           ? 'h-6 w-8 rounded-md px-0.5'
           : 'h-5 w-7 rounded-md px-0.5';
@@ -995,7 +1005,9 @@ export function OperatorBadge({
   const imgCls =
     size === 'circle' && !isSvg
       ? 'h-full w-full object-cover'
-      : 'h-full w-full object-contain';
+      : size === 'xs'
+        ? 'h-full w-auto object-contain'
+        : 'h-full w-full object-contain';
 
   return (
     <span

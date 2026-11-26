@@ -1069,6 +1069,30 @@ export class ScheduleWorker {
         activeTripKeys.add(vid);
         this.scheduledTripsByVehicleId.set(vid, { feed, trip });
 
+        const firstStop = trip.vehicleType === 'bus' ? feed.idx.stops.get(trip.stopIds[0]) : undefined;
+        const midStop =
+          trip.vehicleType === 'bus'
+            ? feed.idx.stops.get(trip.stopIds[Math.floor(trip.stopIds.length / 2)])
+            : undefined;
+        const lastStop =
+          trip.vehicleType === 'bus'
+            ? feed.idx.stops.get(trip.stopIds[trip.stopIds.length - 1])
+            : undefined;
+        const busSpanMeters = Math.max(
+          firstStop && lastStop
+            ? haversineDistanceMeters(firstStop.lat, firstStop.lon, lastStop.lat, lastStop.lon)
+            : 0,
+          firstStop && midStop
+            ? haversineDistanceMeters(firstStop.lat, firstStop.lon, midStop.lat, midStop.lon)
+            : 0,
+        );
+        const isLongDistanceBus =
+          trip.vehicleType === 'bus' &&
+          (busSpanMeters >= 25_000 ||
+            /flixbus|itabus|marinobus|eurolines|blablabus|blablacar|regiojet|alsa|ouibus|megabus|sindbad|intercity/i.test(
+              `${feed.cfg.operator} ${feed.cfg.id} ${feed.cfg.city}`,
+            ));
+
         batch.push({
           id: vid,
           type: trip.vehicleType,
@@ -1087,6 +1111,7 @@ export class ScheduleWorker {
             tripId: trip.tripId,
             stopId: trip.stopIds[nextIdx],
             isScheduled: !rt,
+            ...(isLongDistanceBus ? { isLongDistance: true } : {}),
             source: feed.cfg.id,
           },
         });

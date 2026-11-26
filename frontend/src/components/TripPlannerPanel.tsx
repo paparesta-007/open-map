@@ -4,6 +4,7 @@ import {
   ArrowDownUp,
   ArrowLeft,
   Bike,
+  Bus,
   Car,
   ChevronDown,
   ChevronRight,
@@ -15,7 +16,10 @@ import {
   Plane,
   RefreshCw,
   Share2,
+  Ship,
   SquareParking,
+  TrainFront,
+  TramFront,
   X,
   Zap,
 } from 'lucide-react';
@@ -26,20 +30,35 @@ import type {
   RecentTripRecord,
   TransferSyncStatus,
   TripLeg,
+  TripModeFilter,
   TripOption,
   TripPlanResponse,
   TripPlannerPoint,
+  TripSafetyLevel,
+  TripSortMode,
   UnifiedSearchResponse,
 } from '../types';
 import { MetroLineBadge } from '../utils/metroIcons';
 import { OperatorBadge, resolveTripLegVisual } from '../utils/operatorLogos';
-import { formatClockTime, formatCompactMinutes, formatDelayBadge } from '../utils/routeFormatting';
+import {
+  formatClockTime,
+  formatCompactMinutes,
+  formatDelayBadge,
+} from '../utils/routeFormatting';
 import { VehicleGlyph } from '../utils/vehicleIcons';
+import { PlatformBadge } from './PlatformBadge';
 import { ResponsiveSheet, type SheetSnap } from './ResponsiveSheet';
 
-type ModeFilter = 'all' | 'transit' | 'train' | 'car' | 'bike' | 'walk' | 'flight';
-type SortBy = 'fastest' | 'cheapest' | 'fewest_transfers' | 'greenest';
+type ModeFilter = TripModeFilter;
+type SortBy = TripSortMode;
 type TimingMode = 'now' | 'depart_at' | 'arrive_by';
+
+const SAFETY_PILL_CLS: Record<TripSafetyLevel, string> = {
+  assured: 'border-emerald-200/80 bg-emerald-50/85 text-emerald-800',
+  tight: 'border-amber-200/80 bg-amber-50/90 text-amber-800',
+  at_risk: 'border-red-200/80 bg-red-50/90 text-red-700',
+  missed: 'border-red-200/80 bg-red-50/90 text-red-700',
+};
 
 interface TripPlannerPanelProps {
   from: TripPlannerPoint | null;
@@ -51,12 +70,20 @@ interface TripPlannerPanelProps {
   planData: TripPlanResponse | null;
   loading: boolean;
   selectedOptionId: string | null;
+  restoreDetailOptionId?: string | null;
   onSelectOption: (option: TripOption | null) => void;
   onRunPlan: (
     from: TripPlannerPoint,
     to: TripPlannerPoint,
-    timing: { mode: TimingMode; targetMs: number; silent?: boolean },
+    timing: {
+      mode: TimingMode;
+      targetMs: number;
+      silent?: boolean;
+      sort?: TripSortMode;
+      modeFilter?: TripModeFilter;
+    },
   ) => void;
+  onInspectLegVehicle?: (leg: TripLeg) => void;
   onLoadMorePlan?: (direction: 'earlier' | 'later', anchorMs: number) => Promise<string[]>;
   homePlace: TripPlannerPoint | null;
   workPlace: TripPlannerPoint | null;
@@ -70,12 +97,62 @@ interface TripPlannerPanelProps {
   onClose: () => void;
 }
 
+type AutocompleteKind = 'station' | 'bus' | 'tram' | 'metro' | 'ship' | 'parking' | 'place';
+
 interface AutocompleteCandidate {
   id: string;
   label: string;
   sub: string;
   point: TripPlannerPoint;
   badge: string;
+  kind: AutocompleteKind;
+}
+
+function renderAutocompleteIcon(kind: AutocompleteKind) {
+  switch (kind) {
+    case 'station':
+      return (
+        <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg bg-[#007AFF]/10 text-[#007AFF]">
+          <TrainFront className="h-4 w-4" />
+        </span>
+      );
+    case 'metro':
+      return (
+        <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg bg-red-500/10 text-[#DC2626]">
+          <TrainFront className="h-4 w-4" />
+        </span>
+      );
+    case 'tram':
+      return (
+        <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg bg-amber-500/10 text-[#B45309]">
+          <TramFront className="h-4 w-4" />
+        </span>
+      );
+    case 'bus':
+      return (
+        <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg bg-emerald-500/10 text-[#15803D]">
+          <Bus className="h-4 w-4" />
+        </span>
+      );
+    case 'ship':
+      return (
+        <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg bg-sky-500/10 text-[#0284C7]">
+          <Ship className="h-4 w-4" />
+        </span>
+      );
+    case 'parking':
+      return (
+        <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg bg-emerald-500/10 text-[#15803D]">
+          <SquareParking className="h-4 w-4" />
+        </span>
+      );
+    default:
+      return (
+        <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg bg-black/[0.05] text-neutral-600">
+          <MapPin className="h-4 w-4" />
+        </span>
+      );
+  }
 }
 
 function toLocalDateInputValue(d: Date): string {
@@ -267,6 +344,7 @@ export function TripPlannerPanel({
   planData,
   loading,
   selectedOptionId,
+  restoreDetailOptionId,
   onSelectOption,
   onRunPlan,
   onLoadMorePlan,
@@ -278,6 +356,7 @@ export function TripPlannerPanel({
   onAddReminder: _onAddReminder,
   onSelectParking,
   onShareTrip,
+  onInspectLegVehicle,
   viewportCenter,
   onClose,
 }: TripPlannerPanelProps) {
@@ -293,8 +372,8 @@ export function TripPlannerPanel({
     return `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`;
   });
   const [modeFilter, setModeFilter] = useState<ModeFilter>('all');
-  const [sortBy, setSortBy] = useState<SortBy>('fastest');
-  const [detailOptionId, setDetailOptionId] = useState<string | null>(null);
+  const [sortBy, setSortBy] = useState<SortBy>('recommended');
+  const [detailOptionId, setDetailOptionId] = useState<string | null>(restoreDetailOptionId ?? null);
   const [expandedStopLeg, setExpandedStopLeg] = useState<string | null>(null);
   const [locatingField, setLocatingField] = useState<'from' | 'to' | null>(null);
   const [visibleScheduledCount, setVisibleScheduledCount] = useState(PLAN_SCHEDULED_CHUNK);
@@ -360,41 +439,85 @@ export function TripPlannerPanel({
         });
         if (!res.ok || controller.signal.aborted) return;
         const json = (await res.json()) as UnifiedSearchResponse;
+        const isStationSearch = /staz|fs|ferrovia|treno|centrale|termini/i.test(raw);
         const items: AutocompleteCandidate[] = [];
 
-        for (const p of json.places.slice(0, 4)) {
-          items.push({
-            id: `pl-${p.id}`,
-            label: p.name,
-            sub: p.subtitle || 'Indirizzo',
-            badge: p.kind === 'station' ? 'Stazione' : 'Luogo',
-            point: { lat: p.lat, lon: p.lon, name: p.name },
-          });
-        }
-        for (const s of json.stops.slice(0, 5)) {
+        // 1. Train stations first (GTFS rail hubs)
+        const trainStops = json.stops.filter((s) => s.vehicleType === 'train');
+        for (const s of trainStops.slice(0, 5)) {
           items.push({
             id: `st-${s.feedId}-${s.stopId}`,
             label: s.stopName,
             sub: s.stopCode ? `${s.feedId} (#${s.stopCode})` : s.feedId,
-            badge: s.vehicleType === 'train' ? 'Treno' : 'Fermata',
+            badge: 'Treno',
+            kind: 'station',
             point: { lat: s.lat, lon: s.lon, name: s.stopName, stopId: s.stopId, feedId: s.feedId },
           });
         }
-        for (const ap of json.airports.slice(0, 3)) {
+
+        // 2. Named railway stations from places/gazetteer
+        const stationPlaces = json.places.filter((p) => p.kind === 'station');
+        for (const p of stationPlaces.slice(0, 4)) {
+          if (items.some((it) => it.label.toLowerCase() === p.name.toLowerCase())) continue;
           items.push({
-            id: `ap-${ap.iata}`,
-            label: `${ap.name} (${ap.iata})`,
-            sub: `${ap.city}, ${ap.country}`,
-            badge: 'Aeroporto',
-            point: { lat: ap.lat, lon: ap.lon, name: `${ap.name} (${ap.iata})` },
+            id: `pl-${p.id}`,
+            label: p.name,
+            sub: p.subtitle || 'Stazione ferroviaria',
+            badge: 'Stazione',
+            kind: 'station',
+            point: { lat: p.lat, lon: p.lon, name: p.name },
           });
         }
-        for (const pk of json.parkings.slice(0, 3)) {
+
+        // 3. City / location places
+        const otherPlaces = json.places.filter((p) => p.kind !== 'station');
+        for (const p of otherPlaces.slice(0, isStationSearch ? 2 : 4)) {
+          items.push({
+            id: `pl-${p.id}`,
+            label: p.name,
+            sub: p.subtitle || 'Luogo',
+            badge: p.kind === 'city' ? 'Città' : 'Luogo',
+            kind: 'place',
+            point: { lat: p.lat, lon: p.lon, name: p.name },
+          });
+        }
+
+        // 4. Urban bus/tram/metro stops
+        const otherStops = json.stops.filter((s) => s.vehicleType !== 'train');
+        for (const s of otherStops.slice(0, isStationSearch ? 2 : 4)) {
+          const stopKind: AutocompleteKind =
+            s.vehicleType === 'metro'
+              ? 'metro'
+              : s.vehicleType === 'tram'
+                ? 'tram'
+                : s.vehicleType === 'ship'
+                  ? 'ship'
+                  : 'bus';
+          items.push({
+            id: `st-${s.feedId}-${s.stopId}`,
+            label: s.stopName,
+            sub: s.stopCode ? `${s.feedId} (#${s.stopCode})` : s.feedId,
+            badge:
+              s.vehicleType === 'metro'
+                ? 'Metro'
+                : s.vehicleType === 'tram'
+                  ? 'Tram'
+                  : s.vehicleType === 'ship'
+                    ? 'Traghetto'
+                    : 'Fermata',
+            kind: stopKind,
+            point: { lat: s.lat, lon: s.lon, name: s.stopName, stopId: s.stopId, feedId: s.feedId },
+          });
+        }
+
+        // 5. Parkings (airports omitted since flight is disabled)
+        for (const pk of json.parkings.slice(0, 2)) {
           items.push({
             id: `pk-${pk.id}`,
             label: pk.name,
             sub: pk.freeSpots !== null ? `${pk.city} (${pk.freeSpots} liberi)` : pk.city,
             badge: 'Parcheggio',
+            kind: 'parking',
             point: { lat: pk.lat, lon: pk.lon, name: pk.name },
           });
         }
@@ -454,9 +577,13 @@ export function TripPlannerPanel({
     onChangeTo(prevFrom);
   };
 
+  // Backend provides sorted & filtered options; keep lightweight client fallback only for load-more chunks
   const filteredAndSortedOptions = useMemo(() => {
     const raw = planData?.options ?? [];
-    const filtered = raw.filter((opt) => {
+    if (planData?.appliedMode === modeFilter && planData?.appliedSort === sortBy) {
+      return raw;
+    }
+    return raw.filter((opt) => {
       if (modeFilter === 'all') return true;
       if (modeFilter === 'transit') {
         return opt.modeSummary === 'transit' || opt.modeSummary === 'train' || opt.modeSummary === 'multimodal';
@@ -465,39 +592,9 @@ export function TripPlannerPanel({
       if (modeFilter === 'car') return opt.modeSummary === 'car' || opt.modeSummary === 'car_park';
       if (modeFilter === 'bike') return opt.modeSummary === 'bike' || opt.modeSummary === 'micromobility';
       if (modeFilter === 'walk') return opt.modeSummary === 'walk';
-      if (modeFilter === 'flight') return opt.modeSummary === 'flight';
       return true;
     });
-
-    const bikeTier = (opt: TripOption): number =>
-      modeFilter === 'all' &&
-      sortBy !== 'greenest' &&
-      (opt.modeSummary === 'bike' || opt.modeSummary === 'micromobility')
-        ? 1
-        : 0;
-
-    const earlierSet = new Set(earlierLoadedIds);
-    return [...filtered].sort((a, b) => {
-      const tierDiff = bikeTier(a) - bikeTier(b);
-      if (tierDiff !== 0) return tierDiff;
-      if (sortBy === 'cheapest') {
-        return (a.estimatedCostEur ?? 999) - (b.estimatedCostEur ?? 999) || a.totalDurationSec - b.totalDurationSec;
-      }
-      if (sortBy === 'fewest_transfers') {
-        return a.transfers - b.transfers || a.totalDurationSec - b.totalDurationSec;
-      }
-      if (sortBy === 'greenest') {
-        return (a.co2Grams ?? 99_999) - (b.co2Grams ?? 99_999) || a.totalDurationSec - b.totalDurationSec;
-      }
-      const aEarlier = earlierSet.has(a.id) && isScheduledMode(a.modeSummary) ? 0 : 1;
-      const bEarlier = earlierSet.has(b.id) && isScheduledMode(b.modeSummary) ? 0 : 1;
-      if (aEarlier !== bEarlier) return aEarlier - bEarlier;
-      if (aEarlier === 0 && bEarlier === 0) {
-        return (a.departureMs ?? 0) - (b.departureMs ?? 0);
-      }
-      return a.totalDurationSec - b.totalDurationSec;
-    });
-  }, [planData?.options, modeFilter, sortBy, earlierLoadedIds]);
+  }, [planData?.options, planData?.appliedMode, planData?.appliedSort, modeFilter, sortBy]);
 
   const scheduledOptions = useMemo(
     () => filteredAndSortedOptions.filter((opt) => isScheduledMode(opt.modeSummary)),
@@ -570,34 +667,54 @@ export function TripPlannerPanel({
   );
 
   const availableModes = useMemo(() => {
+    if (planData?.availableModes && planData.availableModes.length > 0) {
+      return planData.availableModes;
+    }
     const raw = planData?.options ?? [];
-    const tabs: Array<{ id: ModeFilter; label: string }> = [
-      { id: 'all', label: `Tutte (${raw.length})` },
-    ];
-    if (
-      raw.some(
-        (o) => o.modeSummary === 'transit' || o.modeSummary === 'train' || o.modeSummary === 'multimodal',
-      )
-    ) {
-      tabs.push({ id: 'transit', label: 'Mezzi' });
+    return [{ id: 'all' as ModeFilter, label: `Tutte (${raw.length})`, count: raw.length }];
+  }, [planData?.availableModes, planData?.options]);
+
+  const sortTabs = useMemo(
+    () =>
+      planData?.sortTabs && planData.sortTabs.length > 0
+        ? planData.sortTabs
+        : [
+            { id: 'recommended' as SortBy, label: 'Consigliato' },
+            { id: 'fastest' as SortBy, label: 'Più veloce' },
+            { id: 'safest' as SortBy, label: 'Assicurato' },
+            { id: 'fewest_transfers' as SortBy, label: 'Meno cambi' },
+            { id: 'cheapest' as SortBy, label: 'Economico' },
+          ],
+    [planData?.sortTabs],
+  );
+
+  const handleChangeSort = (nextSort: SortBy) => {
+    setSortBy(nextSort);
+    setDetailOptionId(null);
+    if (from && to) {
+      onRunPlan(from, to, {
+        mode: timingMode,
+        targetMs: computeTargetMs(),
+        silent: true,
+        sort: nextSort,
+        modeFilter,
+      });
     }
-    if (raw.some((o) => o.modeSummary === 'train')) {
-      tabs.push({ id: 'train', label: 'Treni' });
+  };
+
+  const handleChangeModeFilter = (nextMode: ModeFilter) => {
+    setModeFilter(nextMode);
+    setDetailOptionId(null);
+    if (from && to) {
+      onRunPlan(from, to, {
+        mode: timingMode,
+        targetMs: computeTargetMs(),
+        silent: true,
+        sort: sortBy,
+        modeFilter: nextMode,
+      });
     }
-    if (raw.some((o) => o.modeSummary === 'car' || o.modeSummary === 'car_park')) {
-      tabs.push({ id: 'car', label: 'Auto' });
-    }
-    if (raw.some((o) => o.modeSummary === 'bike' || o.modeSummary === 'micromobility')) {
-      tabs.push({ id: 'bike', label: 'Bici' });
-    }
-    if (raw.some((o) => o.modeSummary === 'walk')) {
-      tabs.push({ id: 'walk', label: 'Piedi' });
-    }
-    if (raw.some((o) => o.modeSummary === 'flight')) {
-      tabs.push({ id: 'flight', label: 'Voli' });
-    }
-    return tabs;
-  }, [planData?.options]);
+  };
 
   useEffect(() => {
     if (
@@ -788,11 +905,14 @@ export function TripPlannerPanel({
                     setActiveField(null);
                     setSuggestions([]);
                   }}
-                  className="flex w-full items-center justify-between gap-2 px-3.5 py-2.5 text-left hover:bg-white/60 cursor-pointer"
+                  className="flex w-full items-center justify-between gap-2.5 px-3.5 py-2.5 text-left hover:bg-white/60 cursor-pointer"
                 >
-                  <div className="min-w-0">
-                    <div className="truncate text-[13px] font-medium text-neutral-900">{item.label}</div>
-                    <div className="truncate text-xs text-neutral-500">{item.sub}</div>
+                  <div className="flex min-w-0 items-center gap-2.5">
+                    {renderAutocompleteIcon(item.kind)}
+                    <div className="min-w-0">
+                      <div className="truncate text-[13px] font-medium text-neutral-900">{item.label}</div>
+                      <div className="truncate text-xs text-neutral-500">{item.sub}</div>
+                    </div>
                   </div>
                   <span className="shrink-0 text-xs text-neutral-400">{item.badge}</span>
                 </button>
@@ -847,18 +967,19 @@ export function TripPlannerPanel({
           )}
         </div>
 
-        {/* Mode Filter & Sort Strip */}
+      </div>
+
+      {/* Scrollable Apple Cards Body — Uniform Liquid Glass Surface */}
+      <div className="flex-1 min-h-0 overflow-y-auto drawer-scroll">
+        {/* Mode Filter & Sort Strip (scrolls with content for better mobile space) */}
         {planData && planData.options.length > 0 && (
-          <div className="mt-2 flex items-center justify-between gap-2 border-t border-black/[0.06] pt-2">
+          <div className="flex items-center justify-between gap-2 border-b border-black/[0.06] px-4 py-2">
             <div className="flex items-center gap-1 overflow-x-auto no-scrollbar">
               {availableModes.map((m) => (
                 <button
                   key={m.id}
                   type="button"
-                  onClick={() => {
-                    setModeFilter(m.id);
-                    setDetailOptionId(null);
-                  }}
+                  onClick={() => handleChangeModeFilter(m.id)}
                   className={`shrink-0 whitespace-nowrap rounded-full px-3 py-1 text-xs font-medium cursor-pointer transition ${
                     modeFilter === m.id
                       ? 'bg-[#1D1D1F] text-white shadow-2xs'
@@ -872,21 +993,18 @@ export function TripPlannerPanel({
 
             <select
               value={sortBy}
-              onChange={(e) => setSortBy(e.target.value as SortBy)}
+              onChange={(e) => handleChangeSort(e.target.value as SortBy)}
               aria-label="Ordina opzioni"
               className="shrink-0 rounded-full border border-black/[0.08] bg-white/80 px-2.5 py-1 text-xs font-medium text-[#1D1D1F] outline-none hover:bg-white cursor-pointer transition"
             >
-              <option value="fastest">Veloci</option>
-              <option value="cheapest">Economici</option>
-              <option value="fewest_transfers">Meno cambi</option>
-              <option value="greenest">Eco</option>
+              {sortTabs.map((t) => (
+                <option key={t.id} value={t.id}>
+                  {t.label}
+                </option>
+              ))}
             </select>
           </div>
         )}
-      </div>
-
-      {/* Scrollable Apple Cards Body — Uniform Liquid Glass Surface */}
-      <div className="flex-1 min-h-0 overflow-y-auto drawer-scroll">
         {!from || !to ? (
           <div className="p-5 space-y-4">
             <p className="liquid-glass-card rounded-2xl border-dashed p-4 text-center text-[13.5px] leading-relaxed text-[#636366]">
@@ -1322,10 +1440,14 @@ export function TripPlannerPanel({
                               → {leg.headsign || leg.toName}
                             </span>
 
-                            {leg.platformLabel && (
-                              <span className="shrink-0 tnum rounded-md bg-black/[0.05] px-1.5 py-0.5 text-[11px] font-medium text-neutral-700">
-                                {leg.platformLabel}
-                              </span>
+                            {(leg.platformLabel || leg.confirmedPlatform || leg.scheduledPlatform) && (
+                              <PlatformBadge
+                                platformLabel={leg.platformLabel}
+                                scheduledPlatform={leg.scheduledPlatform}
+                                confirmedPlatform={leg.confirmedPlatform}
+                                isPlatformConfirmed={leg.isPlatformConfirmed}
+                                compact
+                              />
                             )}
                           </div>
 
@@ -1362,6 +1484,21 @@ export function TripPlannerPanel({
                                 )}
                               </button>
                             )}
+
+                            {leg.mode === 'transit' &&
+                              onInspectLegVehicle &&
+                              (leg.canInspectLive ||
+                                leg.vehicleId ||
+                                (leg.isLive && leg.source && leg.tripId)) && (
+                                <button
+                                  type="button"
+                                  onClick={() => onInspectLegVehicle(leg)}
+                                  className="ml-auto inline-flex items-center gap-1.5 rounded-full border border-emerald-200 bg-emerald-50 px-2.5 py-0.5 text-[11px] font-semibold text-emerald-800 transition hover:bg-emerald-100 cursor-pointer"
+                                >
+                                  <span className="h-1.5 w-1.5 rounded-full bg-emerald-500 animate-pulse" />
+                                  <span>Live · Mostra mezzo</span>
+                                </button>
+                              )}
                           </div>
 
                           {showExtraNote && (
@@ -1512,15 +1649,23 @@ export function TripPlannerPanel({
             {displayedOptions.map((opt) => {
               const isSelected = activeOption?.id === opt.id;
               const walkMins =
-                opt.walkingDistanceMeters && opt.walkingDistanceMeters >= 120
+                opt.walkMinutes ??
+                (opt.walkingDistanceMeters && opt.walkingDistanceMeters >= 120
                   ? Math.max(1, Math.round(opt.walkingDistanceMeters / 72))
-                  : 0;
-              const originStopHint = opt.subtitle.split(' → ')[0]?.trim() || opt.subtitle;
+                  : 0);
+              const originStopHint = opt.originStopHint || opt.subtitle.split(' → ')[0]?.trim() || opt.subtitle;
               const showCriticalSync =
                 opt.coincidenceSummary &&
                 (opt.coincidenceSummary.status === 'at_risk' ||
                   opt.coincidenceSummary.status === 'missed' ||
                   opt.coincidenceSummary.status === 'rescued');
+              const highlightBadge =
+                opt.recommendationLabel ??
+                (sortBy === 'safest' && opt.tags.includes('safest')
+                  ? 'Assicurato'
+                  : sortBy === 'fastest' && opt.tags.includes('fastest')
+                    ? 'Più veloce'
+                    : null);
 
               return (
                 <button
@@ -1537,6 +1682,19 @@ export function TripPlannerPanel({
                       : 'liquid-glass-card hover:bg-white/80'
                   }`}
                 >
+                  {highlightBadge && (
+                    <div className="mb-2 flex items-center justify-between gap-2">
+                      <span className="inline-flex items-center rounded-full bg-[#007AFF]/10 px-2 py-0.5 text-[11px] font-semibold text-[#0066CC]">
+                        {highlightBadge}
+                      </span>
+                      {typeof opt.reliabilityPct === 'number' && opt.modeBucket === 'scheduled' && (
+                        <span className="text-[11px] font-medium text-neutral-500 tnum">
+                          Affidabilità {opt.reliabilityPct}%
+                        </span>
+                      )}
+                    </div>
+                  )}
+
                   {/* Top Row: Badges + Large Duration */}
                   <div className="flex items-start justify-between gap-3">
                     <div className="min-w-0 flex-1">{renderJourneyChain(opt)}</div>
@@ -1551,17 +1709,28 @@ export function TripPlannerPanel({
                   </div>
 
                   {/* Secondary Info Row */}
-                  <div className="mt-2.5 flex items-center justify-between gap-2 text-[13px] leading-snug text-neutral-600">
-                    <span className="truncate">
-                      {originStopHint}
-                      {sortBy === 'cheapest' && typeof opt.estimatedCostEur === 'number'
-                        ? opt.estimatedCostEur === 0
-                          ? ' · Gratis'
-                          : ` · ~${opt.estimatedCostEur.toFixed(2)} €`
-                        : walkMins > 0
-                          ? ` · ${walkMins} min a piedi`
-                          : ''}
-                    </span>
+                  <div className="mt-2.5 flex items-center justify-between gap-2 text-[12.5px] leading-snug text-neutral-600">
+                    <div className="flex min-w-0 flex-wrap items-center gap-1.5">
+                      <span className="truncate">
+                        {originStopHint}
+                        {sortBy === 'cheapest' && typeof opt.estimatedCostEur === 'number'
+                          ? opt.estimatedCostEur === 0
+                            ? ' · Gratis'
+                            : ` · ~${opt.estimatedCostEur.toFixed(2)} €`
+                          : walkMins > 0
+                            ? ` · ${walkMins} min a piedi`
+                            : ''}
+                      </span>
+                      {opt.safetyBadge && opt.modeBucket === 'scheduled' && (
+                        <span
+                          className={`inline-flex shrink-0 items-center rounded-full border px-2 py-0.5 text-[11px] font-semibold ${
+                            SAFETY_PILL_CLS[opt.safetyLevel ?? 'assured']
+                          }`}
+                        >
+                          {opt.safetyBadge}
+                        </span>
+                      )}
+                    </div>
                     <ChevronRight className="h-4 w-4 shrink-0 text-neutral-400" />
                   </div>
 

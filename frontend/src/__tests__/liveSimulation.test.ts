@@ -47,31 +47,13 @@ describe('liveSimulation', () => {
 
   it('uses observed GPS displacement speed when live feed omits speed=0 (e.g. GTT / Trenitalia)', () => {
     const bus = makeBus({ speed: 0 });
-    // Midday off-peak test timestamp (15:00 UTC = 0.92x traffic)
-    const fixedTime = new Date('2026-11-15T15:00:00Z').getTime();
     const res = resolveLiveSimSpeedMs({
       record: bus,
       observedSpeedMs: 11.5,
       simDtSec: 4,
-      nowEpochMs: fixedTime,
     });
-    expect(res.speedMs).toBeGreaterThan(8);
-    expect(res.speedMs).toBeLessThan(12);
+    expect(res.speedMs).toBeCloseTo(11.5, 1);
     expect(res.maxHorizonSec).toBe(28);
-  });
-
-  it('dwells with speed=0 when within 12 meters of upcoming stop during active arrival window', () => {
-    const bus = makeBus({ speed: 10 });
-    const now = 1_700_000_000_000;
-    const res = resolveLiveSimSpeedMs({
-      record: bus,
-      observedSpeedMs: 10,
-      simDtSec: 2,
-      distToNextStopMeters: 8,
-      nextStopEtaMs: now + 5_000,
-      nowEpochMs: now,
-    });
-    expect(res.speedMs).toBe(0);
   });
 
   it('caps FlixBus/coach motorway horizon higher than urban bus', () => {

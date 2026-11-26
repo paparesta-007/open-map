@@ -1,7 +1,13 @@
 import { useEffect, useState } from 'react';
-import { ChevronRight, Compass, MapPin, Navigation, X } from 'lucide-react';
+import { ChevronRight, CloudSun, Compass, MapPin, Navigation, Wind, X } from 'lucide-react';
 import { API_HTTP_BASE } from '../hooks/useStopArrivals';
-import type { MapStopPin, NearbyHubResponse, PlaceSearchResult, StopSelection } from '../types';
+import type {
+  EnvironmentPointSummary,
+  MapStopPin,
+  NearbyHubResponse,
+  PlaceSearchResult,
+  StopSelection,
+} from '../types';
 import { VehicleGlyph } from '../utils/vehicleIcons';
 import { CardActionBar } from './CardActionBar';
 import { ResponsiveSheet } from './ResponsiveSheet';
@@ -42,10 +48,12 @@ export function PlaceDetailCard({
 }: PlaceDetailCardProps) {
   const [nearbyStops, setNearbyStops] = useState<Array<MapStopPin & { distanceMeters: number }>>([]);
   const [loadingNearby, setLoadingNearby] = useState(false);
+  const [envSummary, setEnvSummary] = useState<EnvironmentPointSummary | null>(null);
 
   useEffect(() => {
     const controller = new AbortController();
     setLoadingNearby(true);
+    setEnvSummary(null);
     fetch(
       `${API_HTTP_BASE}/api/nearby?lat=${place.lat.toFixed(6)}&lon=${place.lon.toFixed(6)}&radius=550`,
       { signal: controller.signal },
@@ -61,6 +69,18 @@ export function PlaceDetailCard({
       })
       .finally(() => {
         if (!controller.signal.aborted) setLoadingNearby(false);
+      });
+
+    fetch(
+      `${API_HTTP_BASE}/api/environment/point?lat=${place.lat.toFixed(4)}&lon=${place.lon.toFixed(4)}`,
+      { signal: controller.signal },
+    )
+      .then((res) => (res.ok ? (res.json() as Promise<EnvironmentPointSummary>) : null))
+      .then((data) => {
+        if (!controller.signal.aborted && data) setEnvSummary(data);
+      })
+      .catch(() => {
+        // Ignore transient environment fetch errors
       });
     return () => controller.abort();
   }, [place.lat, place.lon]);
@@ -100,6 +120,7 @@ export function PlaceDetailCard({
               onPlanFrom={onPlanFrom}
               onPlanTo={onPlanTo}
               onShare={onShare}
+              coords={{ lat: place.lat, lon: place.lon }}
             />
           </div>
 
@@ -107,7 +128,7 @@ export function PlaceDetailCard({
             type="button"
             onClick={onClose}
             aria-label="Chiudi posizione"
-            className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full text-[#6E6E73] transition hover:bg-neutral-100 hover:text-[#1D1D1F] cursor-pointer"
+            className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-black/[0.06] text-[#636366] transition hover:bg-black/[0.11] hover:text-[#1D1D1F] cursor-pointer"
           >
             <X className="h-4 w-4" />
           </button>
@@ -138,6 +159,62 @@ export function PlaceDetailCard({
             </div>
             <ChevronRight className="h-4 w-4 shrink-0 text-[#007AFF]" />
           </button>
+        )}
+
+        {/* Weather, Air Quality, Pollen & Anti-Smog */}
+        {envSummary && (envSummary.weather || envSummary.airQuality || envSummary.antiSmog) && (
+          <section className="rounded-2xl border border-sky-200/70 bg-gradient-to-br from-sky-50/80 to-white p-3.5 space-y-2.5">
+            <div className="flex items-center justify-between gap-2">
+              <span className="inline-flex items-center gap-1.5 text-[12px] font-semibold text-sky-900">
+                <CloudSun className="h-4 w-4 text-sky-600" />
+                Meteo, Aria & Pollini
+              </span>
+              {envSummary.antiSmog && (
+                <span
+                  className={`rounded-full px-2 py-0.5 text-[10.5px] font-bold uppercase ${
+                    envSummary.antiSmog.color === 'rosso'
+                      ? 'bg-red-100 text-red-700'
+                      : envSummary.antiSmog.color === 'arancio'
+                        ? 'bg-orange-100 text-orange-700'
+                        : envSummary.antiSmog.color === 'giallo'
+                          ? 'bg-amber-100 text-amber-800'
+                          : 'bg-emerald-100 text-emerald-700'
+                  }`}
+                >
+                  Smog {envSummary.antiSmog.city}: {envSummary.antiSmog.color}
+                </span>
+              )}
+            </div>
+
+            <div className="grid grid-cols-2 gap-2 text-[12px]">
+              {envSummary.weather && (
+                <div className="rounded-xl bg-white/90 px-2.5 py-2 border border-sky-100">
+                  <div className="text-[10.5px] text-[#6E6E73]">Meteo ora</div>
+                  <div className="font-semibold text-[#1D1D1F] tabular-nums">
+                    {envSummary.weather.tempC !== null ? `${Math.round(envSummary.weather.tempC)}°C` : '—'} · {envSummary.weather.label}
+                  </div>
+                  <div className="text-[10.5px] text-[#6E6E73] tabular-nums">
+                    Min/Max {envSummary.weather.forecastMinC ?? '—'}°/{envSummary.weather.forecastMaxC ?? '—'}° · Vento {envSummary.weather.windKmh ?? '—'} km/h
+                  </div>
+                </div>
+              )}
+              {envSummary.airQuality && (
+                <div className="rounded-xl bg-white/90 px-2.5 py-2 border border-sky-100">
+                  <div className="flex items-center gap-1 text-[10.5px] text-[#6E6E73]">
+                    <Wind className="h-3 w-3 text-sky-600" />
+                    Qualità Aria (AQI {envSummary.airQuality.europeanAqi ?? '—'})
+                  </div>
+                  <div className="font-semibold text-[#1D1D1F]">
+                    {envSummary.airQuality.aqiLabel}
+                  </div>
+                  <div className="text-[10.5px] text-[#6E6E73] tabular-nums">
+                    PM2.5 {envSummary.airQuality.pm25 ?? '—'} · PM10 {envSummary.airQuality.pm10 ?? '—'}
+                    {envSummary.pollen ? ` · Pollini: ${envSummary.pollen.summaryLabel}` : ''}
+                  </div>
+                </div>
+              )}
+            </div>
+          </section>
         )}
 
         {/* Nearby Stops */}

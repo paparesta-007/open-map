@@ -19,6 +19,7 @@ const CATEGORY_LABELS: Record<MicromobilityRecord['category'], string> = {
   ebike: 'Bicicletta elettrica',
   bike: 'Bicicletta',
   moped: 'Scooter elettrico',
+  car: 'Auto in sharing',
   station: 'Stazione bike sharing',
 };
 
@@ -51,7 +52,7 @@ export function MicromobilityCard({
       : null;
 
   return (
-    <ResponsiveSheet onClose={onClose} initialSnap="half" ariaLabel="Dettagli micromobilità">
+    <ResponsiveSheet onClose={onClose} initialSnap="half" fitContent ariaLabel="Dettagli micromobilità">
       {/* Header */}
       <div className="border-b border-neutral-100 px-5 py-4">
         <div className="flex items-start justify-between gap-3">
@@ -87,12 +88,15 @@ export function MicromobilityCard({
               onPlanFrom={onPlanFrom}
               onPlanTo={onPlanTo}
               onShare={onShare}
+              coords={{ lat: item.lat, lon: item.lon }}
             />
           </div>
           <button
+            type="button"
             onClick={onClose}
-            className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full text-[#6E6E73] transition hover:bg-neutral-100 hover:text-[#1D1D1F] cursor-pointer"
+            className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-black/[0.06] text-[#636366] transition hover:bg-black/[0.11] hover:text-[#1D1D1F] cursor-pointer"
             title="Chiudi scheda micromobilità"
+            aria-label="Chiudi scheda micromobilità"
           >
             <X className="h-4 w-4" />
           </button>

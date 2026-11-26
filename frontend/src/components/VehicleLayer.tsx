@@ -1,7 +1,7 @@
 import { useEffect, useRef } from 'react';
 import type { GeoJSONSource, Map as MapLibreMap } from 'maplibre-gl';
 import { CATEGORY_THEMES } from '../config/theme';
-import type { MapStyle, VehicleRecord, VehicleType } from '../types';
+import type { MapStyle, VehicleRecord, VehicleTrackingMode, VehicleType } from '../types';
 import { zoomToAltitudeMeters } from '../utils/cameraBounds';
 import {
   CIRCLE_UNIFORM_ALTITUDE_M,
@@ -22,6 +22,7 @@ import {
   resolveLiveSimSpeedMs,
   SimRouteCache,
   type CompiledSimPath,
+  type SimPathProjection,
 } from '../utils/liveSimulation';
 import {
   ensureOverlayAnchors,
@@ -30,10 +31,7 @@ import {
   safeRemoveSource,
 } from '../utils/mapStyles';
 import {
-  ensureCustom2dSprite,
-  ensureCustom2dTrainCarSprite,
   ensureHeadingConeSprite,
-  ensureNumberedCircleSprite,
   ensureOperatorSprite,
   ensureStaticMapSprites,
   extractVehicleBadgeLabel,
@@ -46,27 +44,37 @@ import {
   buildVehicle3dFeatures,
   isWithinViewportBounds,
   MAX_SURFACE_3D_MODELS,
-  projectLatLonAlongHeading,
+  normalizeSignedDegrees,
   sampleRouteCurveHeadings,
   SELECTED_3D_ALTITUDE_M,
   stepArticulatedHeading,
   SURFACE_3D_ALTITUDE_M,
   supports3dExtrusionModel,
 } from '../utils/vehicle3dGeometry';
-
-const LONG_RANGE_ICON_ALTITUDE_M = 2_400_000;
-const URBAN_ICON_ALTITUDE_M = 22_000;
-const SHIP_ICON_ALTITUDE_M = 22_000;
-const TRAIN_ICON_ALTITUDE_M = 1_600_000;
-const SURFACE_2D_VEHICLE_ALTITUDE_M = 2_200;
-const LONG_RANGE_LABEL_ALTITUDE_M = 150_000;
-const URBAN_LABEL_ALTITUDE_M = 36_000;
+import {
+  computeLongRangeOverlapScore,
+  evaluateVehicleZoomVisibility,
+  filterOverlappingLongRangeCandidates,
+  isLongDistanceBusRecord,
+  LONG_RANGE_CELL_PX,
+  LONG_RANGE_ICON_ALTITUDE_M,
+  LONG_RANGE_LABEL_ALTITUDE_M,
+  type LongRangeCandidate,
+  SHIP_ICON_ALTITUDE_M,
+  TRAIN_ICON_ALTITUDE_M,
+  URBAN_ICON_ALTITUDE_M,
+  URBAN_LABEL_ALTITUDE_M,
+} from '../utils/vehicleVisibility';
 const MAX_VISIBLE_LABELS = 45;
 const SYNC_BLEND_MS = 850;
-const FRAME_THROTTLE_MS = 75;
-const WIDE_FRAME_THROTTLE_MS = 180;
-const MOBILE_FRAME_THROTTLE_MS = 105;
-const MOBILE_WIDE_THROTTLE_MS = 240;
+const FRAME_THROTTLE_MS = 120;
+const WIDE_FRAME_THROTTLE_MS = 320;
+const MOBILE_FRAME_THROTTLE_MS = 180;
+const MOBILE_WIDE_THROTTLE_MS = 450;
+const FAST_FRAME_THROTTLE_MS = 220;
+const FAST_WIDE_THROTTLE_MS = 450;
+const MOBILE_FAST_THROTTLE_MS = 300;
+const MOBILE_FAST_WIDE_THROTTLE_MS = 600;
 
 const VEHICLES_SRC = 'vehicles-source';
 const CONES_SRC = 'vehicle-cones-source';
@@ -76,6 +84,9 @@ const LAYER_3D_MODELS = 'vehicles-3d-layer';
 const LAYER_DOTS = 'vehicles-dots-layer';
 const LAYER_SHADOWS = 'vehicles-shadows-layer';
 const LAYER_CONES = 'vehicles-cones-layer';
+const LAYER_BADGE_CIRCLES = 'vehicles-badge-circles-layer';
+const LAYER_BADGE_TEXTS = 'vehicles-badge-texts-layer';
+const LAYER_BADGE_TEXTS_SELECTED = 'vehicles-badge-texts-selected-layer';
 const LAYER_CIRCLES = 'vehicles-circles-layer';
 const LAYER_ICONS = 'vehicles-icons-layer';
 const LAYER_LABELS = 'vehicles-labels-layer';
@@ -84,6 +95,9 @@ const ALL_VEHICLE_LAYERS = [
   LAYER_LABELS,
   LAYER_ICONS,
   LAYER_CIRCLES,
+  LAYER_BADGE_TEXTS_SELECTED,
+  LAYER_BADGE_TEXTS,
+  LAYER_BADGE_CIRCLES,
   LAYER_CONES,
   LAYER_SHADOWS,
   LAYER_DOTS,
@@ -93,9 +107,13 @@ const ALL_VEHICLE_LAYERS = [
 interface TrackedVehicle {
   record: VehicleRecord;
   hash: number;
+  metaKey: string;
   variant: IconVariant;
   badgeLabel: string;
   spriteId: string;
+  coneId: string;
+  opBadge: OperatorLogoInfo | null;
+  metroVisual: MetroLineVisual | null;
   anchorLat: number;
   anchorLon: number;
   anchorTimeMs: number;
@@ -110,6 +128,11 @@ interface TrackedVehicle {
   prevRealLon: number;
   prevRealTimeMs: number;
   simRouteKey: string;
+  cachedSimPath?: CompiledSimPath;
+  cachedSimAnchorLat?: number;
+  cachedSimAnchorLon?: number;
+  cachedSimHeading?: number;
+  cachedSimProj?: SimPathProjection | null;
 }
 
 function fastHaversineMeters(lat1: number, lon1: number, lat2: number, lon2: number): number {
@@ -130,9 +153,8 @@ function evaluateVehiclePosition(params: {
   liveSimEnabled: boolean;
   simPath?: CompiledSimPath | null;
   nextStopEtaMs?: number;
-  nextStopDistMeters?: number;
 }): { lat: number; lon: number; heading: number; isMoving: boolean } {
-  const { item, nowMs, liveSimEnabled, simPath, nextStopEtaMs, nextStopDistMeters } = params;
+  const { item, nowMs, liveSimEnabled, simPath, nextStopEtaMs } = params;
   const rec = item.record;
   const dtSec = Math.max(0, (nowMs - item.anchorTimeMs) / 1000);
   const elapsed = nowMs - item.anchorTimeMs;
@@ -159,16 +181,28 @@ function evaluateVehiclePosition(params: {
   }
 
   let distToNextStopMeters: number | undefined;
-  let proj: ReturnType<typeof projectPointOntoSimPath> | null = null;
+  let proj: SimPathProjection | null = null;
   if (simPath) {
-    proj = projectPointOntoSimPath(simPath, item.anchorLat, item.anchorLon, rec.heading);
-    if (proj.crossTrackMeters <= 450) {
-      distToNextStopMeters =
-        nextStopDistMeters !== undefined
-          ? Math.max(0, nextStopDistMeters - proj.distAlongMeters)
-          : Math.max(0, simPath.totalMeters - proj.distAlongMeters);
+    if (
+      item.cachedSimPath === simPath &&
+      item.cachedSimAnchorLat === item.anchorLat &&
+      item.cachedSimAnchorLon === item.anchorLon &&
+      item.cachedSimHeading === rec.heading
+    ) {
+      proj = item.cachedSimProj ?? null;
     } else {
-      proj = null;
+      const candidate = projectPointOntoSimPath(simPath, item.anchorLat, item.anchorLon, rec.heading);
+      const alignedWithHeading =
+        Math.abs(normalizeSignedDegrees(candidate.segBearing - rec.heading)) <= 75;
+      proj = candidate.crossTrackMeters <= 450 && alignedWithHeading ? candidate : null;
+      item.cachedSimPath = simPath;
+      item.cachedSimAnchorLat = item.anchorLat;
+      item.cachedSimAnchorLon = item.anchorLon;
+      item.cachedSimHeading = rec.heading;
+      item.cachedSimProj = proj;
+    }
+    if (proj) {
+      distToNextStopMeters = Math.max(0, simPath.totalMeters - proj.distAlongMeters);
     }
   }
 
@@ -178,7 +212,7 @@ function evaluateVehiclePosition(params: {
     simDtSec: dtSec,
     nextStopEtaMs,
     distToNextStopMeters,
-    nowEpochMs: nowMs,
+    nowEpochMs: Date.now(),
   });
 
   const clampedDt = Math.min(dtSec, maxHorizonSec);
@@ -188,10 +222,13 @@ function evaluateVehiclePosition(params: {
 
   if (proj && simPath && speedMs > 0.4 && clampedDt > 0) {
     const travelMeters = speedMs * clampedDt;
+    const projPt = advanceAlongSimPath(simPath, proj.distAlongMeters, 0);
     const stepped = advanceAlongSimPath(simPath, proj.distAlongMeters, travelMeters);
-    simLat = stepped.lat;
-    simLon = stepped.lon;
-    heading = stepped.heading;
+    simLat = item.anchorLat + (stepped.lat - projPt.lat);
+    simLon = item.anchorLon + (stepped.lon - projPt.lon);
+    if (Math.abs(normalizeSignedDegrees(stepped.heading - rec.heading)) <= 60) {
+      heading = stepped.heading;
+    }
     movedOnPath = !stepped.reachedEnd;
   } else if (speedMs > 0.4 && clampedDt > 0) {
     const extrap = extrapolatePosition(
@@ -265,6 +302,52 @@ function resolveMapOperatorBadge(v: VehicleRecord): OperatorLogoInfo | null {
   });
 }
 
+const AGENCY_FALLBACK_PALETTE = [
+  '#F59E0B',
+  '#DC2626',
+  '#2563EB',
+  '#059669',
+  '#7C3AED',
+  '#EA580C',
+  '#0891B2',
+  '#DB2777',
+];
+
+function resolveAgencyBadgeColor(rec: VehicleRecord, metroColor?: string): string {
+  if (metroColor) return metroColor;
+  const op = resolveOperatorLogo({
+    vehicleType: rec.type,
+    operator: rec.meta?.operator,
+    callsign: rec.callsign,
+    line: rec.meta?.routeId,
+    routeId: rec.meta?.rawRouteId,
+    source: rec.meta?.source,
+  });
+  if (op?.ringColor) {
+    return op.ringColor;
+  }
+  const key = (rec.meta?.source || rec.meta?.operator || rec.type).trim().toLowerCase();
+  if (key && key !== rec.type) {
+    let h = 0;
+    for (let i = 0; i < key.length; i++) {
+      h = (h * 31 + key.charCodeAt(i)) >>> 0;
+    }
+    return AGENCY_FALLBACK_PALETTE[h % AGENCY_FALLBACK_PALETTE.length];
+  }
+  return CATEGORY_THEMES[rec.type].hex;
+}
+
+function getContrastTextColor(hex: string): string {
+  const clean = hex.trim().replace('#', '');
+  if (clean.length !== 6) return '#FFFFFF';
+  const r = Number.parseInt(clean.slice(0, 2), 16);
+  const g = Number.parseInt(clean.slice(2, 4), 16);
+  const b = Number.parseInt(clean.slice(4, 6), 16);
+  if (!Number.isFinite(r) || !Number.isFinite(g) || !Number.isFinite(b)) return '#FFFFFF';
+  const luminance = (0.299 * r + 0.587 * g + 0.114 * b) / 255;
+  return luminance > 0.58 ? '#111827' : '#FFFFFF';
+}
+
 function computePriorityHash(id: string): number {
   let h = 2166136261;
   for (let i = 0; i < id.length; i++) {
@@ -283,6 +366,7 @@ interface VehicleLayerProps {
   followSelected: boolean;
   show3dModels?: boolean;
   showLabels?: boolean;
+  trackingMode?: VehicleTrackingMode;
   liveSimEnabled?: boolean;
   apiHttpBase?: string;
   whitelistVehicleIds?: Set<string> | null;
@@ -304,12 +388,16 @@ export function VehicleLayer({
   followSelected,
   show3dModels = true,
   showLabels = true,
+  trackingMode,
   liveSimEnabled = true,
   apiHttpBase = '',
   whitelistVehicleIds,
   selectedRouteShape,
   onLiveTelemetry,
 }: VehicleLayerProps) {
+  const effectiveTrackingMode: VehicleTrackingMode =
+    trackingMode ?? (liveSimEnabled ? 'livesim' : 'normal');
+  const effectiveLiveSim = effectiveTrackingMode === 'livesim';
   const trackedRef = useRef<Map<string, TrackedVehicle>>(new Map());
   const simCacheRef = useRef<SimRouteCache>(new SimRouteCache());
   const selectedIdRef = useRef(selectedId);
@@ -318,12 +406,20 @@ export function VehicleLayer({
   const mapStyleRef = useRef(mapStyle);
   const show3dModelsRef = useRef(show3dModels);
   const showLabelsRef = useRef(showLabels);
-  const liveSimEnabledRef = useRef(liveSimEnabled);
+  const trackingModeRef = useRef<VehicleTrackingMode>(effectiveTrackingMode);
+  const liveSimEnabledRef = useRef(effectiveLiveSim);
   const apiHttpBaseRef = useRef(apiHttpBase);
   const whitelistRef = useRef(whitelistVehicleIds);
   const selectedRouteShapeRef = useRef(selectedRouteShape);
   const onLiveTelemetryRef = useRef(onLiveTelemetry);
   const dirtyRef = useRef(true);
+  const scheduleTickRef = useRef<() => void>(() => {});
+  const hasPrimaryLongRangeRef = useRef(false);
+
+  const markDirty = () => {
+    dirtyRef.current = true;
+    scheduleTickRef.current();
+  };
 
   selectedIdRef.current = selectedId;
   hoveredIdRef.current = hoveredId;
@@ -331,34 +427,35 @@ export function VehicleLayer({
   mapStyleRef.current = mapStyle;
   show3dModelsRef.current = show3dModels;
   showLabelsRef.current = showLabels;
-  liveSimEnabledRef.current = liveSimEnabled;
+  trackingModeRef.current = effectiveTrackingMode;
+  liveSimEnabledRef.current = effectiveLiveSim;
   apiHttpBaseRef.current = apiHttpBase;
   whitelistRef.current = whitelistVehicleIds;
   useEffect(() => {
-    dirtyRef.current = true;
+    markDirty();
   }, [show3dModels, showLabels]);
   useEffect(() => {
-    if (!liveSimEnabled) {
+    if (!effectiveLiveSim) {
       simCacheRef.current.abortAndClear();
     }
-    dirtyRef.current = true;
-  }, [liveSimEnabled]);
+    markDirty();
+  }, [effectiveTrackingMode, effectiveLiveSim]);
   useEffect(() => {
-    if (liveSimEnabled && selectedId && selectedRouteShape && selectedRouteShape.length >= 2) {
+    if (effectiveLiveSim && selectedId && selectedRouteShape && selectedRouteShape.length >= 2) {
       const sel = trackedRef.current.get(selectedId);
       if (sel) {
         simCacheRef.current.setPath(sel.simRouteKey, selectedRouteShape);
       }
     }
-    dirtyRef.current = true;
-  }, [liveSimEnabled, selectedId, selectedRouteShape]);
+    markDirty();
+  }, [effectiveLiveSim, selectedId, selectedRouteShape]);
   selectedRouteShapeRef.current = selectedRouteShape;
   onLiveTelemetryRef.current = onLiveTelemetry;
 
-  // Trigger an immediate frame update when selection/hover/style/whitelist/shape changes
+  // Trigger an immediate frame update when selection/style/whitelist/shape changes (not on hover!)
   useEffect(() => {
-    dirtyRef.current = true;
-  }, [selectedId, hoveredId, mapStyle, whitelistVehicleIds, selectedRouteShape]);
+    markDirty();
+  }, [selectedId, mapStyle, whitelistVehicleIds, selectedRouteShape]);
 
   // Attach GeoJSON sources, crisp 3x sprites & MapLibre GPU layers (resilient across style swaps)
   useEffect(() => {
@@ -379,12 +476,16 @@ export function VehicleLayer({
         map.addSource(VEHICLES_SRC, {
           type: 'geojson',
           data: EMPTY_FC,
+          maxzoom: 14,
+          buffer: 32,
         });
       }
       if (!map.getSource(CONES_SRC)) {
         map.addSource(CONES_SRC, {
           type: 'geojson',
           data: EMPTY_FC,
+          maxzoom: 14,
+          buffer: 32,
         });
       }
       if (!map.getSource(MODELS_3D_SRC)) {
@@ -421,8 +522,8 @@ export function VehicleLayer({
             paint: {
               'circle-radius': ['get', 'dotSize'],
               'circle-color': ['get', 'color'],
-              'circle-stroke-color': '#FFFFFF',
-              'circle-stroke-width': 1.5,
+              'circle-stroke-color': '#18181B',
+              'circle-stroke-width': 1.0,
             },
           },
           OVERLAY_ANCHORS.VEHICLES,
@@ -460,6 +561,73 @@ export function VehicleLayer({
               'icon-pitch-alignment': 'map',
               'icon-allow-overlap': true,
               'icon-ignore-placement': true,
+            },
+          },
+          OVERLAY_ANCHORS.VEHICLES,
+        );
+      }
+
+      if (!map.getLayer(LAYER_BADGE_CIRCLES)) {
+        map.addLayer(
+          {
+            id: LAYER_BADGE_CIRCLES,
+            type: 'circle',
+            source: VEHICLES_SRC,
+            filter: ['==', ['get', 'mode'], 'badge'],
+            layout: {
+              'circle-sort-key': ['*', -1, ['get', 'priority']],
+            },
+            paint: {
+              'circle-radius': ['get', 'badgeRadius'],
+              'circle-color': ['get', 'color'],
+              'circle-stroke-color': '#18181B',
+              'circle-stroke-width': 1.35,
+            },
+          },
+          OVERLAY_ANCHORS.VEHICLES,
+        );
+      }
+
+      if (!map.getLayer(LAYER_BADGE_TEXTS)) {
+        map.addLayer(
+          {
+            id: LAYER_BADGE_TEXTS,
+            type: 'symbol',
+            source: VEHICLES_SRC,
+            filter: ['all', ['==', ['get', 'mode'], 'badge'], ['!=', ['get', 'isSelected'], 1]],
+            layout: {
+              'text-field': ['get', 'badgeText'],
+              'text-font': ['Noto Sans Bold'],
+              'text-size': ['get', 'badgeTextSize'],
+              'text-allow-overlap': false,
+              'text-ignore-placement': false,
+              'text-padding': 1,
+              'symbol-sort-key': ['*', -1, ['get', 'priority']],
+            },
+            paint: {
+              'text-color': ['get', 'badgeFgColor'],
+            },
+          },
+          OVERLAY_ANCHORS.VEHICLES,
+        );
+      }
+
+      if (!map.getLayer(LAYER_BADGE_TEXTS_SELECTED)) {
+        map.addLayer(
+          {
+            id: LAYER_BADGE_TEXTS_SELECTED,
+            type: 'symbol',
+            source: VEHICLES_SRC,
+            filter: ['all', ['==', ['get', 'mode'], 'badge'], ['==', ['get', 'isSelected'], 1]],
+            layout: {
+              'text-field': ['get', 'badgeText'],
+              'text-font': ['Noto Sans Bold'],
+              'text-size': ['get', 'badgeTextSize'],
+              'text-allow-overlap': true,
+              'text-ignore-placement': true,
+            },
+            paint: {
+              'text-color': ['get', 'badgeFgColor'],
             },
           },
           OVERLAY_ANCHORS.VEHICLES,
@@ -538,7 +706,7 @@ export function VehicleLayer({
         );
       }
 
-        dirtyRef.current = true;
+        markDirty();
       } catch {
         // Style JSON may still be initializing; style.load / styledata below will retry.
       }
@@ -548,7 +716,7 @@ export function VehicleLayer({
     map.on('style.load', setupLayers);
     map.on('styledata', setupLayers);
 
-    // Real-time GPU interpolation & GeoJSON push loop
+    // Real-time GPU interpolation & GeoJSON push loop (on-demand when idle/fast)
     let rafId = 0;
     let lastPushMs = 0;
     let lastTelemetryEmit = 0;
@@ -561,12 +729,18 @@ export function VehicleLayer({
     const isCoarseMobile =
       typeof window !== 'undefined' && Boolean(window.matchMedia?.('(pointer: coarse)')?.matches);
 
+    const scheduleTick = () => {
+      if (rafId !== 0) return;
+      if (typeof document !== 'undefined' && document.hidden) return;
+      rafId = window.requestAnimationFrame(tick);
+    };
+    scheduleTickRef.current = scheduleTick;
+
     const tick = (nowMs: number) => {
+      rafId = 0;
       if (typeof document !== 'undefined' && document.hidden) {
-        rafId = 0;
         return;
       }
-      rafId = window.requestAnimationFrame(tick);
 
       if (isCameraInteracting && !map.isMoving() && nowMs - interactionStartMs > 250) {
         isCameraInteracting = false;
@@ -574,18 +748,39 @@ export function VehicleLayer({
       }
 
       // Pause GeoJSON worker rebuilds while the user is actively panning/zooming so GPU frames stay smooth
-      if (isCameraInteracting || !dirtyRef.current) return;
+      if (isCameraInteracting || (!followRef.current && map.isMoving()) || !dirtyRef.current) return;
 
+      const activeTrackingMode = trackingModeRef.current;
+      const isFastMode = activeTrackingMode === 'fast';
+      const simEnabled = activeTrackingMode === 'livesim';
       const center = map.getCenter();
-      const altitude = zoomToAltitudeMeters(map.getZoom(), center.lat);
-      const minIntervalMs = isCoarseMobile
-        ? altitude > 40_000
-          ? MOBILE_WIDE_THROTTLE_MS
-          : MOBILE_FRAME_THROTTLE_MS
-        : altitude > 40_000
-          ? WIDE_FRAME_THROTTLE_MS
-          : FRAME_THROTTLE_MS;
-      if (lastPushMs !== 0 && nowMs - lastPushMs < minIntervalMs) return;
+      const zoom = map.getZoom();
+      const altitude = zoomToAltitudeMeters(zoom, center.lat);
+      const isWideZoom = altitude > 40_000;
+      const baseIntervalMs = isFastMode
+        ? isCoarseMobile
+          ? isWideZoom
+            ? MOBILE_FAST_WIDE_THROTTLE_MS
+            : MOBILE_FAST_THROTTLE_MS
+          : isWideZoom
+            ? FAST_WIDE_THROTTLE_MS
+            : FAST_FRAME_THROTTLE_MS
+        : isCoarseMobile
+          ? isWideZoom
+            ? MOBILE_WIDE_THROTTLE_MS
+            : MOBILE_FRAME_THROTTLE_MS
+          : isWideZoom
+            ? WIDE_FRAME_THROTTLE_MS
+            : FRAME_THROTTLE_MS;
+      const densityPenaltyMs =
+        !isFastMode && trackedRef.current.size > 120
+          ? Math.min(200, Math.floor((trackedRef.current.size - 120) / 3))
+          : 0;
+      const minIntervalMs = baseIntervalMs + densityPenaltyMs;
+      if (lastPushMs !== 0 && nowMs - lastPushMs < minIntervalMs) {
+        scheduleTick();
+        return;
+      }
 
       const vehiclesSrc = map.getSource(VEHICLES_SRC) as GeoJSONSource | undefined;
       const conesSrc = map.getSource(CONES_SRC) as GeoJSONSource | undefined;
@@ -599,6 +794,7 @@ export function VehicleLayer({
       const isSatellite = mapStyleRef.current === 'satellite';
       const is3dPitch = !isSatellite && (pitchDeg > 8 || mapStyleRef.current === '3d');
       const show3dSurfaceModels =
+        !isFastMode &&
         show3dModelsRef.current &&
         Boolean(models3dSrc) &&
         is3dPitch &&
@@ -634,13 +830,10 @@ export function VehicleLayer({
       const isLongRangeLabelZoom = altitude <= LONG_RANGE_LABEL_ALTITUDE_M;
       const isUrbanLabelZoom = altitude <= URBAN_LABEL_ALTITUDE_M;
 
-      let hasPrimaryLongRange = false;
-      for (const [, it] of trackedRef.current) {
-        if (it.record.type === 'aircraft' || it.record.type === 'train') {
-          hasPrimaryLongRange = true;
-          break;
-        }
-      }
+      const hasPrimaryLongRange = hasPrimaryLongRangeRef.current;
+      const worldPx = 512 * Math.pow(2, zoom);
+      const pxPerLon = worldPx / 360;
+      const pxPerLat = pxPerLon / Math.max(0.15, Math.cos((center.lat * Math.PI) / 180));
 
       const zoomFactor =
         altitude > 1_200_000
@@ -658,6 +851,7 @@ export function VehicleLayer({
       const vehicleFeatures: GeoJSON.Feature[] = [];
       const coneFeatures: GeoJSON.Feature[] = [];
       const models3dFeatures: GeoJSON.Feature[] = [];
+      const longRangeCandidates: Array<LongRangeCandidate<GeoJSON.Feature>> = [];
       const circleCandidates: Array<{
         feature: GeoJSON.Feature;
         coneFeature?: GeoJSON.Feature;
@@ -682,25 +876,27 @@ export function VehicleLayer({
           continue;
         }
 
-        const isUrban = rec.type === 'bus' || rec.type === 'tram' || rec.type === 'metro';
-        const isTrain = rec.type === 'train';
-        const isShip = rec.type === 'ship';
-
-        if (!isSelected && !isHovered && !isExplicitlyWhitelisted) {
-          // Medium/wide view keeps only trains & aircraft when either is active; zoom in reveals urban & ships
-          if ((isUrban || (isShip && hasPrimaryLongRange)) && altitude > URBAN_ICON_ALTITUDE_M) {
-            continue;
-          }
-          if (isUrban && !isUrbanIconZoom) {
-            continue;
-          }
-          if (isTrain && !isTrainIconZoom) {
-            continue;
-          }
-          if (!isUrban && !isTrain && altitude > 3_800_000 && item.hash > 60) {
-            continue;
-          }
+        const vis = evaluateVehicleZoomVisibility({
+          record: rec,
+          altitude,
+          hasPrimaryLongRange,
+          hash: item.hash,
+          isSelected,
+          isHovered,
+          isExplicitlyWhitelisted,
+        });
+        if (!vis.visible) {
+          continue;
         }
+        const {
+          isLongDistanceBus,
+          isUrban,
+          isTrain,
+          isLongRangeSurface,
+          isShip,
+          showIcon,
+          wantsLongRangeLabel,
+        } = vis;
 
         if (
           usePaddedCull &&
@@ -715,13 +911,12 @@ export function VehicleLayer({
           continue;
         }
 
-        const simEnabled = liveSimEnabledRef.current;
         const simEntry = simEnabled ? simCacheRef.current.get(item.simRouteKey) : undefined;
         if (
           simEnabled &&
           !simEntry &&
           apiHttpBaseRef.current &&
-          (altitude <= 24_000 || isSelected) &&
+          (isSelected || altitude <= 30_000) &&
           (rec.type === 'bus' || rec.type === 'tram' || rec.type === 'train') &&
           (isSelected ||
             rec.speed > 0.5 ||
@@ -733,14 +928,17 @@ export function VehicleLayer({
           });
         }
 
-        const evalPos = evaluateVehiclePosition({
-          item,
-          nowMs,
-          liveSimEnabled: simEnabled,
-          simPath: simEntry?.path,
-          nextStopEtaMs: simEntry?.nextStopEtaMs,
-          nextStopDistMeters: simEntry?.nextStopDistMeters,
-        });
+        // In normal & fast modes, snap directly to latest GPS coordinates without interpolation/extrapolation;
+        // continuous movement animation is reserved exclusively for LiveSim.
+        const evalPos = !simEnabled
+          ? { lat: rec.lat, lon: rec.lon, heading: rec.heading, isMoving: false }
+          : evaluateVehiclePosition({
+              item,
+              nowMs,
+              liveSimEnabled: true,
+              simPath: simEntry?.path,
+              nextStopEtaMs: simEntry?.nextStopEtaMs,
+            });
         const lat = evalPos.lat;
         const lon = evalPos.lon;
         if (evalPos.isMoving) {
@@ -748,29 +946,36 @@ export function VehicleLayer({
         }
         let heading = evalPos.heading;
 
-        // Articulated rear-car kinematics: follow road/rail curves smoothly instead of cutting corners
-        const artDtSec = Math.max(0, Math.min(1, (nowMs - item.lastArticulationTimeMs) / 1000));
-        item.lastArticulationTimeMs = nowMs;
+        // Articulated rear-car kinematics: animate curves in LiveSim, or align statically to selected route in normal 3D
         let rearHeading = heading;
-        if (rec.type === 'tram' || rec.type === 'train') {
-          const effSpeed = rec.speed > 0.4 ? rec.speed : item.observedSpeedMs;
-          const wheelbaseM = rec.type === 'train' ? 22 : 8.0;
-          item.rearHeading = stepArticulatedHeading(
-            item.rearHeading,
-            heading,
-            effSpeed * artDtSec,
-            wheelbaseM,
-            rec.type === 'train' ? 16 : 22,
-          );
-          rearHeading = item.rearHeading;
+        if (!isFastMode && (rec.type === 'tram' || rec.type === 'train')) {
+          if (simEnabled) {
+            const artDtSec = Math.max(0, Math.min(1, (nowMs - item.lastArticulationTimeMs) / 1000));
+            item.lastArticulationTimeMs = nowMs;
+            const effSpeed = rec.speed > 0.4 ? rec.speed : item.observedSpeedMs;
+            const wheelbaseM = rec.type === 'train' ? 22 : 8.0;
+            item.rearHeading = stepArticulatedHeading(
+              item.rearHeading,
+              heading,
+              effSpeed * artDtSec,
+              wheelbaseM,
+              rec.type === 'train' ? 16 : 22,
+            );
+            rearHeading = item.rearHeading;
+          }
 
-          if (isSelected && selectedRouteShapeRef.current && selectedRouteShapeRef.current.length >= 2) {
+          if (
+            isSelected &&
+            selectedRouteShapeRef.current &&
+            selectedRouteShapeRef.current.length >= 2
+          ) {
             const curve = sampleRouteCurveHeadings(
               selectedRouteShapeRef.current,
               lat,
               lon,
               rec.type === 'train' ? 18 : 11,
               rec.type === 'train' ? 22 : 11,
+              heading,
             );
             if (curve) {
               heading = curve.frontHeading;
@@ -779,8 +984,8 @@ export function VehicleLayer({
           }
         }
 
-        const opBadge = resolveMapOperatorBadge(rec);
-        const metroVisual = resolveMapMetroVisual(rec);
+        const opBadge = item.opBadge;
+        const metroVisual = item.metroVisual;
         let wants3dBox = false;
         if (show3dSurfaceModels && supports3dExtrusionModel(rec.type)) {
           const maxSelectedAlt = rec.type === 'ship' ? 28_000 : SELECTED_3D_ALTITUDE_M;
@@ -795,6 +1000,21 @@ export function VehicleLayer({
           ) {
             wants3dBox = true;
             if (!isSelected) surface3dBudget--;
+            const agencyColor =
+              opBadge?.mainColor || resolveAgencyBadgeColor(rec, metroVisual?.hex);
+            const agencyCrown =
+              opBadge?.crownColor ||
+              (!opBadge
+                ? resolveOperatorLogo({
+                    vehicleType: rec.type,
+                    operator: rec.meta?.operator,
+                    callsign: rec.callsign,
+                    line: rec.meta?.routeId,
+                    routeId: rec.meta?.rawRouteId,
+                    source: rec.meta?.source,
+                  })?.crownColor
+                : undefined) ||
+              agencyColor;
             models3dFeatures.push(
               ...buildVehicle3dFeatures({
                 id,
@@ -806,62 +1026,34 @@ export function VehicleLayer({
                 isSelected,
                 isHovered,
                 shipSize: rec.meta?.shipSize,
-                mainColor: opBadge?.mainColor,
-                crownColor: opBadge?.crownColor,
+                mainColor: agencyColor,
+                crownColor: agencyCrown,
               }),
             );
           }
         }
 
         const highlightMult = isSelected ? 1.32 : isHovered ? 1.15 : 1.0;
-        const isCircleType = isUprightCircleType(rec.type) || Boolean(opBadge);
-        const is2dStreetZoom =
-          !is3dPitch &&
-          (altitude <= SURFACE_2D_VEHICLE_ALTITUDE_M || (isSelected && altitude <= 4_500));
-        const has2dSprite = rec.type === 'bus' || rec.type === 'tram' || rec.type === 'train';
-        const use2dTopDownSprite =
-          !wants3dBox && is2dStreetZoom && has2dSprite && rec.type !== 'metro';
+        const isCircleType =
+          isUprightCircleType(rec.type) ||
+          Boolean(opBadge) ||
+          (!is3dPitch && rec.type === 'train');
 
-        // When zoomed far out, aircraft & ships render as crisp lightweight dots unless selected/medium zoom
-        const showIcon =
-          isSelected ||
-          isHovered ||
-          (isUrban
-            ? isUrbanIconZoom
-            : rec.type === 'ship'
-              ? isShipIconZoom
-              : isTrain
-                ? isTrainIconZoom
-                : isLongRangeIconZoom);
-
-        let mode: 'dot' | 'circle' | 'dir' | 'none' = 'dot';
+        let mode: 'dot' | 'circle' | 'badge' | 'dir' | 'none' = 'dot';
         if (showIcon) {
           if (wants3dBox && (rec.type === 'train' || rec.type === 'ship')) {
             mode = 'none';
-          } else if (use2dTopDownSprite) {
-            mode = 'dir';
+          } else if (isCircleType) {
+            mode = opBadge ? 'circle' : 'badge';
           } else {
-            mode = isCircleType ? 'circle' : 'dir';
+            mode = 'dir';
           }
         }
 
-        // Select operator logo, Italian Metro icon, numbered circle badge, close-up 2D sprite, or default directional icon
+        // Select operator logo or default directional icon (in 2D, surface transit uses circles + heading cones)
         let spriteId = item.spriteId;
-        if (use2dTopDownSprite && mode === 'dir') {
-          spriteId =
-            rec.type === 'bus' || rec.type === 'train'
-              ? ensureCustom2dSprite(map, rec.type, opBadge?.mainColor)
-              : `veh2d:${rec.type}`;
-        } else if (mode === 'circle' && !map.hasImage(spriteId)) {
-          spriteId = opBadge
-            ? ensureOperatorSprite(map, opBadge.key)
-            : ensureNumberedCircleSprite(
-                map,
-                rec.type as 'bus' | 'tram' | 'metro',
-                item.badgeLabel,
-                metroVisual?.hex,
-                metroVisual?.fgHex,
-              );
+        if (mode === 'circle' && opBadge && !map.hasImage(spriteId)) {
+          spriteId = ensureOperatorSprite(map, opBadge.key);
           item.spriteId = spriteId;
         }
 
@@ -870,7 +1062,7 @@ export function VehicleLayer({
           zoomFactor *
           getVariantScaleMultiplier(item.variant) *
           highlightMult *
-          (use2dTopDownSprite ? 0.96 : isCircleType ? 0.88 : 0.92);
+          (isCircleType ? 0.88 : 0.92);
 
         // Aircraft airborne parallax lift & surface 3D badge clearance
         const isAirborneAircraft = rec.type === 'aircraft' && rec.altitude > 120;
@@ -885,8 +1077,8 @@ export function VehicleLayer({
           showLabelsRef.current &&
           (isSelected ||
             isHovered ||
-            use2dTopDownSprite ||
             (wants3dBox && (rec.type === 'train' || rec.type === 'ship')) ||
+            (wantsLongRangeLabel && labelBudget > 0) ||
             (!isCircleType &&
               (rec.type === 'aircraft' || rec.type === 'ship'
                 ? isLongRangeLabelZoom
@@ -896,109 +1088,52 @@ export function VehicleLayer({
           wantsLabel &&
           !isSelected &&
           !isHovered &&
-          !use2dTopDownSprite &&
           !(wants3dBox && (rec.type === 'train' || rec.type === 'ship'))
         ) {
           labelBudget--;
         }
 
+        const shouldDeoverlapLongRange =
+          isLongRangeSurface &&
+          showIcon &&
+          !wants3dBox &&
+          altitude > 14_000;
+
+        let longRangePt: { x: number; y: number } | null = null;
+        let longRangeScore = 0;
+        if (shouldDeoverlapLongRange) {
+          longRangePt = {
+            x: (lon - center.lng) * pxPerLon,
+            y: -(lat - center.lat) * pxPerLat,
+          };
+          longRangeScore = computeLongRangeOverlapScore({
+            record: rec,
+            isLongDistanceBus,
+            hash: item.hash,
+            isSelected,
+            isHovered,
+            isExplicitlyWhitelisted,
+          });
+        }
+
         let pushedCircleFeature: GeoJSON.Feature | undefined;
-        if (use2dTopDownSprite && mode === 'dir' && rec.type === 'tram') {
-          // Render two separate pivoted tram car sprites in 2D street close-up so bends follow intersections
-          const [fLat, fLon] = projectLatLonAlongHeading(lat, lon, heading, 6.2);
-          const [rLat, rLon] = projectLatLonAlongHeading(lat, lon, rearHeading, -6.2);
-          const carScale = baseScale * 0.82;
-          vehicleFeatures.push(
-            {
-              type: 'Feature',
-              geometry: { type: 'Point', coordinates: [rLon, rLat] },
-              properties: {
-                pickId: id,
-                mode: 'dir',
-                spriteId: 'veh2d:tram_rear',
-                heading: rearHeading,
-                iconScale: carScale,
-                iconOffset: [0, 0],
-                dotSize: 4.2,
-                color: CATEGORY_THEMES.tram.hex,
-                hasShadow: 0,
-                shadowRadius: 0,
-                label: '',
-                priority: isSelected ? 100 : isHovered ? 50 : 0,
-              },
-            },
-            {
-              type: 'Feature',
-              geometry: { type: 'Point', coordinates: [fLon, fLat] },
-              properties: {
-                pickId: id,
-                mode: 'dir',
-                spriteId: 'veh2d:tram_front',
-                heading,
-                iconScale: carScale,
-                iconOffset: [0, 0],
-                dotSize: 4.2,
-                color: CATEGORY_THEMES.tram.hex,
-                hasShadow: 0,
-                shadowRadius: 0,
-                label: wantsLabel ? item.badgeLabel : '',
-                priority: isSelected ? 101 : isHovered ? 51 : 1,
-              },
-            },
-          );
-        } else if (use2dTopDownSprite && mode === 'dir' && rec.type === 'train') {
-          // Render 4 articulated 2D train cars matching the 3D consist geometry along heading/rearHeading
-          const diffRear = ((rearHeading - heading + 540) % 360) - 180;
-          const h0 = heading;
-          const h1 = (heading + diffRear * 0.33 + 360) % 360;
-          const h2 = (heading + diffRear * 0.67 + 360) % 360;
-          const h3 = rearHeading;
-          const stepM = Math.max(12.2, altitude * 0.0125);
-          const carScale = baseScale * 0.78;
-          const trainColor = opBadge?.mainColor;
-          const cars: Array<{
-            part: 'front' | 'mid' | 'rear';
-            along: number;
-            hdg: number;
-            isLead?: boolean;
-          }> = [
-            { part: 'rear', along: -1.5 * stepM, hdg: h3 },
-            { part: 'mid', along: -0.5 * stepM, hdg: h2 },
-            { part: 'mid', along: 0.5 * stepM, hdg: h1 },
-            { part: 'front', along: 1.5 * stepM, hdg: h0, isLead: true },
-          ];
-          for (const car of cars) {
-            const [cLat, cLon] = projectLatLonAlongHeading(lat, lon, car.hdg, car.along);
-            vehicleFeatures.push({
-              type: 'Feature',
-              geometry: { type: 'Point', coordinates: [cLon, cLat] },
-              properties: {
-                pickId: id,
-                mode: 'dir',
-                spriteId: ensureCustom2dTrainCarSprite(map, car.part, trainColor),
-                heading: car.hdg,
-                iconScale: carScale,
-                iconOffset: [0, 0],
-                dotSize: 4.2,
-                color: trainColor || CATEGORY_THEMES.train.hex,
-                hasShadow: 0,
-                shadowRadius: 0,
-                label: car.isLead && wantsLabel ? item.badgeLabel : '',
-                priority: car.isLead
-                  ? isSelected
-                    ? 101
-                    : isHovered
-                      ? 51
-                      : 1
-                  : isSelected
-                    ? 100
-                    : isHovered
-                      ? 50
-                      : 0,
-              },
-            });
-          }
-        } else {
+        {
+          const cleanBadgeText =
+            item.badgeLabel.trim().slice(0, 5) ||
+            (rec.type === 'metro' ? 'M' : rec.type === 'tram' ? 'T' : rec.type === 'train' ? 'TR' : 'B');
+          const baseFontSize =
+            cleanBadgeText.length <= 2
+              ? 10.5
+              : cleanBadgeText.length === 3
+                ? 8.8
+                : cleanBadgeText.length === 4
+                  ? 7.5
+                  : 6.5;
+          const badgeRadius = Math.max(5.0, Math.min(11.6, 11.4 * baseScale));
+          const badgeTextSize = Math.max(5.5, Math.min(9.6, baseFontSize * (baseScale / 0.92)));
+          const badgeColor = resolveAgencyBadgeColor(rec, metroVisual?.hex);
+          const badgeFgColor = metroVisual?.fgHex || getContrastTextColor(badgeColor);
+
           pushedCircleFeature = {
             type: 'Feature',
             geometry: {
@@ -1008,33 +1143,41 @@ export function VehicleLayer({
             properties: {
               pickId: id,
               mode,
+              isSelected: isSelected ? 1 : 0,
               spriteId,
               heading: isRotatedSprite ? heading : 0,
               iconScale: baseScale,
               iconOffset: liftPx !== 0 ? [0, liftPx] : [0, 0],
-              dotSize: isSelected ? 7.5 : isHovered ? 6 : 4.2,
-              color: metroVisual?.hex || CATEGORY_THEMES[rec.type].hex,
+              badgeRadius,
+              badgeText: cleanBadgeText,
+              badgeTextSize,
+              badgeFgColor,
+              dotSize: isSelected ? 7.5 : isHovered ? 6 : isUrban && !showIcon ? 2.6 : 3.8,
+              color: badgeColor,
               hasShadow: isAirborneAircraft && mode === 'dir' ? 1 : 0,
               shadowRadius: isSelected ? 6.5 : 4.6,
-              label: wantsLabel ? item.badgeLabel : '',
+              label: wantsLabel && mode !== 'badge' ? item.badgeLabel : '',
               priority: getCirclePriority(rec.type, isSelected, isHovered),
             },
           };
-          vehicleFeatures.push(pushedCircleFeature);
+          if (!shouldDeoverlapLongRange || isSelected || isHovered || isExplicitlyWhitelisted) {
+            vehicleFeatures.push(pushedCircleFeature);
+          }
         }
 
-        // Apple/iPhone-Maps-style radial heading fan cone: always visible for trains and close-up transit circles
+        // Apple/iPhone-Maps-style radial heading fan cone: always visible for trains/long-distance coaches and close-up transit circles
         const showTrainCone =
-          rec.type === 'train' &&
+          !isFastMode &&
+          isLongRangeSurface &&
           showIcon &&
-          !wants3dBox &&
-          !use2dTopDownSprite;
+          !wants3dBox;
         const showUrbanCone =
-          rec.type !== 'train' &&
-          mode === 'circle' &&
+          !isFastMode &&
+          !isLongRangeSurface &&
+          (mode === 'circle' || mode === 'badge') &&
           (isSelected || altitude <= 8_000);
         let pushedConeFeature: GeoJSON.Feature | undefined;
-        if (showTrainCone || showUrbanCone) {
+        if ((showTrainCone || showUrbanCone) && item.coneId) {
           pushedConeFeature = {
             type: 'Feature',
             geometry: {
@@ -1042,19 +1185,34 @@ export function VehicleLayer({
               coordinates: [lon, lat],
             },
             properties: {
-              coneId: ensureHeadingConeSprite(
-                map,
-                rec.type as 'bus' | 'tram' | 'metro' | 'train',
-                metroVisual?.hex || (rec.type === 'train' ? opBadge?.mainColor : undefined),
-              ),
+              coneId: item.coneId,
               heading,
               coneScale: baseScale * (isSelected ? 1.48 : 1.32),
             },
           };
-          coneFeatures.push(pushedConeFeature);
+          if (!shouldDeoverlapLongRange || isSelected || isHovered || isExplicitlyWhitelisted) {
+            coneFeatures.push(pushedConeFeature);
+          }
         }
 
-        if (mode === 'circle' && pushedCircleFeature && altitude > CIRCLE_UNIFORM_ALTITUDE_M) {
+        if (shouldDeoverlapLongRange && longRangePt) {
+          const isPinned = isSelected || isHovered || isExplicitlyWhitelisted;
+          longRangeCandidates.push({
+            x: longRangePt.x,
+            y: longRangePt.y,
+            score: longRangeScore,
+            isPinned,
+            feature: isPinned ? undefined : pushedCircleFeature,
+            coneFeature: isPinned ? undefined : pushedConeFeature,
+          });
+        }
+
+        if (
+          (mode === 'circle' || mode === 'badge') &&
+          !isLongDistanceBus &&
+          pushedCircleFeature &&
+          altitude > CIRCLE_UNIFORM_ALTITUDE_M
+        ) {
           circleCandidates.push({
             feature: pushedCircleFeature,
             coneFeature: pushedConeFeature,
@@ -1123,6 +1281,22 @@ export function VehicleLayer({
           }
           for (let rank = 0; rank < group.length; rank++) {
             const c = group[rank];
+            const props = c.feature.properties!;
+            const demoteThreshold = altitude >= 4_200 ? 1 : 2;
+            if (
+              props.mode === 'badge' &&
+              !c.isSelected &&
+              !c.isHovered &&
+              group.length > 1 &&
+              rank >= demoteThreshold
+            ) {
+              props.mode = 'dot';
+              props.dotSize = 3.6;
+              if (c.coneFeature) {
+                c.coneFeature.properties!.coneScale = 0;
+              }
+              continue;
+            }
             const mult = computeDynamicCircleScale({
               altitudeM: altitude,
               cellCount: group.length,
@@ -1132,17 +1306,31 @@ export function VehicleLayer({
               isHovered: c.isHovered,
             });
             if (mult !== 1) {
-              c.feature.properties!.iconScale = c.baseScale * mult;
+              props.iconScale = c.baseScale * mult;
+              if (typeof props.badgeRadius === 'number') {
+                props.badgeRadius = Math.max(4.6, Math.min(11.6, props.badgeRadius * mult));
+              }
+              if (typeof props.badgeTextSize === 'number') {
+                props.badgeTextSize = Math.max(5.5, Math.min(9.6, props.badgeTextSize * mult));
+              }
               if (c.coneFeature) {
                 c.coneFeature.properties!.coneScale =
                   c.baseScale * mult * (c.isSelected ? 1.48 : 1.32);
               }
             }
             if (!c.isSelected && !c.isHovered && rank === 0 && group.length > 1) {
-              c.feature.properties!.priority = getCirclePriority(c.type, false, false) + 2;
+              props.priority = getCirclePriority(c.type, false, false) + 2;
             }
           }
         }
+      }
+
+      for (const entry of filterOverlappingLongRangeCandidates(
+        longRangeCandidates,
+        LONG_RANGE_CELL_PX,
+      )) {
+        if (entry.feature) vehicleFeatures.push(entry.feature);
+        if (entry.coneFeature) coneFeatures.push(entry.coneFeature);
       }
 
       if (!activeSelectedId && nowMs - lastTelemetryEmit > 300) {
@@ -1163,6 +1351,7 @@ export function VehicleLayer({
       // Keep running only when visible vehicles need smooth animation frames
       if (anyMoving && !isCameraInteracting) {
         dirtyRef.current = true;
+        scheduleTick();
       }
     };
 
@@ -1174,7 +1363,7 @@ export function VehicleLayer({
     };
     const endInteraction = () => {
       isCameraInteracting = false;
-      dirtyRef.current = true;
+      markDirty();
     };
     map.on('movestart', startInteraction);
     map.on('dragstart', startInteraction);
@@ -1191,16 +1380,13 @@ export function VehicleLayer({
           rafId = 0;
         }
       } else {
-        dirtyRef.current = true;
-        if (!rafId) {
-          rafId = window.requestAnimationFrame(tick);
-        }
+        markDirty();
       }
     };
     if (typeof document !== 'undefined') {
       document.addEventListener('visibilitychange', handleVisibility);
     }
-    rafId = window.requestAnimationFrame(tick);
+    scheduleTick();
 
     return () => {
       if (rafId) window.cancelAnimationFrame(rafId);
@@ -1234,33 +1420,56 @@ export function VehicleLayer({
 
     const simCache = simCacheRef.current;
     const activeSimKeys = new Set<string>();
+    let anyPrimaryLongRange = false;
 
     for (const v of vehicles) {
       incomingIds.add(v.id);
+      if (v.type === 'aircraft' || v.type === 'train' || isLongDistanceBusRecord(v)) {
+        anyPrimaryLongRange = true;
+      }
       const simRouteKey = buildVehicleSimRouteKey(v);
       activeSimKeys.add(simRouteKey);
       const existing = tracked.get(v.id);
-      const nextVariant = resolveIconVariant(v);
-      const nextBadgeLabel = extractVehicleBadgeLabel(v);
-      const opBadge = resolveMapOperatorBadge(v);
-      const metroVisual = resolveMapMetroVisual(v);
+      const metaKey = `${v.type}|${v.callsign}|${v.meta?.routeId || ''}|${v.meta?.rawRouteId || ''}|${v.meta?.operator || ''}|${v.meta?.source || ''}|${v.meta?.city || ''}`;
+      const metaUnchanged = Boolean(
+        existing &&
+          existing.metaKey === metaKey &&
+          (!existing.spriteId || map.hasImage(existing.spriteId)),
+      );
+
+      const nextVariant = metaUnchanged ? existing!.variant : resolveIconVariant(v);
+      const nextBadgeLabel = metaUnchanged ? existing!.badgeLabel : extractVehicleBadgeLabel(v);
+      const opBadge = metaUnchanged ? existing!.opBadge : resolveMapOperatorBadge(v);
+      const metroVisual = metaUnchanged ? existing!.metroVisual : resolveMapMetroVisual(v);
       const isCircle = isUprightCircleType(v.type) || Boolean(opBadge);
-      const nextSpriteId = opBadge
-        ? ensureOperatorSprite(map, opBadge.key)
-        : isCircle
-          ? ensureNumberedCircleSprite(
-              map,
-              v.type as 'bus' | 'tram' | 'metro',
-              nextBadgeLabel,
-              metroVisual?.hex,
-              metroVisual?.fgHex,
-            )
-          : `veh:${nextVariant}`;
+      const nextSpriteId = metaUnchanged
+        ? existing!.spriteId
+        : opBadge
+          ? ensureOperatorSprite(map, opBadge.key)
+          : isCircle
+            ? ''
+            : `veh:${nextVariant}`;
+      const nextConeId =
+        metaUnchanged && existing!.coneId && map.hasImage(existing!.coneId)
+          ? existing!.coneId
+          : v.type === 'bus' || v.type === 'tram' || v.type === 'metro' || v.type === 'train'
+            ? ensureHeadingConeSprite(
+                map,
+                v.type,
+                v.type === 'train'
+                  ? opBadge?.mainColor
+                  : resolveAgencyBadgeColor(v, metroVisual?.hex),
+              )
+            : '';
 
       if (existing) {
+        existing.metaKey = metaKey;
         existing.variant = nextVariant;
         existing.badgeLabel = nextBadgeLabel;
         existing.spriteId = nextSpriteId;
+        existing.coneId = nextConeId;
+        existing.opBadge = opBadge;
+        existing.metroVisual = metroVisual;
         existing.simRouteKey = simRouteKey;
 
         const gpsMoved =
@@ -1296,30 +1505,39 @@ export function VehicleLayer({
           Math.abs(v.heading - existing.record.heading) < 0.8;
 
         if (!positionUnchanged) {
-          const simEntry = liveSimEnabledRef.current ? simCache.get(simRouteKey) : undefined;
-          const curPos = evaluateVehiclePosition({
-            item: existing,
-            nowMs,
-            liveSimEnabled: liveSimEnabledRef.current,
-            simPath: simEntry?.path,
-            nextStopEtaMs: simEntry?.nextStopEtaMs,
-            nextStopDistMeters: simEntry?.nextStopDistMeters,
-          });
-          const curLat = curPos.lat;
-          const curLon = curPos.lon;
-
-          const jumpLat = Math.abs(curLat - v.lat);
-          const jumpLon = Math.abs(curLon - v.lon);
-          const snapImmediately = jumpLat > 0.2 || jumpLon > 0.2;
-
-          existing.prevHeading = existing.record.heading;
-          existing.anchorLat = v.lat;
-          existing.anchorLon = v.lon;
-          existing.anchorTimeMs = nowMs;
-          existing.offsetLat = snapImmediately ? 0 : curLat - v.lat;
-          existing.offsetLon = snapImmediately ? 0 : curLon - v.lon;
-          if (snapImmediately) {
+          if (trackingModeRef.current !== 'livesim') {
+            existing.prevHeading = v.heading;
+            existing.anchorLat = v.lat;
+            existing.anchorLon = v.lon;
+            existing.anchorTimeMs = nowMs;
+            existing.offsetLat = 0;
+            existing.offsetLon = 0;
             existing.rearHeading = v.heading;
+          } else {
+            const simEntry = liveSimEnabledRef.current ? simCache.get(simRouteKey) : undefined;
+            const curPos = evaluateVehiclePosition({
+              item: existing,
+              nowMs,
+              liveSimEnabled: liveSimEnabledRef.current,
+              simPath: simEntry?.path,
+              nextStopEtaMs: simEntry?.nextStopEtaMs,
+            });
+            const curLat = curPos.lat;
+            const curLon = curPos.lon;
+
+            const jumpLat = Math.abs(curLat - v.lat);
+            const jumpLon = Math.abs(curLon - v.lon);
+            const snapImmediately = jumpLat > 0.2 || jumpLon > 0.2;
+
+            existing.prevHeading = existing.record.heading;
+            existing.anchorLat = v.lat;
+            existing.anchorLon = v.lon;
+            existing.anchorTimeMs = nowMs;
+            existing.offsetLat = snapImmediately ? 0 : curLat - v.lat;
+            existing.offsetLon = snapImmediately ? 0 : curLon - v.lon;
+            if (snapImmediately) {
+              existing.rearHeading = v.heading;
+            }
           }
         }
         existing.record = v;
@@ -1327,9 +1545,13 @@ export function VehicleLayer({
         tracked.set(v.id, {
           record: v,
           hash: computePriorityHash(v.id),
+          metaKey,
           variant: nextVariant,
           badgeLabel: nextBadgeLabel,
           spriteId: nextSpriteId,
+          coneId: nextConeId,
+          opBadge,
+          metroVisual,
           anchorLat: v.lat,
           anchorLon: v.lon,
           anchorTimeMs: nowMs,
@@ -1352,9 +1574,10 @@ export function VehicleLayer({
         tracked.delete(id);
       }
     }
+    hasPrimaryLongRangeRef.current = anyPrimaryLongRange;
     simCache.pruneExcept(activeSimKeys);
 
-    dirtyRef.current = true;
+    markDirty();
   }, [map, vehicles]);
 
   return null;

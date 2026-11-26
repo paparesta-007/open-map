@@ -5,6 +5,7 @@ import {
   formatDelayBadge,
   formatDelayStatus,
   formatEtaLabel,
+  sortTripOptions,
   splitRouteAtVehicle,
 } from '../utils/routeFormatting';
 
@@ -58,5 +59,31 @@ describe('routeFormatting & polyline splitting', () => {
     const { passed, remaining } = splitRouteAtVehicle(shape, 41.9, 12.5);
     expect(passed).toEqual([]);
     expect(remaining).toEqual(shape);
+  });
+
+  it('sorts trip options chronologically by departureMs when sortBy is departure', () => {
+    const base = 1_700_000_000_000;
+    const options = [
+      { id: 'fast-late', modeSummary: 'train', departureMs: base + 50 * 60_000, totalDurationSec: 3 * 3600 + 59 * 60, transfers: 1 },
+      { id: 'slow-early', modeSummary: 'train', departureMs: base, totalDurationSec: 4 * 3600 + 18 * 60, transfers: 1 },
+      { id: 'bike-early', modeSummary: 'bike', departureMs: base - 10 * 60_000, totalDurationSec: 5 * 3600, transfers: 0 },
+      { id: 'tie-longer', modeSummary: 'train', departureMs: base, totalDurationSec: 4 * 3600 + 41 * 60, transfers: 1 },
+    ];
+
+    const sortedDeparture = sortTripOptions(options, 'departure', 'all');
+    expect(sortedDeparture.map((o) => o.id)).toEqual([
+      'slow-early',
+      'tie-longer',
+      'fast-late',
+      'bike-early',
+    ]);
+
+    const sortedFastest = sortTripOptions(options, 'fastest', 'all');
+    expect(sortedFastest.map((o) => o.id)).toEqual([
+      'fast-late',
+      'slow-early',
+      'tie-longer',
+      'bike-early',
+    ]);
   });
 });

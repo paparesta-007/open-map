@@ -119,6 +119,7 @@ export class FlightWorker {
   private readonly intervalMs: number;
   private readonly hubs: HubPoint[];
   private readonly getFocusPoints?: () => HubPoint[];
+  private readonly shouldPoll?: () => boolean;
   private readonly recentFetches = new Map<string, number>();
   private timer?: NodeJS.Timeout;
   private hubCursor = 0;
@@ -132,6 +133,7 @@ export class FlightWorker {
       intervalMs?: number;
       hubsRaw?: string;
       getFocusPoints?: () => HubPoint[];
+      shouldPoll?: () => boolean;
     },
   ) {
     this.store = store;
@@ -139,6 +141,7 @@ export class FlightWorker {
     this.intervalMs = Math.max(1800, options?.intervalMs ?? Number(process.env.FLIGHT_POLL_INTERVAL_MS || 2200));
     this.hubs = parseHubs(options?.hubsRaw ?? process.env.FLIGHT_GLOBAL_HUBS);
     this.getFocusPoints = options?.getFocusPoints;
+    this.shouldPoll = options?.shouldPoll;
   }
 
   start(): void {
@@ -146,8 +149,10 @@ export class FlightWorker {
     console.log(
       `[FlightWorker] Avviato (provider=${this.provider}, interval=${this.intervalMs}ms, hubs=${this.hubs.length})`,
     );
-    // Warm up Italian & European hubs immediately on boot
-    void this.warmupInitialHubs();
+    if (!this.shouldPoll || this.shouldPoll()) {
+      // Warm up Italian & European hubs immediately on boot only if aircraft are enabled
+      void this.warmupInitialHubs();
+    }
     this.timer = setInterval(() => {
       void this.pollTick();
     }, this.intervalMs);
@@ -207,6 +212,7 @@ export class FlightWorker {
 
   private async pollTick(): Promise<void> {
     if (this.isPolling) return;
+    if (this.shouldPoll && !this.shouldPoll()) return;
     this.isPolling = true;
 
     try {

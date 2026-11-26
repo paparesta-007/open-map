@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { RouteGeometryService } from '../services/routeGeometryService.js';
-import { RouteService } from '../services/routeService.js';
+import { deduplicateStationArrivals, RouteService } from '../services/routeService.js';
 import type { ViaggiatrenoService, ViaggiatrenoTrainHint } from '../services/viaggiatrenoService.js';
 import { InMemorySpatialStore } from '../store/spatialStore.js';
 import { buildCompactGtfsIndex, getZonedDayInfo } from '../utils/gtfsParser.js';
@@ -1041,5 +1041,425 @@ describe('Live Timing, Coincidence Recovery, Rail Sync & Complete Timetables', (
     expect(status!.route.previousStops).toHaveLength(2);
     expect(status!.route.upcomingStops).toHaveLength(0);
     expect(status!.route.previousStops?.every((s) => s.isPassed)).toBe(true);
+  });
+
+  it('keeps 1-minute and <6-minute transfers at major rail hubs and flags them with an at_risk banner', async () => {
+    const store = new InMemorySpatialStore(60_000);
+    const rs = new RouteService(store, [createBaseFeeds()[1]], {
+      maxStaticFeeds: 2,
+      routeGeometry: new RouteGeometryService({ enabled: false }),
+    });
+
+    const railIdx = buildCompactGtfsIndex(
+      new Map([
+        ['routes.txt', 'route_id,route_short_name,route_long_name,route_type\nR1,REG 101,Asti - Torino,2\nR2,RV 202,Torino - Milano,2\n'],
+        [
+          'stops.txt',
+          [
+            'stop_id,stop_code,stop_name,stop_lat,stop_lon',
+            'ASTI,ASTI,ASTI,44.8990,8.2070',
+            'TPN,TPN,TORINO PORTA NUOVA,45.0622,7.6782',
+            'MIL,MIL,MILANO CENTRALE,45.4860,9.2040',
+          ].join('\n'),
+        ],
+        [
+          'trips.txt',
+          [
+            'route_id,service_id,trip_id,trip_headsign,direction_id',
+            'R1,W,T_IN,TORINO PORTA NUOVA,0',
+            'R2,W,T_OUT_1M,MILANO CENTRALE,0',
+            'R2,W,T_OUT_4M,MILANO CENTRALE,0',
+          ].join('\n'),
+        ],
+      ]),
+    );
+    rs.seedStaticIndex('italia-trenitalia', railIdx);
+
+    const dayInfo = getZonedDayInfo(railIdx.agencyTimezone, TEST_BASE_MS);
+    const baseSec = Math.round((TEST_BASE_MS - dayInfo.midnightEpochMs) / 1000);
+    const caches = getInternalCaches(rs);
+
+    caches.stopScheduleCache.set('italia-trenitalia:ASTI', {
+      createdAt: Date.now(),
+      byTrip: new Map([['T_IN', { sec: baseSec + 300, seq: 1 }]]),
+    });
+    caches.stopScheduleCache.set('italia-trenitalia:TPN', {
+      createdAt: Date.now(),
+      byTrip: new Map([
+        ['T_IN', { sec: baseSec + 1800, seq: 2 }],
+        ['T_OUT_1M', { sec: baseSec + 1860, seq: 1 }], // 1 min (60s) transfer at major hub!
+        ['T_OUT_4M', { sec: baseSec + 2040, seq: 1 }], // 4 min (240s) transfer at major hub!
+      ]),
+    });
+    caches.stopScheduleCache.set('italia-trenitalia:MIL', {
+      createdAt: Date.now(),
+      byTrip: new Map([
+        ['T_OUT_1M', { sec: baseSec + 5400, seq: 2 }],
+        ['T_OUT_4M', { sec: baseSec + 5580, seq: 2 }],
+      ]),
+    });
+
+    caches.tripStopTimesCache.set('italia-trenitalia:T_IN', [
+      { stopId: 'ASTI', sequence: 1, arrivalSec: baseSec + 300 },
+      { stopId: 'TPN', sequence: 2, arrivalSec: baseSec + 1800 },
+    ]);
+    caches.tripStopTimesCache.set('italia-trenitalia:T_OUT_1M', [
+      { stopId: 'TPN', sequence: 1, arrivalSec: baseSec + 1860 },
+      { stopId: 'MIL', sequence: 2, arrivalSec: baseSec + 5400 },
+    ]);
+    caches.tripStopTimesCache.set('italia-trenitalia:T_OUT_4M', [
+      { stopId: 'TPN', sequence: 1, arrivalSec: baseSec + 2040 },
+      { stopId: 'MIL', sequence: 2, arrivalSec: baseSec + 5580 },
+    ]);
+
+    const options = await rs.queryTransitItineraries(
+      { lat: 44.8990, lon: 8.2070, label: 'Asti' },
+      { lat: 45.4860, lon: 9.2040, label: 'Milano Centrale' },
+      TEST_BASE_MS,
+    );
+
+    const opt1m = options.find((o) => o.coincidenceSummary?.headline?.includes('(1 min)'));
+    const opt4m = options.find((o) => o.coincidenceSummary?.headline?.includes('(4 min)'));
+    expect(opt1m).toBeDefined();
+    expect(opt4m).toBeDefined();
+    expect(opt1m!.coincidenceSummary?.status).toBe('at_risk');
+    expect(opt4m!.coincidenceSummary?.status).toBe('at_risk');
+  });
+
+  it('deduplicates cross-feed trains with 1-3 min scheduled skew and prefers the real delayed entry', () => {
+    const schedA = TEST_BASE_MS + 25 * 60_000; // 12:25
+    const schedB = TEST_BASE_MS + 23 * 60_000; // 12:23 (2 min skew)
+    const realB = schedB + 40 * 60_000; // 13:03 (+40m delay)
+
+    const deduped = deduplicateStationArrivals(
+      [
+        {
+          source: 'fr-sncf',
+          stopId: 'StopArea:OCE83000356',
+          tripId: 'OCESN9244F1187_F:OUI:FR:Line::87686006:83016451:7:1353:20261212',
+          vehicleId: 'sncf:1',
+          line: 'TGV',
+          destination: 'MILANO PORTA GARIBALDI',
+          movement: 'departure',
+          scheduledTimeMs: schedA,
+          realTimeMs: schedA,
+          isLive: true,
+          vehicleType: 'train',
+        },
+        {
+          source: 'italia-trenitalia',
+          stopId: '00222',
+          tripId: 'vt:9244',
+          line: 'TGV 9244',
+          destination: 'MILANO PORTA GARIBALDI',
+          movement: 'departure',
+          scheduledTimeMs: schedB,
+          realTimeMs: realB,
+          delaySec: 2400,
+          isLive: true,
+          confirmedPlatform: 'Bin. 2',
+          platformLabel: 'Bin. 2',
+          vehicleType: 'train',
+        },
+      ],
+      true,
+    );
+
+    expect(deduped).toHaveLength(1);
+    expect(deduped[0].delaySec).toBe(2400);
+    expect(deduped[0].realTimeMs).toBe(realB);
+    expect(deduped[0].line).toBe('TGV 9244');
+  });
+
+  it('keeps direct high-speed trains omitted from partial Viaggiatreno boards and prunes Pareto-dominated feeder transfers', async () => {
+    const store = new InMemorySpatialStore(60_000);
+    const hints = new Map<string, ViaggiatrenoTrainHint>();
+    for (let i = 0; i < 10; i++) {
+      hints.set(`${3000 + i}`, { trainNumber: `${3000 + i}`, category: 'REG', delaySec: 0 });
+    }
+    const partialViaggiatreno = {
+      async getStationTrainHints() {
+        return hints;
+      },
+    } as unknown as ViaggiatrenoService;
+
+    const rs = new RouteService(
+      store,
+      [
+        {
+          id: 'italia-italo',
+          operator: 'Italo',
+          city: 'Italia',
+          url: 'http://localhost/italo-vp.pb',
+          staticGtfsUrl: 'https://mock.test/italo-static.zip',
+          fixedCleanRoute: 'Italo',
+          defaultType: 'train',
+        },
+        {
+          id: 'to-gtt',
+          operator: 'GTT',
+          city: 'Torino',
+          url: 'http://localhost/gtt-vp.pb',
+          staticGtfsUrl: 'https://mock.test/gtt-static.zip',
+          defaultType: 'bus',
+        },
+      ],
+      {
+        maxStaticFeeds: 4,
+        allowViaggiatreno: true,
+        routeGeometry: new RouteGeometryService({ enabled: false }),
+        viaggiatreno: partialViaggiatreno,
+      },
+    );
+
+    rs.seedStaticIndex(
+      'italia-italo',
+      buildCompactGtfsIndex(
+        new Map([
+          ['routes.txt', 'route_id,route_short_name,route_long_name,route_type\nIT,Italo,Torino - Milano,2\n'],
+          [
+            'stops.txt',
+            [
+              'stop_id,stop_name,stop_lat,stop_lon',
+              'TPN,Torino Porta Nuova (Turin),45.0623,7.6783',
+              'TPS,Torino Porta Susa,45.0724,7.6656',
+              'MIL,Milano Centrale (Milan),45.4859,9.2043',
+            ].join('\n'),
+          ],
+          [
+            'trips.txt',
+            [
+              'route_id,service_id,trip_id,trip_headsign,direction_id',
+              'IT,W,IT_9939,Milano Centrale,0',
+            ].join('\n'),
+          ],
+        ]),
+      ),
+    );
+    rs.seedStaticIndex(
+      'to-gtt',
+      buildCompactGtfsIndex(
+        new Map([
+          ['routes.txt', 'route_id,route_short_name,route_long_name,route_type\nM1,M1,Porta Nuova - Porta Susa,1\n'],
+          [
+            'stops.txt',
+            [
+              'stop_id,stop_name,stop_lat,stop_lon',
+              'GTT_PN,METRO PORTA NUOVA,45.0625,7.6785',
+              'GTT_PS,METRO PORTA SUSA,45.0725,7.6658',
+            ].join('\n'),
+          ],
+          [
+            'trips.txt',
+            [
+              'route_id,service_id,trip_id,trip_headsign,direction_id',
+              'M1,W,M1_1,Fermi,0',
+            ].join('\n'),
+          ],
+        ]),
+      ),
+    );
+
+    const dayInfo = getZonedDayInfo('Europe/Rome', TEST_BASE_MS);
+    const baseSec = Math.round((TEST_BASE_MS - dayInfo.midnightEpochMs) / 1000);
+    const caches = getInternalCaches(rs);
+
+    caches.stopScheduleCache.set('italia-italo:TPN', {
+      createdAt: Date.now(),
+      byTrip: new Map([['IT_9939', { sec: baseSec + 900, seq: 1 }]]),
+    });
+    caches.stopScheduleCache.set('italia-italo:TPS', {
+      createdAt: Date.now(),
+      byTrip: new Map([['IT_9939', { sec: baseSec + 1380, seq: 2 }]]),
+    });
+    caches.stopScheduleCache.set('italia-italo:MIL', {
+      createdAt: Date.now(),
+      byTrip: new Map([['IT_9939', { sec: baseSec + 5400, seq: 3 }]]),
+    });
+    caches.tripStopTimesCache.set('italia-italo:IT_9939', [
+      { stopId: 'TPN', sequence: 1, arrivalSec: baseSec + 900 },
+      { stopId: 'TPS', sequence: 2, arrivalSec: baseSec + 1380 },
+      { stopId: 'MIL', sequence: 3, arrivalSec: baseSec + 5400 },
+    ]);
+
+    caches.stopScheduleCache.set('to-gtt:GTT_PN', {
+      createdAt: Date.now(),
+      byTrip: new Map([['M1_1', { sec: baseSec + 240, seq: 1 }]]),
+    });
+    caches.stopScheduleCache.set('to-gtt:GTT_PS', {
+      createdAt: Date.now(),
+      byTrip: new Map([['M1_1', { sec: baseSec + 600, seq: 2 }]]),
+    });
+    caches.tripStopTimesCache.set('to-gtt:M1_1', [
+      { stopId: 'GTT_PN', sequence: 1, arrivalSec: baseSec + 240 },
+      { stopId: 'GTT_PS', sequence: 2, arrivalSec: baseSec + 600 },
+    ]);
+
+    const options = await rs.queryTransitItineraries(
+      { lat: 45.0623, lon: 7.6783, name: 'TORINO PORTA NUOVA' },
+      { lat: 45.4859, lon: 9.2043, name: 'MILANO CENTRALE' },
+      TEST_BASE_MS,
+    );
+
+    expect(options.length).toBeGreaterThanOrEqual(1);
+    expect(options[0].transfers).toBe(0);
+    expect(options[0].legs.some((l) => l.mode === 'transit' && l.line?.includes('Italo'))).toBe(true);
+    // Dominated M1 Porta Nuova -> Porta Susa -> Italo 9939 transfer must be pruned
+    expect(options.some((o) => o.transfers > 0)).toBe(false);
+  });
+
+  it('ignores compound Italo NTV-XXXX-YYYY transfer trips and locks named rail endpoints to the requested station', async () => {
+    const store = new InMemorySpatialStore(60_000);
+    const rs = new RouteService(
+      store,
+      [
+        {
+          id: 'italia-italo',
+          operator: 'Italo',
+          city: 'Italia',
+          url: 'http://localhost/italo-vp.pb',
+          staticGtfsUrl: 'https://mock.test/italo-static.zip',
+          fixedCleanRoute: 'Italo',
+          defaultType: 'train',
+        },
+        {
+          id: 'italia-trenitalia',
+          operator: 'Trenitalia',
+          city: 'Italia',
+          url: 'http://localhost/ti-vp.pb',
+          staticGtfsUrl: 'https://mock.test/ti-static.zip',
+          defaultType: 'train',
+        },
+      ],
+      {
+        maxStaticFeeds: 4,
+        allowViaggiatreno: false,
+        routeGeometry: new RouteGeometryService({ enabled: false }),
+      },
+    );
+
+    rs.seedStaticIndex(
+      'italia-italo',
+      buildCompactGtfsIndex(
+        new Map([
+          ['routes.txt', 'route_id,route_short_name,route_long_name,route_type\nIT,Italo,Torino - Venezia,2\n'],
+          [
+            'stops.txt',
+            [
+              'stop_id,stop_name,stop_lat,stop_lon',
+              'TOP,Torino Porta Nuova (Turin),45.0623,7.6783',
+              'MC_,Milano Centrale (Milan),45.4859,9.2043',
+              'VSL,Venezia S.Lucia (Venice),45.4411,12.3210',
+            ].join('\n'),
+          ],
+          [
+            'trips.txt',
+            [
+              'route_id,service_id,trip_id,trip_headsign,direction_id',
+              'IT,W,NTV-9955-8995,Venezia S.Lucia (Venice),0',
+              'IT,W,NTV-9955-3b80ecad,Napoli Centrale,0',
+              'IT,W,NTV-8995,Venezia S.Lucia (Venice),0',
+            ].join('\n'),
+          ],
+        ]),
+      ),
+    );
+    rs.seedStaticIndex(
+      'italia-trenitalia',
+      buildCompactGtfsIndex(
+        new Map([
+          ['routes.txt', 'route_id,route_short_name,route_long_name,route_type\nR_FR,FR,Torino - Milano,2\n'],
+          [
+            'stops.txt',
+            [
+              'stop_id,stop_name,stop_lat,stop_lon',
+              'TPN,TORINO PORTA NUOVA,45.0623,7.6783',
+              'MIC,MILANO CENTRALE,45.4859,9.2043',
+              'MPG,MILANO PORTA GARIBALDI,45.4848,9.1879',
+            ].join('\n'),
+          ],
+          [
+            'trips.txt',
+            [
+              'route_id,service_id,trip_id,trip_headsign,direction_id',
+              'R_FR,W,FR_9321,MILANO PORTA GARIBALDI,0',
+            ].join('\n'),
+          ],
+        ]),
+      ),
+    );
+
+    const dayInfo = getZonedDayInfo('Europe/Rome', TEST_BASE_MS);
+    const baseSec = Math.round((TEST_BASE_MS - dayInfo.midnightEpochMs) / 1000);
+    const caches = getInternalCaches(rs);
+
+    caches.stopScheduleCache.set('italia-italo:TOP', {
+      createdAt: Date.now(),
+      byTrip: new Map([
+        ['NTV-9955-8995', { sec: baseSec + 600, seq: 1 }],
+        ['NTV-9955-3b80ecad', { sec: baseSec + 600, seq: 1 }],
+      ]),
+    });
+    caches.stopScheduleCache.set('italia-italo:MC_', {
+      createdAt: Date.now(),
+      byTrip: new Map([
+        ['NTV-9955-8995', { sec: baseSec + 4200, seq: 2 }],
+        ['NTV-9955-3b80ecad', { sec: baseSec + 4200, seq: 2 }],
+        ['NTV-8995', { sec: baseSec + 8100, seq: 1 }],
+      ]),
+    });
+    caches.stopScheduleCache.set('italia-italo:VSL', {
+      createdAt: Date.now(),
+      byTrip: new Map([
+        ['NTV-9955-8995', { sec: baseSec + 16980, seq: 3 }],
+        ['NTV-8995', { sec: baseSec + 16980, seq: 2 }],
+      ]),
+    });
+    caches.tripStopTimesCache.set('italia-italo:NTV-9955-8995', [
+      { stopId: 'TOP', sequence: 1, arrivalSec: baseSec + 600 },
+      { stopId: 'MC_', sequence: 2, arrivalSec: baseSec + 4200 },
+      { stopId: 'VSL', sequence: 3, arrivalSec: baseSec + 16980 },
+    ]);
+    caches.tripStopTimesCache.set('italia-italo:NTV-9955-3b80ecad', [
+      { stopId: 'TOP', sequence: 1, arrivalSec: baseSec + 600 },
+      { stopId: 'MC_', sequence: 2, arrivalSec: baseSec + 4200 },
+    ]);
+    caches.tripStopTimesCache.set('italia-italo:NTV-8995', [
+      { stopId: 'MC_', sequence: 1, arrivalSec: baseSec + 8100 },
+      { stopId: 'VSL', sequence: 2, arrivalSec: baseSec + 16980 },
+    ]);
+
+    caches.stopScheduleCache.set('italia-trenitalia:TPN', {
+      createdAt: Date.now(),
+      byTrip: new Map([['FR_9321', { sec: baseSec + 600, seq: 1 }]]),
+    });
+    caches.stopScheduleCache.set('italia-trenitalia:MPG', {
+      createdAt: Date.now(),
+      byTrip: new Map([['FR_9321', { sec: baseSec + 4500, seq: 2 }]]),
+    });
+    caches.tripStopTimesCache.set('italia-trenitalia:FR_9321', [
+      { stopId: 'TPN', sequence: 1, arrivalSec: baseSec + 600 },
+      { stopId: 'MPG', sequence: 2, arrivalSec: baseSec + 4500 },
+    ]);
+
+    // 1) Torino PN -> Venezia S.Lucia must build 1-transfer NTV-9955 -> NTV-8995 (not fake 0T NTV-9955-8995)
+    const toVeOptions = await rs.queryTransitItineraries(
+      { lat: 45.0623, lon: 7.6783, name: 'TORINO PORTA NUOVA' },
+      { lat: 45.4411, lon: 12.3210, name: 'VENEZIA S.LUCIA' },
+      TEST_BASE_MS,
+    );
+    expect(toVeOptions.length).toBeGreaterThanOrEqual(1);
+    expect(toVeOptions.some((o) => o.transfers === 0)).toBe(false);
+    expect(toVeOptions[0].transfers).toBe(1);
+    expect(toVeOptions[0].legs.filter((l) => l.mode === 'transit')).toHaveLength(2);
+
+    // 2) Torino PN -> Milano Centrale must NOT include FR_9321 terminating at Milano Porta Garibaldi
+    const toMiCentrale = await rs.queryTransitItineraries(
+      { lat: 45.0623, lon: 7.6783, name: 'TORINO PORTA NUOVA' },
+      { lat: 45.4859, lon: 9.2043, name: 'MILANO CENTRALE' },
+      TEST_BASE_MS,
+    );
+    expect(toMiCentrale.some((o) => o.legs.some((l) => l.tripId === 'FR_9321'))).toBe(false);
+    expect(toMiCentrale.some((o) => o.legs.some((l) => l.toName === 'MILANO PORTA GARIBALDI'))).toBe(false);
   });
 });

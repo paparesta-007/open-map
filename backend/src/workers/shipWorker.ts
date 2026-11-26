@@ -33,6 +33,7 @@ interface AISStreamMessage {
 
 interface ShipWorkerOptions {
   getFocusPoints?: () => Array<{ lat: number; lon: number }>;
+  shouldPoll?: () => boolean;
 }
 
 interface DigitrafficVesselMeta {
@@ -300,6 +301,7 @@ export function parseKystdatahusetFeatures(payload: unknown, nowMs = Date.now())
 export class ShipWorker {
   private readonly store: InMemorySpatialStore;
   private readonly getFocusPoints?: () => Array<{ lat: number; lon: number }>;
+  private readonly shouldPoll?: () => boolean;
   private readonly apiKey: string;
   private readonly boundingBoxes: number[][][];
   private ws?: WebSocket;
@@ -318,6 +320,7 @@ export class ShipWorker {
   constructor(store: InMemorySpatialStore, options?: ShipWorkerOptions) {
     this.store = store;
     this.getFocusPoints = options?.getFocusPoints;
+    this.shouldPoll = options?.shouldPoll;
     this.apiKey = (process.env.AISSTREAM_API_KEY || '').trim();
     this.boundingBoxes = parseBoundingBoxes(process.env.AISSTREAM_BOUNDING_BOXES);
   }
@@ -325,16 +328,19 @@ export class ShipWorker {
   start(): void {
     this.stopped = false;
 
+    const canPollNow = !this.shouldPoll || this.shouldPoll();
     if (this.apiKey) {
-      this.connect();
+      if (canPollNow) this.connect();
     } else {
       console.log(
         '[ShipWorker] Modalità AIS pubblica attiva (OpenWaters + Digitraffic + Kystverket; aggiungi AISSTREAM_API_KEY opzionale per stream WebSocket dedicato).',
       );
     }
 
-    void this.pollOpenWaters();
-    void this.pollNordicFeeds();
+    if (canPollNow) {
+      void this.pollOpenWaters();
+      void this.pollNordicFeeds();
+    }
 
     this.publicTimer = setInterval(() => void this.pollOpenWaters(), PUBLIC_POLL_INTERVAL_MS);
     this.publicTimer.unref();
@@ -416,6 +422,7 @@ export class ShipWorker {
 
   private async pollOpenWaters(): Promise<void> {
     if (this.stopped || this.isPollingPublic) return;
+    if (this.shouldPoll && !this.shouldPoll()) return;
     this.isPollingPublic = true;
     try {
       const boxesToQuery: Array<readonly [number, number, number, number]> = [];
@@ -476,6 +483,7 @@ export class ShipWorker {
 
   private async pollNordicFeeds(): Promise<void> {
     if (this.stopped || this.isPollingNordic) return;
+    if (this.shouldPoll && !this.shouldPoll()) return;
     this.isPollingNordic = true;
     try {
       await this.refreshDigitrafficVesselsIfNeeded();

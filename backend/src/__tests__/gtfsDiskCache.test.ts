@@ -6,7 +6,11 @@ import path from 'node:path';
 import zlib from 'node:zlib';
 import { afterEach, describe, expect, it } from 'vitest';
 import type { TransitFeedConfig } from '../config/transitFeeds.js';
-import { GtfsDiskCache } from '../services/gtfsDiskCache.js';
+import {
+  DEFAULT_GTFS_CACHE_DIR,
+  GtfsDiskCache,
+  storageKeyForGtfsUrl,
+} from '../services/gtfsDiskCache.js';
 import { RouteGeometryService } from '../services/routeGeometryService.js';
 import { RouteService } from '../services/routeService.js';
 import { InMemorySpatialStore } from '../store/spatialStore.js';
@@ -463,5 +467,58 @@ describe('GtfsDiskCache & RouteService disk index integration', () => {
       120,
     );
     expect(ok).toBe(false);
+  });
+
+  it('deduplicates cache directory & indexing for feeds sharing the same staticGtfsUrl and uses canonical backend cache path', async () => {
+    expect(DEFAULT_GTFS_CACHE_DIR.replace(/\\/g, '/').endsWith('/backend/.cache/gtfs')).toBe(true);
+    const cacheDefault = new GtfsDiskCache({ enabled: true });
+    expect(cacheDefault.cacheDir).toBe(process.env.GTFS_CACHE_DIR || DEFAULT_GTFS_CACHE_DIR);
+
+    const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'gtfs-shared-url-'));
+    tempDirs.push(tmpDir);
+
+    const srv = await startRangeZipServer(makeSampleGtfsZip('v1'), '"etag-shared"');
+    servers.push(srv);
+
+    const cache1 = new GtfsDiskCache({ cacheDir: tmpDir, enabled: true, ttlMs: 60_000 });
+
+    await cache1.saveStaticFiles(
+      'nyc-mta-123456',
+      srv.url,
+      new Map([
+        ['stops.txt', 'stop_id,stop_name,stop_lat,stop_lon\nS1,Porta Nuova,45.06,7.67\n'],
+        ['trips.txt', 'trip_id\nT100\n'],
+      ]),
+    );
+
+    const [okA, okB] = await Promise.all([
+      cache1.ensureStopTimesIndexed('nyc-mta-123456', srv.url),
+      cache1.ensureStopTimesIndexed('nyc-mta-ace', srv.url),
+    ]);
+    expect(okA).toBe(true);
+    expect(okB).toBe(true);
+
+    // Only one shared storage directory exists for both feeds
+    const expectedKey = storageKeyForGtfsUrl(srv.url);
+    const dirs = fs
+      .readdirSync(tmpDir, { withFileTypes: true })
+      .filter((d) => d.isDirectory())
+      .map((d) => d.name);
+    expect(dirs).toEqual([expectedKey]);
+
+    // Cold restart with a brand new GtfsDiskCache reads the persisted feed-url map for both feeds
+    const getsBeforeColdRead = srv.counts().getCount;
+    const cache2 = new GtfsDiskCache({ cacheDir: tmpDir, enabled: true, ttlMs: 60_000 });
+    const staticB = await cache2.loadStaticFiles('nyc-mta-ace', srv.url, ['stops.txt', 'trips.txt']);
+    expect(staticB?.get('trips.txt')).toContain('T100');
+
+    const rowsA = await cache2.lookupTripStops('nyc-mta-123456', 'T100');
+    const rowsB = await cache2.lookupTripStops('nyc-mta-ace', 'T100');
+    expect(rowsA?.length).toBe(3);
+    expect(rowsB).toEqual(rowsA);
+
+    const stopArrB = await cache2.lookupStopsArrivals('nyc-mta-ace', new Set(['S1']));
+    expect(stopArrB?.get('S1')?.get('T100')?.sec).toBe(12 * 3600);
+    expect(srv.counts().getCount).toBe(getsBeforeColdRead);
   });
 });

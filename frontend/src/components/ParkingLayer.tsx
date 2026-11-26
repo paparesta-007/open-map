@@ -149,7 +149,7 @@ export function ParkingLayer({
           maxLat: bbox.maxLat.toFixed(4),
           minLon: bbox.minLon.toFixed(4),
           maxLon: bbox.maxLon.toFixed(4),
-          max: altitude <= 4_500 ? '240' : '90',
+          max: altitude <= 4_000 ? '250' : '90',
         });
 
         const res = await fetch(`${API_HTTP_BASE}/api/parkings/bbox?${params.toString()}`, {
@@ -194,16 +194,17 @@ export function ParkingLayer({
     } catch {
       viewBounds = bbox;
     }
-
-    const visibleParkings = visible
-      ? selectParkingsForAltitude(parkings, altitude, viewBounds, selectedParkingId)
-      : [];
-
-    fcRef.current = !visible || visibleParkings.length === 0
+    const visibleParkings = selectParkingsForAltitude(
+      parkings,
+      altitude,
+      viewBounds,
+      selectedParkingId,
+    );
+    fcRef.current = !visible
       ? EMPTY_FC
       : buildParkingFeatures(visibleParkings, altitude, selectedParkingId);
 
-    if (visible && visibleParkings.length > 0 && map.getStyle() && !map.getLayer(PARKING_PINS_LAYER_ID)) {
+    if (visible && parkings.length > 0 && map.getStyle() && !map.getLayer(PARKING_PINS_LAYER_ID)) {
       try {
         ensureStaticMapSprites(map);
         ensureOverlayAnchors(map);
@@ -211,6 +212,8 @@ export function ParkingLayer({
           map.addSource(PARKING_SOURCE_ID, {
             type: 'geojson',
             data: fcRef.current,
+            maxzoom: 14,
+            buffer: 32,
           });
         }
         map.addLayer(buildParkingLayerSpec(), OVERLAY_ANCHORS.AIRPORTS);
@@ -227,12 +230,12 @@ export function ParkingLayer({
     map,
     visible,
     parkings,
+    altitude,
+    selectedParkingId,
     bbox.minLat,
     bbox.maxLat,
     bbox.minLon,
     bbox.maxLon,
-    altitude,
-    selectedParkingId,
   ]);
 
   useEffect(() => {
@@ -246,6 +249,8 @@ export function ParkingLayer({
           map.addSource(PARKING_SOURCE_ID, {
             type: 'geojson',
             data: fcRef.current,
+            maxzoom: 14,
+            buffer: 32,
           });
         }
 
@@ -272,17 +277,28 @@ export function ParkingLayer({
       }
     };
 
+    const handleStyleData = () => {
+      try {
+        if (!map.getStyle()) return;
+        if (!map.getSource(PARKING_SOURCE_ID) || !map.getLayer(PARKING_PINS_LAYER_ID)) {
+          syncLayers();
+        }
+      } catch {
+        // Ignore transient style errors during transitions
+      }
+    };
+
     if (map.getStyle()) {
       syncLayers();
     }
     map.on('style.load', syncLayers);
-    map.on('styledata', syncLayers);
+    map.on('styledata', handleStyleData);
     map.on('load', syncLayers);
     map.on('idle', onIdleEnsure);
 
     return () => {
       map.off('style.load', syncLayers);
-      map.off('styledata', syncLayers);
+      map.off('styledata', handleStyleData);
       map.off('load', syncLayers);
       map.off('idle', onIdleEnsure);
       safeRemoveLayer(map, PARKING_PINS_LAYER_ID);

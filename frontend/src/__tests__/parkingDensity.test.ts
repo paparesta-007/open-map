@@ -5,47 +5,58 @@ import {
   selectParkingsForAltitude,
 } from '../utils/parkingDensity';
 
-function makeParking(id: string, lat: number, lon: number, freeSpots: number | null = 50): ParkingRecord {
+function makeParking(
+  id: string,
+  lat: number,
+  lon: number,
+  freeSpots: number | null = null,
+  totalSpots = 150,
+): ParkingRecord {
   return {
     id,
-    source: 'torino-5t',
     name: `Parking ${id}`,
     city: 'Torino',
     lat,
     lon,
+    totalSpots,
     freeSpots,
-    occupiedSpots: 20,
-    totalSpots: 100,
-    occupancyPct: 20,
-    availability: freeSpots && freeSpots > 10 ? 'ok' : 'low',
+    occupiedSpots: freeSpots !== null ? totalSpots - freeSpots : null,
+    occupancyPct: freeSpots !== null ? Math.round(((totalSpots - freeSpots) / totalSpots) * 100) : null,
+    source: 'torino-5t',
+    availability: freeSpots !== null ? (freeSpots > 0 ? 'ok' : 'full') : 'ok',
+    tariffs: 'Oraria',
+    address: 'Via Roma',
   };
 }
 
 describe('parkingDensity zoom-based selection', () => {
   it('scales parking limit with camera altitude', () => {
-    expect(computeParkingLimitForAltitude(15_000)).toBe(8);
-    expect(computeParkingLimitForAltitude(9_000)).toBe(18);
-    expect(computeParkingLimitForAltitude(5_000)).toBe(36);
-    expect(computeParkingLimitForAltitude(2_000)).toBe(Number.POSITIVE_INFINITY);
+    expect(computeParkingLimitForAltitude(12_000)).toBe(10);
+    expect(computeParkingLimitForAltitude(5_500)).toBe(24);
+    expect(computeParkingLimitForAltitude(3_000)).toBe(60);
+    expect(computeParkingLimitForAltitude(1_500)).toBe(Number.POSITIVE_INFINITY);
   });
 
-  it('caps zoomed-out city view at 8 spatially distributed parkings while keeping selected', () => {
+  it('caps zoomed-out city view at 10 spatially distributed parkings while keeping selected and prioritizing live spots', () => {
     const view: BoundingBox = {
       minLat: 45.02,
       maxLat: 45.10,
-      minLon: 7.62,
-      maxLon: 7.72,
+      minLon: 7.63,
+      maxLon: 7.73,
     };
 
     const parkings: ParkingRecord[] = [];
-    for (let r = 0; r < 5; r++) {
-      for (let c = 0; c < 5; c++) {
+    for (let r = 0; r < 6; r++) {
+      for (let c = 0; c < 6; c++) {
+        // Some with live freeSpots, some without
+        const hasLive = (r + c) % 2 === 0;
         parkings.push(
           makeParking(
             `p-${r}-${c}`,
-            45.025 + r * 0.015,
-            7.625 + c * 0.018,
-            r === 0 ? null : (r + c) * 10,
+            45.025 + r * 0.012,
+            7.635 + c * 0.015,
+            hasLive ? 45 + r * 5 : null,
+            200,
           ),
         );
       }
@@ -54,19 +65,25 @@ describe('parkingDensity zoom-based selection', () => {
     const selectedOutlier = parkings[parkings.length - 1];
     const zoomedOut = selectParkingsForAltitude(
       parkings,
-      14_000,
+      11_000,
       view,
       selectedOutlier.id,
     );
-    expect(zoomedOut).toHaveLength(8);
+    expect(zoomedOut).toHaveLength(10);
     expect(zoomedOut.some((p) => p.id === selectedOutlier.id)).toBe(true);
 
-    // Medium zoom increases to 18
-    const medium = selectParkingsForAltitude(parkings, 9_000, view);
-    expect(medium).toHaveLength(18);
+    // Ensure spatial distribution across view (not all in one quadrant)
+    const lats = zoomedOut.map((p) => p.lat);
+    const lons = zoomedOut.map((p) => p.lon);
+    expect(Math.max(...lats) - Math.min(...lats)).toBeGreaterThan(0.03);
+    expect(Math.max(...lons) - Math.min(...lons)).toBeGreaterThan(0.04);
 
-    // Close zoom shows all 25 parkings
-    const closeUp = selectParkingsForAltitude(parkings, 2_000, view);
-    expect(closeUp).toHaveLength(25);
+    // Medium zoom increases to 24
+    const medium = selectParkingsForAltitude(parkings, 5_500, view);
+    expect(medium).toHaveLength(24);
+
+    // Close zoom shows all 36 parkings
+    const closeUp = selectParkingsForAltitude(parkings, 1_500, view);
+    expect(closeUp).toHaveLength(36);
   });
 });

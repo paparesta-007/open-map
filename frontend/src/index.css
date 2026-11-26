@@ -17,7 +17,6 @@ body,
 #root {
   width: 100%;
   height: 100%;
-  height: 100dvh;
   margin: 0;
   padding: 0;
   overflow: hidden;
@@ -81,6 +80,21 @@ body,
   box-shadow:
     0 -10px 36px rgba(15, 23, 42, 0.16),
     inset 0 1px 0 rgba(255, 255, 255, 0.94);
+}
+
+/* Lighter compositor blur on mobile so WebGL map panning stays 60fps */
+@media (max-width: 767px) {
+  .liquid-glass,
+  .liquid-glass-pill {
+    background: rgba(255, 255, 255, 0.90);
+    backdrop-filter: blur(8px);
+    -webkit-backdrop-filter: blur(8px);
+  }
+  .liquid-glass-sheet {
+    background: rgba(255, 255, 255, 0.95);
+    backdrop-filter: blur(10px);
+    -webkit-backdrop-filter: blur(10px);
+  }
 }
 
 .liquid-glass-well {
