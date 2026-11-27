@@ -51,7 +51,7 @@ export interface GtfsDiskCacheOptions {
 
 const DEFAULT_TTL_MS = Math.max(
   60_000,
-  Number(process.env.GTFS_CACHE_TTL_MS || 24 * 60 * 60 * 1000),
+  Number(process.env.GTFS_CACHE_TTL_MS || 30 * 60 * 60 * 1000),
 );
 const DEFAULT_MAX_DISK_MB = Math.max(0, Number(process.env.GTFS_CACHE_MAX_MB || 650));
 const BUCKET_COUNT = 64;
@@ -262,7 +262,58 @@ export class GtfsDiskCache {
       const gzBuf = await gzipAsync(rawBuf, { level: 6 });
       await fsp.writeFile(`${rawPath}.gz`, gzBuf);
       await fsp.unlink(rawPath);
+      // Yield between buckets so HTTP/WS requests stay responsive on low-vCPU VMs
+      await new Promise<void>((resolve) => setImmediate(resolve));
     }
+  }
+
+  /**
+   * Cleans up obsolete uncompressed `static/` folders, leftover `.tmp_*` dirs, and duplicate
+   * uncompressed `.tsv` files whenever `.tsv.gz` exists (used by the 02:00 AM nightly batch).
+   */
+  async cleanupObsoleteFiles(): Promise<number> {
+    if (!this.enabled) return 0;
+    let removed = 0;
+    try {
+      const entries = await fsp.readdir(this.cacheDir, { withFileTypes: true }).catch(() => []);
+      for (const e of entries) {
+        if (!e.isDirectory()) continue;
+        const feedRoot = path.join(this.cacheDir, e.name);
+        if (e.name.startsWith('.tmp_')) {
+          await fsp.rm(feedRoot, { recursive: true, force: true }).catch(() => undefined);
+          removed++;
+          continue;
+        }
+        // Remove raw static/*.txt if compiled index.v8.gz exists
+        const rawStaticDir = path.join(feedRoot, 'static');
+        if (fs.existsSync(path.join(feedRoot, 'index.v8.gz')) && fs.existsSync(rawStaticDir)) {
+          await fsp.rm(rawStaticDir, { recursive: true, force: true }).catch(() => undefined);
+          removed++;
+        }
+        // Remove any lingering .tmp_trips / .tmp_stops
+        for (const tmpName of ['.tmp_trips', '.tmp_stops']) {
+          const tmpPath = path.join(feedRoot, tmpName);
+          if (fs.existsSync(tmpPath)) {
+            await fsp.rm(tmpPath, { recursive: true, force: true }).catch(() => undefined);
+            removed++;
+          }
+        }
+        // Remove uncompressed .tsv if .tsv.gz exists alongside it
+        for (const sub of ['trips', 'stops']) {
+          const subDir = path.join(feedRoot, sub);
+          const files = await fsp.readdir(subDir).catch(() => []);
+          for (const f of files) {
+            if (f.endsWith('.tsv') && fs.existsSync(path.join(subDir, `${f}.gz`))) {
+              await fsp.unlink(path.join(subDir, f)).catch(() => undefined);
+              removed++;
+            }
+          }
+        }
+      }
+    } catch {
+      // Non-fatal cleanup
+    }
+    return removed;
   }
 
   private async computeDirSizeBytes(dirPath: string): Promise<number> {
@@ -577,15 +628,18 @@ export class GtfsDiskCache {
     feedId: string,
     url: string,
     headers: Record<string, string> = {},
+    forceRefresh = false,
   ): Promise<boolean> {
     if (!this.enabled || !url || url.startsWith('http://localhost')) return false;
 
     const urlStorageKey = await this.rememberFeedUrlKey(feedId, url);
-    const existingKey = await this.resolveReadKey(feedId, url);
-    const existingMeta = await this.readMeta(feedId, url);
-    if (existingMeta?.stopTimesReady) {
-      const fresh = await this.ensureMetaStillFresh(existingKey, existingMeta, url, headers);
-      if (fresh) return true;
+    if (!forceRefresh) {
+      const existingKey = await this.resolveReadKey(feedId, url);
+      const existingMeta = await this.readMeta(feedId, url);
+      if (existingMeta?.stopTimesReady) {
+        const fresh = await this.ensureMetaStillFresh(existingKey, existingMeta, url, headers);
+        if (fresh) return true;
+      }
     }
 
     const inflight = this.inFlightIndex.get(urlStorageKey);

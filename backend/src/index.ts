@@ -53,11 +53,15 @@ async function bootstrap(): Promise<void> {
   flightWorker.start();
   shipWorker.start();
   transitWorker.start();
-  scheduleWorker.start();
-  fuelPriceService.start();
+  if (process.env.ENABLE_SCHEDULE_WORKER !== 'false') {
+    scheduleWorker.start();
+  }
+  if (process.env.LAZY_FUEL_SERVICE !== 'true') {
+    fuelPriceService.start();
+  }
   parkingService.start();
   routeService.startBackgroundCacheRefresh();
-  void routeService.prewarmFeeds();
+  void routeService.prewarmFeeds(undefined, 1);
 
   const shutdown = async () => {
     flightWorker.stop();

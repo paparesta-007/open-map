@@ -76,8 +76,15 @@ interface CachedTripUpdatesFeed {
 
 const STATIC_TTL_MS = Math.max(
   60_000,
-  Number(process.env.GTFS_STATIC_TTL_MS || 24 * 60 * 60 * 1000),
-); // 24 hours (configurable for VM)
+  Number(process.env.GTFS_STATIC_TTL_MS || 30 * 60 * 60 * 1000),
+); // 30 hours so daytime clicks never re-download before the 02:00 AM nightly batch
+const GTFS_BATCH_HOUR = Math.max(
+  0,
+  Math.min(23, Number(process.env.GTFS_BATCH_HOUR ?? 2)),
+);
+const GTFS_BATCH_TIMEZONE = process.env.GTFS_BATCH_TIMEZONE || 'Europe/Rome';
+const STOPS_BBOX_CACHE_TTL_MS = 45_000;
+const STOP_ARRIVALS_CACHE_TTL_MS = 12_000;
 const TRIP_UPDATES_TTL_MS = 20_000;       // 20 seconds
 const RESOLVED_TTL_MS = 15_000;           // 15 seconds
 const STATIC_GTFS_FILES = [
@@ -828,6 +835,14 @@ export class RouteService {
     string,
     { data: VehicleRouteDetails; expiresAt: number }
   >();
+  private readonly stopsBBoxCache = new Map<
+    string,
+    { data: MapStopPin[]; expiresAt: number }
+  >();
+  private readonly stopArrivalsResponseCache = new Map<
+    string,
+    { data: StopArrivalsResponse; expiresAt: number }
+  >();
   private readonly tripVehicleSnapshotCache = new Map<
     string,
     { vehicle: VehicleRecord; expiresAt: number }
@@ -852,6 +867,8 @@ export class RouteService {
   private readonly allowViaggiatreno: boolean;
   private readonly allowNetworkGeometry: boolean;
   private backgroundRefreshTimer: NodeJS.Timeout | null = null;
+  private nightlyBatchRunning = false;
+  private lastNightlyBatchDateKey: string | null = null;
 
   constructor(
     store: InMemorySpatialStore,
@@ -883,8 +900,11 @@ export class RouteService {
    * Pre-warms and indexes static GTFS feeds on disk (and priority feeds in memory)
    * with bounded concurrency so the first vehicle or stop click is near-instant.
    */
-  async prewarmFeeds(feedIds?: string[], concurrency = 2): Promise<void> {
+  async prewarmFeeds(feedIds?: string[], concurrency = 1): Promise<void> {
     if (!this.diskCache.enabled) return;
+
+    // Clean up any legacy uncompressed static/*.txt or stale .tmp_* folders left from older builds
+    void this.diskCache.cleanupObsoleteFiles().catch(() => undefined);
 
     const envList = process.env.GTFS_PREWARM_FEEDS
       ?.split(',')
@@ -982,11 +1002,151 @@ export class RouteService {
     );
   }
 
+  /**
+   * Nightly 02:00 AM GTFS batch job:
+   * Sequentially (concurrency = 1, safe for 1 GiB VMs) downloads fresh static GTFS feeds,
+   * atomically replaces compiled index.v8.gz and compressed .tsv.gz stop_times buckets,
+   * evicts stale RAM entries, and deletes obsolete/temporary files from disk.
+   */
+  async runNightlyGtfsBatch(feedIds?: string[]): Promise<{
+    refreshed: number;
+    failed: number;
+    cleanedFiles: number;
+  }> {
+    if (!this.diskCache.enabled || this.nightlyBatchRunning) {
+      return { refreshed: 0, failed: 0, cleanedFiles: 0 };
+    }
+    this.nightlyBatchRunning = true;
+    let refreshed = 0;
+    let failed = 0;
+    let cleanedFiles = 0;
+
+    try {
+      const prioritySet = new Set(PRIORITY_PREWARM_FEED_IDS);
+      const refreshAll = process.env.GTFS_NIGHTLY_ALL === 'true';
+      const seenUrls = new Set<string>();
+      const targets: TransitFeedConfig[] = [];
+
+      const candidates: TransitFeedConfig[] = [];
+      if (feedIds && feedIds.length > 0) {
+        for (const id of feedIds) {
+          const cfg = this.feedsById.get(id);
+          if (cfg) candidates.push(cfg);
+        }
+      } else {
+        for (const cfg of this.feedsById.values()) {
+          if (refreshAll || prioritySet.has(cfg.id) || cfg.country === 'IT') {
+            candidates.push(cfg);
+          }
+        }
+        candidates.sort((a, b) => {
+          const aPrio = prioritySet.has(a.id) ? 0 : a.country === 'IT' ? 1 : 2;
+          const bPrio = prioritySet.has(b.id) ? 0 : b.country === 'IT' ? 1 : 2;
+          return aPrio - bPrio;
+        });
+      }
+
+      for (const cfg of candidates) {
+        if (!cfg.staticGtfsUrl || cfg.staticGtfsUrl.startsWith('http://localhost')) continue;
+        if (seenUrls.has(cfg.staticGtfsUrl)) continue;
+        seenUrls.add(cfg.staticGtfsUrl);
+        targets.push(cfg);
+      }
+
+      console.log(
+        `[RouteService] Avvio batch notturno GTFS (${targets.length} feed, sequenziale)...`,
+      );
+
+      for (const cfg of targets) {
+        try {
+          const files = await fetchSelectiveZipEntries(
+            cfg.staticGtfsUrl!,
+            STATIC_GTFS_FILES,
+            cfg.headers ?? {},
+            35_000,
+          );
+          if (files.size > 0) {
+            const built = buildCompactGtfsIndex(files);
+            await this.diskCache.saveCompiledIndex(
+              cfg.id,
+              cfg.staticGtfsUrl!,
+              built,
+              cfg.headers ?? {},
+            );
+            // Rebuild stop_times .tsv.gz buckets atomically and drop previous ones
+            await this.diskCache.ensureStopTimesIndexed(
+              cfg.id,
+              cfg.staticGtfsUrl!,
+              cfg.headers ?? {},
+              true,
+            );
+
+            // Evict stale RAM caches for this feed
+            if (prioritySet.has(cfg.id) && this.staticCache.size < this.maxStaticFeeds) {
+              setBoundedLru(this.staticCache, cfg.id, built, this.maxStaticFeeds);
+            } else {
+              this.staticCache.delete(cfg.id);
+            }
+            for (const key of this.stopScheduleCache.keys()) {
+              if (key.startsWith(`${cfg.id}:`)) this.stopScheduleCache.delete(key);
+            }
+            for (const key of this.tripStopTimesCache.keys()) {
+              if (key.startsWith(`${cfg.id}:`)) this.tripStopTimesCache.delete(key);
+            }
+            refreshed++;
+          } else {
+            failed++;
+          }
+        } catch {
+          failed++;
+        }
+
+        // Yield between feeds so GC & live HTTP/WS requests stay snappy on 1 GiB VMs
+        await new Promise((resolve) => setTimeout(resolve, 250));
+      }
+
+      this.resolvedCache.clear();
+      this.stopsBBoxCache.clear();
+      this.stopArrivalsResponseCache.clear();
+
+      cleanedFiles = await this.diskCache.cleanupObsoleteFiles();
+      await this.diskCache.enforceDiskBudget();
+
+      console.log(
+        `[RouteService] Batch notturno GTFS completato: ${refreshed} aggiornati, ${failed} falliti, ${cleanedFiles} file/cartelle obsoleti eliminati`,
+      );
+      return { refreshed, failed, cleanedFiles };
+    } finally {
+      this.nightlyBatchRunning = false;
+    }
+  }
+
+  private getCurrentBatchSlot(): { dateKey: string; hour: number } {
+    const parts = new Intl.DateTimeFormat('en-CA', {
+      timeZone: GTFS_BATCH_TIMEZONE,
+      year: 'numeric',
+      month: '2-digit',
+      day: '2-digit',
+      hour: '2-digit',
+      hour12: false,
+    }).formatToParts(new Date());
+    const map = new Map(parts.map((p) => [p.type, p.value]));
+    const dateKey = `${map.get('year') ?? '0000'}-${map.get('month') ?? '01'}-${map.get('day') ?? '01'}`;
+    const rawHour = Number(map.get('hour') ?? '0');
+    return { dateKey, hour: rawHour === 24 ? 0 : rawHour };
+  }
+
   startBackgroundCacheRefresh(): void {
     if (!this.diskCache.enabled || this.backgroundRefreshTimer) return;
-    this.backgroundRefreshTimer = setInterval(() => {
-      void this.prewarmFeeds();
-    }, STATIC_TTL_MS);
+    // Check every 5 minutes against Europe/Rome local clock so DST changes never drift the 02:00 AM batch
+    const checkAndRun = () => {
+      const { dateKey, hour } = this.getCurrentBatchSlot();
+      if (hour === GTFS_BATCH_HOUR && this.lastNightlyBatchDateKey !== dateKey) {
+        this.lastNightlyBatchDateKey = dateKey;
+        void this.runNightlyGtfsBatch();
+      }
+    };
+    this.backgroundRefreshTimer = setInterval(checkAndRun, 5 * 60 * 1000);
     this.backgroundRefreshTimer.unref();
   }
 
@@ -1653,6 +1813,17 @@ export class RouteService {
     // Avoid returning tens of thousands of pins when zoomed far out at continental scale
     if (latSpan > 1.35 || lonSpan > 1.85) return [];
 
+    // Fast quantized bbox cache (3 decimals ≈ 110m) so repeated pans/zooms return in <1ms
+    const cacheKey = !process.env.VITEST
+      ? `${bbox.minLat.toFixed(3)},${bbox.maxLat.toFixed(3)},${bbox.minLon.toFixed(3)},${bbox.maxLon.toFixed(3)}|${maxStops}|${regionalRailMode ? 1 : 0}`
+      : null;
+    if (cacheKey) {
+      const cached = this.stopsBBoxCache.get(cacheKey);
+      if (cached && cached.expiresAt > Date.now()) {
+        return cached.data;
+      }
+    }
+
     let feedIds = this.discoverFeedsForBBox(bbox);
     if (regionalRailMode) {
       feedIds = feedIds.filter((fid) => this.feedsById.get(fid)?.defaultType === 'train');
@@ -1793,6 +1964,15 @@ export class RouteService {
         if (d <= 65) twins++;
       }
       if (twins > 0) selected[i].twinCount = twins + 1;
+    }
+
+    if (cacheKey) {
+      setBoundedLru(
+        this.stopsBBoxCache,
+        cacheKey,
+        { data: selected, expiresAt: Date.now() + STOPS_BBOX_CACHE_TTL_MS },
+        120,
+      );
     }
 
     return selected;
@@ -5248,6 +5428,38 @@ export class RouteService {
   }
 
   async getStopArrivals(
+    stopId: string,
+    options?: {
+      feedId?: string;
+      lat?: number;
+      lon?: number;
+      name?: string;
+      includeSiblings?: boolean;
+    },
+  ): Promise<StopArrivalsResponse> {
+    const cacheKey = !process.env.VITEST
+      ? `${stopId}|${options?.feedId ?? ''}|${options?.includeSiblings ? 1 : 0}`
+      : null;
+    if (cacheKey) {
+      const cached = this.stopArrivalsResponseCache.get(cacheKey);
+      if (cached && cached.expiresAt > Date.now()) {
+        return cached.data;
+      }
+    }
+
+    const result = await this.computeStopArrivals(stopId, options);
+    if (cacheKey) {
+      setBoundedLru(
+        this.stopArrivalsResponseCache,
+        cacheKey,
+        { data: result, expiresAt: Date.now() + STOP_ARRIVALS_CACHE_TTL_MS },
+        80,
+      );
+    }
+    return result;
+  }
+
+  private async computeStopArrivals(
     stopId: string,
     options?: {
       feedId?: string;
