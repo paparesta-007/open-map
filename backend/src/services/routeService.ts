@@ -866,7 +866,9 @@ export class RouteService {
     },
   ) {
     this.store = store;
-    this.maxStaticFeeds = options?.maxStaticFeeds ?? 20;
+    this.maxStaticFeeds =
+      options?.maxStaticFeeds ??
+      Math.max(4, Number(process.env.GTFS_MAX_STATIC_FEEDS || 20));
     this.flightEnrichment = options?.flightEnrichment ?? new FlightEnrichmentService();
     this.shipEnrichment = options?.shipEnrichment ?? new ShipEnrichmentService();
     this.routeGeometry = options?.routeGeometry ?? new RouteGeometryService();
@@ -7186,8 +7188,18 @@ export class RouteService {
       try {
         if (this.diskCache.enabled) {
           let diskRows = await this.diskCache.lookupTripStops(feedCfg.id, tripId);
-          if (!diskRows && (await this.ensureDiskStopTimes(feedCfg))) {
-            diskRows = await this.diskCache.lookupTripStops(feedCfg.id, tripId);
+          if (!diskRows) {
+            const indexTask = this.ensureDiskStopTimes(feedCfg);
+            const indexedInTime = await Promise.race([
+              indexTask,
+              new Promise<boolean>((resolve) => setTimeout(() => resolve(false), 1_800)),
+            ]);
+            if (indexedInTime) {
+              diskRows = await this.diskCache.lookupTripStops(feedCfg.id, tripId);
+            } else {
+              // Indexing continues in background; return immediately so route polyline & RT stops render fast
+              return [];
+            }
           }
           if (diskRows) {
             if (diskRows.length > 0) {
@@ -7315,8 +7327,17 @@ export class RouteService {
 
     if (this.diskCache.enabled) {
       let diskMap = await this.diskCache.lookupBatchTripStops(feedCfg.id, missing);
-      if (!diskMap && (await this.ensureDiskStopTimes(feedCfg))) {
-        diskMap = await this.diskCache.lookupBatchTripStops(feedCfg.id, missing);
+      if (!diskMap) {
+        const indexTask = this.ensureDiskStopTimes(feedCfg);
+        const indexedInTime = await Promise.race([
+          indexTask,
+          new Promise<boolean>((resolve) => setTimeout(() => resolve(false), 1_800)),
+        ]);
+        if (indexedInTime) {
+          diskMap = await this.diskCache.lookupBatchTripStops(feedCfg.id, missing);
+        } else {
+          return result;
+        }
       }
       if (diskMap) {
         for (const [tid, rows] of diskMap) {
@@ -7442,8 +7463,17 @@ export class RouteService {
       try {
         if (this.diskCache.enabled) {
           let diskArrivals = await this.diskCache.lookupStopsArrivals(feedCfg.id, missing);
-          if (!diskArrivals && (await this.ensureDiskStopTimes(feedCfg))) {
-            diskArrivals = await this.diskCache.lookupStopsArrivals(feedCfg.id, missing);
+          if (!diskArrivals) {
+            const indexTask = this.ensureDiskStopTimes(feedCfg);
+            const indexedInTime = await Promise.race([
+              indexTask,
+              new Promise<boolean>((resolve) => setTimeout(() => resolve(false), 2_200)),
+            ]);
+            if (indexedInTime) {
+              diskArrivals = await this.diskCache.lookupStopsArrivals(feedCfg.id, missing);
+            } else {
+              return fetched;
+            }
           }
           if (diskArrivals) {
             for (const [sid, byTrip] of diskArrivals) {
@@ -7698,25 +7728,25 @@ export class RouteService {
 
   private async loadTripUpdates(feedCfg: TransitFeedConfig): Promise<CachedTripUpdatesFeed | null> {
     const existing = this.tripUpdatesCache.get(feedCfg.id);
-    if (existing && Date.now() - existing.fetchedAt < TRIP_UPDATES_TTL_MS) {
+    const now = Date.now();
+    if (existing && now - existing.fetchedAt < TRIP_UPDATES_TTL_MS) {
       return existing;
     }
-    if (!feedCfg.tripUpdatesUrl) return null;
+    if (!feedCfg.tripUpdatesUrl) return existing ?? null;
 
-    const inFlight = this.inFlightTripUpdates.get(feedCfg.id);
-    if (inFlight) return inFlight;
-
-    const promise = (async () => {
-      try {
-        const res = await fetch(feedCfg.tripUpdatesUrl!, {
-          headers: {
-            Accept: 'application/x-protobuf, application/octet-stream',
-            'User-Agent': 'GlobalTransit3D/1.0',
-            ...(feedCfg.headers ?? {}),
-          },
-          signal: AbortSignal.timeout(8_000),
-        });
-        if (!res.ok) return null;
+    let promise = this.inFlightTripUpdates.get(feedCfg.id);
+    if (!promise) {
+      promise = (async () => {
+        try {
+          const res = await fetch(feedCfg.tripUpdatesUrl!, {
+            headers: {
+              Accept: 'application/x-protobuf, application/octet-stream',
+              'User-Agent': 'GlobalTransit3D/1.0',
+              ...(feedCfg.headers ?? {}),
+            },
+            signal: AbortSignal.timeout(4_000),
+          });
+          if (!res.ok) return existing ?? null;
 
         const buf = new Uint8Array(await res.arrayBuffer());
         const decoded = GtfsRealtimeBindings.transit_realtime.FeedMessage.decode(buf);
@@ -7802,14 +7832,20 @@ export class RouteService {
         };
         setBoundedLru(this.tripUpdatesCache, feedCfg.id, feedData, 10);
         return feedData;
-      } catch {
-        return null;
-      } finally {
-        this.inFlightTripUpdates.delete(feedCfg.id);
-      }
-    })();
+        } catch {
+          return existing ?? null;
+        } finally {
+          this.inFlightTripUpdates.delete(feedCfg.id);
+        }
+      })();
+      this.inFlightTripUpdates.set(feedCfg.id, promise);
+    }
 
-    this.inFlightTripUpdates.set(feedCfg.id, promise);
+    // Stale-while-revalidate: if we have a recent cached feed (< 2 min), return it immediately (0 ms)
+    // while the refresh finishes in the background so vehicle/stop clicks feel instant.
+    if (existing && now - existing.fetchedAt < 120_000) {
+      return existing;
+    }
     return promise;
   }
 

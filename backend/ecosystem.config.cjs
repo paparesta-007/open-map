@@ -17,6 +17,7 @@ module.exports = {
       node_args: '--max-old-space-size=650',
       env: {
         NODE_ENV: 'production',
+        GTFS_MAX_STATIC_FEEDS: '10',
       },
     },
   ],

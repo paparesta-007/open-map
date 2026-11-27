@@ -218,7 +218,7 @@ export function GlobeViewer({
       pitch: appliedMapStyleRef.current === '3d' ? 48 : 0,
       bearing: 0,
       maxPitch: isInitialSatellite ? 0 : 75,
-      pixelRatio: Math.min(window.devicePixelRatio || 1, isTouchDevice ? 1.15 : 1.5),
+      pixelRatio: Math.min(window.devicePixelRatio || 1, 2),
       maxTileCacheSize: isTouchDevice ? 30 : 80,
       fadeDuration: 0,
       cancelPendingTileRequestsWhileZooming: true,
