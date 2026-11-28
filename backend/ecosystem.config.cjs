@@ -17,6 +17,7 @@ module.exports = {
       node_args: '--max-old-space-size=256',
       env: {
         NODE_ENV: 'production',
+        BROADCAST_INTERVAL_MS: '3000',
         GTFS_MAX_STATIC_FEEDS: '2',
         GTFS_SQLITE_ENABLED: 'true',
         GTFS_BATCH_HOUR: '2',

@@ -4,6 +4,7 @@ import cors from '@fastify/cors';
 import Fastify, { type FastifyInstance } from 'fastify';
 
 const gzipAsync = promisify(zlib.gzip);
+const brotliAsync = promisify(zlib.brotliCompress);
 import { DEFAULT_TRANSIT_FEEDS, type TransitFeedConfig } from './config/transitFeeds.js';
 import type { FlightEnrichmentService } from './services/flightEnrichmentService.js';
 import { AirportService } from './services/airportService.js';
@@ -55,20 +56,40 @@ export async function createServerApp(options?: {
     origin: corsOrigin === '*' ? true : corsOrigin.split(',').map((s) => s.trim()),
   });
 
-  // Production VM HTTP optimization: gzip compression for JSON/text payloads >= 1 KB + Cache-Control for semi-static endpoints
+  // Production VM HTTP optimization: Brotli/gzip compression for JSON/text >= 1 KB + SWR Cache-Control for Cloudflare Edge Cache
   fastify.addHook('onSend', async (request, reply, payload) => {
     const urlPath = request.url.split('?')[0];
-    if (
-      !reply.getHeader('cache-control') &&
-      (urlPath === '/api/stops/bbox' ||
+    if (request.method === 'GET' && reply.statusCode === 200 && !reply.getHeader('cache-control')) {
+      if (
+        urlPath === '/api/stops/bbox' ||
         urlPath === '/api/airports/bbox' ||
-        urlPath === '/api/lines/shape')
-    ) {
-      reply.header('cache-control', 'public, max-age=30, stale-while-revalidate=60');
+        urlPath === '/api/lines/shape' ||
+        urlPath === '/api/lines/bbox' ||
+        urlPath === '/api/lines/timetable'
+      ) {
+        reply.header('cache-control', 'public, max-age=300, stale-while-revalidate=3600');
+      } else if (
+        urlPath === '/api/parkings/bbox' ||
+        urlPath === '/api/fuel/bbox' ||
+        urlPath === '/api/micromobility/bbox' ||
+        urlPath === '/api/everyday/bbox' ||
+        urlPath === '/api/webcams/bbox'
+      ) {
+        reply.header('cache-control', 'public, max-age=60, stale-while-revalidate=300');
+      } else if (
+        urlPath === '/api/trips/status' ||
+        /^\/api\/vehicles\/[^/]+\/route$/.test(urlPath) ||
+        /^\/api\/stops\/[^/]+\/arrivals$/.test(urlPath) ||
+        /^\/api\/airports\/[^/]+\/board$/.test(urlPath)
+      ) {
+        reply.header('cache-control', 'public, max-age=10, stale-while-revalidate=30');
+      }
     }
 
     const acceptEncoding = String(request.headers['accept-encoding'] || '');
-    if (!acceptEncoding.includes('gzip') || reply.getHeader('content-encoding')) {
+    const wantsBrotli = acceptEncoding.includes('br');
+    const wantsGzip = acceptEncoding.includes('gzip');
+    if ((!wantsBrotli && !wantsGzip) || reply.getHeader('content-encoding')) {
       return payload;
     }
 
@@ -86,6 +107,16 @@ export async function createServerApp(options?: {
           ? payload
           : null;
     if (!rawBuf || rawBuf.length < 1024) return payload;
+
+    if (wantsBrotli) {
+      const compressed = await brotliAsync(rawBuf, {
+        params: { [zlib.constants.BROTLI_PARAM_QUALITY]: 4 },
+      });
+      reply.header('content-encoding', 'br');
+      reply.header('vary', 'Accept-Encoding');
+      reply.removeHeader('content-length');
+      return compressed;
+    }
 
     const compressed = await gzipAsync(rawBuf, { level: 6 });
     reply.header('content-encoding', 'gzip');

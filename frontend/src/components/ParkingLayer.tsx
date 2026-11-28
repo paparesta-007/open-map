@@ -144,11 +144,13 @@ export function ParkingLayer({
     const controller = new AbortController();
     const timer = window.setTimeout(async () => {
       try {
+        const snapDown = (v: number) => (Math.floor(v * 100) / 100).toFixed(2);
+        const snapUp = (v: number) => (Math.ceil(v * 100) / 100).toFixed(2);
         const params = new URLSearchParams({
-          minLat: bbox.minLat.toFixed(4),
-          maxLat: bbox.maxLat.toFixed(4),
-          minLon: bbox.minLon.toFixed(4),
-          maxLon: bbox.maxLon.toFixed(4),
+          minLat: snapDown(bbox.minLat),
+          maxLat: snapUp(bbox.maxLat),
+          minLon: snapDown(bbox.minLon),
+          maxLon: snapUp(bbox.maxLon),
           max: altitude <= 4_000 ? '250' : '90',
         });
 

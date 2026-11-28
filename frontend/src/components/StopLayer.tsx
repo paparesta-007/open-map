@@ -156,11 +156,13 @@ export function StopLayer({ map, bbox, altitude, selectedStopId, visible = true 
     const controller = new AbortController();
     const timer = window.setTimeout(async () => {
       try {
+        const snapDown = (v: number) => (Math.floor(v * 100) / 100).toFixed(2);
+        const snapUp = (v: number) => (Math.ceil(v * 100) / 100).toFixed(2);
         const params = new URLSearchParams({
-          minLat: queryBBox.minLat.toFixed(5),
-          maxLat: queryBBox.maxLat.toFixed(5),
-          minLon: queryBBox.minLon.toFixed(5),
-          maxLon: queryBBox.maxLon.toFixed(5),
+          minLat: snapDown(queryBBox.minLat),
+          maxLat: snapUp(queryBBox.maxLat),
+          minLon: snapDown(queryBBox.minLon),
+          maxLon: snapUp(queryBBox.maxLon),
         });
         if (onlyTrainStations) {
           params.set('onlyTrainStations', 'true');

@@ -167,11 +167,13 @@ export function FuelLayer({
     const controller = new AbortController();
     const timer = window.setTimeout(async () => {
       try {
+        const snapDown = (v: number) => (Math.floor(v * 100) / 100).toFixed(2);
+        const snapUp = (v: number) => (Math.ceil(v * 100) / 100).toFixed(2);
         const params = new URLSearchParams({
-          minLat: queryMinLat.toFixed(4),
-          maxLat: queryMaxLat.toFixed(4),
-          minLon: queryMinLon.toFixed(4),
-          maxLon: queryMaxLon.toFixed(4),
+          minLat: snapDown(queryMinLat),
+          maxLat: snapUp(queryMaxLat),
+          minLon: snapDown(queryMinLon),
+          maxLon: snapUp(queryMaxLon),
           max: altitude <= 4_000 ? '300' : '180',
         });
         if (fuelType) params.set('fuelType', fuelType);

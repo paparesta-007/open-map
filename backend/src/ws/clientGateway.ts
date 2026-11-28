@@ -272,7 +272,7 @@ export class ClientGateway {
     if (
       session.lastSnapshotSig === sig &&
       session.lastSentAt !== undefined &&
-      now - session.lastSentAt < 10_000
+      now - session.lastSentAt < 25_000
     ) {
       return;
     }
