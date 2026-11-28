@@ -15,20 +15,29 @@ describe('GtfsSqliteStore', () => {
     }
   });
 
-  it('persists CompactGtfsIndex to SQLite and queries stops, trips, shapes, and services', async () => {
+  it('persists CompactGtfsIndex to SQLite, uses R-Tree + cached prepared statements, and provides zero-bloat lazy index view', async () => {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'gtfs-sqlite-test-'));
     tmpDirs.push(dir);
 
     const store = new GtfsSqliteStore({ cacheDir: dir, enabled: true });
+    const stops = new Map<string, { name: string; code?: string; lat: number; lon: number }>([
+      ['S1', { name: 'Porta Nuova', code: '39', lat: 45.062, lon: 7.678 }],
+      ['S2', { name: 'Solferino', code: '40', lat: 45.069, lon: 7.681 }],
+      ['S3', { name: 'Far Away', lat: 46.5, lon: 9.0 }],
+    ]);
+    // Add 2,000 distributed stops to verify R-Tree index scaling and edge filtering
+    for (let i = 0; i < 2000; i++) {
+      const lat = 44.0 + (i % 50) * 0.04;
+      const lon = 7.0 + Math.floor(i / 50) * 0.05;
+      if (lat >= 45.05 && lat <= 45.08 && lon >= 7.66 && lon <= 7.7) continue;
+      stops.set(`GRID_${i}`, { name: `Stop ${i}`, lat, lon });
+    }
+
     const idx: CompactGtfsIndex = {
       routes: new Map([
         ['R1', { shortName: '59', longName: 'Piazza Solferino - Druento', routeType: 3 }],
       ]),
-      stops: new Map([
-        ['S1', { name: 'Porta Nuova', code: '39', lat: 45.062, lon: 7.678 }],
-        ['S2', { name: 'Solferino', code: '40', lat: 45.069, lon: 7.681 }],
-        ['S3', { name: 'Far Away', lat: 46.5, lon: 9.0 }],
-      ]),
+      stops,
       trips: new Map([
         ['T1', { routeId: 'R1', headsign: 'Druento', shapeId: 'SH1', directionId: 0, serviceId: 'SVC1' }],
       ]),
@@ -38,6 +47,7 @@ describe('GtfsSqliteStore', () => {
       calendar: new Map([
         ['SVC1', { days: [true, true, true, true, true, false, false], startDate: '20260101', endDate: '20261231' }],
       ]),
+      metroStopIds: new Set(['S1']),
       createdAt: Date.now(),
     };
 
@@ -46,6 +56,7 @@ describe('GtfsSqliteStore', () => {
 
     const bboxStops = store.queryStopsInBBox('torino-gtt', 45.05, 45.08, 7.66, 7.70);
     expect(bboxStops?.map((s) => s.stopId).sort()).toEqual(['S1', 'S2']);
+    expect(bboxStops?.find((s) => s.stopId === 'S1')?.isMetro).toBe(true);
 
     const ctx = store.getTripContext('torino-gtt', 'T1', '', '', 0, '');
     expect(ctx?.matchedExactTrip).toBe(true);
@@ -55,6 +66,40 @@ describe('GtfsSqliteStore', () => {
 
     const active = store.getActiveServiceIds('torino-gtt', '20261127', 4);
     expect(active?.has('SVC1')).toBe(true);
+
+    // Diagnostics & cached prepared statements
+    const diagBefore = store.getDiagnostics('torino-gtt');
+    expect(diagBefore?.hasRtree).toBe(true);
+    const stmtCountBefore = diagBefore?.cachedStatements ?? 0;
+
+    // Zero-bloat Lazy Index View + repeated query memory stability test (500 iterations)
+    const lazy = store.createLazyIndexView('torino-gtt', 'https://example.com/gtfs.zip', {
+      lat: 45.065,
+      lon: 7.68,
+    });
+    expect(lazy).not.toBeNull();
+    expect(lazy!.stops.get('S1')?.name).toBe('Porta Nuova');
+    expect(lazy!.trips.get('T1')?.routeId).toBe('R1');
+    expect(lazy!.routes.get('R1')?.shortName).toBe('59');
+    expect(lazy!.shapes.get('SH1')?.length).toBe(4);
+    expect(lazy!.metroStopIds?.has('S1')).toBe(true);
+
+    const nearbyIterIds = Array.from(lazy!.stops).map(([sid]) => sid).sort();
+    expect(nearbyIterIds).toEqual(['S1', 'S2']);
+
+    const heapBefore = process.memoryUsage().heapUsed;
+    for (let i = 0; i < 500; i++) {
+      const hits = store.queryStopsInBBox('torino-gtt', 45.05, 45.08, 7.66, 7.70);
+      if (!hits || hits.length !== 2) throw new Error('Unexpected R-Tree hit count');
+    }
+    const heapAfter = process.memoryUsage().heapUsed;
+    // 500 spatial queries should consume minimal transient heap (< 12 MB even without manual GC)
+    expect(heapAfter - heapBefore).toBeLessThan(12 * 1024 * 1024);
+
+    // Repeating same query must reuse cached prepared statements (count stabilizes quickly)
+    const diagAfter = store.getDiagnostics('torino-gtt');
+    expect(diagAfter?.cachedStatements).toBeGreaterThanOrEqual(stmtCountBefore);
+    expect(diagAfter?.cachedStatements).toBeLessThanOrEqual(16);
 
     store.closeAll();
   });

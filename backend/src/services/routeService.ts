@@ -1206,6 +1206,7 @@ export class RouteService {
 
   startBackgroundCacheRefresh(): void {
     if (!this.diskCache.enabled || this.backgroundRefreshTimer) return;
+    if (process.env.GTFS_EXTERNAL_CRON === 'true') return;
     // Check every 5 minutes against Europe/Rome local clock so DST changes never drift the 02:00 AM batch
     const checkAndRun = () => {
       const { dateKey, hour } = this.getCurrentBatchSlot();
@@ -5687,13 +5688,32 @@ export class RouteService {
       return true;
     });
 
+    const nearCenter =
+      options?.lat !== undefined && options?.lon !== undefined
+        ? { lat: options.lat, lon: options.lon }
+        : undefined;
+
     const loadedPairs = await Promise.all(
       activeFeedIds.map(async (feedId) => {
         const cfg = this.feedsById.get(feedId)!;
+        let lazyView: CompactGtfsIndex | null = null;
+        if (this.sqliteStore.enabled && this.sqliteStore.hasDatabase(feedId, cfg.staticGtfsUrl)) {
+          lazyView = this.sqliteStore.createLazyIndexView(feedId, cfg.staticGtfsUrl, nearCenter);
+          const overrides = lazyView ? this.stopTypeOverrides.get(feedId) : undefined;
+          if (lazyView && overrides) {
+            const metroIds = lazyView.metroStopIds ?? new Set<string>();
+            for (const [sid, vType] of overrides) {
+              if (vType === 'metro') metroIds.add(sid);
+            }
+            if (metroIds.size > 0) lazyView.metroStopIds = metroIds;
+          }
+        }
         const [staticIdx, tuFeed] = await Promise.all([
-          this.staticCache.has(feedId)
-            ? this.loadStaticIndex(cfg)
-            : raceWithTimeout(this.loadStaticIndex(cfg), 2_000, null),
+          lazyView
+            ? Promise.resolve(lazyView)
+            : this.staticCache.has(feedId)
+              ? this.loadStaticIndex(cfg)
+              : raceWithTimeout(this.loadStaticIndex(cfg), 2_000, null),
           raceWithTimeout(
             this.loadTripUpdates(cfg),
             1_200,

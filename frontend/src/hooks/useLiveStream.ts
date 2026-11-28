@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type {
   BoundingBox,
+  DeltaPayload,
   SnapshotPayload,
   StoreStats,
   VehicleRecord,
@@ -52,6 +53,7 @@ export function useLiveStream(initialSub: SubscriptionState) {
 
   const wsRef = useRef<WebSocket | null>(null);
   const subRef = useRef<SubscriptionState>(initialSub);
+  const vehiclesMapRef = useRef<Map<string, VehicleRecord>>(new Map());
   const reconnectAttemptRef = useRef(0);
   const reconnectTimerRef = useRef<number | null>(null);
   const disposedRef = useRef(false);
@@ -67,6 +69,7 @@ export function useLiveStream(initialSub: SubscriptionState) {
           altitude: sub.altitude,
           filters: sub.filters,
           search: sub.search,
+          delta: true,
         }),
       );
     }
@@ -114,6 +117,7 @@ export function useLiveStream(initialSub: SubscriptionState) {
             altitude: sub.altitude,
             filters: sub.filters,
             search: sub.search,
+            delta: true,
           }),
         );
       };
@@ -121,9 +125,29 @@ export function useLiveStream(initialSub: SubscriptionState) {
       ws.onmessage = (event) => {
         if (disposedRef.current) return;
         try {
-          const payload = JSON.parse(event.data as string) as SnapshotPayload;
+          const payload = JSON.parse(event.data as string) as SnapshotPayload | DeltaPayload;
           if (payload.type === 'snapshot') {
-            setVehicles(payload.vehicles.slice(0, 400));
+            const sliced = payload.vehicles.slice(0, 400);
+            const nextMap = new Map<string, VehicleRecord>();
+            for (const v of sliced) nextMap.set(v.id, v);
+            vehiclesMapRef.current = nextMap;
+            setVehicles(sliced);
+            setStats(payload.stats);
+            setLastUpdateAt(payload.timestamp);
+          } else if (payload.type === 'delta') {
+            const map = vehiclesMapRef.current;
+            for (let i = 0; i < payload.removed.length; i++) {
+              map.delete(payload.removed[i]);
+            }
+            for (let i = 0; i < payload.upserted.length; i++) {
+              const v = payload.upserted[i];
+              map.set(v.id, v);
+            }
+            const nextList = Array.from(map.values()).slice(0, 400);
+            if (map.size > 400) {
+              vehiclesMapRef.current = new Map(nextList.map((v) => [v.id, v]));
+            }
+            setVehicles(nextList);
             setStats(payload.stats);
             setLastUpdateAt(payload.timestamp);
           }

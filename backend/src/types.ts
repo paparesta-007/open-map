@@ -70,6 +70,7 @@ export interface ClientSubscribeMessage {
   altitude?: number;
   filters?: VehicleType[];
   search?: string;
+  delta?: boolean;
 }
 
 export interface RouteStopInfo {

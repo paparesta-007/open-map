@@ -21,6 +21,7 @@ module.exports = {
         GTFS_MAX_STATIC_FEEDS: '2',
         GTFS_SQLITE_ENABLED: 'true',
         GTFS_BATCH_HOUR: '2',
+        GTFS_EXTERNAL_CRON: 'true',
         LAZY_FUEL_SERVICE: 'true',
         ENABLE_SCHEDULE_WORKER: 'true',
         SCHEDULE_FEEDS_ALLOWLIST: 'milano-atm,torino-metro,roma-metro',

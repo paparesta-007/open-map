@@ -11,9 +11,13 @@ interface ClientSession {
   filters: VehicleType[];
   search?: string;
   hasSubscribed: boolean;
+  clientSupportsDelta: boolean;
+  lastVehiclesById: Map<string, string> | null;
   lastSnapshotSig?: string;
   lastSentAt?: number;
 }
+
+const IS_BUN = typeof (globalThis as { Bun?: unknown }).Bun !== 'undefined';
 
 const VALID_TYPES = new Set<VehicleType>(['aircraft', 'ship', 'train', 'metro', 'tram', 'bus']);
 const MEDIUM_VIEW_URBAN_ALTITUDE_M = 22_000;
@@ -49,9 +53,7 @@ export class ClientGateway {
     this.wss = new WebSocketServer({
       server,
       path: '/ws',
-      perMessageDeflate: {
-        threshold: 1024,
-      },
+      perMessageDeflate: IS_BUN ? false : { threshold: 1024 },
     });
     this.setupListeners();
   }
@@ -70,6 +72,8 @@ export class ClientGateway {
         altitude: 4_000_000,
         filters: ['train', 'metro', 'tram', 'bus'],
         hasSubscribed: false,
+        clientSupportsDelta: false,
+        lastVehiclesById: null,
       };
       this.clients.set(ws, session);
       this.sendSnapshot(session);
@@ -78,7 +82,17 @@ export class ClientGateway {
         try {
           const msg = JSON.parse(raw.toString()) as Partial<ClientSubscribeMessage>;
           if (msg.type === 'subscribe' && msg.bbox) {
+            const firstSub = !session.hasSubscribed;
             session.hasSubscribed = true;
+            if (typeof msg.delta === 'boolean') {
+              if (msg.delta !== session.clientSupportsDelta) {
+                session.lastVehiclesById = null;
+              }
+              session.clientSupportsDelta = msg.delta;
+            }
+            if (firstSub) {
+              session.lastVehiclesById = null;
+            }
             session.bbox = {
               minLat: Number(msg.bbox.minLat ?? -85),
               maxLat: Number(msg.bbox.maxLat ?? 85),
@@ -263,7 +277,79 @@ export class ClientGateway {
     }
 
     const now = Date.now();
-    // Lightweight signature to skip redundant WebSocket frames when nothing moved in the viewport
+    if (session.clientSupportsDelta) {
+      const nextFingerprints = new Map<string, string>();
+      const upserted: typeof vehicles = [];
+      const prevMap = session.lastVehiclesById;
+
+      for (let i = 0; i < vehicles.length; i++) {
+        const v = vehicles[i];
+        const fp = `${v.updatedAt}|${Math.round(v.lat * 1e5)}|${Math.round(v.lon * 1e5)}|${Math.round(v.heading ?? 0)}|${Math.round(v.speed ?? 0)}|${v.callsign}`;
+        nextFingerprints.set(v.id, fp);
+        if (prevMap && prevMap.get(v.id) !== fp) {
+          upserted.push(v);
+        }
+      }
+
+      if (!prevMap) {
+        session.lastVehiclesById = nextFingerprints;
+        session.lastSentAt = now;
+        session.ws.send(
+          JSON.stringify({
+            type: 'snapshot',
+            timestamp: now,
+            stats: this.store.getStats(),
+            vehicles,
+          }),
+        );
+        return;
+      }
+
+      const removed: string[] = [];
+      for (const prevId of prevMap.keys()) {
+        if (!nextFingerprints.has(prevId)) {
+          removed.push(prevId);
+        }
+      }
+
+      if (
+        upserted.length === 0 &&
+        removed.length === 0 &&
+        session.lastSentAt !== undefined &&
+        now - session.lastSentAt < 25_000
+      ) {
+        return;
+      }
+
+      session.lastVehiclesById = nextFingerprints;
+      session.lastSentAt = now;
+
+      // If almost everything changed (e.g. teleporting cities), a clean snapshot is smaller than huge upserted+removed lists
+      if (upserted.length + removed.length > Math.max(20, vehicles.length * 0.8)) {
+        session.ws.send(
+          JSON.stringify({
+            type: 'snapshot',
+            timestamp: now,
+            stats: this.store.getStats(),
+            vehicles,
+          }),
+        );
+        return;
+      }
+
+      session.ws.send(
+        JSON.stringify({
+          type: 'delta',
+          timestamp: now,
+          stats: this.store.getStats(),
+          upserted,
+          removed,
+        }),
+      );
+      return;
+    }
+
+    // Legacy snapshot-only client path
     let sig = `${vehicles.length}|`;
     for (let i = 0; i < vehicles.length; i++) {
       const v = vehicles[i];

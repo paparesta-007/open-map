@@ -69,6 +69,14 @@ export interface SnapshotPayload {
   vehicles: VehicleRecord[];
 }
 
+export interface DeltaPayload {
+  type: 'delta';
+  timestamp: number;
+  stats: StoreStats;
+  upserted: VehicleRecord[];
+  removed: string[];
+}
+
 export interface RegionPreset {
   label: string;
   lat: number;
