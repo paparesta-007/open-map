@@ -260,7 +260,7 @@ export async function createServerApp(options?: {
       req.query.onlyTrainStations === 'true' || req.query.onlyTrainStations === '1';
     const stops = await routeService.getStopsInBounds(
       { minLat, maxLat, minLon, maxLon },
-      220,
+      420,
       { onlyTrainStations },
     );
     return { stops };

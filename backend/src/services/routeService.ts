@@ -2102,14 +2102,14 @@ export class RouteService {
       dedupedStops.push(cand);
     }
 
-    // Sort by proximity to viewport center, reserving priority slots for rail/metro stations
+    // Sort rail/metro deterministically by proximity to viewport center, reserving priority slots
     // so dense bus stop grids never evict major train or metro stations at city zoom.
     const centerLat = (bbox.minLat + bbox.maxLat) / 2;
     const centerLon = (bbox.minLon + bbox.maxLon) / 2;
     const byCenterDist = (a: MapStopPin, b: MapStopPin) => {
       const da = (a.lat - centerLat) ** 2 + (a.lon - centerLon) ** 2;
       const db = (b.lat - centerLat) ** 2 + (b.lon - centerLon) ** 2;
-      return da - db;
+      return da - db || a.stopId.localeCompare(b.stopId);
     };
 
     const railAndMetro: MapStopPin[] = [];
@@ -2122,11 +2122,78 @@ export class RouteService {
       }
     }
     railAndMetro.sort(byCenterDist);
-    surfaceStops.sort(byCenterDist);
 
-    const priorityRail = railAndMetro.slice(0, Math.min(80, Math.max(25, Math.floor(maxStops * 0.45))));
+    const priorityRail = railAndMetro.slice(
+      0,
+      Math.min(110, Math.max(35, Math.floor(maxStops * 0.35))),
+    );
     const remainingSlots = Math.max(0, maxStops - priorityRail.length);
-    const selected = [...priorityRail, ...surfaceStops.slice(0, remainingSlots)];
+
+    let selectedSurface: MapStopPin[];
+    if (surfaceStops.length <= remainingSlots) {
+      surfaceStops.sort(byCenterDist);
+      selectedSurface = surfaceStops;
+    } else {
+      const targetCells = Math.max(24, Math.min(120, Math.floor(remainingSlots / 2)));
+      const area = Math.max(1e-7, (bbox.maxLat - bbox.minLat) * (bbox.maxLon - bbox.minLon));
+      const rawStep = Math.sqrt(area / targetCells);
+      const gridSteps = [0.002, 0.004, 0.008, 0.016, 0.032, 0.064];
+      const cellDeg = gridSteps.find((step) => step >= rawStep) ?? 0.064;
+
+      const buckets = new Map<string, { gx: number; gy: number; items: MapStopPin[] }>();
+      for (const s of surfaceStops) {
+        const gx = Math.floor(s.lat / cellDeg);
+        const gy = Math.floor(s.lon / cellDeg);
+        const key = `${gx},${gy}`;
+        let bucket = buckets.get(key);
+        if (!bucket) {
+          bucket = { gx, gy, items: [] };
+          buckets.set(key, bucket);
+        }
+        bucket.items.push(s);
+      }
+
+      const sortedBuckets = Array.from(buckets.entries()).sort((a, b) => {
+        const [keyA, ba] = a;
+        const [keyB, bb] = b;
+        const bLatA = (ba.gx + 0.5) * cellDeg;
+        const bLonA = (ba.gy + 0.5) * cellDeg;
+        const bLatB = (bb.gx + 0.5) * cellDeg;
+        const bLonB = (bb.gy + 0.5) * cellDeg;
+        const dA = (bLatA - centerLat) ** 2 + (bLonA - centerLon) ** 2;
+        const dB = (bLatB - centerLat) ** 2 + (bLonB - centerLon) ** 2;
+        return dA - dB || keyA.localeCompare(keyB);
+      });
+
+      for (const [, bucket] of sortedBuckets) {
+        bucket.items.sort((a, b) => {
+          const ta = a.vehicleType === 'tram' ? 0 : 1;
+          const tb = b.vehicleType === 'tram' ? 0 : 1;
+          if (ta !== tb) return ta - tb;
+          const ca = a.stopCode ? 0 : 1;
+          const cb = b.stopCode ? 0 : 1;
+          if (ca !== cb) return ca - cb;
+          return a.stopId.localeCompare(b.stopId);
+        });
+      }
+
+      selectedSurface = [];
+      let round = 0;
+      while (selectedSurface.length < remainingSlots) {
+        let pickedAny = false;
+        for (const [, bucket] of sortedBuckets) {
+          if (round < bucket.items.length) {
+            selectedSurface.push(bucket.items[round]);
+            pickedAny = true;
+            if (selectedSurface.length >= remainingSlots) break;
+          }
+        }
+        if (!pickedAny) break;
+        round++;
+      }
+    }
+
+    const selected = [...priorityRail, ...selectedSurface];
 
     // Annotate twin / opposite-side stops within 65 meters
     for (let i = 0; i < selected.length; i++) {

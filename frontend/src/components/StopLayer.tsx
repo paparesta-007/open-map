@@ -18,14 +18,6 @@ const RAIL_LABEL_MAX_ALTITUDE_M = 8_500;
 const STOP_UNIFORM_ALTITUDE_M = 1_200;
 const STOP_CROWD_CELL_PX = 52;
 
-function hashStopId(stopId: string): number {
-  let h = 0;
-  for (let i = 0; i < stopId.length; i++) {
-    h = (h * 31 + stopId.charCodeAt(i)) >>> 0;
-  }
-  return h;
-}
-
 function formatStopMapLabel(rawName: string): string {
   const trimmed = rawName.trim();
   const fermataWithId = trimmed.match(/^fermata\s+\d+\s*[-–:]\s*(.+)$/i);
@@ -293,14 +285,11 @@ export function StopLayer({ map, bbox, altitude, selectedStopId, visible = true 
               (STOP_LAYER_MAX_ALTITUDE_M - STOP_UNIFORM_ALTITUDE_M),
           );
 
-    // Group stops into approximate screen-pixel cells so dense stop clusters shrink & thin at wider zoom,
-    // then expand cleanly back to full size when zoomed in.
-    const center = map.getCenter();
+    // Group stops into world-anchored Web Mercator pixel cells at quantized zoom so dense clusters
+    // thin deterministically at wider zoom without ever flipping winners on tiny pans.
     const zoom = map.getZoom();
-    const cosLat = Math.max(0.2, Math.cos((center.lat * Math.PI) / 180));
-    const worldPx = 512 * Math.pow(2, zoom);
-    const pxPerLon = worldPx / 360;
-    const pxPerLat = (worldPx / 360) / cosLat;
+    const gridZoom = Math.max(8, Math.floor(zoom));
+    const worldPx = 512 * Math.pow(2, gridZoom);
 
     type IndexedStop = {
       stop: MapStopPin;
@@ -312,10 +301,12 @@ export function StopLayer({ map, bbox, altitude, selectedStopId, visible = true 
 
     const indexed: IndexedStop[] = stops.map((s, idx) => {
       const isSelected = s.stopId === selectedStopId;
-      const sx = (s.lon - center.lng) * pxPerLon;
-      const sy = -(s.lat - center.lat) * pxPerLat;
-      const cx = Math.floor(sx / STOP_CROWD_CELL_PX);
-      const cy = Math.floor(sy / STOP_CROWD_CELL_PX);
+      const wx = ((s.lon + 180) / 360) * worldPx;
+      const latRad = (Math.max(-85, Math.min(85, s.lat)) * Math.PI) / 180;
+      const wy =
+        ((1 - Math.log(Math.tan(latRad) + 1 / Math.cos(latRad)) / Math.PI) / 2) * worldPx;
+      const cx = Math.floor(wx / STOP_CROWD_CELL_PX);
+      const cy = Math.floor(wy / STOP_CROWD_CELL_PX);
       return {
         stop: s,
         index: idx,
@@ -337,7 +328,7 @@ export function StopLayer({ map, bbox, altitude, selectedStopId, visible = true 
       }
       for (const arr of cells.values()) {
         if (arr.length > 1) {
-          arr.sort((a, b) => b.score - a.score || a.index - b.index);
+          arr.sort((a, b) => b.score - a.score || a.stop.stopId.localeCompare(b.stop.stopId));
         }
       }
     }
@@ -352,20 +343,17 @@ export function StopLayer({ map, bbox, altitude, selectedStopId, visible = true 
       let cellRank = 0;
       if (crowdWeight > 0 && !isSelected) {
         const isSurfaceStop = s.vehicleType !== 'train' && s.vehicleType !== 'metro';
-        if (isSurfaceStop && altitude > 3_500 && hashStopId(s.stopId) % 4 === 0) {
-          continue;
-        }
         const cell = cells.get(item.cellKey);
         if (cell && cell.length > 1) {
           cellRank = cell.indexOf(item);
           if (
             isSurfaceStop &&
-            ((cellRank >= 2 && altitude > 1_800) || (cellRank >= 1 && altitude > 2_400))
+            ((cellRank >= 2 && altitude > 2_800) || (cellRank >= 1 && altitude > 4_800))
           ) {
             continue;
           }
           if (cellRank >= 1) {
-            const shrink = Math.min(0.48, 0.22 + cellRank * 0.14);
+            const shrink = Math.min(0.45, 0.18 + cellRank * 0.12);
             densityMult = 1 - crowdWeight * shrink;
           }
         }

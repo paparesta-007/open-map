@@ -24,6 +24,7 @@ describe('GtfsSqliteStore', () => {
       ['S1', { name: 'Porta Nuova', code: '39', lat: 45.062, lon: 7.678 }],
       ['S2', { name: 'Solferino', code: '40', lat: 45.069, lon: 7.681 }],
       ['S3', { name: 'Far Away', lat: 46.5, lon: 9.0 }],
+      ['S4', { name: 'San Nicolò', code: '41', lat: 45.2, lon: 7.8 }],
     ]);
     // Add 2,000 distributed stops to verify R-Tree index scaling and edge filtering
     for (let i = 0; i < 2000; i++) {
@@ -36,6 +37,8 @@ describe('GtfsSqliteStore', () => {
     const idx: CompactGtfsIndex = {
       routes: new Map([
         ['R1', { shortName: '59', longName: 'Piazza Solferino - Druento', routeType: 3 }],
+        ['R2', { shortName: '5', longName: 'Piazza Arbarello - Orbassano', routeType: 3 }],
+        ['R3', { shortName: '590', longName: 'Collegno Express', routeType: 3 }],
       ]),
       stops,
       trips: new Map([
@@ -101,17 +104,19 @@ describe('GtfsSqliteStore', () => {
     expect(diagAfter?.cachedStatements).toBeGreaterThanOrEqual(stmtCountBefore);
     expect(diagAfter?.cachedStatements).toBeLessThanOrEqual(16);
 
-    // Direct SQLite search (zero heap load)
+    // Direct SQLite search (zero heap load, FTS5 diacritic-insensitive + ranked exact routes)
     const foundStops = store.searchStops('torino-gtt', 'nuova', 'nuova', 10);
     expect(foundStops).not.toBeNull();
     expect(foundStops!.map((s) => s.stopId)).toEqual(['S1']);
     expect(foundStops![0]?.meta.name).toBe('Porta Nuova');
     expect(foundStops![0]?.isMetro).toBe(true);
 
-    const foundRoutes = store.searchRoutes('torino-gtt', '59', false, 10);
+    const foundAccentStops = store.searchStops('torino-gtt', 'nicolo', 'nicolo', 10);
+    expect(foundAccentStops?.map((s) => s.stopId)).toContain('S4');
+
+    const foundRoutes = store.searchRoutes('torino-gtt', '5', false, 10);
     expect(foundRoutes).not.toBeNull();
-    expect(foundRoutes!.map((r) => r.routeId)).toEqual(['R1']);
-    expect(foundRoutes![0]?.meta.shortName).toBe('59');
+    expect(foundRoutes!.map((r) => r.meta.shortName)).toEqual(['5', '59', '590']);
 
     store.closeAll();
   });

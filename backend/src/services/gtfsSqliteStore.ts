@@ -61,6 +61,7 @@ function openSqliteDatabase(filePath: string, readonly = false): SqliteDb {
 interface OpenDbEntry {
   db: SqliteDb;
   hasRtree: boolean;
+  hasFts: boolean;
   stmts: Map<string, SqliteStmt>;
 }
 
@@ -178,6 +179,19 @@ export class GtfsSqliteStore {
         hasRtree = false;
       }
 
+      let hasFts = false;
+      try {
+        const hasFtsTbl = db
+          .prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='stops_fts'")
+          .get();
+        const hasNameIdx = db
+          .prepare("SELECT 1 FROM sqlite_master WHERE type='index' AND name='idx_stops_name_lower'")
+          .get();
+        hasFts = hasFtsTbl && hasNameIdx ? true : this.ensureSearchIndexes(db);
+      } catch {
+        hasFts = false;
+      }
+
       if (this.openDbs.size >= this.maxOpenDbs) {
         const oldestKey = this.openDbs.keys().next().value;
         if (oldestKey) {
@@ -190,11 +204,45 @@ export class GtfsSqliteStore {
           }
         }
       }
-      const entry: OpenDbEntry = { db, hasRtree, stmts: new Map() };
+      const entry: OpenDbEntry = { db, hasRtree, hasFts, stmts: new Map() };
       this.openDbs.set(key, entry);
       return entry;
     } catch {
       return null;
+    }
+  }
+
+  private ensureSearchIndexes(db: SqliteDb): boolean {
+    try {
+      db.exec(`
+        CREATE INDEX IF NOT EXISTS idx_stops_name_lower ON stops(LOWER(name));
+        CREATE INDEX IF NOT EXISTS idx_stops_code_lower ON stops(LOWER(code));
+        CREATE INDEX IF NOT EXISTS idx_stops_metro ON stops(is_metro) WHERE is_metro = 1;
+        CREATE INDEX IF NOT EXISTS idx_routes_long_lower ON routes(LOWER(long_name));
+      `);
+    } catch {
+      // Non-fatal fallback if SQLite driver restricts expression/partial indexes
+    }
+    try {
+      const existingFts = db
+        .prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='stops_fts'")
+        .get();
+      if (!existingFts) {
+        db.exec(`
+          CREATE VIRTUAL TABLE IF NOT EXISTS stops_fts USING fts5(
+            stop_id UNINDEXED,
+            name,
+            code,
+            content='stops',
+            content_rowid='rowid',
+            tokenize='unicode61 remove_diacritics 2'
+          );
+          INSERT INTO stops_fts(stops_fts) VALUES('rebuild');
+        `);
+      }
+      return true;
+    } catch {
+      return false;
     }
   }
 
@@ -208,11 +256,14 @@ export class GtfsSqliteStore {
   }
 
   /** Exposed strictly for tests/diagnostics verifying cached prepared statement reuse & R-Tree availability. */
-  getDiagnostics(feedId: string): { hasRtree: boolean; cachedStatements: number; driver: string } | null {
+  getDiagnostics(
+    feedId: string,
+  ): { hasRtree: boolean; hasFts: boolean; cachedStatements: number; driver: string } | null {
     const entry = this.getEntry(feedId);
     if (!entry) return null;
     return {
       hasRtree: entry.hasRtree,
+      hasFts: entry.hasFts,
       cachedStatements: entry.stmts.size,
       driver: this.runtimeDriver,
     };
@@ -431,6 +482,7 @@ export class GtfsSqliteStore {
         CREATE INDEX idx_trips_route_dir ON trips(route_id, direction_id);
         CREATE INDEX idx_se_svc ON service_exceptions(service_id);
       `);
+      this.ensureSearchIndexes(db);
 
       if (!options?.forceResetStopTimes && fs.existsSync(finalPath)) {
         try {
@@ -983,12 +1035,7 @@ export class GtfsSqliteStore {
     const entry = this.getEntry(feedId);
     if (!entry) return null;
     try {
-      const like = `%${token.toLowerCase()}%`;
-      const rows = this.getStmt(
-        entry,
-        'stops_search',
-        'SELECT stop_id, code, name, desc_text, lat, lon, location_type, parent_station, is_metro FROM stops WHERE LOWER(name) LIKE ? OR LOWER(code) = ? OR LOWER(stop_id) = ? LIMIT ?',
-      ).all(like, rawLower, rawLower, limit) as Array<{
+      type RawStop = {
         stop_id: string;
         code: string | null;
         name: string;
@@ -998,20 +1045,85 @@ export class GtfsSqliteStore {
         location_type: number | null;
         parent_station: string | null;
         is_metro: number;
-      }>;
-      return rows.map((r) => ({
-        stopId: r.stop_id,
-        isMetro: r.is_metro === 1,
-        meta: {
-          name: r.name,
-          code: r.code ?? undefined,
-          desc: r.desc_text ?? undefined,
-          lat: r.lat,
-          lon: r.lon,
-          locationType: r.location_type ?? undefined,
-          parentStation: r.parent_station ?? undefined,
-        },
-      }));
+      };
+      const rowMap = new Map<string, RawStop>();
+      const ftsClean = token
+        .normalize('NFD')
+        .replace(/[\u0300-\u036f]/g, '')
+        .replace(/[^\p{L}\p{N}]+/gu, ' ')
+        .trim();
+
+      if (entry.hasFts && ftsClean.length > 0) {
+        try {
+          const ftsExpr = ftsClean
+            .split(/\s+/)
+            .filter(Boolean)
+            .map((part) => `"${part.replace(/"/g, '')}"*`)
+            .join(' ');
+          if (ftsExpr) {
+            const ftsRows = this.getStmt(
+              entry,
+              'stops_search_fts',
+              `SELECT s.stop_id, s.code, s.name, s.desc_text, s.lat, s.lon, s.location_type, s.parent_station, s.is_metro
+               FROM stops_fts f
+               JOIN stops s ON s.rowid = f.rowid
+               WHERE stops_fts MATCH ?
+               LIMIT ?`,
+            ).all(ftsExpr, limit) as RawStop[];
+            for (const r of ftsRows) rowMap.set(r.stop_id, r);
+          }
+        } catch {
+          // Fall back to standard B-Tree / LIKE query
+        }
+      }
+
+      if (rowMap.size < limit) {
+        const remaining = limit - rowMap.size;
+        const like = `%${token.toLowerCase()}%`;
+        const extraRows =
+          rowMap.size > 0
+            ? (this.getStmt(
+                entry,
+                'stops_search_exact',
+                'SELECT stop_id, code, name, desc_text, lat, lon, location_type, parent_station, is_metro FROM stops WHERE LOWER(code) = ? OR LOWER(stop_id) = ? LIMIT ?',
+              ).all(rawLower, rawLower, remaining) as RawStop[])
+            : (this.getStmt(
+                entry,
+                'stops_search',
+                'SELECT stop_id, code, name, desc_text, lat, lon, location_type, parent_station, is_metro FROM stops WHERE LOWER(name) LIKE ? OR LOWER(code) = ? OR LOWER(stop_id) = ? LIMIT ?',
+              ).all(like, rawLower, rawLower, limit) as RawStop[]);
+        for (const r of extraRows) {
+          if (!rowMap.has(r.stop_id)) rowMap.set(r.stop_id, r);
+        }
+      }
+
+      if (rowMap.size === 0 && token.trim().length > 0) {
+        const like = `%${token.toLowerCase()}%`;
+        const likeRows = this.getStmt(
+          entry,
+          'stops_search',
+          'SELECT stop_id, code, name, desc_text, lat, lon, location_type, parent_station, is_metro FROM stops WHERE LOWER(name) LIKE ? OR LOWER(code) = ? OR LOWER(stop_id) = ? LIMIT ?',
+        ).all(like, rawLower, rawLower, limit) as RawStop[];
+        for (const r of likeRows) {
+          if (!rowMap.has(r.stop_id)) rowMap.set(r.stop_id, r);
+        }
+      }
+
+      return Array.from(rowMap.values())
+        .slice(0, limit)
+        .map((r) => ({
+          stopId: r.stop_id,
+          isMetro: r.is_metro === 1,
+          meta: {
+            name: r.name,
+            code: r.code ?? undefined,
+            desc: r.desc_text ?? undefined,
+            lat: r.lat,
+            lon: r.lon,
+            locationType: r.location_type ?? undefined,
+            parentStation: r.parent_station ?? undefined,
+          },
+        }));
     } catch {
       return null;
     }
@@ -1026,6 +1138,8 @@ export class GtfsSqliteStore {
     const entry = this.getEntry(feedId);
     if (!entry) return null;
     try {
+      const upperTok = token.trim().toUpperCase();
+      const lowerTok = token.trim().toLowerCase();
       const rows = includeAllIfCityMatch
         ? (this.getStmt(
             entry,
@@ -1039,9 +1153,17 @@ export class GtfsSqliteStore {
           }>)
         : (this.getStmt(
             entry,
-            'routes_search',
-            'SELECT route_id, short_name, long_name, route_type FROM routes WHERE short_upper LIKE ? OR LOWER(long_name) LIKE ? LIMIT ?',
-          ).all(`%${token.toUpperCase()}%`, `%${token.toLowerCase()}%`, limit) as Array<{
+            'routes_search_ranked',
+            `SELECT route_id, short_name, long_name, route_type
+             FROM routes
+             WHERE short_upper LIKE ? OR LOWER(long_name) LIKE ?
+             ORDER BY CASE
+               WHEN short_upper = ? THEN 0
+               WHEN short_upper LIKE ? THEN 1
+               ELSE 2
+             END, short_upper ASC
+             LIMIT ?`,
+          ).all(`%${upperTok}%`, `%${lowerTok}%`, upperTok, `${upperTok}%`, limit) as Array<{
             route_id: string;
             short_name: string;
             long_name: string;

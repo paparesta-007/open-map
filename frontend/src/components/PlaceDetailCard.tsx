@@ -93,12 +93,12 @@ export function PlaceDetailCard({
       <div className="border-b border-neutral-100 px-5 py-4">
         <div className="flex items-start justify-between gap-3">
           <div className="min-w-0">
-            <div className="flex flex-wrap items-center gap-1.5">
+            <div className="flex flex-wrap items-center gap-2">
               <span className="inline-flex items-center gap-1.5 rounded-full border border-blue-200 bg-blue-50 px-2.5 py-0.5 text-[11.5px] font-semibold text-[#1D4ED8]">
                 <MapPin className="h-3.5 w-3.5" />
                 {kindLabel}
               </span>
-              <span className="rounded-full bg-neutral-100 px-2.5 py-0.5 text-[11.5px] font-medium tabular-nums text-[#6E6E73]">
+              <span className="font-mono text-[11px] font-medium tabular-nums text-[#8E8E93]">
                 {place.lat.toFixed(5)}, {place.lon.toFixed(5)}
               </span>
             </div>
@@ -117,8 +117,6 @@ export function PlaceDetailCard({
             <CardActionBar
               isFavorite={isFavorite}
               onToggleFavorite={onToggleFavorite}
-              onPlanFrom={onPlanFrom}
-              onPlanTo={onPlanTo}
               onShare={onShare}
               coords={{ lat: place.lat, lon: place.lon }}
             />
@@ -137,28 +135,30 @@ export function PlaceDetailCard({
 
       {/* Body */}
       <div className="flex-1 overflow-y-auto px-5 py-4 space-y-4">
-        {/* Direct Route CTA Callout */}
-        {onPlanTo && (
-          <button
-            type="button"
-            onClick={onPlanTo}
-            className="flex w-full items-center justify-between gap-3 rounded-2xl border border-blue-200/80 bg-blue-50/70 px-4 py-3 text-left transition hover:bg-blue-50 cursor-pointer"
-          >
-            <div className="flex items-center gap-3 min-w-0">
-              <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-[#007AFF] text-white shadow-xs">
-                <Navigation className="h-4 w-4" />
-              </div>
-              <div className="min-w-0">
-                <div className="text-[13.5px] font-semibold text-[#1D1D1F]">
-                  Calcola indicazioni fino a qui
-                </div>
-                <div className="truncate text-[12px] text-[#6E6E73]">
-                  Percorsi con camminata, mezzi live, treni, auto e bici
-                </div>
-              </div>
-            </div>
-            <ChevronRight className="h-4 w-4 shrink-0 text-[#007AFF]" />
-          </button>
+        {/* Quick Navigation Actions */}
+        {(onPlanTo || onPlanFrom) && (
+          <div className="grid grid-cols-2 gap-2">
+            {onPlanTo && (
+              <button
+                type="button"
+                onClick={onPlanTo}
+                className="flex items-center justify-center gap-2 rounded-2xl bg-[#007AFF] px-3.5 py-2.5 text-[13.5px] font-semibold text-white shadow-xs transition hover:bg-[#0066D6] active:scale-[0.98] cursor-pointer"
+              >
+                <Navigation className="h-4 w-4 shrink-0" />
+                <span>Vai qui</span>
+              </button>
+            )}
+            {onPlanFrom && (
+              <button
+                type="button"
+                onClick={onPlanFrom}
+                className="flex items-center justify-center gap-2 rounded-2xl border border-neutral-200/90 bg-neutral-50 px-3.5 py-2.5 text-[13.5px] font-semibold text-[#1D1D1F] transition hover:bg-neutral-100 active:scale-[0.98] cursor-pointer"
+              >
+                <Compass className="h-4 w-4 shrink-0 text-[#007AFF]" />
+                <span>Parti da qui</span>
+              </button>
+            )}
+          </div>
         )}
 
         {/* Weather, Air Quality, Pollen & Anti-Smog */}
