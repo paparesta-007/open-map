@@ -850,7 +850,7 @@ export class RouteService {
   >();
   private readonly stopsBBoxCache = new Map<
     string,
-    { data: MapStopPin[]; expiresAt: number }
+    { data: MapStopPin[]; truncated: boolean; expiresAt: number }
   >();
   private readonly stopArrivalsResponseCache = new Map<
     string,
@@ -1939,15 +1939,26 @@ export class RouteService {
    */
   async getStopsInBounds(
     bbox: BoundingBox,
-    maxStops = 200,
+    maxStops = 240,
     options?: { onlyTrainStations?: boolean },
   ): Promise<MapStopPin[]> {
+    const res = await this.getStopsInBoundsDetailed(bbox, maxStops, options);
+    return res.stops;
+  }
+
+  async getStopsInBoundsDetailed(
+    bbox: BoundingBox,
+    maxStops = 1200,
+    options?: { onlyTrainStations?: boolean },
+  ): Promise<{ stops: MapStopPin[]; partial: boolean; truncated: boolean }> {
     const latSpan = Math.abs(bbox.maxLat - bbox.minLat);
     const lonSpan = Math.abs(bbox.maxLon - bbox.minLon);
     const regionalRailMode = Boolean(options?.onlyTrainStations) || latSpan > 0.35 || lonSpan > 0.45;
 
     // Avoid returning tens of thousands of pins when zoomed far out at continental scale
-    if (latSpan > 1.35 || lonSpan > 1.85) return [];
+    if (latSpan > 1.35 || lonSpan > 1.85) {
+      return { stops: [], partial: false, truncated: false };
+    }
 
     // Fast quantized bbox cache (3 decimals ≈ 110m) so repeated pans/zooms return in <1ms
     const cacheKey = !process.env.VITEST
@@ -1956,7 +1967,7 @@ export class RouteService {
     if (cacheKey) {
       const cached = this.stopsBBoxCache.get(cacheKey);
       if (cached && cached.expiresAt > Date.now()) {
-        return cached.data;
+        return { stops: cached.data, partial: false, truncated: cached.truncated };
       }
     }
 
@@ -1964,9 +1975,12 @@ export class RouteService {
     if (regionalRailMode) {
       feedIds = feedIds.filter((fid) => this.feedsById.get(fid)?.defaultType === 'train');
     }
-    if (feedIds.length === 0) return [];
+    if (feedIds.length === 0) {
+      return { stops: [], partial: false, truncated: false };
+    }
 
     const rawStops: MapStopPin[] = [];
+    let hasPendingFeed = false;
 
     await Promise.all(
       feedIds.map(async (feedId) => {
@@ -2015,7 +2029,10 @@ export class RouteService {
         const idx = this.staticCache.has(feedId)
           ? await this.loadStaticIndex(cfg)
           : await raceWithTimeout(this.loadStaticIndex(cfg), 1_500, null);
-        if (!idx) return;
+        if (!idx) {
+          hasPendingFeed = true;
+          return;
+        }
 
         for (const [stopId, meta] of queryStopsInBBoxFromIndex(
           idx,
@@ -2046,7 +2063,9 @@ export class RouteService {
       }),
     );
 
-    if (rawStops.length === 0) return [];
+    if (rawStops.length === 0) {
+      return { stops: [], partial: hasPendingFeed, truncated: false };
+    }
 
     // Deduplicate overlapping station pins (e.g. Trenitalia + Italo + Eurostar/SNCF/DB at the same station)
     const pinPriority = (s: MapStopPin): number => {
@@ -2211,16 +2230,17 @@ export class RouteService {
       if (twins > 0) selected[i].twinCount = twins + 1;
     }
 
-    if (cacheKey) {
+    const truncated = selected.length < dedupedStops.length;
+    if (cacheKey && !hasPendingFeed) {
       setBoundedLru(
         this.stopsBBoxCache,
         cacheKey,
-        { data: selected, expiresAt: Date.now() + STOPS_BBOX_CACHE_TTL_MS },
+        { data: selected, truncated, expiresAt: Date.now() + STOPS_BBOX_CACHE_TTL_MS },
         120,
       );
     }
 
-    return selected;
+    return { stops: selected, partial: hasPendingFeed, truncated };
   }
 
   /**

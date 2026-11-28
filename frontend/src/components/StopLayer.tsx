@@ -11,7 +11,7 @@ import { ensureStaticMapSprites } from '../utils/vehicleIcons';
 
 import { API_HTTP_BASE as HTTP_BASE } from '../hooks/useStopArrivals';
 
-const STOP_LAYER_MAX_ALTITUDE_M = 8_500;
+const STOP_LAYER_MAX_ALTITUDE_M = 7_000;
 const RAIL_STATION_MAX_ALTITUDE_M = 55_000;
 const STOP_LABEL_MAX_ALTITUDE_M = 1_750;
 const RAIL_LABEL_MAX_ALTITUDE_M = 8_500;
@@ -70,6 +70,7 @@ export function StopLayer({ map, bbox, altitude, selectedStopId, visible = true 
   const fetchedCacheRef = useRef<{
     bbox: BoundingBox;
     onlyTrainStations: boolean;
+    truncated: boolean;
     fetchedAt: number;
   } | null>(null);
 
@@ -116,8 +117,12 @@ export function StopLayer({ map, bbox, altitude, selectedStopId, visible = true 
       // Fallback to provided bbox
     }
 
-    // Reuse already-fetched padded area on small pans so StopLayer doesn't spam HTTP requests
+    // Reuse already-fetched padded area on small pans, but always re-fetch when zooming into a truncated box
     const cached = fetchedCacheRef.current;
+    const viewLatSpan = Math.max(0.0001, viewBBox.maxLat - viewBBox.minLat);
+    const viewLonSpan = Math.max(0.0001, viewBBox.maxLon - viewBBox.minLon);
+    const cachedLatSpan = cached ? Math.max(0.0001, cached.bbox.maxLat - cached.bbox.minLat) : 0;
+    const cachedLonSpan = cached ? Math.max(0.0001, cached.bbox.maxLon - cached.bbox.minLon) : 0;
     if (
       cached &&
       cached.onlyTrainStations === onlyTrainStations &&
@@ -125,7 +130,9 @@ export function StopLayer({ map, bbox, altitude, selectedStopId, visible = true 
       viewBBox.minLat >= cached.bbox.minLat &&
       viewBBox.maxLat <= cached.bbox.maxLat &&
       viewBBox.minLon >= cached.bbox.minLon &&
-      viewBBox.maxLon <= cached.bbox.maxLon
+      viewBBox.maxLon <= cached.bbox.maxLon &&
+      (!cached.truncated ||
+        (viewLatSpan >= cachedLatSpan * 0.75 && viewLonSpan >= cachedLonSpan * 0.75))
     ) {
       return;
     }
@@ -150,7 +157,11 @@ export function StopLayer({ map, bbox, altitude, selectedStopId, visible = true 
     const isCoarseMobile =
       typeof window !== 'undefined' && Boolean(window.matchMedia?.('(pointer: coarse)').matches);
     const controller = new AbortController();
-    const timer = window.setTimeout(async () => {
+    let retryTimer: number | null = null;
+    let attempt = 0;
+
+    const runFetch = async () => {
+      if (controller.signal.aborted) return;
       try {
         const snapDown = (v: number) => Math.floor(v * 100) / 100;
         const snapUp = (v: number) => Math.ceil(v * 100) / 100;
@@ -172,38 +183,57 @@ export function StopLayer({ map, bbox, altitude, selectedStopId, visible = true 
         const res = await fetch(`${HTTP_BASE}/api/stops/bbox?${params.toString()}`, {
           signal: controller.signal,
         });
-        if (!res.ok) return;
-        const json = (await res.json()) as { stops?: MapStopPin[] };
-        if (!controller.signal.aborted) {
-          const nextStops = json.stops ?? [];
-          if (nextStops.length > 0 || onlyTrainStations) {
-            fetchedCacheRef.current = {
-              bbox: snappedBBox,
-              onlyTrainStations,
-              fetchedAt: Date.now(),
-            };
-          }
-          setStops((prev) => {
-            if (nextStops.length > 0 || onlyTrainStations) return nextStops;
-            // Avoid wiping existing urban stops inside the current viewport on transient empty backend timeouts
-            const hasLocalPrev = prev.some(
-              (s) =>
-                s.lat >= snappedBBox.minLat &&
-                s.lat <= snappedBBox.maxLat &&
-                s.lon >= snappedBBox.minLon &&
-                s.lon <= snappedBBox.maxLon,
-            );
-            return hasLocalPrev ? prev : nextStops;
-          });
+        if (!res.ok || controller.signal.aborted) return;
+        const json = (await res.json()) as {
+          stops?: MapStopPin[];
+          partial?: boolean;
+          truncated?: boolean;
+        };
+        if (controller.signal.aborted) return;
+
+        const nextStops = json.stops ?? [];
+        const isPartial = Boolean(json.partial);
+        if (!isPartial && (nextStops.length > 0 || onlyTrainStations)) {
+          fetchedCacheRef.current = {
+            bbox: snappedBBox,
+            onlyTrainStations,
+            truncated: Boolean(json.truncated),
+            fetchedAt: Date.now(),
+          };
+        }
+
+        setStops((prev) => {
+          if (nextStops.length > 0 || onlyTrainStations) return nextStops;
+          // Avoid wiping existing urban stops inside the current viewport on transient empty backend timeouts
+          const hasLocalPrev = prev.some(
+            (s) =>
+              s.lat >= snappedBBox.minLat &&
+              s.lat <= snappedBBox.maxLat &&
+              s.lon >= snappedBBox.minLon &&
+              s.lon <= snappedBBox.maxLon,
+          );
+          return hasLocalPrev ? prev : nextStops;
+        });
+
+        if (isPartial && attempt < 6 && !controller.signal.aborted) {
+          attempt += 1;
+          retryTimer = window.setTimeout(() => {
+            void runFetch();
+          }, 2_000);
         }
       } catch {
         // Ignore abort / transient errors
       }
-    }, isCoarseMobile ? 260 : 180);
+    };
+
+    const timer = window.setTimeout(() => {
+      void runFetch();
+    }, isCoarseMobile ? 50 : 30);
 
     return () => {
       controller.abort();
       window.clearTimeout(timer);
+      if (retryTimer !== null) window.clearTimeout(retryTimer);
     };
   }, [bbox.minLat, bbox.maxLat, bbox.minLon, bbox.maxLon, altitude, visible]);
 
@@ -333,31 +363,23 @@ export function StopLayer({ map, bbox, altitude, selectedStopId, visible = true 
       }
     }
 
+    const altScale =
+      altitude <= STOP_UNIFORM_ALTITUDE_M ? 1 : Math.max(0.84, 1 - 0.16 * crowdWeight);
+
     const features: GeoJSON.Feature[] = [];
     for (let i = 0; i < indexed.length; i++) {
       const item = indexed[i];
       const s = item.stop;
       const isSelected = item.isSelected;
 
-      let densityMult = 1;
       let cellRank = 0;
       if (crowdWeight > 0 && !isSelected) {
-        const isSurfaceStop = s.vehicleType !== 'train' && s.vehicleType !== 'metro';
         const cell = cells.get(item.cellKey);
         if (cell && cell.length > 1) {
           cellRank = cell.indexOf(item);
-          if (
-            isSurfaceStop &&
-            ((cellRank >= 2 && altitude > 2_800) || (cellRank >= 1 && altitude > 4_800))
-          ) {
-            continue;
-          }
-          if (cellRank >= 1) {
-            const shrink = Math.min(0.45, 0.18 + cellRank * 0.12);
-            densityMult = 1 - crowdWeight * shrink;
-          }
         }
       }
+      const densityMult = isSelected ? 1 : altScale;
 
       const maxStreetLabels =
         typeof window !== 'undefined' && Boolean(window.matchMedia?.('(pointer: coarse)').matches)

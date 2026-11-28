@@ -243,7 +243,7 @@ export async function createServerApp(options?: {
       maxLon?: string;
       onlyTrainStations?: string;
     };
-  }>('/api/stops/bbox', async (req) => {
+  }>('/api/stops/bbox', async (req, reply) => {
     const minLat = Number(req.query.minLat);
     const maxLat = Number(req.query.maxLat);
     const minLon = Number(req.query.minLon);
@@ -254,16 +254,19 @@ export async function createServerApp(options?: {
       !Number.isFinite(minLon) ||
       !Number.isFinite(maxLon)
     ) {
-      return { stops: [] };
+      return { stops: [], partial: false, truncated: false };
     }
     const onlyTrainStations =
       req.query.onlyTrainStations === 'true' || req.query.onlyTrainStations === '1';
-    const stops = await routeService.getStopsInBounds(
+    const result = await routeService.getStopsInBoundsDetailed(
       { minLat, maxLat, minLon, maxLon },
-      420,
+      onlyTrainStations ? 280 : 1200,
       { onlyTrainStations },
     );
-    return { stops };
+    if (result.partial) {
+      reply.header('cache-control', 'no-store');
+    }
+    return { stops: result.stops, partial: result.partial, truncated: result.truncated };
   });
 
   fastify.get<{
