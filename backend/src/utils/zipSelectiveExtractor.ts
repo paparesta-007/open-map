@@ -1,3 +1,8 @@
+import crypto from 'node:crypto';
+import fs from 'node:fs';
+import fsp from 'node:fs/promises';
+import os from 'node:os';
+import path from 'node:path';
 import { Readable } from 'node:stream';
 import zlib from 'node:zlib';
 
@@ -275,6 +280,11 @@ export async function fetchSelectiveZipEntries(
       setCachedSmallZip(url, fullBuf);
       return extractFromZipBuffer(fullBuf, wanted);
     }
+
+    // Large HTTP 200 archives (> 32 MB, e.g. FlixBus 43 MB / Toscana 176 MB) without HTTP Range:
+    // stream to temp disk file so V8 heap stays near 0 MB, extract wanted entries, and unlink.
+    const diskExtracted = await fetchLargeZipViaDisk(url, wanted, baseHeaders, Math.max(timeoutMs, 90_000));
+    if (diskExtracted.size > 0) return diskExtracted;
   } catch {
     return new Map();
   } finally {
@@ -282,6 +292,109 @@ export async function fetchSelectiveZipEntries(
   }
 
   return new Map();
+}
+
+async function fetchLargeZipViaDisk(
+  url: string,
+  wanted: Set<string>,
+  headers: Record<string, string>,
+  timeoutMs: number,
+): Promise<Map<string, string>> {
+  const result = new Map<string, string>();
+  const hash = crypto.createHash('sha1').update(url).digest('hex').slice(0, 12);
+  const tmpPath = path.join(os.tmpdir(), `gtfs_dl_${process.pid}_${hash}_${Date.now()}.zip`);
+  const ctrl = new AbortController();
+  const timer = setTimeout(() => ctrl.abort(), timeoutMs);
+
+  try {
+    const res = await fetch(url, { headers, signal: ctrl.signal });
+    if (!res.ok || !res.body) return result;
+    const cl = Number(res.headers.get('content-length'));
+    if (Number.isFinite(cl) && cl > 350_000_000) {
+      ctrl.abort();
+      return result;
+    }
+
+    const ws = fs.createWriteStream(tmpPath);
+    const reader = res.body.getReader();
+    let total = 0;
+    try {
+      while (true) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        total += value.byteLength;
+        if (total > 350_000_000) {
+          ctrl.abort();
+          throw new Error('ZIP exceeds 350 MB safety cap');
+        }
+        if (!ws.write(value)) {
+          await new Promise<void>((resolve, reject) => {
+            ws.once('drain', resolve);
+            ws.once('error', reject);
+          });
+        }
+      }
+      await new Promise<void>((resolve, reject) => {
+        ws.end(() => resolve());
+        ws.once('error', reject);
+      });
+    } finally {
+      reader.releaseLock();
+      ws.destroy();
+    }
+
+    const fh = await fsp.open(tmpPath, 'r');
+    try {
+      const st = await fh.stat();
+      const totalSize = st.size;
+      if (totalSize < 22) return result;
+
+      const tailLen = Math.min(totalSize, 131_072);
+      const tailStart = totalSize - tailLen;
+      const tailBuf = Buffer.allocUnsafe(tailLen);
+      await fh.read(tailBuf, 0, tailLen, tailStart);
+
+      const eocd = parseCentralDirectoryTail(tailBuf, tailStart);
+      if (!eocd) return result;
+
+      let cdBuf: Buffer;
+      if (eocd.cdOffset >= tailStart && eocd.cdOffset + eocd.cdSize <= totalSize) {
+        const rel = eocd.cdOffset - tailStart;
+        cdBuf = tailBuf.subarray(rel, rel + eocd.cdSize);
+      } else {
+        cdBuf = Buffer.allocUnsafe(eocd.cdSize);
+        await fh.read(cdBuf, 0, eocd.cdSize, eocd.cdOffset);
+      }
+
+      const entries = parseCentralDirectoryEntries(cdBuf).filter(
+        (e) => wanted.has(e.name) && e.uncompressedSize <= 95_000_000,
+      );
+
+      for (const entry of entries) {
+        const hdr = Buffer.allocUnsafe(30);
+        await fh.read(hdr, 0, 30, entry.localHeaderOffset);
+        if (hdr.readUInt32LE(0) !== LOCAL_FILE_SIGNATURE) continue;
+        const nameLen = hdr.readUInt16LE(26);
+        const extraLen = hdr.readUInt16LE(28);
+        const dataOffset = entry.localHeaderOffset + 30 + nameLen + extraLen;
+        const compBuf = Buffer.allocUnsafe(entry.compressedSize);
+        await fh.read(compBuf, 0, entry.compressedSize, dataOffset);
+        try {
+          result.set(entry.name, decompressEntryData(compBuf, entry.compressionMethod));
+        } catch {
+          // Skip corrupt or unsupported entry
+        }
+      }
+    } finally {
+      await fh.close().catch(() => undefined);
+    }
+    return result;
+  } catch {
+    return result;
+  } finally {
+    clearTimeout(timer);
+    await fsp.unlink(tmpPath).catch(() => undefined);
+  }
 }
 
 async function fetchViaHttpRanges(
@@ -322,7 +435,7 @@ async function fetchViaHttpRanges(
   }
 
   const entries = parseCentralDirectoryEntries(cdBuf).filter(
-    (e) => wanted.has(e.name) && e.uncompressedSize <= 35_000_000,
+    (e) => wanted.has(e.name) && e.uncompressedSize <= 95_000_000,
   );
 
   // Batch 2 Range GETs at a time with one retry so CDNs do not rate-limit parallel bursts
@@ -417,7 +530,7 @@ async function extractFromReadableStream(
           const rawName = buffer.subarray(30, 30 + nameLen).toString('utf8');
           const baseName = rawName.split('/').pop() || rawName;
 
-          if (!wanted.has(baseName) || uncompSize > 35_000_000) {
+          if (!wanted.has(baseName) || uncompSize > 95_000_000) {
             // Advance past header and skip compressed payload on the fly
             buffer = buffer.subarray(headerTotal);
             const immediateDrop = Math.min(compSize, buffer.length);

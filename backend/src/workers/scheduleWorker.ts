@@ -326,8 +326,17 @@ export class ScheduleWorker {
   ) {
     this.store = store;
     this.routeService = routeService;
-    this.scheduleConfigs = options?.scheduleFeeds ?? SCHEDULE_TRANSIT_FEEDS;
-    this.tflConfigs = options?.tflFeeds ?? TFL_FEED_CONFIGS;
+    const allowlist = process.env.SCHEDULE_FEEDS_ALLOWLIST?.split(',')
+      .map((s) => s.trim())
+      .filter(Boolean);
+    const baseSchedule = options?.scheduleFeeds ?? SCHEDULE_TRANSIT_FEEDS;
+    this.scheduleConfigs =
+      allowlist && allowlist.length > 0
+        ? baseSchedule.filter((f) => allowlist.includes(f.id))
+        : baseSchedule;
+    this.tflConfigs =
+      options?.tflFeeds ??
+      (process.env.ENABLE_TFL_WORKER === 'false' ? [] : TFL_FEED_CONFIGS);
 
     for (const tfl of this.tflConfigs) {
       this.routeService.registerLiveRouteProvider(tfl.id, (vehicle, trail) =>
@@ -704,12 +713,24 @@ export class ScheduleWorker {
 
       const idx = buildCompactGtfsIndex(files);
       const { yyyymmdd, weekdayIdx } = getZonedClock(idx.agencyTimezone);
-      const activeServices = computeActiveServices(
+      let activeServices = computeActiveServices(
         files.get('calendar.txt'),
         files.get('calendar_dates.txt'),
         yyyymmdd,
         weekdayIdx,
       );
+
+      // Fallback for static GTFS feeds whose calendar.txt end_date expired (e.g. milano-atm):
+      // pick services matching today's weekday regardless of end_date so scheduled vehicles still appear.
+      if (activeServices.size === 0) {
+        const dayCols = ['monday', 'tuesday', 'wednesday', 'thursday', 'friday', 'saturday', 'sunday'];
+        const dayCol = dayCols[weekdayIdx] || 'monday';
+        forEachCsvRow(files.get('calendar.txt'), (h, row) => {
+          const sid = (row[h.get('service_id') ?? -1] || '').trim();
+          const flag = (row[h.get(dayCol) ?? -1] || '').trim();
+          if (sid && flag === '1') activeServices.add(sid);
+        });
+      }
 
       const routeTypes = new Map<string, string>();
       forEachCsvRow(files.get('routes.txt'), (h, row) => {
@@ -737,28 +758,37 @@ export class ScheduleWorker {
         }
       >();
 
-      forEachCsvRow(files.get('trips.txt'), (h, row) => {
-        const tid = (row[h.get('trip_id') ?? -1] || '').trim();
-        const rid = (row[h.get('route_id') ?? -1] || '').trim();
-        const sid = (row[h.get('service_id') ?? -1] || '').trim();
-        if (!tid || !rid) return;
-        if (activeServices.size > 0 && sid && !activeServices.has(sid)) return;
+      const parseTargetTrips = (filterServices: Set<string>) => {
+        targetTrips.clear();
+        forEachCsvRow(files.get('trips.txt'), (h, row) => {
+          const tid = (row[h.get('trip_id') ?? -1] || '').trim();
+          const rid = (row[h.get('route_id') ?? -1] || '').trim();
+          const sid = (row[h.get('service_id') ?? -1] || '').trim();
+          if (!tid || !rid) return;
+          if (filterServices.size > 0 && sid && !filterServices.has(sid)) return;
 
-        const rMeta = idx.routes.get(rid);
-        const shortName = (rMeta?.shortName || rid).trim();
-        const classified = resolveScheduledRouteType(src, rid, shortName, routeTypes.get(rid) || '');
-        if (!classified) return;
+          const rMeta = idx.routes.get(rid);
+          const shortName = (rMeta?.shortName || rid).trim();
+          const classified = resolveScheduledRouteType(src, rid, shortName, routeTypes.get(rid) || '');
+          if (!classified) return;
 
-        targetTrips.set(tid, {
-          routeId: rid,
-          shortName: classified.cleanRoute.replace(/U$/i, ''),
-          vehicleType: classified.type,
-          headsign: (row[h.get('trip_headsign') ?? -1] || '').trim(),
-          tripShortName: (row[h.get('trip_short_name') ?? -1] || '').trim(),
-          shapeId: (row[h.get('shape_id') ?? -1] || '').trim(),
-          stops: [],
+          targetTrips.set(tid, {
+            routeId: rid,
+            shortName: classified.cleanRoute.replace(/U$/i, ''),
+            vehicleType: classified.type,
+            headsign: (row[h.get('trip_headsign') ?? -1] || '').trim(),
+            tripShortName: (row[h.get('trip_short_name') ?? -1] || '').trim(),
+            shapeId: (row[h.get('shape_id') ?? -1] || '').trim(),
+            stops: [],
+          });
         });
-      });
+      };
+
+      parseTargetTrips(activeServices);
+      // If a partial calendar_dates.txt exception matched 0 trips, retry with all weekday services
+      if (targetTrips.size === 0 && activeServices.size > 0) {
+        parseTargetTrips(new Set());
+      }
 
       files.clear();
       if (this.stopped) return;
