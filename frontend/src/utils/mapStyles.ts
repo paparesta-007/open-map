@@ -84,35 +84,55 @@ function cloneStyle(style: StyleSpecification): StyleSpecification {
   return JSON.parse(JSON.stringify(style)) as StyleSpecification;
 }
 
-const TRANSIT_CLASS_EXCLUSION = [
-  '!',
-  ['in', ['get', 'class'], ['literal', ['bus', 'rail', 'railway', 'ferry', 'aerialway']]],
+const SHOP_ONLY_POI_CLASSES = [
+  'shop',
+  'grocery',
+  'supermarket',
+  'convenience',
+  'bakery',
+  'butcher',
+  'beverages',
+  'clothes',
+  'clothing_store',
+  'shoes',
+  'shoe',
+  'department_store',
+  'electronics',
+  'hardware',
+  'furniture',
+  'florist',
+  'jewelry',
+  'books',
+  'book',
+  'gift',
+  'mall',
+  'shopping_mall',
+  'pharmacy',
+  'optician',
+  'hairdresser',
+  'beauty',
+  'cafe',
+  'restaurant',
+  'fast_food',
+  'bar',
+  'pub',
+  'ice_cream',
 ];
 
-const TRANSIT_SUBCLASS_EXCLUSION = [
-  '!',
+const SHOP_ONLY_POI_CONDITION = [
+  'all',
+  ['has', 'name'],
   [
-    'in',
-    ['get', 'subclass'],
-    [
-      'literal',
-      [
-        'bus_stop',
-        'tram_stop',
-        'subway',
-        'station',
-        'halt',
-        'ferry_terminal',
-        'bus_station',
-      ],
-    ],
+    'any',
+    ['in', ['get', 'class'], ['literal', SHOP_ONLY_POI_CLASSES]],
+    ['in', ['get', 'subclass'], ['literal', SHOP_ONLY_POI_CLASSES]],
   ],
 ];
 
-function buildPoiFilterWithoutTransit(existingFilter: unknown): unknown {
+function buildShopOnlyPoiFilter(existingFilter: unknown): unknown {
   return existingFilter
-    ? ['all', existingFilter, TRANSIT_CLASS_EXCLUSION, TRANSIT_SUBCLASS_EXCLUSION]
-    : ['all', TRANSIT_CLASS_EXCLUSION, TRANSIT_SUBCLASS_EXCLUSION];
+    ? ['all', existingFilter, SHOP_ONLY_POI_CONDITION]
+    : SHOP_ONLY_POI_CONDITION;
 }
 
 function suppressBaseTransitPoiLayer(layer: StyleSpecification['layers'][number]): void {
@@ -120,12 +140,15 @@ function suppressBaseTransitPoiLayer(layer: StyleSpecification['layers'][number]
   const sourceLayer = (layer as { 'source-layer'?: string })['source-layer'];
   if (sourceLayer !== 'poi') return;
   const existingFilter = (layer as { filter?: unknown }).filter;
-  (layer as { filter?: unknown }).filter = buildPoiFilterWithoutTransit(existingFilter);
+  (layer as { filter?: unknown }).filter = buildShopOnlyPoiFilter(existingFilter);
+  if (layer.layout && typeof layer.layout === 'object') {
+    delete (layer.layout as Record<string, unknown>)['icon-image'];
+  }
 }
 
 /**
- * Removes OpenFreeMap's built-in transit POI layers (`poi_transit`) and filters out
- * bus/tram/rail stop POIs from generic `poi_r*` layers on an active MapLibre map instance.
+ * Removes OpenFreeMap's built-in transit POI layers (`poi_transit`) and restricts
+ * generic `poi_r*` layers to shop/commercial names only (hiding shelters, fountains, benches, etc.).
  */
 export function suppressBaseTransitPoisOnMap(map: MapLibreMap): void {
   try {
@@ -136,11 +159,13 @@ export function suppressBaseTransitPoisOnMap(map: MapLibreMap): void {
       if (!map.getLayer(poiLayerId)) continue;
       const existing = map.getFilter(poiLayerId);
       const serialized = JSON.stringify(existing ?? '');
-      if (serialized.includes('bus_stop')) continue;
-      map.setFilter(
-        poiLayerId,
-        buildPoiFilterWithoutTransit(existing) as Parameters<MapLibreMap['setFilter']>[1],
-      );
+      if (!serialized.includes('clothing_store')) {
+        map.setFilter(
+          poiLayerId,
+          buildShopOnlyPoiFilter(existing) as Parameters<MapLibreMap['setFilter']>[1],
+        );
+      }
+      map.setLayoutProperty(poiLayerId, 'icon-image', undefined);
     }
   } catch {
     // Ignore if style is still transitioning
