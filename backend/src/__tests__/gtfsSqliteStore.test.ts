@@ -101,6 +101,18 @@ describe('GtfsSqliteStore', () => {
     expect(diagAfter?.cachedStatements).toBeGreaterThanOrEqual(stmtCountBefore);
     expect(diagAfter?.cachedStatements).toBeLessThanOrEqual(16);
 
+    // Direct SQLite search (zero heap load)
+    const foundStops = store.searchStops('torino-gtt', 'nuova', 'nuova', 10);
+    expect(foundStops).not.toBeNull();
+    expect(foundStops!.map((s) => s.stopId)).toEqual(['S1']);
+    expect(foundStops![0]?.meta.name).toBe('Porta Nuova');
+    expect(foundStops![0]?.isMetro).toBe(true);
+
+    const foundRoutes = store.searchRoutes('torino-gtt', '59', false, 10);
+    expect(foundRoutes).not.toBeNull();
+    expect(foundRoutes!.map((r) => r.routeId)).toEqual(['R1']);
+    expect(foundRoutes![0]?.meta.shortName).toBe('59');
+
     store.closeAll();
   });
 });

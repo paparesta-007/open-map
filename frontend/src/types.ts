@@ -65,6 +65,7 @@ export type StoreStats = Record<VehicleType, number> & {
 export interface SnapshotPayload {
   type: 'snapshot';
   timestamp: number;
+  subscribed?: boolean;
   stats: StoreStats;
   vehicles: VehicleRecord[];
 }

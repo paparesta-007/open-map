@@ -82,9 +82,13 @@ export function StopLayer({ map, bbox, altitude, selectedStopId, visible = true 
   } | null>(null);
 
   useEffect(() => {
-    if (!visible || altitude > RAIL_STATION_MAX_ALTITUDE_M) {
+    if (altitude > RAIL_STATION_MAX_ALTITUDE_M) {
       fetchedCacheRef.current = null;
       setStops([]);
+      return;
+    }
+    if (!visible) {
+      // Preserve loaded stops across brief UI isolation (e.g. clicking a stop) so exiting restores them in 0ms
       return;
     }
 
@@ -156,13 +160,19 @@ export function StopLayer({ map, bbox, altitude, selectedStopId, visible = true 
     const controller = new AbortController();
     const timer = window.setTimeout(async () => {
       try {
-        const snapDown = (v: number) => (Math.floor(v * 100) / 100).toFixed(2);
-        const snapUp = (v: number) => (Math.ceil(v * 100) / 100).toFixed(2);
-        const params = new URLSearchParams({
+        const snapDown = (v: number) => Math.floor(v * 100) / 100;
+        const snapUp = (v: number) => Math.ceil(v * 100) / 100;
+        const snappedBBox: BoundingBox = {
           minLat: snapDown(queryBBox.minLat),
           maxLat: snapUp(queryBBox.maxLat),
           minLon: snapDown(queryBBox.minLon),
           maxLon: snapUp(queryBBox.maxLon),
+        };
+        const params = new URLSearchParams({
+          minLat: snappedBBox.minLat.toFixed(2),
+          maxLat: snappedBBox.maxLat.toFixed(2),
+          minLon: snappedBBox.minLon.toFixed(2),
+          maxLon: snappedBBox.maxLon.toFixed(2),
         });
         if (onlyTrainStations) {
           params.set('onlyTrainStations', 'true');
@@ -173,12 +183,26 @@ export function StopLayer({ map, bbox, altitude, selectedStopId, visible = true 
         if (!res.ok) return;
         const json = (await res.json()) as { stops?: MapStopPin[] };
         if (!controller.signal.aborted) {
-          fetchedCacheRef.current = {
-            bbox: queryBBox,
-            onlyTrainStations,
-            fetchedAt: Date.now(),
-          };
-          setStops(json.stops ?? []);
+          const nextStops = json.stops ?? [];
+          if (nextStops.length > 0 || onlyTrainStations) {
+            fetchedCacheRef.current = {
+              bbox: snappedBBox,
+              onlyTrainStations,
+              fetchedAt: Date.now(),
+            };
+          }
+          setStops((prev) => {
+            if (nextStops.length > 0 || onlyTrainStations) return nextStops;
+            // Avoid wiping existing urban stops inside the current viewport on transient empty backend timeouts
+            const hasLocalPrev = prev.some(
+              (s) =>
+                s.lat >= snappedBBox.minLat &&
+                s.lat <= snappedBBox.maxLat &&
+                s.lon >= snappedBBox.minLon &&
+                s.lon <= snappedBBox.maxLon,
+            );
+            return hasLocalPrev ? prev : nextStops;
+          });
         }
       } catch {
         // Ignore abort / transient errors
@@ -399,6 +423,17 @@ export function StopLayer({ map, bbox, altitude, selectedStopId, visible = true 
     fcRef.current = { type: 'FeatureCollection', features };
     if (visible && stops.length > 0 && map.getStyle() && !map.getLayer(STOPS_ICONS_LAYER_ID)) {
       syncLayers();
+    }
+    try {
+      const visVal = visible ? 'visible' : 'none';
+      if (map.getLayer(STOPS_ICONS_LAYER_ID)) {
+        map.setLayoutProperty(STOPS_ICONS_LAYER_ID, 'visibility', visVal);
+      }
+      if (map.getLayer(STOPS_LABELS_LAYER_ID)) {
+        map.setLayoutProperty(STOPS_LABELS_LAYER_ID, 'visibility', visVal);
+      }
+    } catch {
+      // Layer not yet attached
     }
     const src = map.getSource(STOPS_SOURCE_ID) as GeoJSONSource | undefined;
     if (src) {

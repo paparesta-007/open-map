@@ -127,7 +127,12 @@ export function useLiveStream(initialSub: SubscriptionState) {
         try {
           const payload = JSON.parse(event.data as string) as SnapshotPayload | DeltaPayload;
           if (payload.type === 'snapshot') {
-            const sliced = payload.vehicles.slice(0, 400);
+            // Skip unsubscribed world snapshots once we've subscribed or already have viewport vehicles (prevents reconnect flash)
+            if (payload.subscribed === false) {
+              setStats(payload.stats);
+              return;
+            }
+            const sliced = payload.vehicles.slice(0, 450);
             const nextMap = new Map<string, VehicleRecord>();
             for (const v of sliced) nextMap.set(v.id, v);
             vehiclesMapRef.current = nextMap;
@@ -141,10 +146,12 @@ export function useLiveStream(initialSub: SubscriptionState) {
             }
             for (let i = 0; i < payload.upserted.length; i++) {
               const v = payload.upserted[i];
+              // Re-insert so newly updated vehicles are never evicted at the tail
+              map.delete(v.id);
               map.set(v.id, v);
             }
-            const nextList = Array.from(map.values()).slice(0, 400);
-            if (map.size > 400) {
+            const nextList = Array.from(map.values()).slice(-450);
+            if (map.size > 450) {
               vehiclesMapRef.current = new Map(nextList.map((v) => [v.id, v]));
             }
             setVehicles(nextList);

@@ -69,6 +69,7 @@ export async function createServerApp(options?: {
       ) {
         reply.header('cache-control', 'public, max-age=300, stale-while-revalidate=3600');
       } else if (
+        urlPath === '/api/search' ||
         urlPath === '/api/parkings/bbox' ||
         urlPath === '/api/fuel/bbox' ||
         urlPath === '/api/micromobility/bbox' ||
@@ -729,7 +730,12 @@ export async function createServerApp(options?: {
     const [stops, routes, places] = await Promise.all([
       routeService.searchStops(q, refLat, refLon, 8),
       routeService.searchRoutes(q, refLat, refLon, 6),
-      geocodingService.searchPlaces(q, refLat, refLon, placeLimit, { allowRemote }),
+      Promise.race([
+        geocodingService.searchPlaces(q, refLat, refLon, placeLimit, { allowRemote }),
+        new Promise<Awaited<ReturnType<typeof geocodingService.searchPlaces>>>((resolve) =>
+          setTimeout(() => resolve([]), 900),
+        ),
+      ]),
     ]);
 
     return {

@@ -979,6 +979,87 @@ export class GtfsSqliteStore {
     }
   }
 
+  searchStops(feedId: string, token: string, rawLower: string, limit = 60): SqliteStopRow[] | null {
+    const entry = this.getEntry(feedId);
+    if (!entry) return null;
+    try {
+      const like = `%${token.toLowerCase()}%`;
+      const rows = this.getStmt(
+        entry,
+        'stops_search',
+        'SELECT stop_id, code, name, desc_text, lat, lon, location_type, parent_station, is_metro FROM stops WHERE LOWER(name) LIKE ? OR LOWER(code) = ? OR LOWER(stop_id) = ? LIMIT ?',
+      ).all(like, rawLower, rawLower, limit) as Array<{
+        stop_id: string;
+        code: string | null;
+        name: string;
+        desc_text: string | null;
+        lat: number;
+        lon: number;
+        location_type: number | null;
+        parent_station: string | null;
+        is_metro: number;
+      }>;
+      return rows.map((r) => ({
+        stopId: r.stop_id,
+        isMetro: r.is_metro === 1,
+        meta: {
+          name: r.name,
+          code: r.code ?? undefined,
+          desc: r.desc_text ?? undefined,
+          lat: r.lat,
+          lon: r.lon,
+          locationType: r.location_type ?? undefined,
+          parentStation: r.parent_station ?? undefined,
+        },
+      }));
+    } catch {
+      return null;
+    }
+  }
+
+  searchRoutes(
+    feedId: string,
+    token: string,
+    includeAllIfCityMatch = false,
+    limit = 40,
+  ): Array<{ routeId: string; meta: GtfsRouteMeta }> | null {
+    const entry = this.getEntry(feedId);
+    if (!entry) return null;
+    try {
+      const rows = includeAllIfCityMatch
+        ? (this.getStmt(
+            entry,
+            'routes_all_lim',
+            'SELECT route_id, short_name, long_name, route_type FROM routes LIMIT ?',
+          ).all(limit) as Array<{
+            route_id: string;
+            short_name: string;
+            long_name: string;
+            route_type: number | null;
+          }>)
+        : (this.getStmt(
+            entry,
+            'routes_search',
+            'SELECT route_id, short_name, long_name, route_type FROM routes WHERE short_upper LIKE ? OR LOWER(long_name) LIKE ? LIMIT ?',
+          ).all(`%${token.toUpperCase()}%`, `%${token.toLowerCase()}%`, limit) as Array<{
+            route_id: string;
+            short_name: string;
+            long_name: string;
+            route_type: number | null;
+          }>);
+      return rows.map((r) => ({
+        routeId: r.route_id,
+        meta: {
+          shortName: r.short_name,
+          longName: r.long_name,
+          routeType: r.route_type ?? undefined,
+        },
+      }));
+    } catch {
+      return null;
+    }
+  }
+
   /**
    * Returns a zero-bloat (~50 KB) CompactGtfsIndex-compatible view backed directly by SQLite
    * cached prepared statements + R-Tree spatial queries, allowing `computeStopArrivals` to run

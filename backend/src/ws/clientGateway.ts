@@ -306,6 +306,7 @@ export class ClientGateway {
           JSON.stringify({
             type: 'snapshot',
             timestamp: now,
+            subscribed: session.hasSubscribed,
             stats: this.store.getStats(),
             vehicles,
           }),
@@ -338,6 +339,7 @@ export class ClientGateway {
           JSON.stringify({
             type: 'snapshot',
             timestamp: now,
+            subscribed: session.hasSubscribed,
             stats: this.store.getStats(),
             vehicles,
           }),
@@ -377,6 +379,7 @@ export class ClientGateway {
       JSON.stringify({
         type: 'snapshot',
         timestamp: now,
+        subscribed: session.hasSubscribed,
         stats: this.store.getStats(),
         vehicles,
       }),

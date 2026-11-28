@@ -413,6 +413,7 @@ export function VehicleLayer({
   const selectedRouteShapeRef = useRef(selectedRouteShape);
   const onLiveTelemetryRef = useRef(onLiveTelemetry);
   const dirtyRef = useRef(true);
+  const forceImmediateRef = useRef(false);
   const scheduleTickRef = useRef<() => void>(() => {});
   const hasPrimaryLongRangeRef = useRef(false);
 
@@ -454,6 +455,7 @@ export function VehicleLayer({
 
   // Trigger an immediate frame update when selection/style/whitelist/shape changes (not on hover!)
   useEffect(() => {
+    forceImmediateRef.current = true;
     markDirty();
   }, [selectedId, mapStyle, whitelistVehicleIds, selectedRouteShape]);
 
@@ -747,8 +749,14 @@ export function VehicleLayer({
         dirtyRef.current = true;
       }
 
-      // Pause GeoJSON worker rebuilds while the user is actively panning/zooming so GPU frames stay smooth
-      if (isCameraInteracting || (!followRef.current && map.isMoving()) || !dirtyRef.current) return;
+      const forceNow = forceImmediateRef.current;
+
+      // Pause background GeoJSON rebuilds while actively panning/zooming, but never drop user selection/whitelist changes
+      if (!forceNow && (isCameraInteracting || (!followRef.current && map.isMoving()))) {
+        if (dirtyRef.current) scheduleTick();
+        return;
+      }
+      if (!dirtyRef.current && !forceNow) return;
 
       const activeTrackingMode = trackingModeRef.current;
       const isFastMode = activeTrackingMode === 'fast';
@@ -777,7 +785,7 @@ export function VehicleLayer({
           ? Math.min(200, Math.floor((trackedRef.current.size - 120) / 3))
           : 0;
       const minIntervalMs = baseIntervalMs + densityPenaltyMs;
-      if (lastPushMs !== 0 && nowMs - lastPushMs < minIntervalMs) {
+      if (!forceNow && lastPushMs !== 0 && nowMs - lastPushMs < minIntervalMs) {
         scheduleTick();
         return;
       }
@@ -787,6 +795,7 @@ export function VehicleLayer({
       const models3dSrc = map.getSource(MODELS_3D_SRC) as GeoJSONSource | undefined;
       if (!vehiclesSrc || !conesSrc) return;
 
+      forceImmediateRef.current = false;
       dirtyRef.current = false;
       lastPushMs = nowMs;
 

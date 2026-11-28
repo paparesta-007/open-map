@@ -2287,17 +2287,197 @@ export class RouteService {
     if (feedsToEnsure.size > 0) {
       await Promise.all(
         Array.from(feedsToEnsure)
-          .slice(0, 8)
+          .slice(0, 6)
           .map((fid) => {
             const cfg = this.feedsById.get(fid);
-            return cfg && !this.staticCache.has(fid) ? this.loadStaticIndex(cfg) : Promise.resolve(null);
+            if (!cfg) return Promise.resolve(null);
+            if (this.sqliteStore.enabled && this.sqliteStore.hasDatabase(fid, cfg.staticGtfsUrl)) {
+              return Promise.resolve(null);
+            }
+            if (this.staticCache.has(fid)) return Promise.resolve(null);
+            // Cap uncached ZIP wait at 450ms so search responds fast even on cold cities
+            return raceWithTimeout(this.loadStaticIndex(cfg), 450, null);
           }),
       );
     }
 
     const matches: Array<{ pin: MapStopPin; score: number }> = [];
+    const seenStopKeys = new Set<string>();
 
+    const scoreStopCandidate = (
+      feedId: string,
+      stopId: string,
+      meta: GtfsStopMeta,
+      cfg: TransitFeedConfig,
+      resolvedVehicleType: VehicleType,
+      feedContext: string,
+      hasExplicitCityMatch: boolean,
+    ) => {
+      const seenKey = `${feedId}:${stopId}`;
+      if (seenStopKeys.has(seenKey)) return;
+      seenStopKeys.add(seenKey);
+
+      const nameNorm = normalizeStopName(meta.name);
+      const codeLower = meta.code?.toLowerCase() || '';
+      const idLower = stopId.toLowerCase();
+      const descNorm = meta.desc ? normalizeStopName(meta.desc) : '';
+
+      // Exact code/ID shortcut
+      if (codeLower === rawLower || idLower === rawLower) {
+        matches.push({
+          pin: {
+            stopId,
+            stopCode: meta.code,
+            stopName: meta.name,
+            desc: meta.desc,
+            feedId,
+            vehicleType: resolvedVehicleType,
+            lat: meta.lat,
+            lon: meta.lon,
+          },
+          score: 140,
+        });
+        return;
+      }
+
+      const stopWords = nameNorm.split(/\s+/).filter(Boolean);
+      const combinedHaystack = `${nameNorm} ${codeLower} ${descNorm} ${feedContext}`;
+      const metaIsStation =
+        meta.locationType === 1 || /:(station)$/i.test(stopId) || resolvedVehicleType === 'train';
+
+      let allTokensMatch = true;
+      let score = 0;
+      let matchedInStopText = 0;
+
+      for (const tok of tokens) {
+        if (STATION_INDICATOR_TOKENS.has(tok)) {
+          if (metaIsStation) {
+            score += 55;
+            matchedInStopText++;
+            continue;
+          }
+        }
+
+        const wordExact = stopWords.some((w) => w === tok);
+        const wordPrefix = stopWords.some((w) => w.startsWith(tok));
+        const inName = nameNorm.includes(tok);
+        const inCodeOrDesc = codeLower.includes(tok) || descNorm.includes(tok);
+
+        if (wordExact) {
+          score += 42;
+          matchedInStopText++;
+        } else if (wordPrefix) {
+          score += 30;
+          matchedInStopText++;
+        } else if (inName) {
+          score += 18;
+          matchedInStopText++;
+        } else if (inCodeOrDesc) {
+          score += 14;
+          matchedInStopText++;
+        } else if (feedContext.includes(tok)) {
+          score += 16;
+        } else if (!combinedHaystack.includes(tok)) {
+          allTokensMatch = false;
+          break;
+        }
+      }
+
+      if (!allTokensMatch || matchedInStopText === 0) return;
+
+      if (nameNorm === normQ) score += 45;
+      else if (queryWithoutStation && nameNorm === queryWithoutStation) score += 55;
+      else if (nameNorm.startsWith(normQ) || (queryWithoutStation && nameNorm.startsWith(queryWithoutStation))) score += 25;
+      else if (nameNorm.includes(normQ) || (queryWithoutStation && nameNorm.includes(queryWithoutStation))) score += 14;
+
+      if (resolvedVehicleType === 'train') {
+        score += nameNorm === normQ ? 34 : 22;
+        if (queryHasStationToken) score += 65; // User asked for a station -> strongly boost physical train station
+        if (/^fr-|^de-|^be-|^es-/.test(feedId) && !tokens.some((t) => /^(sncf|france|db|renfe|sncb)$/i.test(t))) {
+          score -= 22;
+        }
+        if (feedId === 'italia-trenitalia') {
+          score += 16;
+        }
+      } else if (resolvedVehicleType === 'metro') {
+        score += nameNorm.includes(normQ) ? 26 : 18;
+        if (queryHasStationToken && metaIsStation) score += 25;
+      } else {
+        // Bus or tram stop
+        if (queryHasStationToken && !metaIsStation) {
+          score -= 35; // De-prioritize bus stops that happen to have "(stazione)" in their street name
+        }
+      }
+      if (metaIsStation || (meta.desc && /metro|stazione|fs|rail/i.test(`${meta.name} ${meta.desc}`))) {
+        score += 10;
+      }
+
+      if (lat !== undefined && lon !== undefined && !hasExplicitCityMatch) {
+        const distKm = haversineDistanceMeters(lat, lon, meta.lat, meta.lon) / 1000;
+        if (distKm < 12) score += 24;
+        else if (distKm < 35) score += 10;
+        score -= Math.min(48, distKm * 0.45);
+      }
+
+      matches.push({
+        pin: {
+          stopId,
+          stopCode: meta.code,
+          stopName: meta.name,
+          desc: meta.desc,
+          feedId,
+          vehicleType: resolvedVehicleType,
+          lat: meta.lat,
+          lon: meta.lon,
+        },
+        score,
+      });
+    };
+
+    // 1. Ultra-fast SQLite indexed search (0 MB RAM, < 2ms per feed)
+    const sqliteScanned = new Set<string>();
+    if (this.sqliteStore.enabled) {
+      const candidateTokens = tokens.filter((t) => !STATION_INDICATOR_TOKENS.has(t));
+      const longestToken = (candidateTokens.length > 0 ? candidateTokens : tokens)
+        .slice()
+        .sort((a, b) => b.length - a.length)[0];
+      const sqlFeeds = new Set<string>([...feedsToEnsure, ...PRIORITY_PREWARM_FEED_IDS]);
+      for (const feedId of sqlFeeds) {
+        const cfg = this.feedsById.get(feedId);
+        if (!cfg || !this.sqliteStore.hasDatabase(feedId, cfg.staticGtfsUrl)) continue;
+        sqliteScanned.add(feedId);
+        const feedContext = `${normalizeStopName(cfg.city)} ${normalizeStopName(cfg.operator)} ${normalizeStopName(feedId)}`;
+        const feedMatchedTokens = tokens.filter((t) => feedContext.includes(t));
+        const hasExplicitCityMatch = feedMatchedTokens.length > 0;
+        const stopFilterToken =
+          candidateTokens.filter((t) => !feedContext.includes(t)).sort((a, b) => b.length - a.length)[0] ||
+          longestToken;
+        const sqlRows = this.sqliteStore.searchStops(feedId, stopFilterToken, rawLower, 75);
+        if (!sqlRows) continue;
+        for (const { stopId, meta, isMetro } of sqlRows) {
+          if (/:(platform:|p:)/i.test(stopId)) continue;
+          const overrides = this.stopTypeOverrides.get(feedId);
+          const baseId = RouteService.canonicalStationBaseId(stopId);
+          const resolvedVehicleType =
+            overrides?.get(stopId) ??
+            overrides?.get(baseId) ??
+            (isMetro ? 'metro' : this.resolveStopVehicleType(feedId, stopId, meta.name, cfg));
+          scoreStopCandidate(
+            feedId,
+            stopId,
+            meta,
+            cfg,
+            resolvedVehicleType,
+            feedContext,
+            hasExplicitCityMatch,
+          );
+        }
+      }
+    }
+
+    // 2. Fallback scan for feeds already warm in RAM staticCache
     for (const [feedId, idx] of this.staticCache) {
+      if (sqliteScanned.has(feedId)) continue;
       const cfg = this.feedsById.get(feedId);
       if (!cfg) continue;
 
@@ -2312,121 +2492,15 @@ export class RouteService {
           continue;
         }
         const resolvedVehicleType = this.resolveStopVehicleType(feedId, stopId, meta.name, cfg, idx);
-        const nameNorm = normalizeStopName(meta.name);
-        const codeLower = meta.code?.toLowerCase() || '';
-        const idLower = stopId.toLowerCase();
-        const descNorm = meta.desc ? normalizeStopName(meta.desc) : '';
-
-        // Exact code/ID shortcut
-        if (codeLower === rawLower || idLower === rawLower) {
-          matches.push({
-            pin: {
-              stopId,
-              stopCode: meta.code,
-              stopName: meta.name,
-              desc: meta.desc,
-              feedId,
-              vehicleType: resolvedVehicleType,
-              lat: meta.lat,
-              lon: meta.lon,
-            },
-            score: 140,
-          });
-          continue;
-        }
-
-        const stopWords = nameNorm.split(/\s+/).filter(Boolean);
-        const combinedHaystack = `${nameNorm} ${codeLower} ${descNorm} ${feedContext}`;
-        const metaIsStation =
-          meta.locationType === 1 || /:(station)$/i.test(stopId) || resolvedVehicleType === 'train';
-
-        let allTokensMatch = true;
-        let score = 0;
-        let matchedInStopText = 0;
-
-        for (const tok of tokens) {
-          if (STATION_INDICATOR_TOKENS.has(tok)) {
-            if (metaIsStation) {
-              score += 55;
-              matchedInStopText++;
-              continue;
-            }
-          }
-
-          const wordExact = stopWords.some((w) => w === tok);
-          const wordPrefix = stopWords.some((w) => w.startsWith(tok));
-          const inName = nameNorm.includes(tok);
-          const inCodeOrDesc = codeLower.includes(tok) || descNorm.includes(tok);
-
-          if (wordExact) {
-            score += 42;
-            matchedInStopText++;
-          } else if (wordPrefix) {
-            score += 30;
-            matchedInStopText++;
-          } else if (inName) {
-            score += 18;
-            matchedInStopText++;
-          } else if (inCodeOrDesc) {
-            score += 14;
-            matchedInStopText++;
-          } else if (feedContext.includes(tok)) {
-            score += 16;
-          } else if (!combinedHaystack.includes(tok)) {
-            allTokensMatch = false;
-            break;
-          }
-        }
-
-        if (!allTokensMatch || matchedInStopText === 0) continue;
-
-        if (nameNorm === normQ) score += 45;
-        else if (queryWithoutStation && nameNorm === queryWithoutStation) score += 55;
-        else if (nameNorm.startsWith(normQ) || (queryWithoutStation && nameNorm.startsWith(queryWithoutStation))) score += 25;
-        else if (nameNorm.includes(normQ) || (queryWithoutStation && nameNorm.includes(queryWithoutStation))) score += 14;
-
-        if (resolvedVehicleType === 'train') {
-          score += nameNorm === normQ ? 34 : 22;
-          if (queryHasStationToken) score += 65; // User asked for a station -> strongly boost physical train station
-          if (/^fr-|^de-|^be-|^es-/.test(feedId) && !tokens.some((t) => /^(sncf|france|db|renfe|sncb)$/i.test(t))) {
-            score -= 22;
-          }
-          if (feedId === 'italia-trenitalia') {
-            score += 16;
-          }
-        } else if (resolvedVehicleType === 'metro') {
-          score += nameNorm.includes(normQ) ? 26 : 18;
-          if (queryHasStationToken && metaIsStation) score += 25;
-        } else {
-          // Bus or tram stop
-          if (queryHasStationToken && !metaIsStation) {
-            score -= 35; // De-prioritize bus stops that happen to have "(stazione)" in their street name
-          }
-        }
-        if (metaIsStation || (meta.desc && /metro|stazione|fs|rail/i.test(`${meta.name} ${meta.desc}`))) {
-          score += 10;
-        }
-
-        if (lat !== undefined && lon !== undefined && !hasExplicitCityMatch) {
-          const distKm = haversineDistanceMeters(lat, lon, meta.lat, meta.lon) / 1000;
-          if (distKm < 12) score += 24;
-          else if (distKm < 35) score += 10;
-          score -= Math.min(48, distKm * 0.45);
-        }
-
-        matches.push({
-          pin: {
-            stopId,
-            stopCode: meta.code,
-            stopName: meta.name,
-            desc: meta.desc,
-            feedId,
-            vehicleType: resolvedVehicleType,
-            lat: meta.lat,
-            lon: meta.lon,
-          },
-          score,
-        });
+        scoreStopCandidate(
+          feedId,
+          stopId,
+          meta,
+          cfg,
+          resolvedVehicleType,
+          feedContext,
+          hasExplicitCityMatch,
+        );
       }
     }
 
@@ -2537,7 +2611,14 @@ export class RouteService {
       }
     }
     if (feedsToLoad.length > 0) {
-      await Promise.all(feedsToLoad.slice(0, 6).map((cfg) => this.loadStaticIndex(cfg)));
+      await Promise.all(
+        feedsToLoad.slice(0, 6).map((cfg) => {
+          if (this.sqliteStore.enabled && this.sqliteStore.hasDatabase(cfg.id, cfg.staticGtfsUrl)) {
+            return Promise.resolve(null);
+          }
+          return raceWithTimeout(this.loadStaticIndex(cfg), 450, null);
+        }),
+      );
     }
 
     // Count live vehicles by (feedId + clean line)
@@ -2565,81 +2646,123 @@ export class RouteService {
     const mainToken = tokens[0];
     const queryNoPrefix = tokens.join(' ');
 
+    const scoreRouteEntry = (
+      feedId: string,
+      cfg: TransitFeedConfig,
+      cityNorm: string,
+      opNorm: string,
+      routeId: string,
+      rMeta: { shortName: string; longName: string; routeType?: number },
+      idx?: CompactGtfsIndex,
+    ) => {
+      const rawLine = rMeta.shortName?.trim() || routeId;
+      const classified = cfg.classify ? cfg.classify(rawLine, rMeta.longName || '', rMeta.routeType) : undefined;
+      const lineLabel = classified?.cleanRoute || rawLine;
+      const vType =
+        classified?.type ??
+        (rMeta.routeType === 1 || rMeta.routeType === 401 || rMeta.routeType === 402
+          ? 'metro'
+          : rMeta.routeType === 0
+            ? 'tram'
+            : rMeta.routeType === 2 || (rMeta.routeType !== undefined && rMeta.routeType >= 100 && rMeta.routeType < 200)
+              ? 'train'
+              : cfg.defaultType);
+      const lineNorm = normalizeStopName(lineLabel);
+      const longNorm = normalizeStopName(rMeta.longName || '');
+      const haystack = `${lineNorm} ${longNorm} ${cityNorm} ${opNorm}`;
+      if (!tokens.every((t) => haystack.includes(t))) return;
+
+      const dedupKey = `${feedId}|${lineLabel.toUpperCase()}`;
+      if (seen.has(dedupKey)) return;
+      seen.add(dedupKey);
+
+      let score = 0;
+      if (lineNorm === queryNoPrefix || lineNorm === mainToken) score += 110;
+      else if (lineNorm.startsWith(mainToken)) score += 65;
+      else if (longNorm.includes(queryNoPrefix)) score += 45;
+      else score += 25;
+
+      if (tokens.some((t) => t.length >= 3 && cityNorm.includes(t))) score += 22;
+
+      const liveInfo = liveCounts.get(`${feedId}|${lineLabel.toUpperCase()}`);
+      const liveCount = liveInfo?.count ?? 0;
+      score += Math.min(20, liveCount * 3);
+
+      let center: { lat: number; lon: number } | undefined = liveInfo
+        ? { lat: liveInfo.lat, lon: liveInfo.lon }
+        : undefined;
+      if (!center && idx) {
+        const trip =
+          idx.routeFallbackTrips.get(`${routeId}:0`) ||
+          idx.routeFallbackTrips.get(`${routeId}:1`) ||
+          idx.routeFallbackTrips.get(routeId);
+        if (trip?.shapeId) {
+          const flat = idx.shapes.get(trip.shapeId);
+          if (flat && flat.length >= 2) {
+            const midIdx = Math.floor(flat.length / 4) * 2;
+            center = { lat: flat[midIdx], lon: flat[midIdx + 1] };
+          }
+        }
+      }
+      if (center && lat !== undefined && lon !== undefined) {
+        const distKm = haversineDistanceMeters(lat, lon, center.lat, center.lon) / 1000;
+        score -= Math.min(28, distKm * 0.25);
+      }
+
+      candidates.push({
+        item: {
+          feedId,
+          city: cfg.city,
+          operator: cfg.operator,
+          routeId,
+          line: lineLabel,
+          longName: rMeta.longName || undefined,
+          vehicleType: vType,
+          liveCount,
+          center,
+        },
+        score,
+      });
+    };
+
+    // 1. Ultra-fast SQLite route search (0 MB RAM, < 1ms per feed)
+    const sqliteRouteScanned = new Set<string>();
+    if (this.sqliteStore.enabled) {
+      const sqlFeeds = new Set<string>([
+        ...feedsToLoad.map((c) => c.id),
+        ...PRIORITY_PREWARM_FEED_IDS,
+      ]);
+      for (const feedId of sqlFeeds) {
+        const cfg = this.feedsById.get(feedId);
+        if (!cfg || !this.sqliteStore.hasDatabase(feedId, cfg.staticGtfsUrl)) continue;
+        sqliteRouteScanned.add(feedId);
+        const cityNorm = normalizeStopName(cfg.city);
+        const opNorm = normalizeStopName(cfg.operator);
+        const nonCityTok = tokens.find((t) => !cityNorm.includes(t) && !opNorm.includes(t));
+        const filterTok = nonCityTok || mainToken;
+        const sqlRoutes = this.sqliteStore.searchRoutes(
+          feedId,
+          filterTok,
+          !nonCityTok,
+          60,
+        );
+        if (!sqlRoutes) continue;
+        for (const r of sqlRoutes) {
+          scoreRouteEntry(feedId, cfg, cityNorm, opNorm, r.routeId, r.meta);
+        }
+      }
+    }
+
+    // 2. Fallback scan for feeds loaded in RAM staticCache
     for (const [feedId, idx] of this.staticCache) {
+      if (sqliteRouteScanned.has(feedId)) continue;
       const cfg = this.feedsById.get(feedId);
       if (!cfg) continue;
       const cityNorm = normalizeStopName(cfg.city);
       const opNorm = normalizeStopName(cfg.operator);
 
       for (const [routeId, rMeta] of idx.routes) {
-        const rawLine = rMeta.shortName?.trim() || routeId;
-        const classified = cfg.classify ? cfg.classify(rawLine, rMeta.longName || '', rMeta.routeType) : undefined;
-        const lineLabel = classified?.cleanRoute || rawLine;
-        const vType = classified?.type ?? (
-          rMeta.routeType === 1 || rMeta.routeType === 401 || rMeta.routeType === 402
-            ? 'metro'
-            : rMeta.routeType === 0
-              ? 'tram'
-              : rMeta.routeType === 2 || (rMeta.routeType !== undefined && rMeta.routeType >= 100 && rMeta.routeType < 200)
-                ? 'train'
-                : cfg.defaultType
-        );
-        const lineNorm = normalizeStopName(lineLabel);
-        const longNorm = normalizeStopName(rMeta.longName || '');
-        const haystack = `${lineNorm} ${longNorm} ${cityNorm} ${opNorm}`;
-        if (!tokens.every((t) => haystack.includes(t))) continue;
-
-        const dedupKey = `${feedId}|${lineLabel.toUpperCase()}`;
-        if (seen.has(dedupKey)) continue;
-        seen.add(dedupKey);
-
-        let score = 0;
-        if (lineNorm === queryNoPrefix || lineNorm === mainToken) score += 110;
-        else if (lineNorm.startsWith(mainToken)) score += 65;
-        else if (longNorm.includes(queryNoPrefix)) score += 45;
-        else score += 25;
-
-        if (tokens.some((t) => t.length >= 3 && cityNorm.includes(t))) score += 22;
-
-        const liveInfo = liveCounts.get(`${feedId}|${lineLabel.toUpperCase()}`);
-        const liveCount = liveInfo?.count ?? 0;
-        score += Math.min(20, liveCount * 3);
-
-        let center: { lat: number; lon: number } | undefined = liveInfo
-          ? { lat: liveInfo.lat, lon: liveInfo.lon }
-          : undefined;
-        if (!center) {
-          const trip =
-            idx.routeFallbackTrips.get(`${routeId}:0`) ||
-            idx.routeFallbackTrips.get(`${routeId}:1`) ||
-            idx.routeFallbackTrips.get(routeId);
-          if (trip?.shapeId) {
-            const flat = idx.shapes.get(trip.shapeId);
-            if (flat && flat.length >= 2) {
-              const midIdx = Math.floor(flat.length / 4) * 2;
-              center = { lat: flat[midIdx], lon: flat[midIdx + 1] };
-            }
-          }
-        }
-        if (center && lat !== undefined && lon !== undefined) {
-          const distKm = haversineDistanceMeters(lat, lon, center.lat, center.lon) / 1000;
-          score -= Math.min(28, distKm * 0.25);
-        }
-
-        candidates.push({
-          item: {
-            feedId,
-            city: cfg.city,
-            operator: cfg.operator,
-            routeId,
-            line: lineLabel,
-            longName: rMeta.longName || undefined,
-            vehicleType: vType,
-            liveCount,
-            center,
-          },
-          score,
-        });
+        scoreRouteEntry(feedId, cfg, cityNorm, opNorm, routeId, rMeta, idx);
       }
     }
 
