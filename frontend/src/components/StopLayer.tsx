@@ -288,8 +288,14 @@ export function StopLayer({ map, bbox, altitude, selectedStopId, visible = true 
             layout: {
               'icon-image': ['get', 'iconId'],
               'icon-size': [
-                '*',
-                ['interpolate', ['linear'], ['zoom'], 11.8, 0.52, 13.8, 0.92, 15.0, 1.0],
+                'interpolate',
+                ['linear'],
+                ['zoom'],
+                11.8,
+                ['*', 0.52, ['get', 'iconScale']],
+                13.8,
+                ['*', 0.92, ['get', 'iconScale']],
+                15.0,
                 ['get', 'iconScale'],
               ],
               'icon-allow-overlap': true,
