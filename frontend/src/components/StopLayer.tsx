@@ -10,6 +10,7 @@ import {
 import { ensureStaticMapSprites } from '../utils/vehicleIcons';
 
 import { API_HTTP_BASE as HTTP_BASE } from '../hooks/useStopArrivals';
+import { zoomToAltitudeMeters } from '../utils/cameraBounds';
 
 const STOP_LAYER_MAX_ALTITUDE_M = 7_000;
 const RAIL_STATION_MAX_ALTITUDE_M = 55_000;
@@ -73,6 +74,8 @@ export function StopLayer({ map, bbox, altitude, selectedStopId, visible = true 
     truncated: boolean;
     fetchedAt: number;
   } | null>(null);
+  const lastPrewarmRef = useRef<{ key: string; at: number } | null>(null);
+  const zoomModeRef = useRef<'all' | 'rail' | 'hidden' | null>(null);
 
   useEffect(() => {
     if (altitude > RAIL_STATION_MAX_ALTITUDE_M) {
@@ -83,6 +86,30 @@ export function StopLayer({ map, bbox, altitude, selectedStopId, visible = true 
     if (!visible) {
       // Preserve loaded stops across brief UI isolation (e.g. clicking a stop) so exiting restores them in 0ms
       return;
+    }
+
+    // Proactively warm backend SQLite/GTFS-RT/stop_times as soon as the user zooms near a city
+    if (altitude <= 12_000) {
+      let pLat = (bbox.minLat + bbox.maxLat) / 2;
+      let pLon = (bbox.minLon + bbox.maxLon) / 2;
+      try {
+        const c = map.getCenter();
+        if (c) {
+          pLat = c.lat;
+          pLon = c.lng;
+        }
+      } catch {
+        // fallback to bbox center
+      }
+      const pKey = `${(Math.round(pLat * 20) / 20).toFixed(2)},${(Math.round(pLon * 20) / 20).toFixed(2)}`;
+      const now = Date.now();
+      const prevWarm = lastPrewarmRef.current;
+      if (!prevWarm || prevWarm.key !== pKey || now - prevWarm.at >= 15_000) {
+        lastPrewarmRef.current = { key: pKey, at: now };
+        fetch(`${HTTP_BASE}/api/prewarm?lat=${pLat.toFixed(3)}&lon=${pLon.toFixed(3)}`).catch(
+          () => undefined,
+        );
+      }
     }
 
     const onlyTrainStations = altitude > STOP_LAYER_MAX_ALTITUDE_M;
@@ -260,7 +287,11 @@ export function StopLayer({ map, bbox, altitude, selectedStopId, visible = true 
             source: STOPS_SOURCE_ID,
             layout: {
               'icon-image': ['get', 'iconId'],
-              'icon-size': ['get', 'iconScale'],
+              'icon-size': [
+                '*',
+                ['interpolate', ['linear'], ['zoom'], 11.8, 0.52, 13.8, 0.92, 15.0, 1.0],
+                ['get', 'iconScale'],
+              ],
               'icon-allow-overlap': true,
               'icon-ignore-placement': true,
               'symbol-sort-key': ['*', -1, ['get', 'isSelected']],
@@ -426,6 +457,7 @@ export function StopLayer({ map, bbox, altitude, selectedStopId, visible = true 
           iconScale: Number((baseScale * densityMult).toFixed(3)),
           label,
           isSelected: isSelected ? 1 : 0,
+          isRail: s.vehicleType === 'train' ? 1 : 0,
         },
       });
     }
@@ -434,36 +466,76 @@ export function StopLayer({ map, bbox, altitude, selectedStopId, visible = true 
     if (visible && stops.length > 0 && map.getStyle() && !map.getLayer(STOPS_ICONS_LAYER_ID)) {
       syncLayers();
     }
-    try {
-      const visVal = visible ? 'visible' : 'none';
-      if (map.getLayer(STOPS_ICONS_LAYER_ID)) {
-        map.setLayoutProperty(STOPS_ICONS_LAYER_ID, 'visibility', visVal);
-      }
-      if (map.getLayer(STOPS_LABELS_LAYER_ID)) {
-        map.setLayoutProperty(STOPS_LABELS_LAYER_ID, 'visibility', visVal);
-      }
-    } catch {
-      // Layer not yet attached
-    }
     const src = map.getSource(STOPS_SOURCE_ID) as GeoJSONSource | undefined;
     if (src) {
       src.setData(fcRef.current);
     }
   }, [map, stops, altitude, selectedStopId, visible, syncLayers]);
 
-  useEffect(() => {
-    if (map.getStyle()) {
-      syncLayers();
+  const syncZoomVisibility = useCallback(() => {
+    try {
+      const iconsExists = Boolean(map.getLayer(STOPS_ICONS_LAYER_ID));
+      const labelsExists = Boolean(map.getLayer(STOPS_LABELS_LAYER_ID));
+      if (!iconsExists && !labelsExists) return;
+
+      const liveAlt = zoomToAltitudeMeters(map.getZoom(), map.getCenter().lat);
+      const nextMode: 'all' | 'rail' | 'hidden' =
+        !visible || liveAlt > RAIL_STATION_MAX_ALTITUDE_M
+          ? 'hidden'
+          : liveAlt > STOP_LAYER_MAX_ALTITUDE_M
+            ? 'rail'
+            : 'all';
+
+      if (zoomModeRef.current === nextMode) return;
+      zoomModeRef.current = nextMode;
+
+      if (iconsExists) {
+        if (nextMode === 'hidden') {
+          map.setLayoutProperty(STOPS_ICONS_LAYER_ID, 'visibility', 'none');
+        } else {
+          map.setFilter(
+            STOPS_ICONS_LAYER_ID,
+            nextMode === 'rail' ? ['==', ['get', 'isRail'], 1] : null,
+          );
+          map.setLayoutProperty(STOPS_ICONS_LAYER_ID, 'visibility', 'visible');
+        }
+      }
+      if (labelsExists) {
+        map.setLayoutProperty(
+          STOPS_LABELS_LAYER_ID,
+          'visibility',
+          nextMode === 'all' ? 'visible' : 'none',
+        );
+      }
+    } catch {
+      // Ignore while style is transitioning
     }
-    map.on('style.load', syncLayers);
+  }, [map, visible]);
+
+  useEffect(() => {
+    syncZoomVisibility();
+  }, [syncZoomVisibility, stops]);
+
+  useEffect(() => {
+    const onStyleLoad = () => {
+      zoomModeRef.current = null;
+      syncLayers();
+      syncZoomVisibility();
+    };
+    if (map.getStyle()) {
+      onStyleLoad();
+    }
+    map.on('style.load', onStyleLoad);
+    map.on('zoom', syncZoomVisibility);
 
     return () => {
-      map.off('style.load', syncLayers);
+      map.off('style.load', onStyleLoad);
+      map.off('zoom', syncZoomVisibility);
       safeRemoveLayer(map, STOPS_LABELS_LAYER_ID);
       safeRemoveLayer(map, STOPS_ICONS_LAYER_ID);
       safeRemoveSource(map, STOPS_SOURCE_ID);
     };
-  }, [map, syncLayers]);
+  }, [map, syncLayers, syncZoomVisibility]);
 
   return null;
 }

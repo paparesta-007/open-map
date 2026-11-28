@@ -852,6 +852,7 @@ export class RouteService {
     string,
     { data: MapStopPin[]; truncated: boolean; expiresAt: number }
   >();
+  private readonly viewportPrewarmAt = new Map<string, number>();
   private readonly stopArrivalsResponseCache = new Map<
     string,
     { data: StopArrivalsResponse; expiresAt: number }
@@ -1937,6 +1938,51 @@ export class RouteService {
    * Returns interactive transit stop pins inside a camera bounding box.
    * For regional zooms (or when onlyTrainStations=true), exposes rail stations cleanly.
    */
+  /**
+   * Proactively warms SQLite DB handles, trip_updates GTFS-RT caches, and stop_times indexes
+   * in the background as soon as the user zooms into a city viewport.
+   */
+  prewarmViewport(lat: number, lon: number): void {
+    const feedIds = this.discoverFeedsForBBox({
+      minLat: lat - 0.06,
+      maxLat: lat + 0.06,
+      minLon: lon - 0.06,
+      maxLon: lon + 0.06,
+    });
+    if (feedIds.length === 0) return;
+
+    const now = Date.now();
+    const sorted = [...feedIds].sort((a, b) => {
+      const ta = this.feedsById.get(a)?.defaultType === 'train' ? 1 : 0;
+      const tb = this.feedsById.get(b)?.defaultType === 'train' ? 1 : 0;
+      return ta - tb;
+    });
+
+    for (const fid of sorted.slice(0, 4)) {
+      const lastAt = this.viewportPrewarmAt.get(fid) ?? 0;
+      if (now - lastAt < 15_000) continue;
+      const cfg = this.feedsById.get(fid);
+      if (!cfg) continue;
+      this.viewportPrewarmAt.set(fid, now);
+
+      if (cfg.providerType === 'gtfs-rt' && cfg.url) {
+        void this.loadTripUpdates(cfg).catch(() => undefined);
+      }
+
+      if (cfg.staticGtfsUrl) {
+        if (this.sqliteStore.enabled && this.sqliteStore.hasDatabase(fid, cfg.staticGtfsUrl)) {
+          // Open DB handle & pre-index stop_times if missing so 1st stop/vehicle click is instant
+          this.sqliteStore.getDiagnostics(fid);
+          void this.sqliteStore
+            .ensureStopTimesIndexed(fid, cfg.staticGtfsUrl, cfg.headers ?? {})
+            .catch(() => undefined);
+        } else if (!this.staticCache.has(fid)) {
+          void this.loadStaticIndex(cfg).catch(() => undefined);
+        }
+      }
+    }
+  }
+
   async getStopsInBounds(
     bbox: BoundingBox,
     maxStops = 240,
@@ -1977,6 +2023,10 @@ export class RouteService {
     }
     if (feedIds.length === 0) {
       return { stops: [], partial: false, truncated: false };
+    }
+
+    if (!regionalRailMode) {
+      this.prewarmViewport((bbox.minLat + bbox.maxLat) / 2, (bbox.minLon + bbox.maxLon) / 2);
     }
 
     const rawStops: MapStopPin[] = [];

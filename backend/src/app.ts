@@ -270,6 +270,19 @@ export async function createServerApp(options?: {
   });
 
   fastify.get<{
+    Querystring: { lat?: string; lon?: string };
+  }>('/api/prewarm', async (req, reply) => {
+    reply.header('cache-control', 'no-store');
+    const lat = Number(req.query.lat);
+    const lon = Number(req.query.lon);
+    if (!Number.isFinite(lat) || !Number.isFinite(lon)) {
+      return { ok: false };
+    }
+    routeService.prewarmViewport(lat, lon);
+    return { ok: true };
+  });
+
+  fastify.get<{
     Querystring: { lat?: string; lon?: string; radius?: string; name?: string; preferType?: string };
   }>('/api/stops/nearby', async (req, reply) => {
     const lat = Number(req.query.lat);
