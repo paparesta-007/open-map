@@ -105,7 +105,6 @@ const PRIORITY_PREWARM_FEED_IDS = [
   'italia-trenitalia',
   'milano-atm',
   'europa-flixbus',
-  'firenze-toscana',
 ];
 
 async function raceWithTimeout<T>(promise: Promise<T>, timeoutMs: number, fallback: T): Promise<T> {

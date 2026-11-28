@@ -370,7 +370,7 @@ async function fetchLargeZipViaDisk(
       }
 
       const entries = parseCentralDirectoryEntries(cdBuf).filter(
-        (e) => wanted.has(e.name) && e.uncompressedSize <= 95_000_000,
+        (e) => wanted.has(e.name) && e.uncompressedSize <= 45_000_000,
       );
 
       for (const entry of entries) {
@@ -438,7 +438,7 @@ async function fetchViaHttpRanges(
   }
 
   const entries = parseCentralDirectoryEntries(cdBuf).filter(
-    (e) => wanted.has(e.name) && e.uncompressedSize <= 95_000_000,
+    (e) => wanted.has(e.name) && e.uncompressedSize <= 45_000_000,
   );
 
   // Batch 2 Range GETs at a time with one retry so CDNs do not rate-limit parallel bursts
@@ -533,7 +533,7 @@ async function extractFromReadableStream(
           const rawName = buffer.subarray(30, 30 + nameLen).toString('utf8');
           const baseName = rawName.split('/').pop() || rawName;
 
-          if (!wanted.has(baseName) || uncompSize > 95_000_000) {
+          if (!wanted.has(baseName) || uncompSize > 45_000_000) {
             // Advance past header and skip compressed payload on the fly
             buffer = buffer.subarray(headerTotal);
             const immediateDrop = Math.min(compSize, buffer.length);
