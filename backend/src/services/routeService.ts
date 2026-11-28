@@ -48,6 +48,7 @@ import {
 } from '../utils/zipSelectiveExtractor.js';
 import { FlightEnrichmentService } from './flightEnrichmentService.js';
 import { GtfsDiskCache } from './gtfsDiskCache.js';
+import { GtfsSqliteStore } from './gtfsSqliteStore.js';
 import { RouteGeometryService } from './routeGeometryService.js';
 import { ShipEnrichmentService } from './shipEnrichmentService.js';
 import { ViaggiatrenoService, type ViaggiatrenoTrainHint } from './viaggiatrenoService.js';
@@ -875,6 +876,7 @@ export class RouteService {
   private readonly routeGeometry: RouteGeometryService;
   private readonly viaggiatreno: ViaggiatrenoService;
   private readonly diskCache: GtfsDiskCache;
+  private readonly sqliteStore: GtfsSqliteStore;
   private readonly allowViaggiatreno: boolean;
   private readonly allowNetworkGeometry: boolean;
   private backgroundRefreshTimer: NodeJS.Timeout | null = null;
@@ -902,6 +904,9 @@ export class RouteService {
     this.routeGeometry = options?.routeGeometry ?? new RouteGeometryService();
     this.viaggiatreno = options?.viaggiatreno ?? new ViaggiatrenoService();
     this.diskCache = options?.diskCache ?? new GtfsDiskCache();
+    this.sqliteStore = new GtfsSqliteStore({
+      enabled: this.diskCache.enabled && process.env.GTFS_SQLITE_ENABLED !== 'false' && !process.env.VITEST,
+    });
     this.allowViaggiatreno = Boolean(options?.viaggiatreno) || !process.env.VITEST;
     this.allowNetworkGeometry = Boolean(options?.routeGeometry) || !process.env.VITEST;
     this.registerFeeds(feeds);
@@ -962,6 +967,44 @@ export class RouteService {
 
     const runOne = async (cfg: TransitFeedConfig) => {
       try {
+        if (this.sqliteStore.enabled) {
+          if (!this.sqliteStore.hasDatabase(cfg.id, cfg.staticGtfsUrl)) {
+            let built = await this.diskCache.loadCompiledIndex(
+              cfg.id,
+              cfg.staticGtfsUrl!,
+              cfg.headers ?? {},
+            );
+            if (!built) {
+              let files = await this.diskCache.loadStaticFiles(
+                cfg.id,
+                cfg.staticGtfsUrl!,
+                STATIC_GTFS_FILES,
+                cfg.headers ?? {},
+              );
+              if (!files) {
+                files = await fetchSelectiveZipEntries(
+                  cfg.staticGtfsUrl!,
+                  STATIC_GTFS_FILES,
+                  cfg.headers ?? {},
+                  22_000,
+                );
+              }
+              if (files.size > 0) {
+                built = buildCompactGtfsIndex(files);
+              }
+            }
+            if (built) {
+              await this.sqliteStore.saveCompactIndex(cfg.id, cfg.staticGtfsUrl!, built);
+            }
+          }
+          await this.sqliteStore.ensureStopTimesIndexed(
+            cfg.id,
+            cfg.staticGtfsUrl!,
+            cfg.headers ?? {},
+          );
+          return;
+        }
+
         const warmInRam = Boolean(explicitIds && explicitIds.length <= 4) || prioritySet.has(cfg.id);
         if (warmInRam) {
           await this.loadStaticIndex(cfg);
@@ -1078,22 +1121,34 @@ export class RouteService {
           );
           if (files.size > 0) {
             const built = buildCompactGtfsIndex(files);
-            await this.diskCache.saveCompiledIndex(
-              cfg.id,
-              cfg.staticGtfsUrl!,
-              built,
-              cfg.headers ?? {},
-            );
-            // Rebuild stop_times .tsv.gz buckets atomically and drop previous ones
-            await this.diskCache.ensureStopTimesIndexed(
-              cfg.id,
-              cfg.staticGtfsUrl!,
-              cfg.headers ?? {},
-              true,
-            );
+            if (this.sqliteStore.enabled) {
+              await this.sqliteStore.saveCompactIndex(cfg.id, cfg.staticGtfsUrl!, built, {
+                forceResetStopTimes: true,
+              });
+              await this.sqliteStore.ensureStopTimesIndexed(
+                cfg.id,
+                cfg.staticGtfsUrl!,
+                cfg.headers ?? {},
+                true,
+              );
+            } else {
+              await this.diskCache.saveCompiledIndex(
+                cfg.id,
+                cfg.staticGtfsUrl!,
+                built,
+                cfg.headers ?? {},
+              );
+              // Rebuild stop_times .tsv.gz buckets atomically and drop previous ones
+              await this.diskCache.ensureStopTimesIndexed(
+                cfg.id,
+                cfg.staticGtfsUrl!,
+                cfg.headers ?? {},
+                true,
+              );
+            }
 
             // Evict stale RAM caches for this feed
-            if (prioritySet.has(cfg.id) && this.staticCache.size < this.maxStaticFeeds) {
+            if (!this.sqliteStore.enabled && prioritySet.has(cfg.id) && this.staticCache.size < this.maxStaticFeeds) {
               setBoundedLru(this.staticCache, cfg.id, built, this.maxStaticFeeds);
             } else {
               this.staticCache.delete(cfg.id);
@@ -1312,6 +1367,31 @@ export class RouteService {
         return enriched;
       }
       return this.buildTrailRoute(vehicle, trail);
+    }
+
+    if (this.sqliteStore.enabled && this.sqliteStore.hasDatabase(feedId, feedCfg.staticGtfsUrl)) {
+      const tripUpdates = await raceWithTimeout(
+        this.loadTripUpdates(feedCfg),
+        1_200,
+        this.tripUpdatesCache.get(feedCfg.id) ?? null,
+      );
+      let resolved = await this.resolveGtfsRouteFromSqlite(
+        vehicle,
+        trail,
+        tripUpdates,
+        feedId,
+        feedCfg,
+      );
+      if (vehicle.type === 'ship') {
+        resolved = await this.shipEnrichment.enrichExistingRoute(vehicle, resolved);
+      }
+      setBoundedLru(
+        this.resolvedCache,
+        vehicleId,
+        { data: resolved, expiresAt: now + RESOLVED_TTL_MS },
+        150,
+      );
+      return resolved;
     }
 
     const [staticIdx, tripUpdates] = await Promise.all([
@@ -1851,6 +1931,46 @@ export class RouteService {
       feedIds.map(async (feedId) => {
         const cfg = this.feedsById.get(feedId);
         if (!cfg) return;
+
+        if (this.sqliteStore.enabled && this.sqliteStore.hasDatabase(feedId, cfg.staticGtfsUrl)) {
+          const rows = this.sqliteStore.queryStopsInBBox(
+            feedId,
+            bbox.minLat,
+            bbox.maxLat,
+            bbox.minLon,
+            bbox.maxLon,
+          );
+          if (rows) {
+            for (const { stopId, meta, isMetro } of rows) {
+              if (/:(platform:|p:)/i.test(stopId)) continue;
+              const baseId = RouteService.canonicalStationBaseId(stopId);
+              if (
+                (meta.locationType === 1 || /:station$/i.test(stopId)) &&
+                baseId !== stopId &&
+                this.sqliteStore.getStop(feedId, baseId)
+              ) {
+                continue;
+              }
+              const overrides = this.stopTypeOverrides.get(feedId);
+              const override = overrides?.get(stopId) ?? overrides?.get(baseId);
+              const vehicleType: VehicleType =
+                override ??
+                (isMetro ? 'metro' : cfg.defaultType);
+              rawStops.push({
+                stopId,
+                stopCode: meta.code,
+                stopName: meta.name,
+                desc: meta.desc,
+                feedId,
+                vehicleType,
+                lat: meta.lat,
+                lon: meta.lon,
+              });
+            }
+            return;
+          }
+        }
+
         const idx = this.staticCache.has(feedId)
           ? await this.loadStaticIndex(cfg)
           : await raceWithTimeout(this.loadStaticIndex(cfg), 1_500, null);
@@ -7074,6 +7194,377 @@ export class RouteService {
     };
   }
 
+  private async resolveGtfsRouteFromSqlite(
+    vehicle: VehicleRecord,
+    trail: Array<[number, number]>,
+    tuFeed: CachedTripUpdatesFeed | null,
+    feedId: string,
+    feedCfg: TransitFeedConfig,
+  ): Promise<VehicleRouteDetails> {
+    const tripId = vehicle.meta?.tripId || '';
+    const rawRouteId = vehicle.meta?.rawRouteId || vehicle.meta?.routeId || '';
+    const shortUpper = (vehicle.meta?.routeId || rawRouteId).trim().toUpperCase();
+    const dirId = vehicle.meta?.directionId ?? 0;
+    const rawVid = vehicle.meta?.vehicleRawId || '';
+    const tuEntry =
+      (tripId && tuFeed?.byTripId.get(tripId)) ||
+      (rawVid && tuFeed?.byVehicleId.get(rawVid)) ||
+      undefined;
+    const tuRoute = tuEntry?.routeId || '';
+
+    const ctx = this.sqliteStore.getTripContext(
+      feedId,
+      tripId,
+      rawRouteId,
+      shortUpper,
+      dirId,
+      tuRoute,
+    );
+    if (!ctx) return this.buildTrailRoute(vehicle, trail);
+
+    const resolvedTripId = tripId || tuEntry?.tripId || '';
+    const staticStops = resolvedTripId
+      ? await this.loadTripStopTimes(feedCfg, resolvedTripId)
+      : [];
+
+    const neededStopIds = new Set<string>();
+    for (const st of staticStops) neededStopIds.add(st.stopId);
+    if (tuEntry) {
+      for (const stu of tuEntry.stopUpdates) {
+        if (stu.stopId) neededStopIds.add(stu.stopId);
+      }
+    }
+    if (vehicle.meta?.stopId) neededStopIds.add(vehicle.meta.stopId);
+
+    const stopsMap =
+      this.sqliteStore.getStopsByIds(feedId, Array.from(neededStopIds)) ??
+      new Map<string, GtfsStopMeta>();
+
+    const lightIdx = {
+      stops: stopsMap,
+      agencyTimezone: ctx.agencyTimezone,
+    } as Pick<CompactGtfsIndex, 'stops' | 'agencyTimezone'>;
+
+    return this.assembleGtfsRoute({
+      vehicle,
+      trail,
+      tripId,
+      rawRouteId,
+      tuEntry,
+      matchedExactTrip: ctx.matchedExactTrip,
+      tripMeta: ctx.tripMeta,
+      routeMeta: ctx.routeMeta,
+      shape: ctx.shape,
+      staticStops,
+      stops: lightIdx.stops,
+      agencyTimezone: lightIdx.agencyTimezone,
+      feedId,
+    });
+  }
+
+  private async assembleGtfsRoute(params: {
+    vehicle: VehicleRecord;
+    trail: Array<[number, number]>;
+    tripId: string;
+    rawRouteId: string;
+    tuEntry: CachedTripUpdateEntry | undefined;
+    matchedExactTrip: boolean;
+    tripMeta: { routeId: string; headsign: string; shapeId: string; directionId: number } | undefined;
+    routeMeta: { shortName: string; longName: string; routeType?: number } | undefined;
+    shape: Array<[number, number]>;
+    staticStops: StaticStopTimeEntry[];
+    stops: Map<string, GtfsStopMeta>;
+    agencyTimezone?: string;
+    feedId: string;
+  }): Promise<VehicleRouteDetails> {
+    const {
+      vehicle,
+      trail,
+      tripId,
+      rawRouteId,
+      tuEntry,
+      matchedExactTrip,
+      tripMeta,
+      routeMeta,
+      staticStops,
+      stops,
+      agencyTimezone,
+      feedId,
+    } = params;
+    let shape = params.shape;
+    const effectiveRouteId = tripMeta?.routeId || tuEntry?.routeId || rawRouteId;
+
+    const allStops: RouteStopInfo[] = [];
+    const now = Date.now();
+    const dayInfo = getZonedDayInfo(agencyTimezone, now);
+
+    const rtByStopId = new Map<
+      string,
+      NonNullable<typeof tuEntry>['stopUpdates'][number]
+    >();
+    const rtBySeq = new Map<
+      number,
+      NonNullable<typeof tuEntry>['stopUpdates'][number]
+    >();
+    if (tuEntry) {
+      for (const stu of tuEntry.stopUpdates) {
+        if (!rtByStopId.has(stu.stopId)) rtByStopId.set(stu.stopId, stu);
+        if (stu.sequence !== undefined) rtBySeq.set(stu.sequence, stu);
+      }
+    }
+
+    if (staticStops.length >= 2) {
+      for (const st of staticStops) {
+        const stopMeta = stops.get(st.stopId);
+        if (!stopMeta) continue;
+        const rt = rtBySeq.get(st.sequence) ?? rtByStopId.get(st.stopId);
+        const realTimeMs = rt?.arrivalTimeMs;
+        const effectiveDelay = rt?.delaySec ?? tuEntry?.delaySec;
+        const scheduledTimeMs =
+          st.arrivalSec !== undefined
+            ? (() => {
+                const baseMidnight =
+                  st.arrivalSec >= 86_400 &&
+                  Math.abs(dayInfo.yesterdayMidnightEpochMs + st.arrivalSec * 1000 - now) <
+                    Math.abs(dayInfo.midnightEpochMs + st.arrivalSec * 1000 - now)
+                    ? dayInfo.yesterdayMidnightEpochMs
+                    : dayInfo.midnightEpochMs;
+                return baseMidnight + st.arrivalSec * 1000;
+              })()
+            : realTimeMs !== undefined && typeof effectiveDelay === 'number'
+              ? realTimeMs - effectiveDelay * 1000
+              : undefined;
+
+        allStops.push({
+          id: st.stopId,
+          code: stopMeta.code,
+          name: stopMeta.name,
+          lat: stopMeta.lat,
+          lon: stopMeta.lon,
+          sequence: st.sequence,
+          arrivalTimeMs: realTimeMs ?? scheduledTimeMs,
+          scheduledTimeMs,
+          realTimeMs:
+            realTimeMs ??
+            (typeof effectiveDelay === 'number' && scheduledTimeMs !== undefined
+              ? scheduledTimeMs + effectiveDelay * 1000
+              : undefined),
+          delaySec: effectiveDelay,
+        });
+      }
+    } else if (tuEntry && tuEntry.stopUpdates.length > 0) {
+      for (const stu of tuEntry.stopUpdates) {
+        const stopMeta = stops.get(stu.stopId);
+        if (!stopMeta) continue;
+        const realTimeMs = stu.arrivalTimeMs;
+        const effectiveDelay = stu.delaySec ?? tuEntry.delaySec;
+        const scheduledTimeMs =
+          realTimeMs !== undefined && typeof effectiveDelay === 'number'
+            ? realTimeMs - effectiveDelay * 1000
+            : undefined;
+        allStops.push({
+          id: stu.stopId,
+          code: stopMeta.code,
+          name: stopMeta.name,
+          lat: stopMeta.lat,
+          lon: stopMeta.lon,
+          sequence: stu.sequence,
+          arrivalTimeMs: realTimeMs,
+          scheduledTimeMs,
+          realTimeMs,
+          delaySec: effectiveDelay,
+        });
+      }
+    } else if (vehicle.meta?.stopId) {
+      const singleStop = stops.get(vehicle.meta.stopId);
+      if (singleStop) {
+        allStops.push({
+          id: vehicle.meta.stopId,
+          code: singleStop.code,
+          name: singleStop.name,
+          lat: singleStop.lat,
+          lon: singleStop.lon,
+          sequence: vehicle.meta.stopSequence,
+          isNext: true,
+        });
+      }
+    }
+
+    let nextIdx = -1;
+    if (allStops.length > 0) {
+      if (vehicle.meta?.stopId) {
+        nextIdx = allStops.findIndex((s) => s.id === vehicle.meta?.stopId);
+      }
+      if (
+        nextIdx === -1 &&
+        vehicle.meta?.stopSequence !== undefined &&
+        vehicle.meta.stopSequence > 0
+      ) {
+        nextIdx = allStops.findIndex(
+          (s) => s.sequence !== undefined && s.sequence >= vehicle.meta!.stopSequence!,
+        );
+      }
+      if (nextIdx === -1 && matchedExactTrip) {
+        nextIdx = allStops.findIndex(
+          (s) => s.arrivalTimeMs !== undefined && s.arrivalTimeMs >= now - 30_000,
+        );
+      }
+      if (nextIdx === -1) {
+        let bestIdx = 0;
+        let bestDist = Number.POSITIVE_INFINITY;
+        for (let i = 0; i < allStops.length; i++) {
+          const d = haversineDistanceMeters(
+            vehicle.lat,
+            vehicle.lon,
+            allStops[i].lat,
+            allStops[i].lon,
+          );
+          if (d < bestDist) {
+            bestDist = d;
+            bestIdx = i;
+          }
+        }
+        nextIdx = bestDist > 60 && bestIdx + 1 < allStops.length ? bestIdx + 1 : bestIdx;
+      }
+
+      const hasLiveStopTimes = Boolean(tuEntry?.stopUpdates.some((stu) => stu.arrivalTimeMs !== undefined));
+      const lastStopTimeMs =
+        allStops[allStops.length - 1]?.realTimeMs ?? allStops[allStops.length - 1]?.scheduledTimeMs;
+      const firstStopTimeMs = allStops[0]?.realTimeMs ?? allStops[0]?.scheduledTimeMs;
+      const anchorStop = allStops[Math.max(0, nextIdx)];
+      const anchorMs = anchorStop?.scheduledTimeMs ?? anchorStop?.arrivalTimeMs;
+      const isStaleFallbackSchedule =
+        !hasLiveStopTimes &&
+        anchorMs !== undefined &&
+        ((!matchedExactTrip && Math.abs(anchorMs - now) > 12 * 60_000) ||
+          (lastStopTimeMs !== undefined && lastStopTimeMs < now - 15 * 60_000) ||
+          (firstStopTimeMs !== undefined && firstStopTimeMs > now + 3 * 3600_000));
+
+      if (isStaleFallbackSchedule && anchorMs !== undefined) {
+        const shiftMs = now + 60_000 - anchorMs;
+        for (const s of allStops) {
+          if (s.scheduledTimeMs !== undefined) s.scheduledTimeMs += shiftMs;
+          if (s.realTimeMs !== undefined) s.realTimeMs += shiftMs;
+          if (s.arrivalTimeMs !== undefined) s.arrivalTimeMs += shiftMs;
+        }
+      }
+
+      allStops.forEach((s, i) => {
+        s.isPassed = i < nextIdx;
+        s.isNext = i === nextIdx;
+      });
+    }
+
+    if (this.allowViaggiatreno && vehicle.type === 'train' && allStops.length > 0) {
+      const trainNum = extractRailTrainNumber(
+        vehicle.callsign,
+        tripId,
+        vehicle.meta?.tripId,
+        vehicle.meta?.vehicleRawId,
+        vehicle.id,
+        effectiveRouteId,
+        vehicle.meta?.routeId,
+      );
+      if (trainNum) {
+        try {
+          const vtStatus = await raceWithTimeout(
+            this.viaggiatreno.getTrainStatusByNumber(trainNum, allStops[0]?.name),
+            1_200,
+            null,
+          );
+          if (vtStatus?.stops && vtStatus.stops.length > 0) {
+            const vtByNorm = new Map(vtStatus.stops.map((vs) => [normalizeStopName(vs.name), vs]));
+            for (const s of allStops) {
+              const ns = normalizeStopName(s.name);
+              let hit = vtByNorm.get(ns);
+              if (!hit && ns.length >= 4) {
+                for (const [k, v] of vtByNorm) {
+                  if (k.startsWith(`${ns} `) || ns.startsWith(`${k} `)) {
+                    hit = v;
+                    break;
+                  }
+                }
+              }
+              if (!hit) continue;
+              if (hit.delaySec !== undefined) s.delaySec = hit.delaySec;
+              if (hit.realTimeMs !== undefined) {
+                s.realTimeMs = hit.realTimeMs;
+                s.arrivalTimeMs = hit.realTimeMs;
+              }
+              if (hit.scheduledTimeMs !== undefined && s.scheduledTimeMs === undefined) {
+                s.scheduledTimeMs = hit.scheduledTimeMs;
+              }
+              if (hit.confirmedPlatform) {
+                s.confirmedPlatform = hit.confirmedPlatform;
+                s.platformLabel = hit.confirmedPlatform;
+                s.isPlatformConfirmed = true;
+              }
+              if (hit.scheduledPlatform) {
+                s.scheduledPlatform = hit.scheduledPlatform;
+                if (!s.confirmedPlatform) {
+                  s.platformLabel = hit.scheduledPlatform;
+                  s.isPlatformConfirmed = false;
+                }
+              } else if (hit.platform) {
+                const p = /^bin/i.test(hit.platform) ? hit.platform : `Bin. ${hit.platform}`;
+                s.platformLabel = p;
+                s.isPlatformConfirmed = hit.isPlatformConfirmed ?? true;
+              }
+            }
+          }
+        } catch {
+          // ignore VT errors
+        }
+      }
+    }
+
+    shape = await this.resolveDetailedNetworkShape({
+      baseShape: shape,
+      vehicleType: vehicle.type,
+      feedId,
+      routeKey: `${effectiveRouteId || tripId || vehicle.id}`,
+      allStops,
+      nextIdx,
+      livePos:
+        Number.isFinite(vehicle.lat) && Number.isFinite(vehicle.lon)
+          ? { lat: vehicle.lat, lon: vehicle.lon }
+          : undefined,
+    });
+
+    const nextStop = nextIdx >= 0 ? allStops[nextIdx] : undefined;
+    const delaySec = nextStop?.delaySec ?? tuEntry?.delaySec;
+    this.backfillStopTimes(allStops, delaySec);
+
+    const previousStops = nextIdx > 0 ? allStops.slice(0, nextIdx) : [];
+    const upcomingStops = nextIdx >= 0 ? allStops.slice(nextIdx) : [];
+    const lastStop = allStops.length > 0 ? allStops[allStops.length - 1] : undefined;
+
+    let destination = tripMeta?.headsign?.trim() || '';
+    if (!destination && lastStop) {
+      destination = lastStop.name;
+    }
+    if (!destination && routeMeta?.longName) {
+      const parts = routeMeta.longName.split(/\s*[-–→/]\s*/).filter(Boolean);
+      destination = parts.length > 1 ? parts[parts.length - 1] : routeMeta.longName;
+    }
+
+    return {
+      vehicleId: vehicle.id,
+      routeShortName: routeMeta?.shortName || vehicle.meta?.routeId,
+      routeLongName: routeMeta?.longName || undefined,
+      destination: destination || undefined,
+      nextStop,
+      previousStops,
+      upcomingStops,
+      allStops,
+      shape,
+      trail,
+      delaySec,
+      isCancelled: tuEntry?.isCancelled || undefined,
+      source: shape.length > 0 || allStops.length > 0 || Boolean(destination) ? 'gtfs' : 'trail',
+    };
+  }
+
   private async resolveGtfsRoute(
     vehicle: VehicleRecord,
     trail: Array<[number, number]>,
@@ -7429,6 +7920,32 @@ export class RouteService {
 
     const promise = (async () => {
       try {
+        if (this.sqliteStore.enabled && this.sqliteStore.hasDatabase(feedCfg.id, feedCfg.staticGtfsUrl)) {
+          let sqlRows = this.sqliteStore.getTripStopTimes(feedCfg.id, tripId);
+          if (!sqlRows) {
+            const indexedInTime = await raceWithTimeout(
+              this.sqliteStore.ensureStopTimesIndexed(
+                feedCfg.id,
+                feedCfg.staticGtfsUrl!,
+                feedCfg.headers ?? {},
+              ),
+              1_800,
+              false,
+            );
+            if (indexedInTime) {
+              sqlRows = this.sqliteStore.getTripStopTimes(feedCfg.id, tripId);
+            } else {
+              return [];
+            }
+          }
+          if (sqlRows) {
+            if (sqlRows.length > 0) {
+              setBoundedLru(this.tripStopTimesCache, cacheKey, sqlRows, 5000);
+            }
+            return sqlRows;
+          }
+        }
+
         if (this.diskCache.enabled) {
           let diskRows = await this.diskCache.lookupTripStops(feedCfg.id, tripId);
           if (!diskRows) {
@@ -7704,6 +8221,38 @@ export class RouteService {
       for (const sid of missing) fetched.set(sid, new Map<string, StaticStopArrivalEntry>());
 
       try {
+        if (this.sqliteStore.enabled && this.sqliteStore.hasDatabase(feedCfg.id, feedCfg.staticGtfsUrl)) {
+          let sqlArrivals = this.sqliteStore.getStopsArrivals(feedCfg.id, missing);
+          if (!sqlArrivals) {
+            const indexedInTime = await raceWithTimeout(
+              this.sqliteStore.ensureStopTimesIndexed(
+                feedCfg.id,
+                feedCfg.staticGtfsUrl!,
+                feedCfg.headers ?? {},
+              ),
+              2_200,
+              false,
+            );
+            if (indexedInTime) {
+              sqlArrivals = this.sqliteStore.getStopsArrivals(feedCfg.id, missing);
+            } else {
+              return fetched;
+            }
+          }
+          if (sqlArrivals) {
+            for (const [sid, byTrip] of sqlArrivals) {
+              fetched.set(sid, byTrip);
+              setBoundedLru(
+                this.stopScheduleCache,
+                `${feedCfg.id}:${sid}`,
+                { createdAt: Date.now(), byTrip },
+                300,
+              );
+            }
+            return fetched;
+          }
+        }
+
         if (this.diskCache.enabled) {
           let diskArrivals = await this.diskCache.lookupStopsArrivals(feedCfg.id, missing);
           if (!diskArrivals) {
@@ -7860,7 +8409,20 @@ export class RouteService {
           if (metroIds.size > 0) index.metroStopIds = metroIds;
         }
         setBoundedLru(this.staticCache, feedCfg.id, index, this.maxStaticFeeds);
-        void this.ensureDiskStopTimes(feedCfg);
+        if (this.sqliteStore.enabled && !this.sqliteStore.hasDatabase(feedCfg.id, feedCfg.staticGtfsUrl)) {
+          void this.sqliteStore
+            .saveCompactIndex(feedCfg.id, feedCfg.staticGtfsUrl!, index)
+            .then(() =>
+              this.sqliteStore.ensureStopTimesIndexed(
+                feedCfg.id,
+                feedCfg.staticGtfsUrl!,
+                feedCfg.headers ?? {},
+              ),
+            )
+            .catch(() => undefined);
+        } else {
+          void this.ensureDiskStopTimes(feedCfg);
+        }
         if (
           index.hasMetroRoutes &&
           !index.metroStopIds &&
