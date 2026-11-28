@@ -103,10 +103,21 @@ const PRIORITY_PREWARM_FEED_IDS = [
   'roma-atac',
   'italia-trenitalia',
   'milano-atm',
-  'eu-eurostar',
-  'fr-trenitalia',
-  'de-db-fv',
 ];
+
+async function raceWithTimeout<T>(promise: Promise<T>, timeoutMs: number, fallback: T): Promise<T> {
+  let timer: NodeJS.Timeout | undefined;
+  try {
+    return await Promise.race([
+      promise,
+      new Promise<T>((resolve) => {
+        timer = setTimeout(() => resolve(fallback), timeoutMs);
+      }),
+    ]);
+  } finally {
+    if (timer) clearTimeout(timer);
+  }
+}
 
 const EARTH_RADIUS_M = 6_371_000;
 const DEG_TO_RAD = Math.PI / 180;
@@ -1305,7 +1316,11 @@ export class RouteService {
 
     const [staticIdx, tripUpdates] = await Promise.all([
       this.loadStaticIndex(feedCfg),
-      this.loadTripUpdates(feedCfg),
+      raceWithTimeout(
+        this.loadTripUpdates(feedCfg),
+        1_200,
+        this.tripUpdatesCache.get(feedCfg.id) ?? null,
+      ),
     ]);
 
     if (!staticIdx) {
@@ -1836,7 +1851,9 @@ export class RouteService {
       feedIds.map(async (feedId) => {
         const cfg = this.feedsById.get(feedId);
         if (!cfg) return;
-        const idx = await this.loadStaticIndex(cfg);
+        const idx = this.staticCache.has(feedId)
+          ? await this.loadStaticIndex(cfg)
+          : await raceWithTimeout(this.loadStaticIndex(cfg), 1_500, null);
         if (!idx) return;
 
         for (const [stopId, meta] of queryStopsInBBoxFromIndex(
@@ -5552,8 +5569,14 @@ export class RouteService {
       activeFeedIds.map(async (feedId) => {
         const cfg = this.feedsById.get(feedId)!;
         const [staticIdx, tuFeed] = await Promise.all([
-          this.loadStaticIndex(cfg),
-          this.loadTripUpdates(cfg),
+          this.staticCache.has(feedId)
+            ? this.loadStaticIndex(cfg)
+            : raceWithTimeout(this.loadStaticIndex(cfg), 2_000, null),
+          raceWithTimeout(
+            this.loadTripUpdates(cfg),
+            1_200,
+            this.tripUpdatesCache.get(feedId) ?? null,
+          ),
         ]);
         return { feedId, cfg, staticIdx, tuFeed };
       }),
@@ -6455,7 +6478,11 @@ export class RouteService {
       resolvedLon >= 6 &&
       resolvedLon <= 19
     ) {
-      const hints = await this.viaggiatreno.getStationTrainHints(resolvedName);
+      const hints = await raceWithTimeout(
+        this.viaggiatreno.getStationTrainHints(resolvedName),
+        1_200,
+        new Map(),
+      );
       if (hints.size > 0) {
         let updatedTiming = false;
         const matchedHintKeys = new Set<string>();
@@ -7275,7 +7302,11 @@ export class RouteService {
         );
       if (trainNum) {
         try {
-          const vtStatus = await this.viaggiatreno.getTrainStatusByNumber(trainNum, allStops[0]?.name);
+          const vtStatus = await raceWithTimeout(
+            this.viaggiatreno.getTrainStatusByNumber(trainNum, allStops[0]?.name),
+            1_200,
+            null,
+          );
           if (vtStatus?.stops && vtStatus.stops.length > 0) {
             const vtByNorm = new Map(vtStatus.stops.map((vs) => [normalizeStopName(vs.name), vs]));
             for (const s of allStops) {
@@ -8120,7 +8151,7 @@ export class RouteService {
       const geomKey = `${feedId}:${routeKey}:${firstId}:${lastId}${liveGridKey}`;
       const snapped = await this.routeGeometry.snapStopsToNetwork(geomKey, vehicleType, waypoints, {
         maxWaypoints: vehicleType === 'train' ? 10 : 25,
-        timeoutMs: vehicleType === 'bus' ? 3500 : 2200,
+        timeoutMs: vehicleType === 'bus' ? 1_100 : 1_000,
       });
       if (
         snapped.length >= 2 &&

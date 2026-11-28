@@ -15,7 +15,7 @@ const MAX_SPEED_BY_TYPE: Record<VehicleType, number> = {
   ship: 25,
 };
 
-const CONCURRENCY = 6;
+const CONCURRENCY = Math.max(2, Number(process.env.TRANSIT_POLL_CONCURRENCY || 3));
 
 export class TransitWorker {
   private readonly store: InMemorySpatialStore;
@@ -159,6 +159,7 @@ export class TransitWorker {
       for (let i = 0; i < dueFeeds.length; i += CONCURRENCY) {
         const chunk = dueFeeds.slice(i, i + CONCURRENCY);
         await Promise.allSettled(chunk.map((feed) => this.pollFeed(feed)));
+        await new Promise<void>((resolve) => setImmediate(resolve));
       }
     } finally {
       this.isPolling = false;
