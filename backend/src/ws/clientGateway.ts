@@ -41,6 +41,7 @@ export class ClientGateway {
   private readonly clients = new Map<WebSocket, ClientSession>();
   private readonly broadcastIntervalMs: number;
   private onViewportFocus?: (lat: number, lon: number, activeTypes: ViewportFocusTypes) => void;
+  private onViewportBBox?: (bbox: BoundingBox, altitude: number) => void;
   private timer?: NodeJS.Timeout;
 
   constructor(
@@ -62,6 +63,10 @@ export class ClientGateway {
     listener: (lat: number, lon: number, activeTypes: ViewportFocusTypes) => void,
   ): void {
     this.onViewportFocus = listener;
+  }
+
+  setViewportBBoxListener(listener: (bbox: BoundingBox, altitude: number) => void): void {
+    this.onViewportBBox = listener;
   }
 
   private setupListeners(): void {
@@ -112,6 +117,9 @@ export class ClientGateway {
             if (session.altitude < 3_500_000 && (wantsAircraft || wantsShip)) {
               const { lat, lon } = this.computeSessionCenter(session);
               this.onViewportFocus?.(lat, lon, { aircraft: wantsAircraft, ship: wantsShip });
+            }
+            if (session.altitude < 120_000) {
+              this.onViewportBBox?.(session.bbox, session.altitude);
             }
 
             session.lastSnapshotSig = undefined;

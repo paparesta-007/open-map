@@ -40,6 +40,9 @@ async function bootstrap(): Promise<void> {
       shipWorker.triggerViewportFetch(lat, lon);
     }
   });
+  gateway.setViewportBBoxListener((bbox) => {
+    routeService.warmFeedsForBBox(bbox);
+  });
 
   const transitWorker = new TransitWorker(store);
   transitWorker.setActiveViewportsProvider(() => gateway.getActiveViewports());

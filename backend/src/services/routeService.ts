@@ -884,6 +884,7 @@ export class RouteService {
   private backgroundRefreshTimer: NodeJS.Timeout | null = null;
   private nightlyBatchRunning = false;
   private lastNightlyBatchDateKey: string | null = null;
+  private readonly warmingBBoxFeeds = new Map<string, number>();
 
   constructor(
     store: InMemorySpatialStore,
@@ -995,15 +996,17 @@ export class RouteService {
                 built = buildCompactGtfsIndex(files);
               }
             }
-            if (built) {
+            if (built && built.stops.size > 0 && built.trips.size > 0) {
               await this.sqliteStore.saveCompactIndex(cfg.id, cfg.staticGtfsUrl!, built);
             }
           }
-          await this.sqliteStore.ensureStopTimesIndexed(
-            cfg.id,
-            cfg.staticGtfsUrl!,
-            cfg.headers ?? {},
-          );
+          if (this.sqliteStore.hasDatabase(cfg.id, cfg.staticGtfsUrl)) {
+            await this.sqliteStore.ensureStopTimesIndexed(
+              cfg.id,
+              cfg.staticGtfsUrl!,
+              cfg.headers ?? {},
+            );
+          }
           return;
         }
 
@@ -1123,7 +1126,9 @@ export class RouteService {
           );
           if (files.size > 0) {
             const built = buildCompactGtfsIndex(files);
-            if (this.sqliteStore.enabled) {
+            if (built.stops.size === 0 || built.trips.size === 0) {
+              failed++;
+            } else if (this.sqliteStore.enabled) {
               await this.sqliteStore.saveCompactIndex(cfg.id, cfg.staticGtfsUrl!, built, {
                 forceResetStopTimes: true,
               });
@@ -1150,18 +1155,20 @@ export class RouteService {
             }
 
             // Evict stale RAM caches for this feed
-            if (!this.sqliteStore.enabled && prioritySet.has(cfg.id) && this.staticCache.size < this.maxStaticFeeds) {
-              setBoundedLru(this.staticCache, cfg.id, built, this.maxStaticFeeds);
-            } else {
-              this.staticCache.delete(cfg.id);
+            if (built.stops.size > 0 && built.trips.size > 0) {
+              if (!this.sqliteStore.enabled && prioritySet.has(cfg.id) && this.staticCache.size < this.maxStaticFeeds) {
+                setBoundedLru(this.staticCache, cfg.id, built, this.maxStaticFeeds);
+              } else {
+                this.staticCache.delete(cfg.id);
+              }
+              for (const key of this.stopScheduleCache.keys()) {
+                if (key.startsWith(`${cfg.id}:`)) this.stopScheduleCache.delete(key);
+              }
+              for (const key of this.tripStopTimesCache.keys()) {
+                if (key.startsWith(`${cfg.id}:`)) this.tripStopTimesCache.delete(key);
+              }
+              refreshed++;
             }
-            for (const key of this.stopScheduleCache.keys()) {
-              if (key.startsWith(`${cfg.id}:`)) this.stopScheduleCache.delete(key);
-            }
-            for (const key of this.tripStopTimesCache.keys()) {
-              if (key.startsWith(`${cfg.id}:`)) this.tripStopTimesCache.delete(key);
-            }
-            refreshed++;
           } else {
             failed++;
           }
@@ -1223,6 +1230,38 @@ export class RouteService {
     if (this.backgroundRefreshTimer) {
       clearInterval(this.backgroundRefreshTimer);
       this.backgroundRefreshTimer = null;
+    }
+  }
+
+  /**
+   * Background-warms missing static GTFS feeds for a city when a user pans into its viewport,
+   * eliminating the cold-start wait when clicking the first vehicle or stop in a newly visited city.
+   */
+  warmFeedsForBBox(bbox: BoundingBox): void {
+    if (!this.diskCache.enabled) return;
+    const now = Date.now();
+    const candidates = this.discoverFeedsForBBox(bbox);
+    const missing: string[] = [];
+
+    for (const fid of candidates) {
+      const cfg = this.feedsById.get(fid);
+      if (!cfg?.staticGtfsUrl || cfg.staticGtfsUrl.startsWith('http://localhost')) continue;
+      if (this.sqliteStore.enabled && this.sqliteStore.hasDatabase(fid, cfg.staticGtfsUrl)) continue;
+      if (this.staticCache.has(fid)) continue;
+      const lastAttempt = this.warmingBBoxFeeds.get(fid);
+      if (lastAttempt !== undefined && now - lastAttempt < 5 * 60_000) continue;
+      this.warmingBBoxFeeds.set(fid, now);
+      missing.push(fid);
+    }
+
+    if (this.warmingBBoxFeeds.size > 60) {
+      for (const [k, ts] of this.warmingBBoxFeeds) {
+        if (now - ts >= 5 * 60_000) this.warmingBBoxFeeds.delete(k);
+      }
+    }
+
+    if (missing.length > 0) {
+      void this.prewarmFeeds(missing.slice(0, 2), 1);
     }
   }
 
@@ -8431,7 +8470,12 @@ export class RouteService {
           if (metroIds.size > 0) index.metroStopIds = metroIds;
         }
         setBoundedLru(this.staticCache, feedCfg.id, index, this.maxStaticFeeds);
-        if (this.sqliteStore.enabled && !this.sqliteStore.hasDatabase(feedCfg.id, feedCfg.staticGtfsUrl)) {
+        if (
+          this.sqliteStore.enabled &&
+          index.stops.size > 0 &&
+          index.trips.size > 0 &&
+          !this.sqliteStore.hasDatabase(feedCfg.id, feedCfg.staticGtfsUrl)
+        ) {
           void this.sqliteStore
             .saveCompactIndex(feedCfg.id, feedCfg.staticGtfsUrl!, index)
             .then(() =>
