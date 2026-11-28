@@ -104,6 +104,7 @@ const PRIORITY_PREWARM_FEED_IDS = [
   'roma-atac',
   'italia-trenitalia',
   'milano-atm',
+  'europa-flixbus',
 ];
 
 async function raceWithTimeout<T>(promise: Promise<T>, timeoutMs: number, fallback: T): Promise<T> {
@@ -986,7 +987,7 @@ export class RouteService {
                   cfg.staticGtfsUrl!,
                   STATIC_GTFS_FILES,
                   cfg.headers ?? {},
-                  22_000,
+                  45_000,
                 );
               }
               if (files.size > 0) {
