@@ -4,6 +4,7 @@ go 1.27.4
 
 require (
 	github.com/MobilityData/gtfs-realtime-bindings/golang/gtfs v1.1.0
+	github.com/andybalholm/brotli v1.3.0
 	github.com/coder/websocket v1.8.15
 	golang.org/x/text v0.44.0
 	google.golang.org/protobuf v1.36.12

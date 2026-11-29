@@ -12,10 +12,12 @@ import (
 	"time"
 
 	"livetracking-backend/internal/config"
+	gtfspkg "livetracking-backend/internal/gtfs"
 	"livetracking-backend/internal/httpapi"
 	"livetracking-backend/internal/models"
 	"livetracking-backend/internal/services/planner"
 	"livetracking-backend/internal/services/poi"
+	"livetracking-backend/internal/services/route"
 	"livetracking-backend/internal/store"
 	"livetracking-backend/internal/workers"
 	"livetracking-backend/internal/ws"
@@ -33,13 +35,136 @@ func focusPointsToHubs(points []ws.FocusPoint) []workers.HubPoint {
 	return hubs
 }
 
+type httpRouteAdapter struct {
+	svc *route.Service
+}
+
+func (a httpRouteAdapter) GetVehicleRoute(ctx context.Context, vehicleID string) (*models.VehicleRouteDetails, error) {
+	return a.svc.GetVehicleRoute(ctx, vehicleID)
+}
+
+func (a httpRouteAdapter) GetTripStatus(ctx context.Context, feedID, tripID string, opts httpapi.TripStatusOptions) (*httpapi.TripStatusResult, error) {
+	res, err := a.svc.GetTripStatus(ctx, feedID, tripID, route.TripStatusOptions{
+		StopID:          opts.StopID,
+		Line:            opts.Line,
+		Destination:     opts.Destination,
+		ScheduledTimeMs: opts.ScheduledTimeMs,
+		RealTimeMs:      opts.RealTimeMs,
+		DelaySec:        opts.DelaySec,
+		IsCancelled:     opts.IsCancelled,
+		IsPassed:        opts.IsPassed,
+		PlatformLabel:   opts.PlatformLabel,
+	})
+	if err != nil || res == nil {
+		return nil, err
+	}
+	return &httpapi.TripStatusResult{
+		Vehicle: res.Vehicle,
+		Route:   res.Route,
+	}, nil
+}
+
+func (a httpRouteAdapter) GetStopsInBoundsDetailed(ctx context.Context, bbox models.BoundingBox, maxStops int, onlyTrainStations bool) (httpapi.StopsBoundsResult, error) {
+	res, err := a.svc.GetStopsInBoundsDetailed(ctx, bbox, maxStops, onlyTrainStations)
+	if err != nil {
+		return httpapi.StopsBoundsResult{}, err
+	}
+	return httpapi.StopsBoundsResult{
+		Stops:     res.Stops,
+		Partial:   res.Partial,
+		Truncated: res.Truncated,
+	}, nil
+}
+
+func (a httpRouteAdapter) PrewarmViewport(lat, lon float64) {
+	a.svc.PrewarmViewport(lat, lon)
+}
+
+func (a httpRouteAdapter) FindNearbyStop(ctx context.Context, lat, lon, radiusMeters float64, nameHint string, preferType string) (*models.MapStopPin, error) {
+	return a.svc.FindNearbyStop(ctx, lat, lon, radiusMeters, nameHint, preferType)
+}
+
+func (a httpRouteAdapter) SearchStops(ctx context.Context, query string, refLat, refLon *float64, limit int) ([]models.MapStopPin, error) {
+	return a.svc.SearchStops(ctx, query, refLat, refLon, limit)
+}
+
+func (a httpRouteAdapter) SearchRoutes(ctx context.Context, query string, refLat, refLon *float64, limit int) ([]models.LineSearchResult, error) {
+	return a.svc.SearchRoutes(ctx, query, refLat, refLon, limit)
+}
+
+func (a httpRouteAdapter) GetLineShape(ctx context.Context, feedID, line string) ([]models.CoordPair, error) {
+	return a.svc.GetLineShape(ctx, feedID, line)
+}
+
+func (a httpRouteAdapter) GetLinesInBounds(ctx context.Context, bbox models.BoundingBox, limit int) ([]models.LineAreaEntry, error) {
+	return a.svc.GetLinesInBounds(ctx, bbox, limit)
+}
+
+func (a httpRouteAdapter) GetLineTimetable(ctx context.Context, feedID, line string, opts httpapi.LineTimetableOptions) (*models.LineTimetableResponse, error) {
+	return a.svc.GetLineTimetable(ctx, feedID, line, route.LineTimetableOptions{
+		StopID:   opts.StopID,
+		StopName: opts.StopName,
+		Lat:      opts.Lat,
+		Lon:      opts.Lon,
+	})
+}
+
+func (a httpRouteAdapter) GetStopArrivals(ctx context.Context, stopID string, opts httpapi.StopArrivalsOptions) (*models.StopArrivalsResponse, error) {
+	return a.svc.GetStopArrivals(ctx, stopID, route.StopArrivalsOptions{
+		FeedID:          opts.FeedID,
+		Lat:             opts.Lat,
+		Lon:             opts.Lon,
+		Name:            opts.Name,
+		IncludeSiblings: opts.IncludeSiblings,
+	})
+}
+
+func (a httpRouteAdapter) GetCacheSizes() map[string]int {
+	return a.svc.GetCacheSizes()
+}
+
+type plannerRouteAdapter struct {
+	svc *route.Service
+}
+
+func (a plannerRouteAdapter) QueryTransitItineraries(ctx context.Context, from, to models.TripPlannerPoint, departureMs int64, opts planner.TransitQueryOptions) ([]models.TripOption, error) {
+	return a.svc.QueryTransitItineraries(ctx, from, to, departureMs, route.TransitQueryOptions{
+		RailOnly:   opts.RailOnly,
+		MaxOptions: opts.MaxOptions,
+		ArriveByMs: opts.ArriveByMs,
+	})
+}
+
+func (a plannerRouteAdapter) FindStopsNear(ctx context.Context, lat, lon, maxRadiusMeters float64, limit int, includeNationalRail bool) ([]models.NearbyStopPin, error) {
+	return a.svc.FindStopsNear(ctx, lat, lon, maxRadiusMeters, limit, includeNationalRail)
+}
+
+func (a plannerRouteAdapter) GetStopArrivals(ctx context.Context, stopID string, opts planner.StopArrivalsOptions) (*models.StopArrivalsResponse, error) {
+	return a.svc.GetStopArrivals(ctx, stopID, route.StopArrivalsOptions{
+		FeedID:          opts.FeedID,
+		Lat:             opts.Lat,
+		Lon:             opts.Lon,
+		Name:            opts.Name,
+		IncludeSiblings: opts.IncludeSiblings,
+	})
+}
+
 func main() {
 	appCfg := config.LoadAppConfig()
+	feedReg, err := config.LoadFeedRegistry(appCfg.FeedsDir)
+	if err != nil {
+		log.Printf("[Server] Avviso caricamento feeds registry: %v", err)
+	}
 
 	st := store.NewSpatialStore(appCfg.VehicleTTLMs)
 	st.StartCleanup(20 * time.Second)
 
 	gw := ws.NewGateway(st, appCfg.BroadcastIntervalMs)
+
+	sqliteStore := gtfspkg.NewSQLiteStore(gtfspkg.SQLiteStoreOptions{
+		CacheDir: appCfg.GTFSCacheDir,
+		Enabled:  &appCfg.GTFSSqliteEnabled,
+	})
 
 	flightEnrich := poi.NewFlightEnrichmentService()
 	airports := poi.NewAirportService(flightEnrich, st)
@@ -49,20 +174,22 @@ func main() {
 	webcams := poi.NewWebcamService(poi.WithWebcamWindyKey(appCfg.WindyAPIKey))
 	everyday := poi.NewEverydayService()
 
-	// Gate 2 route.Service wiring point: pass routeSvc to geocoding, tripPlanner,
-	// httpapi.ServerConfig.Route, scheduleWorker, and gateway.SetViewportBBoxListener.
-	var routeAPI httpapi.RouteAPI
-	var transitProvider planner.TransitDataProvider
-	var scheduleSynth workers.ScheduleSynthesizer
-	var transitSearcher poi.OptionalTransitSearcher
+	routeSvc := route.NewService(st, feedReg.RealtimeFeeds, route.ServiceOptions{
+		SQLiteStore:      sqliteStore,
+		FlightEnrichment: flightEnrich,
+		CacheDir:         appCfg.GTFSCacheDir,
+		CoverageBoxes:    feedReg.CoverageBoxes,
+	})
+	routeSvc.RegisterFeeds(feedReg.ScheduleFeeds)
+	routeSvc.RegisterFeeds(feedReg.TfLFeeds)
 
 	geocoding := poi.NewGeocodingService(
-		poi.WithGeocodingTransitSearcher(transitSearcher),
+		poi.WithGeocodingTransitSearcher(routeSvc),
 	)
 
 	tripPlanner := planner.NewTripPlannerService(planner.Dependencies{
 		Store:         st,
-		Transit:       transitProvider,
+		Transit:       plannerRouteAdapter{svc: routeSvc},
 		Airports:      airports,
 		Fuel:          fuel,
 		Micromobility: gbfs,
@@ -94,16 +221,20 @@ func main() {
 			shipWorker.TriggerViewportFetch(lat, lon)
 		}
 	})
+	gw.SetViewportBBoxListener(func(bbox models.BoundingBox, _ float64) {
+		routeSvc.WarmFeedsForBBox(bbox)
+	})
 
 	transitWorker := workers.NewTransitWorker(st, nil)
 	transitWorker.SetActiveViewportsProvider(gw.GetActiveViewports)
-	scheduleWorker := workers.NewScheduleWorker(st, scheduleSynth, nil)
+	routeSvc.RegisterFeeds(transitWorker.GetFeeds())
+	scheduleWorker := workers.NewScheduleWorker(st, routeSvc, nil)
 
 	apiServer := httpapi.NewServer(httpapi.ServerConfig{
 		CORSOrigin: appCfg.CORSOrigin,
 		Store:      st,
 		Gateway:    gw,
-		Route:      routeAPI,
+		Route:      httpRouteAdapter{svc: routeSvc},
 		Airports:   airports,
 		Fuel:       fuel,
 		Webcams:    webcams,
@@ -122,7 +253,7 @@ func main() {
 
 	errCh := make(chan error, 1)
 	go func() {
-		log.Printf("[Server] Backend LiveTracking in ascolto su http://localhost:%d (WS: /ws)", appCfg.Port)
+		log.Printf("[Server] Backend LiveTracking Go in ascolto su http://localhost:%d (WS: /ws)", appCfg.Port)
 		if err := httpServer.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
 			errCh <- err
 		}
@@ -140,6 +271,8 @@ func main() {
 		fuel.Start()
 	}
 	parkings.Start()
+	routeSvc.StartBackgroundCacheRefresh()
+	go routeSvc.PrewarmFeeds(context.Background(), nil, 1)
 
 	sigCtx, stopSig := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stopSig()
@@ -158,8 +291,10 @@ func main() {
 	scheduleWorker.Stop()
 	fuel.Stop()
 	parkings.Stop()
+	routeSvc.StopBackgroundCacheRefresh()
 	gw.Stop()
 	st.StopCleanup()
+	sqliteStore.CloseAll()
 
 	shutdownCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
