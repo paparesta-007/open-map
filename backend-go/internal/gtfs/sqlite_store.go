@@ -292,7 +292,7 @@ func (s *SQLiteStore) HasDatabase(feedID, rawURL string) bool {
 }
 
 func openSQLiteDSN(filePath string, queryOnly bool) string {
-	dsn := filePath + "?_busy_timeout=5000&_journal_mode=WAL&_synchronous=NORMAL&_pragma=cache_size(-2048)&_pragma=temp_store(MEMORY)&_pragma=mmap_size(0)"
+	dsn := filePath + "?_busy_timeout=5000&_journal_mode=WAL&_synchronous=NORMAL&_pragma=cache_size(-1024)&_pragma=temp_store(MEMORY)&_pragma=mmap_size(0)"
 	if queryOnly {
 		dsn = filePath + "?_busy_timeout=5000&_query_only=1&_pragma=temp_store(MEMORY)"
 	}

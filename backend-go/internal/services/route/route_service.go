@@ -444,6 +444,7 @@ type Service struct {
 	inFlightMetroStops map[string]*metroStopsFlight
 	viewportPrewarmAt  map[string]int64
 	warmingBBoxFeeds   map[string]int64
+	zipBuildSem        chan struct{}
 
 	bgMu                  sync.Mutex
 	bgStopCh              chan struct{}
@@ -461,9 +462,9 @@ func NewService(st *store.SpatialStore, feeds []*config.TransitFeedConfig, opts 
 
 	maxStatic := opt.MaxStaticFeeds
 	if maxStatic <= 0 {
-		maxStatic = 4
+		maxStatic = 2
 		if raw := strings.TrimSpace(os.Getenv("GTFS_MAX_STATIC_FEEDS")); raw != "" {
-			if n, err := strconv.Atoi(raw); err == nil && n >= 2 {
+			if n, err := strconv.Atoi(raw); err == nil && n >= 1 {
 				maxStatic = n
 			}
 		}
@@ -594,6 +595,7 @@ func NewService(st *store.SpatialStore, feeds []*config.TransitFeedConfig, opts 
 		inFlightMetroStops:        make(map[string]*metroStopsFlight),
 		viewportPrewarmAt:         make(map[string]int64),
 		warmingBBoxFeeds:          make(map[string]int64),
+		zipBuildSem:               make(chan struct{}, 1),
 	}
 	s.RegisterFeeds(feeds)
 	return s
@@ -2135,8 +2137,12 @@ func (s *Service) GetStopsInBoundsDetailed(
 			var timedOut bool
 			if s.staticCache.Has(feedID) {
 				idx, _ = s.loadStaticIndex(ctx, cfg)
+			} else if len(s.zipBuildSem) > 0 {
+				// Another heavy ZIP download is already running; warm in background without stalling HTTP
+				s.backgroundWarmStaticIndex(cfg)
+				timedOut = true
 			} else {
-				idx, timedOut = s.loadStaticIndexWithTimeout(ctx, cfg, 1500*time.Millisecond)
+				idx, timedOut = s.loadStaticIndexWithTimeout(ctx, cfg, 350*time.Millisecond)
 			}
 			if idx == nil {
 				if timedOut {
@@ -2601,10 +2607,9 @@ func (s *Service) SearchStops(
 
 	if len(feedsToEnsure) > 0 {
 		capLoad := len(feedsToEnsure)
-		if capLoad > 6 {
-			capLoad = 6
+		if capLoad > 4 {
+			capLoad = 4
 		}
-		var wg sync.WaitGroup
 		for _, fid := range feedsToEnsure[:capLoad] {
 			cfg := s.getFeed(fid)
 			if cfg == nil {
@@ -2616,13 +2621,9 @@ func (s *Service) SearchStops(
 			if s.staticCache.Has(fid) {
 				continue
 			}
-			wg.Add(1)
-			go func(c *config.TransitFeedConfig) {
-				defer wg.Done()
-				_, _ = s.loadStaticIndexWithTimeout(ctx, c, 450*time.Millisecond)
-			}(cfg)
+			// Zero-wait on cold ZIPs during live typing; warm asynchronously in background
+			s.backgroundWarmStaticIndex(cfg)
 		}
-		wg.Wait()
 	}
 
 	type scoredPin struct {
@@ -3084,10 +3085,9 @@ func (s *Service) SearchRoutes(
 	sort.Strings(feedsToLoad)
 	if len(feedsToLoad) > 0 {
 		capLoad := len(feedsToLoad)
-		if capLoad > 6 {
-			capLoad = 6
+		if capLoad > 4 {
+			capLoad = 4
 		}
-		var wg sync.WaitGroup
 		for _, fid := range feedsToLoad[:capLoad] {
 			cfg := s.getFeed(fid)
 			if cfg == nil {
@@ -3096,13 +3096,9 @@ func (s *Service) SearchRoutes(
 			if s.sqliteStore != nil && s.sqliteStore.Enabled() && s.sqliteStore.HasDatabase(fid, cfg.StaticGTFSURL) {
 				continue
 			}
-			wg.Add(1)
-			go func(c *config.TransitFeedConfig) {
-				defer wg.Done()
-				_, _ = s.loadStaticIndexWithTimeout(ctx, c, 450*time.Millisecond)
-			}(cfg)
+			// Zero-wait on cold ZIPs during live route search; warm asynchronously in background
+			s.backgroundWarmStaticIndex(cfg)
 		}
-		wg.Wait()
 	}
 
 	type liveInfo struct {
@@ -10195,6 +10191,29 @@ func (s *Service) resolveDetailedNetworkShape(
 // GTFS Static, SQLite, StopTimes & GTFS-RT TripUpdates loaders
 // ----------------------------------------------------------------------------
 
+func (s *Service) backgroundWarmStaticIndex(feedCfg *config.TransitFeedConfig) {
+	if feedCfg == nil || feedCfg.StaticGTFSURL == "" || isPlaceholderLocalURL(feedCfg.StaticGTFSURL) {
+		return
+	}
+	if s.staticCache.Has(feedCfg.ID) {
+		return
+	}
+	if s.sqliteStore != nil && s.sqliteStore.Enabled() && s.sqliteStore.HasDatabase(feedCfg.ID, feedCfg.StaticGTFSURL) {
+		return
+	}
+	s.flightMu.Lock()
+	_, inFlight := s.inFlightStatic[feedCfg.ID]
+	s.flightMu.Unlock()
+	if inFlight {
+		return
+	}
+	go func() {
+		bgCtx, cancel := context.WithTimeout(context.Background(), 45*time.Second)
+		defer cancel()
+		_, _ = s.loadStaticIndex(bgCtx, feedCfg)
+	}()
+}
+
 func (s *Service) loadStaticIndexWithTimeout(ctx context.Context, cfg *config.TransitFeedConfig, timeout time.Duration) (*gtfspkg.CompactGtfsIndex, bool) {
 	if cfg == nil {
 		return nil, false
@@ -10262,6 +10281,15 @@ func (s *Service) loadStaticIndex(ctx context.Context, feedCfg *config.TransitFe
 		delete(s.inFlightStatic, feedCfg.ID)
 		s.flightMu.Unlock()
 	}()
+
+	if s.zipBuildSem != nil {
+		select {
+		case s.zipBuildSem <- struct{}{}:
+			defer func() { <-s.zipBuildSem }()
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		}
+	}
 
 	files, err := s.zipLoader.FetchSelectiveZipEntries(ctx, feedCfg.StaticGTFSURL, gtfspkg.StaticGTFSFiles, feedCfg.Headers, 45*time.Second)
 	if err != nil {

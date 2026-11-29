@@ -154,10 +154,10 @@ func main() {
 	// 1 GiB VM safety: soft memory limit makes the Go GC reclaim aggressively near the cap
 	// (override with GOMEMLIMIT, e.g. GOMEMLIMIT=2GiB on larger machines).
 	if os.Getenv("GOMEMLIMIT") == "" {
-		debug.SetMemoryLimit(420 << 20)
+		debug.SetMemoryLimit(350 << 20)
 	}
 	if os.Getenv("GOGC") == "" {
-		debug.SetGCPercent(60)
+		debug.SetGCPercent(50)
 	}
 
 	appCfg := config.LoadAppConfig()
@@ -172,8 +172,9 @@ func main() {
 	gw := ws.NewGateway(st, appCfg.BroadcastIntervalMs)
 
 	sqliteStore := gtfspkg.NewSQLiteStore(gtfspkg.SQLiteStoreOptions{
-		CacheDir: appCfg.GTFSCacheDir,
-		Enabled:  &appCfg.GTFSSqliteEnabled,
+		CacheDir:   appCfg.GTFSCacheDir,
+		Enabled:    &appCfg.GTFSSqliteEnabled,
+		MaxOpenDBs: 8,
 	})
 
 	flightEnrich := poi.NewFlightEnrichmentService()
