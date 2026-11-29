@@ -24,6 +24,10 @@ const (
 	defaultOSRMFootURL  = "https://routing.openstreetmap.de/routed-foot/route/v1/driving"
 
 	osrmRequestTimeout  = 2600 * time.Millisecond
+	// transitColdBudget caps how long /api/plan waits for the public-transit leg (cold GTFS load).
+	transitColdBudget = 2800 * time.Millisecond
+	// transitBackgroundMax lets a detached cold GTFS load finish and warm caches after responding.
+	transitBackgroundMax = 60 * time.Second
 	planCacheTTL        = 25 * time.Second
 	planCacheMaxEntries = 30
 )
@@ -1078,19 +1082,25 @@ func (s *TripPlannerService) PlanTrip(
 
 	var wg sync.WaitGroup
 
+	type transitResult struct {
+		opts []models.TripOption
+		err  error
+	}
+	var transitCh chan transitResult
+	transitDeadline := time.Now().Add(transitColdBudget)
 	if s.transit != nil {
 		transitAttempt = true
-		wg.Add(1)
+		transitCh = make(chan transitResult, 1)
+		// Detach from the request context so a cold GTFS download keeps warming the cache
+		// even when the HTTP response is returned early (next plan is then instant).
+		bgCtx, bgCancel := context.WithTimeout(context.WithoutCancel(ctx), transitBackgroundMax)
 		go func() {
-			defer wg.Done()
-			optsList, err := s.transit.QueryTransitItineraries(ctx, from, to, departureMs, TransitQueryOptions{
+			defer bgCancel()
+			optsList, err := s.transit.QueryTransitItineraries(bgCtx, from, to, departureMs, TransitQueryOptions{
 				MaxOptions: 16,
 				ArriveByMs: arriveByMs,
 			})
-			if err == nil {
-				transitOK = true
-				transitOpts = optsList
-			}
+			transitCh <- transitResult{opts: optsList, err: err}
 		}()
 	}
 
@@ -1139,6 +1149,25 @@ func (s *TripPlannerService) PlanTrip(
 	}
 
 	wg.Wait()
+
+	// Bound the transit leg on cold GTFS caches: respond with car/bike/walk options instead of hanging.
+	if transitCh != nil {
+		remaining := time.Until(transitDeadline)
+		if remaining < 0 {
+			remaining = 0
+		}
+		timer := time.NewTimer(remaining)
+		select {
+		case r := <-transitCh:
+			if r.err == nil {
+				transitOK = true
+				transitOpts = r.opts
+			}
+		case <-timer.C:
+			// Leave transitOK=false: cold feed keeps loading in background.
+		}
+		timer.Stop()
+	}
 
 	var allOptions []models.TripOption
 

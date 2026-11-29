@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"os"
 	"os/signal"
+	"runtime/debug"
 	"syscall"
 	"time"
 
@@ -150,6 +151,15 @@ func (a plannerRouteAdapter) GetStopArrivals(ctx context.Context, stopID string,
 }
 
 func main() {
+	// 1 GiB VM safety: soft memory limit makes the Go GC reclaim aggressively near the cap
+	// (override with GOMEMLIMIT, e.g. GOMEMLIMIT=2GiB on larger machines).
+	if os.Getenv("GOMEMLIMIT") == "" {
+		debug.SetMemoryLimit(420 << 20)
+	}
+	if os.Getenv("GOGC") == "" {
+		debug.SetGCPercent(60)
+	}
+
 	appCfg := config.LoadAppConfig()
 	feedReg, err := config.LoadFeedRegistry(appCfg.FeedsDir)
 	if err != nil {

@@ -461,9 +461,9 @@ func NewService(st *store.SpatialStore, feeds []*config.TransitFeedConfig, opts 
 
 	maxStatic := opt.MaxStaticFeeds
 	if maxStatic <= 0 {
-		maxStatic = 20
+		maxStatic = 4
 		if raw := strings.TrimSpace(os.Getenv("GTFS_MAX_STATIC_FEEDS")); raw != "" {
-			if n, err := strconv.Atoi(raw); err == nil && n >= 4 {
+			if n, err := strconv.Atoi(raw); err == nil && n >= 2 {
 				maxStatic = n
 			}
 		}
