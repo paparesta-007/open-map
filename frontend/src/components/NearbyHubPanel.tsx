@@ -94,7 +94,10 @@ export function NearbyHubPanel({
   return (
     <ResponsiveSheet onClose={onClose} initialSnap="half" ariaLabel="Punti vicini a te">
       {/* Header */}
-      <div className="shrink-0 border-b border-black/[0.06] px-5 pt-4 pb-3.5">
+      <div
+        data-sheet-header
+        className="shrink-0 border-b border-black/[0.06] px-3.5 pt-2.5 pb-2 sm:px-5 sm:pt-4 sm:pb-3.5 cursor-grab active:cursor-grabbing md:cursor-default"
+      >
         <div className="flex items-center justify-between gap-2">
           <div className="flex items-center gap-2.5">
             <Compass className="h-4.5 w-4.5 text-[#007AFF]" />

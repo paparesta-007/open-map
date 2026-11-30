@@ -110,7 +110,10 @@ export function FuelStationCard({
   return (
     <ResponsiveSheet onClose={onClose} initialSnap="half" fitContent ariaLabel="Dettagli distributore">
       {/* Header */}
-      <div className="border-b border-black/[0.06] px-4 py-3 sm:px-5 sm:py-4">
+      <div
+        data-sheet-header
+        className="border-b border-black/[0.06] px-3.5 py-2.5 sm:px-5 sm:py-4 cursor-grab active:cursor-grabbing md:cursor-default"
+      >
         <div className="flex items-start justify-between gap-3">
           <div className="min-w-0">
             <div className="flex flex-wrap items-center gap-1.5">

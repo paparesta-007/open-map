@@ -276,7 +276,10 @@ export function StopArrivalsCard({
   return (
     <ResponsiveSheet onClose={onClose} initialSnap="half" ariaLabel="Orari fermata">
       {/* Header */}
-      <div className="border-b border-black/[0.06] px-4 pt-2.5 pb-2">
+      <div
+        data-sheet-header
+        className="border-b border-black/[0.06] px-3.5 pt-2 pb-1.5 sm:px-4 sm:pt-2.5 sm:pb-2 cursor-grab active:cursor-grabbing md:cursor-default"
+      >
         <div className="flex items-start justify-between gap-2">
           <div className="min-w-0 flex-1">
             <div className="flex flex-wrap items-center gap-1.5 text-xs text-neutral-500">

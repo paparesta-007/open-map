@@ -736,7 +736,10 @@ export function TripPlannerPanel({
       ariaLabel="Pianifica percorso A->B"
     >
       {/* Apple Liquid Glass Header */}
-      <div className="shrink-0 border-b border-black/[0.07] px-4 pt-3 pb-2.5">
+      <div
+        data-sheet-header
+        className="shrink-0 border-b border-black/[0.07] px-3.5 pt-2 pb-2 sm:px-4 sm:pt-3 sm:pb-2.5 cursor-grab active:cursor-grabbing md:cursor-default"
+      >
         <div className="flex items-center justify-between gap-2">
           <div className="flex items-center gap-2.5">
             <h2 className="text-[17px] font-semibold tracking-tight text-[#1D1D1F]">

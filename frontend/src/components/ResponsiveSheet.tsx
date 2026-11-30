@@ -14,10 +14,40 @@ export type SheetSnap = 'peek' | 'half' | 'full';
 export function getSnapHeights(viewportH: number): Record<SheetSnap, number> {
   const safeH = Math.max(420, viewportH || 780);
   return {
-    peek: Math.min(132, Math.max(102, Math.round(safeH * 0.18))),
-    half: Math.round(safeH * 0.45),
+    peek: Math.min(116, Math.max(88, Math.round(safeH * 0.14))),
+    half: Math.round(safeH * 0.43),
     full: Math.round(safeH * 0.92),
   };
+}
+
+export function resolveSheetDragTarget(target: EventTarget | null): {
+  isHandle: boolean;
+  isGrabber: boolean;
+} {
+  const isEl =
+    typeof target === 'object' &&
+    target !== null &&
+    ((typeof Element !== 'undefined' && target instanceof Element) ||
+      typeof (target as Element).closest === 'function');
+  if (!isEl) {
+    return { isHandle: false, isGrabber: false };
+  }
+  const el = target as Element;
+  if (el.closest('[data-sheet-grabber]')) {
+    return { isHandle: true, isGrabber: true };
+  }
+  const headerEl = el.closest('[data-sheet-header]');
+  if (!headerEl) {
+    return { isHandle: false, isGrabber: false };
+  }
+  if (
+    el.closest(
+      'button, a, input, select, textarea, label, [role="button"], [data-no-sheet-drag]',
+    )
+  ) {
+    return { isHandle: false, isGrabber: false };
+  }
+  return { isHandle: true, isGrabber: false };
 }
 
 export function resolveMobileSheetSnap(params: {
@@ -195,11 +225,13 @@ export function ResponsiveSheet({
     pointerId: number;
     startY: number;
     startHeight: number;
+    lastHeight: number;
     startSnap: SheetSnap;
     lastY: number;
     lastTime: number;
     velocityY: number;
     moved: boolean;
+    isGrabber: boolean;
   } | null>(null);
 
   useEffect(() => {
@@ -221,33 +253,50 @@ export function ResponsiveSheet({
   const activeSnap = forcedSnap ?? snap;
   const targetHeight = dragHeight ?? snapHeights[activeSnap];
 
-  const handleGrabberPointerDown = useCallback(
-    (e: ReactPointerEvent<HTMLDivElement>) => {
+  const handleSheetPointerDown = useCallback(
+    (e: ReactPointerEvent<HTMLElement>) => {
       if (!isMobile) return;
-      e.currentTarget.setPointerCapture(e.pointerId);
+      if (e.pointerType === 'mouse' && e.button !== 0) return;
+      const { isHandle, isGrabber } = resolveSheetDragTarget(e.target);
+      if (!isHandle) return;
+      if (isGrabber) {
+        e.currentTarget.setPointerCapture(e.pointerId);
+      }
       const startHeight = snapHeights[activeSnap];
       dragStateRef.current = {
         active: true,
         pointerId: e.pointerId,
         startY: e.clientY,
         startHeight,
+        lastHeight: startHeight,
         startSnap: activeSnap,
         lastY: e.clientY,
         lastTime: performance.now(),
         velocityY: 0,
         moved: false,
+        isGrabber,
       };
     },
     [activeSnap, isMobile, snapHeights],
   );
 
-  const handleGrabberPointerMove = useCallback(
-    (e: ReactPointerEvent<HTMLDivElement>) => {
+  const handleSheetPointerMove = useCallback(
+    (e: ReactPointerEvent<HTMLElement>) => {
       const st = dragStateRef.current;
       if (!st || !st.active || e.pointerId !== st.pointerId) return;
       const deltaY = e.clientY - st.startY;
-      if (Math.abs(deltaY) > 4) {
+      if (!st.moved && Math.abs(deltaY) <= 5) {
+        return;
+      }
+      if (!st.moved) {
         st.moved = true;
+        if (!e.currentTarget.hasPointerCapture(e.pointerId)) {
+          try {
+            e.currentTarget.setPointerCapture(e.pointerId);
+          } catch {
+            // Safari/synthetic pointer events without active pointer fall back gracefully.
+          }
+        }
       }
       const now = performance.now();
       const dt = Math.max(8, now - st.lastTime);
@@ -257,13 +306,14 @@ export function ResponsiveSheet({
 
       const minDrag = onClose ? 56 : snapHeights.peek;
       const nextH = Math.max(minDrag, Math.min(snapHeights.full + 18, st.startHeight - deltaY));
+      st.lastHeight = nextH;
       setDragHeight(nextH);
     },
     [onClose, snapHeights.full, snapHeights.peek],
   );
 
-  const handleGrabberPointerEnd = useCallback(
-    (e: ReactPointerEvent<HTMLDivElement>) => {
+  const handleSheetPointerEnd = useCallback(
+    (e: ReactPointerEvent<HTMLElement>) => {
       const st = dragStateRef.current;
       if (!st || !st.active || e.pointerId !== st.pointerId) return;
       dragStateRef.current = null;
@@ -273,11 +323,13 @@ export function ResponsiveSheet({
 
       if (!st.moved) {
         setDragHeight(null);
-        setSnap((prev) => (prev === 'peek' ? 'half' : prev === 'half' ? 'full' : 'half'));
+        if (st.isGrabber) {
+          setSnap((prev) => (prev === 'peek' ? 'half' : prev === 'half' ? 'full' : 'half'));
+        }
         return;
       }
 
-      const finalH = dragHeight ?? st.startHeight;
+      const finalH = st.lastHeight || dragHeight || st.startHeight;
       setDragHeight(null);
       const resolved = resolveMobileSheetSnap({
         startSnap: st.startSnap,
@@ -292,7 +344,7 @@ export function ResponsiveSheet({
         setSnap(resolved);
       }
     },
-    [dragHeight, triggerClose, viewportH],
+    [dragHeight, setSnap, triggerClose, viewportH],
   );
 
   if (!isMobile) {
@@ -322,6 +374,10 @@ export function ResponsiveSheet({
     >
       <aside
         aria-label={ariaLabel}
+        onPointerDown={handleSheetPointerDown}
+        onPointerMove={handleSheetPointerMove}
+        onPointerUp={handleSheetPointerEnd}
+        onPointerCancel={handleSheetPointerEnd}
         style={
           fitContent && !isDragging && activeSnap === 'half'
             ? { maxHeight: `${targetHeight}px` }
@@ -335,13 +391,9 @@ export function ResponsiveSheet({
             : 'transition-[transform,height,max-height,border-radius] duration-300 ease-[cubic-bezier(0.22,1,0.36,1)]'
         }`}
       >
-        {/* Native-feeling Grabber Bar with generous 28px+ touch target */}
+        {/* Native-feeling Grabber Bar */}
         <div
           data-sheet-grabber
-          onPointerDown={handleGrabberPointerDown}
-          onPointerMove={handleGrabberPointerMove}
-          onPointerUp={handleGrabberPointerEnd}
-          onPointerCancel={handleGrabberPointerEnd}
           role="slider"
           aria-label="Trascina per ridimensionare la scheda"
           aria-valuemin={0}
@@ -356,7 +408,7 @@ export function ResponsiveSheet({
               else setSnap((prev) => (prev === 'full' ? 'half' : 'peek'));
             }
           }}
-          className="flex w-full shrink-0 touch-none items-center justify-center pt-2.5 pb-1.5 cursor-grab active:cursor-grabbing select-none"
+          className="flex w-full shrink-0 touch-none items-center justify-center pt-2 pb-1 cursor-grab active:cursor-grabbing select-none"
         >
           <span className="h-1 w-9 rounded-full bg-neutral-400/55" />
         </div>

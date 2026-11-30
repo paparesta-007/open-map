@@ -411,7 +411,10 @@ export function TelemetryCard({
   return (
     <ResponsiveSheet onClose={onClose} initialSnap="half" ariaLabel="Dettagli mezzo live">
       {/* Pinned Drawer Header */}
-      <div className="shrink-0 border-b border-black/[0.07] px-4 pt-2.5 pb-2.5 sm:px-5 sm:pt-3.5 sm:pb-3.5">
+      <div
+        data-sheet-header
+        className="shrink-0 border-b border-black/[0.07] px-3.5 pt-2 pb-2 sm:px-5 sm:pt-3.5 sm:pb-3.5 cursor-grab active:cursor-grabbing md:cursor-default"
+      >
         {(onBackToTrip || onBackToStop) && (
           <div className="hidden md:block">
             <BackActionButton
@@ -539,7 +542,7 @@ export function TelemetryCard({
       </div>
 
       {/* Scrollable Body — Unified Uniform Surface */}
-      <div className="flex-1 overflow-y-auto drawer-scroll px-5 py-4 space-y-4">
+      <div className="flex-1 overflow-y-auto drawer-scroll px-3.5 py-2.5 sm:px-5 sm:py-4 space-y-2.5 sm:space-y-4">
         {/* Transit Route, Destination, Previous Stops (ETA/RTA) & Upcoming Stops (ETA/RTA) */}
         {isSurfaceTransit && (
           <div className="space-y-3.5">

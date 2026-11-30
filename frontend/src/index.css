@@ -141,6 +141,21 @@ select {
   touch-action: manipulation;
 }
 
+@media (max-width: 767px) {
+  [data-sheet-grabber],
+  [data-sheet-header] {
+    touch-action: none;
+    user-select: none;
+    -webkit-user-select: none;
+  }
+
+  [data-sheet-header] input,
+  [data-sheet-header] textarea,
+  [data-sheet-header] [data-no-sheet-drag] {
+    touch-action: manipulation;
+  }
+}
+
 button:focus-visible,
 a:focus-visible,
 select:focus-visible {
