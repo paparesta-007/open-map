@@ -14,6 +14,7 @@ import type { TripSelectionFallback } from '../App';
 import { API_HTTP_BASE } from '../hooks/useStopArrivals';
 import type {
   DepartureReminder,
+  LineMapFocus,
   LineSearchResult,
   LineTimetableDirection,
   LineTimetableResponse,
@@ -22,6 +23,7 @@ import type {
   MapStopPin,
   StopLineShape,
   StopSelection,
+  TimetableTarget,
   UnifiedSearchResponse,
   VehicleType,
 } from '../types';
@@ -47,25 +49,7 @@ import { VehicleGlyph } from '../utils/vehicleIcons';
 import { PlatformBadge } from './PlatformBadge';
 import { ResponsiveSheet, type SheetSnap } from './ResponsiveSheet';
 
-export interface TimetableTarget {
-  feedId: string;
-  line: string;
-  label?: string;
-  stopId?: string;
-  stopName?: string;
-  lat?: number;
-  lon?: number;
-  autoNearestStop?: boolean;
-}
-
-export interface LineMapFocus {
-  feedId: string;
-  line: string;
-  vehicleType?: VehicleType;
-  shapes: StopLineShape[];
-  vehicleIds: string[];
-  activeDirectionFilter: string;
-}
+export type { TimetableTarget, LineMapFocus };
 
 interface LineTimetablePanelProps {
   target: TimetableTarget | null;
