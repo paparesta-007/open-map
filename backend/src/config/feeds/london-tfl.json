@@ -1,6 +1,6 @@
 {
   "id": "london-tfl",
-  "enabled": true,
+  "enabled": false,
   "operator": "TfL London Underground",
   "city": "London",
   "country": "GB",

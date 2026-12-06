@@ -1,6 +1,6 @@
 {
   "id": "como-asf",
-  "enabled": true,
+  "enabled": false,
   "operator": "ASF Autolinee",
   "city": "Como",
   "country": "IT",

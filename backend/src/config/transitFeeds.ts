@@ -216,10 +216,11 @@ function resolveFeedsDirectory(): string | null {
   return null;
 }
 
-export function loadAllFeedDefinitions(): FeedDefinitionJson[] {
+export function loadAllFeedDefinitions(options?: { includeDisabled?: boolean }): FeedDefinitionJson[] {
   const dir = resolveFeedsDirectory();
   if (!dir) return [];
 
+  const includeDisabled = options?.includeDisabled ?? false;
   const files = fs
     .readdirSync(dir)
     .filter((f) => f.endsWith('.json'))
@@ -230,7 +231,8 @@ export function loadAllFeedDefinitions(): FeedDefinitionJson[] {
     try {
       const raw = fs.readFileSync(path.join(dir, file), 'utf8');
       const parsed = JSON.parse(raw) as FeedDefinitionJson;
-      if (!parsed.id || parsed.enabled === false) continue;
+      if (!parsed.id) continue;
+      if (!includeDisabled && parsed.enabled === false) continue;
       defs.push(parsed);
     } catch (err) {
       const msg = err instanceof Error ? err.message : String(err);

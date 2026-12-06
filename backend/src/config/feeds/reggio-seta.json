@@ -1,6 +1,6 @@
 {
   "id": "reggio-seta",
-  "enabled": true,
+  "enabled": false,
   "operator": "SETA Reggio Emilia (Bus & Pullman)",
   "city": "Reggio Emilia",
   "country": "IT",

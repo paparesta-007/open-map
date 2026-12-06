@@ -1,6 +1,6 @@
 {
   "id": "fi-vr",
-  "enabled": true,
+  "enabled": false,
   "operator": "VR Group",
   "city": "Finland",
   "country": "FI",

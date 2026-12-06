@@ -1,6 +1,6 @@
 {
   "id": "venezia-vaporetti",
-  "enabled": true,
+  "enabled": false,
   "operator": "ACTV Navigazione",
   "city": "Venezia Laguna",
   "country": "IT",

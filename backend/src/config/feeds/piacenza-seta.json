@@ -1,6 +1,6 @@
 {
   "id": "piacenza-seta",
-  "enabled": true,
+  "enabled": false,
   "operator": "SETA Piacenza (Bus & Pullman)",
   "city": "Piacenza",
   "country": "IT",

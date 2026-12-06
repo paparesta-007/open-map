@@ -1,6 +1,6 @@
 {
   "id": "fr-sncf",
-  "enabled": true,
+  "enabled": false,
   "operator": "SNCF",
   "city": "France",
   "country": "FR",

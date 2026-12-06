@@ -1,6 +1,6 @@
 {
   "id": "fr-transilien",
-  "enabled": true,
+  "enabled": false,
   "operator": "Transilien / RER",
   "city": "Paris",
   "country": "FR",

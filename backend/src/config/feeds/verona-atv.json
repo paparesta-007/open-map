@@ -1,6 +1,6 @@
 {
   "id": "verona-atv",
-  "enabled": true,
+  "enabled": false,
   "operator": "ATV Verona (Bus & Pullman)",
   "city": "Verona",
   "country": "IT",

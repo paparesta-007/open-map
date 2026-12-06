@@ -1,6 +1,6 @@
 {
   "id": "lazio-cotral",
-  "enabled": true,
+  "enabled": false,
   "operator": "Cotral (Pullman Lazio)",
   "city": "Lazio",
   "country": "IT",

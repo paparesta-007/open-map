@@ -1,6 +1,6 @@
 {
   "id": "milano-atm",
-  "enabled": true,
+  "enabled": false,
   "operator": "ATM Milano (Orario / Stimato)",
   "city": "Milano",
   "country": "IT",

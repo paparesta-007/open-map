@@ -1,6 +1,6 @@
 {
   "id": "trentino-trasporti",
-  "enabled": true,
+  "enabled": false,
   "operator": "Trentino Trasporti (Bus & Pullman)",
   "city": "Trento / Trentino",
   "country": "IT",

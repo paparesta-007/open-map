@@ -1,6 +1,6 @@
 {
   "id": "de-db-fv",
-  "enabled": true,
+  "enabled": false,
   "operator": "Deutsche Bahn",
   "city": "Germany · Central Europe",
   "country": "DE",

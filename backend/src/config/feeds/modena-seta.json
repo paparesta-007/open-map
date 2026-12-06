@@ -1,6 +1,6 @@
 {
   "id": "modena-seta",
-  "enabled": true,
+  "enabled": false,
   "operator": "SETA Modena (Bus & Pullman)",
   "city": "Modena",
   "country": "IT",

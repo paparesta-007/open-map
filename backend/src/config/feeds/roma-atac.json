@@ -1,6 +1,6 @@
 {
   "id": "roma-atac",
-  "enabled": true,
+  "enabled": false,
   "operator": "ATAC / Roma Mobilita",
   "city": "Roma",
   "country": "IT",

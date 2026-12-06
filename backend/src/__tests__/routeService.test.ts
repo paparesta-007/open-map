@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
-import { DEFAULT_TRANSIT_FEEDS } from '../config/transitFeeds.js';
+import { buildFeedClassifier, DEFAULT_TRANSIT_FEEDS, loadAllFeedDefinitions } from '../config/transitFeeds.js';
 import { FlightEnrichmentService } from '../services/flightEnrichmentService.js';
 import { RouteGeometryService } from '../services/routeGeometryService.js';
 import {
@@ -32,10 +32,11 @@ describe('RouteService & TransitFeed Classifiers', () => {
   });
 
   it('classifies Roma ATAC trams, metro, and buses accurately', () => {
-    const roma = DEFAULT_TRANSIT_FEEDS.find((f) => f.id === 'roma-atac')!;
-    expect(roma.classify!('8', '9201').type).toBe('tram');
-    expect(roma.classify!('MEA', '12').type).toBe('metro');
-    expect(roma.classify!('2BUS', '405').type).toBe('bus');
+    const romaDef = loadAllFeedDefinitions({ includeDisabled: true }).find((f) => f.id === 'roma-atac')!;
+    const romaClassify = buildFeedClassifier(romaDef);
+    expect(romaClassify('8', '9201').type).toBe('tram');
+    expect(romaClassify('MEA', '12').type).toBe('metro');
+    expect(romaClassify('2BUS', '405').type).toBe('bus');
   });
 
   it('resolves full route shape, final destination, and next stop from seeded GTFS index', async () => {

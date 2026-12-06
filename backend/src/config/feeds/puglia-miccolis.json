@@ -1,6 +1,6 @@
 {
   "id": "puglia-miccolis",
-  "enabled": true,
+  "enabled": false,
   "operator": "Miccolis Autolinee",
   "city": "Puglia / Basilicata",
   "country": "IT",

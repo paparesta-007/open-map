@@ -9,9 +9,9 @@ describe('Modular Feed Parsers & Header Scoping', () => {
     expect(torino).toBeDefined();
     expect(getFeedParser(torino!).id).toBe('gtt-direct');
 
-    const roma = DEFAULT_TRANSIT_FEEDS.find((f) => f.id === 'roma-atac');
-    expect(roma).toBeDefined();
-    expect(getFeedParser(roma!).id).toBe('gtfs-rt');
+    const trenitalia = DEFAULT_TRANSIT_FEEDS.find((f) => f.id === 'italia-trenitalia');
+    expect(trenitalia).toBeDefined();
+    expect(getFeedParser(trenitalia!).id).toBe('gtfs-rt');
   });
 
   it('scopes BusOne headers exclusively to busone.app URLs', () => {
