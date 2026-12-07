@@ -193,10 +193,19 @@ export class GtfsSqliteStore {
       }
 
       if (this.openDbs.size >= this.maxOpenDbs) {
-        const oldestKey = this.openDbs.keys().next().value;
-        if (oldestKey) {
-          const oldEntry = this.openDbs.get(oldestKey);
-          this.openDbs.delete(oldestKey);
+        let victimKey: string | undefined;
+        for (const candKey of this.openDbs.keys()) {
+          if (
+            !this.inFlightStopTimes.has(`${candKey}:normal`) &&
+            !this.inFlightStopTimes.has(`${candKey}:force`)
+          ) {
+            victimKey = candKey;
+            break;
+          }
+        }
+        if (victimKey) {
+          const oldEntry = this.openDbs.get(victimKey);
+          this.openDbs.delete(victimKey);
           try {
             oldEntry?.db.close();
           } catch {
@@ -560,11 +569,18 @@ export class GtfsSqliteStore {
       }
 
       try {
-        db.exec('DROP INDEX IF EXISTS idx_st_trip; DROP INDEX IF EXISTS idx_st_stop; DELETE FROM stop_times;');
-        db.prepare("INSERT OR REPLACE INTO meta (key, value) VALUES ('stopTimesReady', '0')").run();
+        db.exec(`
+          DROP TABLE IF EXISTS stop_times_staging;
+          CREATE TABLE stop_times_staging (
+            trip_id TEXT NOT NULL,
+            stop_id TEXT NOT NULL,
+            seq INTEGER NOT NULL,
+            arrival_sec INTEGER
+          );
+        `);
 
         const insertStmt = db.prepare(
-          'INSERT INTO stop_times (trip_id, stop_id, seq, arrival_sec) VALUES (?, ?, ?, ?)',
+          'INSERT INTO stop_times_staging (trip_id, stop_id, seq, arrival_sec) VALUES (?, ?, ?, ?)',
         );
         let tripCol = -1;
         let stopCol = -1;
@@ -619,16 +635,33 @@ export class GtfsSqliteStore {
           batch = [];
         }
 
-        if (totalRows === 0) return false;
+        if (totalRows === 0) {
+          db.exec('DROP TABLE IF EXISTS stop_times_staging;');
+          return false;
+        }
 
         db.exec(`
-          CREATE INDEX idx_st_trip ON stop_times(trip_id, seq);
-          CREATE INDEX idx_st_stop ON stop_times(stop_id);
-          PRAGMA optimize;
+          CREATE INDEX idx_st_stage_trip ON stop_times_staging(trip_id, seq);
+          CREATE INDEX idx_st_stage_stop ON stop_times_staging(stop_id);
         `);
-        db.prepare("INSERT OR REPLACE INTO meta (key, value) VALUES ('stopTimesReady', '1')").run();
+        db.transaction(() => {
+          db.exec(`
+            DROP TABLE IF EXISTS stop_times;
+            ALTER TABLE stop_times_staging RENAME TO stop_times;
+          `);
+          db.prepare("INSERT OR REPLACE INTO meta (key, value) VALUES ('stopTimesReady', '1')").run();
+        })();
+        // Invalidate cached prepared statements referencing the old stop_times table
+        entry.stmts.delete('st_by_trip');
+        entry.stmts.delete('st_by_stop');
+        db.exec('PRAGMA optimize;');
         return true;
       } catch {
+        try {
+          db.exec('DROP TABLE IF EXISTS stop_times_staging;');
+        } catch {
+          // ignore cleanup error
+        }
         return false;
       } finally {
         this.inFlightStopTimes.delete(inflightKey);

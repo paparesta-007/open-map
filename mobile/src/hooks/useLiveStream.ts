@@ -461,6 +461,8 @@ export function useLiveStream({
 
     let cancelled = false;
     const ctrl = new AbortController();
+    let fastRetryTimer: ReturnType<typeof setTimeout> | null = null;
+    let fastRetries = 0;
 
     const loadTripStatus = async () => {
       if (!selectedTripFallback) return false;
@@ -497,6 +499,17 @@ export function useLiveStream({
           if (!cancelled) {
             setSelectedRoute(res);
             setRouteLoading(false);
+            const missingStops =
+              (res.allStops?.length ?? 0) === 0 &&
+              !res.flightInfo &&
+              !res.shipInfo;
+            if (missingStops && fastRetries < 3) {
+              fastRetries += 1;
+              if (fastRetryTimer) clearTimeout(fastRetryTimer);
+              fastRetryTimer = setTimeout(() => {
+                if (!cancelled) void load(false);
+              }, 2_500);
+            }
           }
           return;
         } catch {
@@ -542,6 +555,7 @@ export function useLiveStream({
     return () => {
       cancelled = true;
       ctrl.abort();
+      if (fastRetryTimer) clearTimeout(fastRetryTimer);
       clearInterval(interval);
     };
   }, [selectedVehicleId, selectedTripFallback]);

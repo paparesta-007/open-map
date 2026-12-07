@@ -232,6 +232,11 @@ export async function createServerApp(options?: {
     if (!details) {
       return reply.code(404).send({ error: 'Veicolo non trovato o scaduto' });
     }
+    if (details.allStops.length === 0 && details.source !== 'trail') {
+      reply.header('cache-control', 'no-store');
+    } else if (details.allStops.length === 0 && details.shape.length === 0) {
+      reply.header('cache-control', 'no-store');
+    }
     return details;
   });
 
@@ -397,7 +402,7 @@ export async function createServerApp(options?: {
       name?: string;
       includeSiblings?: string;
     };
-  }>('/api/stops/:stopId/arrivals', async (req) => {
+  }>('/api/stops/:stopId/arrivals', async (req, reply) => {
     const stopId = decodeURIComponent(req.params.stopId);
     const lat = req.query.lat !== undefined ? Number(req.query.lat) : undefined;
     const lon = req.query.lon !== undefined ? Number(req.query.lon) : undefined;
@@ -407,13 +412,17 @@ export async function createServerApp(options?: {
         : req.query.includeSiblings === 'false' || req.query.includeSiblings === '0'
           ? false
           : undefined;
-    return routeService.getStopArrivals(stopId, {
+    const board = await routeService.getStopArrivals(stopId, {
       feedId: req.query.feedId,
       lat: Number.isFinite(lat) ? lat : undefined,
       lon: Number.isFinite(lon) ? lon : undefined,
       name: req.query.name,
       includeSiblings,
     });
+    if (board.arrivals.length === 0) {
+      reply.header('cache-control', 'no-store');
+    }
+    return board;
   });
 
   fastify.get<{

@@ -64,8 +64,8 @@ export function StopArrivalsSheet({
 
   const selectionKey = selection ? `${selection.feedId ?? ''}:${selection.stopId}` : '';
 
-  const load = useCallback(async () => {
-    if (!selection) return;
+  const load = useCallback(async (): Promise<number> => {
+    if (!selection) return -1;
     setLoading(true);
     try {
       const res = await apiClient.getStopArrivals(selection.stopId, {
@@ -76,8 +76,10 @@ export function StopArrivalsSheet({
         includeSiblings: false,
       });
       setData(res);
+      return res.arrivals?.length ?? 0;
     } catch {
       // Keep last data on transient errors
+      return -1;
     } finally {
       setLoading(false);
     }
@@ -90,9 +92,27 @@ export function StopArrivalsSheet({
 
   useEffect(() => {
     if (!selectionKey) return;
-    void load();
+    let cancelled = false;
+    let retryTimer: ReturnType<typeof setTimeout> | null = null;
+    let retries = 0;
+
+    const runWithFastRetry = async () => {
+      const count = await load();
+      if (!cancelled && count === 0 && retries < 3) {
+        retries += 1;
+        retryTimer = setTimeout(() => {
+          if (!cancelled) void runWithFastRetry();
+        }, 2_500);
+      }
+    };
+
+    void runWithFastRetry();
     const id = setInterval(() => void load(), 20_000);
-    return () => clearInterval(id);
+    return () => {
+      cancelled = true;
+      if (retryTimer) clearTimeout(retryTimer);
+      clearInterval(id);
+    };
   }, [selectionKey, load]);
 
   const allArrivals = useMemo(

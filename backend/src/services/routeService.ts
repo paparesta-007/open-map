@@ -8618,12 +8618,14 @@ export class RouteService {
           if (sqlArrivals) {
             for (const [sid, byTrip] of sqlArrivals) {
               fetched.set(sid, byTrip);
-              setBoundedLru(
-                this.stopScheduleCache,
-                `${feedCfg.id}:${sid}`,
-                { createdAt: Date.now(), byTrip },
-                300,
-              );
+              if (byTrip.size > 0) {
+                setBoundedLru(
+                  this.stopScheduleCache,
+                  `${feedCfg.id}:${sid}`,
+                  { createdAt: Date.now(), byTrip },
+                  300,
+                );
+              }
             }
             return fetched;
           }
@@ -8635,7 +8637,7 @@ export class RouteService {
             const indexTask = this.ensureDiskStopTimes(feedCfg);
             const indexedInTime = await Promise.race([
               indexTask,
-              new Promise<boolean>((resolve) => setTimeout(() => resolve(false), 2_200)),
+              new Promise<boolean>((resolve) => setTimeout(() => resolve(false), 3_500)),
             ]);
             if (indexedInTime) {
               diskArrivals = await this.diskCache.lookupStopsArrivals(feedCfg.id, missing);
@@ -8646,12 +8648,14 @@ export class RouteService {
           if (diskArrivals) {
             for (const [sid, byTrip] of diskArrivals) {
               fetched.set(sid, byTrip);
-              setBoundedLru(
-                this.stopScheduleCache,
-                `${feedCfg.id}:${sid}`,
-                { createdAt: Date.now(), byTrip },
-                300,
-              );
+              if (byTrip.size > 0) {
+                setBoundedLru(
+                  this.stopScheduleCache,
+                  `${feedCfg.id}:${sid}`,
+                  { createdAt: Date.now(), byTrip },
+                  300,
+                );
+              }
             }
             return fetched;
           }
@@ -8712,12 +8716,14 @@ export class RouteService {
         );
 
         for (const [sid, byTrip] of fetched) {
-          setBoundedLru(
-            this.stopScheduleCache,
-            `${feedCfg.id}:${sid}`,
-            { createdAt: Date.now(), byTrip },
-            300,
-          );
+          if (byTrip.size > 0) {
+            setBoundedLru(
+              this.stopScheduleCache,
+              `${feedCfg.id}:${sid}`,
+              { createdAt: Date.now(), byTrip },
+              300,
+            );
+          }
         }
       } catch {
         // Ignore transient stop_times errors cleanly
