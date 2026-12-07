@@ -1,4 +1,4 @@
-import React, { useMemo } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import {
   ActivityIndicator,
   Image,
@@ -9,10 +9,12 @@ import {
   View,
 } from 'react-native';
 import {
+  ArrowRight,
   Bus,
+  ChevronDown,
+  ChevronLeft,
+  ChevronUp,
   Clock,
-  Crosshair,
-  Heart,
   Plane,
   Ship,
   TrainFront,
@@ -21,60 +23,211 @@ import {
 import {
   CATEGORY_THEMES,
   formatClockTime,
-  formatCompactMinutes,
+  formatDelayStatus,
   resolveOperatorLogo,
+  resolveRoadmapColor,
+  type RouteStopInfo,
   type StopSelection,
   type TimetableTarget,
   type VehicleRecord,
   type VehicleRouteDetails,
 } from '@livetracking/shared';
-import { API_HTTP_BASE } from '../api';
-import {
-  CompactDelayBadge,
-  CompactLineBadge,
-  CompactOperatorBadge,
-} from './CompactBadges';
+import { getBundledOperatorIcon } from '../assets/operatorIcons';
+import { LIQUID_COLORS, liquidStyles } from '../theme/liquidGlass';
+import { CompactOperatorBadge } from './CompactBadges';
 import { DraggableBottomSheet } from './DraggableBottomSheet';
 
 interface VehicleDetailSheetProps {
   vehicle: VehicleRecord | null;
   route: VehicleRouteDetails | null;
   routeLoading: boolean;
-  isFavorite: boolean;
-  isIsolated: boolean;
-  onToggleFavorite: () => void;
-  onToggleIsolate: () => void;
-  onCenterVehicle: (v: VehicleRecord) => void;
+  isFavorite?: boolean;
+  sourceStopName?: string;
+  onBackToStop?: () => void;
+  onToggleFavorite?: () => void;
+  onCenterVehicle?: (v: VehicleRecord) => void;
   onSelectStop: (stop: StopSelection) => void;
   onOpenTimetable: (target: TimetableTarget) => void;
   onClose: () => void;
+}
+
+function formatUpdatedAgo(updatedAtMs: number, nowMs: number): string {
+  const diffSec = Math.max(0, Math.floor((nowMs - updatedAtMs) / 1000));
+  if (diffSec < 60) return `${diffSec}s fa`;
+  const mins = Math.floor(diffSec / 60);
+  if (mins < 60) return `${mins} min fa`;
+  const hrs = Math.floor(mins / 60);
+  const remMins = mins % 60;
+  return remMins > 0 ? `${hrs}h ${remMins}m fa` : `${hrs}h fa`;
+}
+
+function computeStopTiming(
+  stop: RouteStopInfo,
+  isCancelled?: boolean,
+  routeDelaySec?: number,
+) {
+  const scheduledStr = formatClockTime(
+    stop.scheduledTimeMs ?? stop.arrivalTimeMs ?? stop.realTimeMs,
+  );
+  const actualStr = formatClockTime(
+    stop.realTimeMs ?? stop.arrivalTimeMs ?? stop.scheduledTimeMs,
+  );
+  const rawDelaySec =
+    stop.delaySec ??
+    (stop.realTimeMs != null && stop.scheduledTimeMs != null
+      ? Math.round((stop.realTimeMs - stop.scheduledTimeMs) / 1000)
+      : stop.realTimeMs == null && stop.scheduledTimeMs == null
+        ? routeDelaySec
+        : undefined);
+  const delayMin =
+    rawDelaySec !== undefined && Math.abs(rawDelaySec) >= 45
+      ? Math.round(rawDelaySec / 60)
+      : 0;
+  const isDelayed = Boolean(isCancelled) || delayMin > 0;
+  const isEarly = !isCancelled && delayMin < 0;
+  const showStruckScheduled =
+    (isDelayed || isEarly) &&
+    Boolean(scheduledStr && actualStr && scheduledStr !== actualStr);
+  return { scheduledStr, actualStr, delayMin, isDelayed, isEarly, showStruckScheduled };
+}
+
+function StopLeftClock({
+  stop,
+  mode,
+  isCancelled,
+  routeDelaySec,
+}: {
+  stop: RouteStopInfo;
+  mode: 'passed' | 'upcoming';
+  isCancelled?: boolean;
+  routeDelaySec?: number;
+}) {
+  const { scheduledStr, actualStr, isDelayed, showStruckScheduled } = computeStopTiming(
+    stop,
+    isCancelled,
+    routeDelaySec,
+  );
+  const primaryTime = actualStr ?? scheduledStr ?? '--:--';
+
+  return (
+    <View style={styles.leftClockCol}>
+      <Text
+        style={[
+          styles.leftClockPrimary,
+          mode === 'passed'
+            ? styles.leftClockPassed
+            : isDelayed
+              ? styles.leftClockDelayed
+              : styles.leftClockUpcoming,
+        ]}
+      >
+        {primaryTime}
+      </Text>
+      {showStruckScheduled && (
+        <Text style={styles.leftClockStruck}>{scheduledStr}</Text>
+      )}
+    </View>
+  );
+}
+
+function StopDelayBadge({
+  stop,
+  isCancelled,
+  routeDelaySec,
+}: {
+  stop: RouteStopInfo;
+  isCancelled?: boolean;
+  routeDelaySec?: number;
+}) {
+  const { delayMin, isDelayed, isEarly } = computeStopTiming(
+    stop,
+    isCancelled,
+    routeDelaySec,
+  );
+  if (!isDelayed && !isEarly) return null;
+  if (isCancelled) {
+    return (
+      <View style={[styles.delayPill, styles.delayPillLate]}>
+        <Text style={[styles.delayPillText, styles.delayPillTextLate]}>Sopp.</Text>
+      </View>
+    );
+  }
+  return (
+    <View
+      style={[
+        styles.delayPill,
+        isDelayed ? styles.delayPillLate : styles.delayPillEarly,
+      ]}
+    >
+      <Text
+        style={[
+          styles.delayPillText,
+          isDelayed ? styles.delayPillTextLate : styles.delayPillTextEarly,
+        ]}
+      >
+        {delayMin > 0 ? `+${delayMin}'` : `${delayMin}'`}
+      </Text>
+    </View>
+  );
 }
 
 export function VehicleDetailSheet({
   vehicle,
   route,
   routeLoading,
-  isFavorite,
-  isIsolated,
-  onToggleFavorite,
-  onToggleIsolate,
-  onCenterVehicle,
+  sourceStopName,
+  onBackToStop,
   onSelectStop,
   onOpenTimetable,
   onClose,
 }: VehicleDetailSheetProps) {
+  const [showAllPrevious, setShowAllPrevious] = useState(false);
+  const [nowMs, setNowMs] = useState(() => Date.now());
+
+  useEffect(() => {
+    setShowAllPrevious(false);
+  }, [vehicle?.id]);
+
+  useEffect(() => {
+    const id = setInterval(() => setNowMs(Date.now()), 5_000);
+    return () => clearInterval(id);
+  }, []);
+
   const theme = vehicle
     ? CATEGORY_THEMES[vehicle.type] ?? CATEGORY_THEMES.bus
     : CATEGORY_THEMES.bus;
-  const stops = route?.allStops ?? [];
+
+  const { previousStops, upcomingPreview } = useMemo(() => {
+    const prev = route?.previousStops ?? [];
+    const up = route?.upcomingStops ?? [];
+    if (prev.length > 0 || up.length > 0) {
+      return { previousStops: prev, upcomingPreview: up };
+    }
+    const all = route?.allStops ?? [];
+    return {
+      previousStops: all.filter((s) => s.isPassed),
+      upcomingPreview: all.filter((s) => !s.isPassed),
+    };
+  }, [route?.allStops, route?.previousStops, route?.upcomingStops]);
 
   const nextStop = useMemo(() => {
-    return route?.nextStop ?? stops.find((s) => s.isNext) ?? null;
-  }, [route?.nextStop, stops]);
+    return route?.nextStop ?? upcomingPreview[0] ?? null;
+  }, [route?.nextStop, upcomingPreview]);
 
   if (!vehicle) return null;
 
   const lineLabel = vehicle.meta?.routeId || route?.routeShortName || vehicle.callsign;
+  const roadmapColor = resolveRoadmapColor({
+    line: lineLabel,
+    callsign: vehicle.callsign,
+    vehicleType: vehicle.type,
+    operator: vehicle.meta?.operator,
+    source: vehicle.meta?.source,
+    city: vehicle.meta?.city,
+    lat: vehicle.lat,
+    lon: vehicle.lon,
+  });
+
   const opLogo = resolveOperatorLogo({
     operator: vehicle.meta?.operator,
     callsign: vehicle.callsign,
@@ -83,12 +236,13 @@ export function VehicleDetailSheet({
     vehicleType: vehicle.type,
   });
 
-  const headerPhotoUrl =
+  const remotePhotoUrl =
     route?.flightInfo?.photoThumbUrl ||
     route?.flightInfo?.photoUrl ||
     route?.shipInfo?.photoThumbUrl ||
     route?.shipInfo?.photoUrl ||
-    (opLogo?.iconUrl ? `${API_HTTP_BASE}${opLogo.iconUrl}` : null);
+    null;
+  const bundledOpIcon = getBundledOperatorIcon(opLogo?.key);
 
   const feedId = vehicle.meta?.source;
   const canOpenTimetable =
@@ -103,134 +257,186 @@ export function VehicleDetailSheet({
     vehicle.callsign ||
     'Corsa live';
 
-  // Grabber + ENTIRE Pinned Header (badge, operator/aircraft photo, line name, compact chip strip)
-  // are draggable smoothly! Inner action buttons still respond to taps normally.
+  const isSurfaceTransit =
+    vehicle.type === 'bus' ||
+    vehicle.type === 'tram' ||
+    vehicle.type === 'metro' ||
+    vehicle.type === 'train';
+
+  const hasRealTime = isSurfaceTransit
+    ? (!vehicle.meta?.isScheduled && vehicle.meta?.tripStatus !== 'scheduled') ||
+      typeof route?.delaySec === 'number' ||
+      Boolean(route?.isCancelled)
+    : true;
+
+  const delayStatus = isSurfaceTransit
+    ? formatDelayStatus(route?.delaySec, route?.isCancelled, {
+        isScheduled: !hasRealTime,
+      })
+    : null;
+
+  const delayColor = !delayStatus
+    ? LIQUID_COLORS.inkMuted
+    : delayStatus.tone === 'cancelled' || delayStatus.tone === 'late'
+      ? '#DC2626'
+      : delayStatus.tone === 'early'
+        ? '#0284C7'
+        : delayStatus.tone === 'scheduled'
+          ? LIQUID_COLORS.inkMuted
+          : '#15803D';
+
+  const hiddenPreviousCount = previousStops.length > 1 ? previousStops.length - 1 : 0;
+  const visiblePreviousStops =
+    hiddenPreviousCount > 0 && !showAllPrevious
+      ? previousStops.slice(-1)
+      : previousStops;
+
+  const tripStatus = vehicle.meta?.tripStatus;
+  const isCompletedTrip =
+    tripStatus === 'completed' ||
+    (Boolean(vehicle.meta?.isScheduled) &&
+      upcomingPreview.length === 0 &&
+      previousStops.length > 0);
+
+  const statusBannerText = route?.isCancelled
+    ? 'Corsa annullata / soppressa'
+    : isCompletedTrip
+      ? 'Corsa conclusa · Arrivato al capolinea'
+      : tripStatus === 'passed_stop'
+        ? vehicle.meta?.lastDetectedStopName
+          ? `Ultimo rilevamento: ${vehicle.meta.lastDetectedStopName}`
+          : 'Corsa in viaggio (dato da orario)'
+        : 'Posizione attuale';
+
+  const totalStopsCount = previousStops.length + upcomingPreview.length;
+
+  const handleStopPress = (st: RouteStopInfo) => {
+    onSelectStop({
+      stopId: st.id,
+      stopName: st.name,
+      stopCode: st.code,
+      lat: st.lat,
+      lon: st.lon,
+      feedId: vehicle.meta?.source,
+    });
+  };
+
+  const titlePrefix =
+    vehicle.type === 'bus' || vehicle.type === 'tram'
+      ? `Linea ${lineLabel}`
+      : lineLabel;
+
+  // Web TelemetryCard-style Header
   const headerNode = (
     <View style={styles.headerContainer}>
+      {onBackToStop && (
+        <Pressable onPress={onBackToStop} style={styles.backPill}>
+          <ChevronLeft size={14} color={LIQUID_COLORS.inkPrimary} />
+          <Text numberOfLines={1} style={styles.backPillText}>
+            Torna a {sourceStopName || 'fermata'}
+          </Text>
+        </Pressable>
+      )}
+
       <View style={styles.headerTopRow}>
         <View style={styles.headerIdentity}>
-          <CompactLineBadge
-            line={lineLabel}
-            callsign={vehicle.callsign}
-            vehicleType={vehicle.type}
-            operator={vehicle.meta?.operator}
-            city={vehicle.meta?.city}
-            source={vehicle.meta?.source}
-            lat={vehicle.lat}
-            lon={vehicle.lon}
-          />
-          {headerPhotoUrl ? (
-            <Image
-              source={{ uri: headerPhotoUrl }}
-              style={styles.headerThumb}
-              resizeMode="cover"
+          {bundledOpIcon ? (
+            <View style={styles.logoCard}>
+              <Image
+                source={bundledOpIcon}
+                style={styles.headerLogo}
+                resizeMode="contain"
+              />
+            </View>
+          ) : remotePhotoUrl ? (
+            <View style={styles.logoCard}>
+              <Image
+                source={{ uri: remotePhotoUrl }}
+                style={styles.headerLogo}
+                resizeMode="cover"
+              />
+            </View>
+          ) : opLogo ? (
+            <CompactOperatorBadge
+              operator={vehicle.meta?.operator || route?.flightInfo?.airline || route?.shipInfo?.operator}
+              callsign={vehicle.callsign}
+              line={lineLabel}
+              source={vehicle.meta?.source}
+              vehicleType={vehicle.type}
             />
           ) : (
             <View style={[styles.typeAvatar, { backgroundColor: `${theme.hex}18` }]}>
               {vehicle.type === 'aircraft' ? (
-                <Plane size={15} color={theme.hex} />
+                <Plane size={16} color={theme.hex} />
               ) : vehicle.type === 'ship' ? (
-                <Ship size={15} color={theme.hex} />
+                <Ship size={16} color={theme.hex} />
               ) : vehicle.type === 'train' || vehicle.type === 'metro' ? (
-                <TrainFront size={15} color={theme.hex} />
+                <TrainFront size={16} color={theme.hex} />
               ) : (
-                <Bus size={15} color={theme.hex} />
+                <Bus size={16} color={theme.hex} />
               )}
             </View>
           )}
+
           <View style={styles.headerTextWrap}>
-            <Text numberOfLines={1} style={styles.headerTitle}>
-              {headerTitle}
-            </Text>
-            <View style={styles.headerSubRow}>
-              <CompactOperatorBadge
-                operator={vehicle.meta?.operator || route?.flightInfo?.airline || route?.shipInfo?.operator}
-                callsign={vehicle.callsign}
-                line={lineLabel}
-                source={vehicle.meta?.source}
-                vehicleType={vehicle.type}
-              />
-              {vehicle.meta?.city ? (
-                <Text numberOfLines={1} style={styles.headerMeta}>
-                  {vehicle.meta.city}
-                </Text>
-              ) : null}
+            <View style={styles.titleLineRow}>
+              <Text numberOfLines={1} style={styles.headerTitle}>
+                {titlePrefix}
+              </Text>
+              {hasRealTime && <View style={styles.liveDot} />}
             </View>
+            {delayStatus ? (
+              <Text numberOfLines={1} style={[styles.delayHeadline, { color: delayColor }]}>
+                {delayStatus.label}
+              </Text>
+            ) : vehicle.meta?.city ? (
+              <Text numberOfLines={1} style={styles.headerMeta}>
+                {vehicle.meta.city}
+              </Text>
+            ) : null}
           </View>
         </View>
 
-        <View style={styles.headerActions}>
-          <Pressable
-            onPress={onToggleFavorite}
-            style={[styles.iconCircle, isFavorite && styles.iconCircleFav]}
-            hitSlop={6}
-          >
-            <Heart
-              size={14}
-              color={isFavorite ? '#E11D48' : '#64748B'}
-              fill={isFavorite ? '#E11D48' : 'transparent'}
-            />
-          </Pressable>
-          <Pressable
-            onPress={() => onCenterVehicle(vehicle)}
-            style={styles.iconCircle}
-            hitSlop={6}
-          >
-            <Crosshair size={14} color="#007AFF" />
-          </Pressable>
-          <Pressable onPress={onClose} style={styles.iconCircle} hitSlop={6}>
-            <X size={15} color="#475569" />
-          </Pressable>
-        </View>
+        <Pressable onPress={onClose} style={styles.closeBtn} hitSlop={8}>
+          <X size={16} color={LIQUID_COLORS.inkSecondary} />
+        </Pressable>
       </View>
 
-      {/* Compact inline status + quick actions inside pinned header */}
-      <View style={styles.headerChipBar}>
-        <CompactDelayBadge
-          delaySec={route?.delaySec}
-          isCancelled={route?.isCancelled}
-          isScheduled={vehicle.meta?.isScheduled}
-        />
-        <Text style={styles.speedInline}>{Math.round(vehicle.speed)} km/h</Text>
-        {nextStop ? (
-          <Text numberOfLines={1} style={styles.nextInline}>
-            Pross: {nextStop.name}{' '}
-            {formatCompactMinutes(nextStop.realTimeMs ?? nextStop.arrivalTimeMs ?? nextStop.scheduledTimeMs) ?? ''}
+      {/* Direction + Last Updated row (matches web TelemetryCard) */}
+      <View style={styles.directionRow}>
+        <View style={styles.directionLeft}>
+          <Text style={styles.directionLabel}>DIREZIONE</Text>
+          <View style={styles.directionValueRow}>
+            <ArrowRight size={13} color={LIQUID_COLORS.accent} />
+            <Text numberOfLines={1} style={styles.directionValue}>
+              {headerTitle}
+            </Text>
+          </View>
+        </View>
+        <View style={styles.directionRight}>
+          <Text style={styles.updatedAgoText}>
+            Ultimo agg. {formatUpdatedAgo(vehicle.updatedAt || nowMs, nowMs)}
           </Text>
-        ) : null}
-        <View style={{ flex: 1 }} />
-        <Pressable
-          onPress={onToggleIsolate}
-          style={[styles.miniPillBtn, isIsolated && styles.miniPillBtnActive]}
-        >
-          <Text
-            style={[
-              styles.miniPillBtnText,
-              isIsolated && styles.miniPillBtnTextActive,
-            ]}
-          >
-            {isIsolated ? 'Mostra tutti' : 'Isola'}
-          </Text>
-        </Pressable>
-        {canOpenTimetable && feedId && (
-          <Pressable
-            onPress={() =>
-              onOpenTimetable({
-                feedId,
-                line: lineLabel,
-                label: lineLabel,
-                stopId: nextStop?.id,
-                stopName: nextStop?.name,
-                lat: vehicle.lat,
-                lon: vehicle.lon,
-              })
-            }
-            style={styles.miniPillBtn}
-          >
-            <Clock size={11} color="#007AFF" />
-            <Text style={styles.miniPillBtnText}>Orari</Text>
-          </Pressable>
-        )}
+          {canOpenTimetable && feedId && (
+            <Pressable
+              onPress={() =>
+                onOpenTimetable({
+                  feedId,
+                  line: lineLabel,
+                  label: lineLabel,
+                  stopId: nextStop?.id,
+                  stopName: nextStop?.name,
+                  lat: vehicle.lat,
+                  lon: vehicle.lon,
+                })
+              }
+              style={styles.miniPillBtn}
+            >
+              <Clock size={11} color={LIQUID_COLORS.accent} />
+              <Text style={styles.miniPillBtnText}>Orari</Text>
+            </Pressable>
+          )}
+        </View>
       </View>
     </View>
   );
@@ -242,184 +448,339 @@ export function VehicleDetailSheet({
       onClose={onClose}
       header={headerNode}
     >
-      {/* Scrollable route + telemetry below header ("sotto route"): scrolls freely without dragging sheet */}
-      <ScrollView
-        style={styles.bodyScroll}
-        contentContainerStyle={styles.bodyContent}
-        showsVerticalScrollIndicator
-      >
-        {/* Compact 4-tile telemetry strip preserving all info */}
-        <View style={styles.statsGrid}>
-          <View style={styles.statCell}>
-            <Text style={styles.statLabel}>Velocità</Text>
-            <Text style={styles.statVal}>{Math.round(vehicle.speed)} km/h</Text>
-          </View>
-          <View style={styles.statCell}>
-            <Text style={styles.statLabel}>Rotta</Text>
-            <Text style={styles.statVal}>{Math.round(vehicle.heading)}°</Text>
-          </View>
-          <View style={styles.statCell}>
-            <Text style={styles.statLabel}>
-              {vehicle.type === 'aircraft' ? 'Quota' : 'Fonte'}
-            </Text>
-            <Text numberOfLines={1} style={styles.statVal}>
-              {vehicle.type === 'aircraft'
-                ? `${Math.round(vehicle.altitude)} m`
-                : vehicle.meta?.isScheduled
-                  ? 'Programmato'
-                  : 'Live GPS/RT'}
-            </Text>
-          </View>
-          <View style={styles.statCell}>
-            <Text style={styles.statLabel}>
-              {vehicle.type === 'aircraft'
-                ? 'Modello'
-                : vehicle.type === 'ship'
-                  ? 'MMSI'
-                  : 'Corsa'}
-            </Text>
-            <Text numberOfLines={1} style={styles.statVal}>
-              {vehicle.type === 'aircraft'
-                ? route?.flightInfo?.aircraftModel || vehicle.meta?.aircraftType || vehicle.meta?.registration || vehicle.callsign
-                : vehicle.type === 'ship'
-                  ? vehicle.meta?.mmsi || route?.shipInfo?.mmsi || vehicle.callsign
-                  : vehicle.callsign}
-            </Text>
-          </View>
-        </View>
+      <View style={styles.sheetInner}>
+        <ScrollView
+          style={styles.bodyScroll}
+          contentContainerStyle={styles.bodyContent}
+          showsVerticalScrollIndicator
+        >
+          {/* Flight / Ship / Official Notice box (only when applicable) */}
+          {(route?.flightInfo ||
+            route?.shipInfo ||
+            vehicle.meta?.origin ||
+            vehicle.meta?.officialNotice) && (
+            <View style={[styles.metaBox, liquidStyles.glassCard]}>
+              {(vehicle.meta?.origin || route?.flightInfo?.originAirport) && (
+                <Text style={styles.metaLine}>
+                  <Text style={styles.metaBold}>Tratta: </Text>
+                  {route?.flightInfo?.originAirport?.iata || vehicle.meta?.origin || '---'}{' '}
+                  →{' '}
+                  {route?.flightInfo?.destinationAirport?.iata ||
+                    vehicle.meta?.destination ||
+                    '---'}
+                </Text>
+              )}
+              {route?.flightInfo && (
+                <Text style={styles.metaLine}>
+                  <Text style={styles.metaBold}>Volo: </Text>
+                  {[
+                    route.flightInfo.airline,
+                    route.flightInfo.registration,
+                    route.flightInfo.country,
+                    route.flightInfo.totalDistanceKm
+                      ? `${Math.round(route.flightInfo.totalDistanceKm)} km`
+                      : '',
+                  ]
+                    .filter(Boolean)
+                    .join(' · ')}
+                </Text>
+              )}
+              {route?.shipInfo && (
+                <Text style={styles.metaLine}>
+                  <Text style={styles.metaBold}>Nave: </Text>
+                  {[
+                    route.shipInfo.shipTypeName,
+                    route.shipInfo.flag,
+                    route.shipInfo.lengthM ? `${route.shipInfo.lengthM}m` : '',
+                    route.shipInfo.draughtM ? `Pesc. ${route.shipInfo.draughtM}m` : '',
+                    route.shipInfo.eta ? `ETA ${route.shipInfo.eta}` : '',
+                  ]
+                    .filter(Boolean)
+                    .join(' · ')}
+                </Text>
+              )}
+              {vehicle.meta?.officialNotice && (
+                <Text style={styles.noticeLine}>{vehicle.meta.officialNotice}</Text>
+              )}
+            </View>
+          )}
 
-        {/* Flight / Ship / Official Notice box */}
-        {(route?.flightInfo || route?.shipInfo || vehicle.meta?.origin || vehicle.meta?.officialNotice) && (
-          <View style={styles.metaBox}>
-            {(vehicle.meta?.origin || route?.flightInfo?.originAirport) && (
-              <Text style={styles.metaLine}>
-                <Text style={styles.metaBold}>Tratta: </Text>
-                {route?.flightInfo?.originAirport?.iata || vehicle.meta?.origin || '---'} →{' '}
-                {route?.flightInfo?.destinationAirport?.iata || vehicle.meta?.destination || '---'}
-              </Text>
-            )}
-            {route?.flightInfo && (
-              <Text style={styles.metaLine}>
-                <Text style={styles.metaBold}>Volo: </Text>
-                {[
-                  route.flightInfo.airline,
-                  route.flightInfo.registration,
-                  route.flightInfo.country,
-                  route.flightInfo.totalDistanceKm
-                    ? `${Math.round(route.flightInfo.totalDistanceKm)} km`
-                    : '',
-                ]
-                  .filter(Boolean)
-                  .join(' · ')}
-              </Text>
-            )}
-            {route?.shipInfo && (
-              <Text style={styles.metaLine}>
-                <Text style={styles.metaBold}>Nave: </Text>
-                {[
-                  route.shipInfo.shipTypeName,
-                  route.shipInfo.flag,
-                  route.shipInfo.lengthM ? `${route.shipInfo.lengthM}m` : '',
-                  route.shipInfo.draughtM ? `Pesc. ${route.shipInfo.draughtM}m` : '',
-                  route.shipInfo.eta ? `ETA ${route.shipInfo.eta}` : '',
-                ]
-                  .filter(Boolean)
-                  .join(' · ')}
-              </Text>
-            )}
-            {vehicle.meta?.officialNotice && (
-              <Text style={styles.noticeLine}>{vehicle.meta.officialNotice}</Text>
-            )}
-          </View>
-        )}
-
-        {/* Stops / Route Timeline */}
-        <View style={styles.sectionHead}>
-          <Text style={styles.sectionTitle}>Fermate ({stops.length})</Text>
-          {routeLoading && <ActivityIndicator size="small" color="#007AFF" />}
-        </View>
-
-        {stops.length === 0 && !routeLoading ? (
-          <View style={styles.emptyBox}>
-            <Text style={styles.emptyText}>
-              Telemetria live attiva · Nessuna lista fermate statica disponibile per questa corsa.
+          {/* Stops / Roadmap */}
+          <View style={styles.sectionHead}>
+            <Text style={styles.sectionTitle}>
+              {routeLoading && totalStopsCount === 0
+                ? 'PERCORSO E FERMATE'
+                : `PERCORSO E FERMATE (${totalStopsCount})`}
             </Text>
+            {routeLoading && (
+              <ActivityIndicator size="small" color={LIQUID_COLORS.accent} />
+            )}
           </View>
-        ) : (
-          stops.map((st, idx) => {
-            const passed = Boolean(st.isPassed);
-            const isNext = Boolean(st.isNext);
-            const effMs = st.realTimeMs ?? st.arrivalTimeMs ?? st.scheduledTimeMs;
-            return (
-              <Pressable
-                key={`${st.id}-${idx}`}
-                style={[
-                  styles.stopRow,
-                  passed && styles.stopRowPassed,
-                  isNext && styles.stopRowNext,
-                ]}
-                onPress={() =>
-                  onSelectStop({
-                    stopId: st.id,
-                    stopName: st.name,
-                    stopCode: st.code,
-                    lat: st.lat,
-                    lon: st.lon,
-                    feedId: vehicle.meta?.source,
-                  })
-                }
-              >
-                <View style={styles.timelineCol}>
+
+          {routeLoading && (!route || route.vehicleId !== vehicle.id || totalStopsCount === 0) ? (
+            <View style={styles.skeletonWrap}>
+              {[0, 1, 2, 3].map((i) => (
+                <View key={i} style={styles.skeletonRow}>
+                  <View style={styles.skeletonTime} />
+                  <View style={styles.skeletonDot} />
                   <View
                     style={[
-                      styles.timelineDot,
-                      passed && { backgroundColor: '#CBD5E1' },
-                      isNext && { backgroundColor: theme.hex, width: 10, height: 10 },
+                      styles.skeletonBar,
+                      { width: i % 2 === 0 ? '68%' : '52%' },
                     ]}
                   />
                 </View>
-                <View style={styles.stopInfo}>
+              ))}
+            </View>
+          ) : totalStopsCount === 0 ? (
+            <View style={[styles.emptyBox, liquidStyles.glassCard]}>
+              <Text style={styles.emptyText}>
+                Telemetria live attiva · Nessuna lista fermate disponibile per questa corsa.
+              </Text>
+            </View>
+          ) : (
+            <View style={styles.roadmapContainer}>
+              {hiddenPreviousCount > 0 && (
+                <View style={styles.prevToggleRow}>
+                  <View style={styles.leftClockSpacer} />
+                  <View style={styles.timelineColSpacer} />
+                  <Pressable
+                    onPress={() => setShowAllPrevious((v) => !v)}
+                    style={[styles.prevToggleBtn, liquidStyles.glassCard]}
+                  >
+                    {showAllPrevious ? (
+                      <ChevronUp size={13} color={LIQUID_COLORS.inkMuted} />
+                    ) : (
+                      <ChevronDown size={13} color={LIQUID_COLORS.inkMuted} />
+                    )}
+                    <Text style={styles.prevToggleText}>
+                      {showAllPrevious
+                        ? `Nascondi ${hiddenPreviousCount} ${
+                            hiddenPreviousCount === 1
+                              ? 'fermata precedente'
+                              : 'fermate precedenti'
+                          }`
+                        : `Mostra altre ${hiddenPreviousCount} ${
+                            hiddenPreviousCount === 1
+                              ? 'fermata precedente'
+                              : 'fermate precedenti'
+                          }`}
+                    </Text>
+                  </Pressable>
+                </View>
+              )}
+
+              {visiblePreviousStops.map((st, idx) => (
+                <View key={`prev-${st.id}-${idx}`} style={styles.roadmapRow}>
+                  <StopLeftClock
+                    stop={st}
+                    mode="passed"
+                    isCancelled={route?.isCancelled}
+                    routeDelaySec={route?.delaySec}
+                  />
+                  <View style={styles.railCol}>
+                    <View
+                      style={[
+                        styles.railLine,
+                        { backgroundColor: `${roadmapColor.hex}4D` },
+                      ]}
+                    />
+                    <View
+                      style={[
+                        styles.railDotPassed,
+                        { borderColor: `${roadmapColor.hex}75` },
+                      ]}
+                    />
+                  </View>
+                  <Pressable
+                    onPress={() => handleStopPress(st)}
+                    style={styles.stopCardPassed}
+                  >
+                    <View style={styles.stopInfo}>
+                      <Text numberOfLines={1} style={styles.stopNamePassed}>
+                        {st.name}
+                      </Text>
+                      {st.platformLabel ? (
+                        <View style={styles.stopSubRow}>
+                          <Text
+                            style={[
+                              styles.platformTag,
+                              st.isPlatformConfirmed && styles.platformConfirmed,
+                            ]}
+                          >
+                            {st.platformLabel}
+                          </Text>
+                        </View>
+                      ) : null}
+                    </View>
+                    <StopDelayBadge
+                      stop={st}
+                      isCancelled={route?.isCancelled}
+                      routeDelaySec={route?.delaySec}
+                    />
+                  </Pressable>
+                </View>
+              ))}
+
+              {/* Unified Position / Status Row */}
+              <View style={styles.roadmapRow}>
+                <View style={styles.leftClockSpacer} />
+                <View style={styles.railCol}>
+                  {visiblePreviousStops.length > 0 && (
+                    <View
+                      style={[
+                        styles.railLineTopHalf,
+                        { backgroundColor: `${roadmapColor.hex}4D` },
+                      ]}
+                    />
+                  )}
+                  {upcomingPreview.length > 0 && (
+                    <View
+                      style={[
+                        styles.railLineBottomHalf,
+                        {
+                          backgroundColor: isCompletedTrip
+                            ? '#9CA3AF'
+                            : roadmapColor.hex,
+                        },
+                      ]}
+                    />
+                  )}
+                  <View
+                    style={[
+                      styles.railDotLive,
+                      {
+                        backgroundColor: isCompletedTrip
+                          ? '#6B7280'
+                          : roadmapColor.hex,
+                      },
+                    ]}
+                  />
+                </View>
+                <View
+                  style={[
+                    styles.statusBanner,
+                    isCompletedTrip
+                      ? styles.statusBannerCompleted
+                      : { backgroundColor: roadmapColor.hex },
+                  ]}
+                >
                   <Text
                     numberOfLines={1}
-                    style={[styles.stopName, passed && styles.stopNamePassed]}
+                    style={[
+                      styles.statusBannerText,
+                      {
+                        color: isCompletedTrip ? '#1F2937' : roadmapColor.fgHex,
+                      },
+                    ]}
                   >
-                    {st.name}
+                    {statusBannerText}
                   </Text>
-                  <View style={styles.stopSubRow}>
-                    {st.platformLabel ? (
-                      <Text
+                </View>
+              </View>
+
+              {upcomingPreview.map((st, idx) => {
+                const isNext = idx === 0;
+                return (
+                  <View key={`next-${st.id}-${idx}`} style={styles.roadmapRow}>
+                    <StopLeftClock
+                      stop={st}
+                      mode="upcoming"
+                      isCancelled={route?.isCancelled}
+                      routeDelaySec={route?.delaySec}
+                    />
+                    <View style={styles.railCol}>
+                      <View
                         style={[
-                          styles.platformTag,
-                          st.isPlatformConfirmed && styles.platformConfirmed,
+                          idx === upcomingPreview.length - 1
+                            ? styles.railLineTopHalf
+                            : styles.railLine,
+                          { backgroundColor: roadmapColor.hex },
                         ]}
-                      >
-                        {st.platformLabel}
-                      </Text>
-                    ) : null}
-                    {st.code ? <Text style={styles.stopMeta}>#{st.code}</Text> : null}
-                    {st.atPlatform ? <Text style={styles.atPlatform}>Al binario</Text> : null}
+                      />
+                      <View
+                        style={[
+                          styles.railDotUpcoming,
+                          {
+                            borderColor: roadmapColor.hex,
+                            backgroundColor: isNext ? roadmapColor.hex : '#FFFFFF',
+                          },
+                        ]}
+                      />
+                    </View>
+                    <Pressable
+                      onPress={() => handleStopPress(st)}
+                      style={[
+                        styles.stopCardUpcoming,
+                        isNext && liquidStyles.glassCardActive,
+                      ]}
+                    >
+                      <View style={styles.stopInfo}>
+                        <Text
+                          numberOfLines={1}
+                          style={[
+                            styles.stopName,
+                            isNext && styles.stopNameNext,
+                          ]}
+                        >
+                          {st.name}
+                        </Text>
+                        {(st.platformLabel || st.atPlatform) && (
+                          <View style={styles.stopSubRow}>
+                            {st.platformLabel ? (
+                              <Text
+                                style={[
+                                  styles.platformTag,
+                                  st.isPlatformConfirmed && styles.platformConfirmed,
+                                ]}
+                              >
+                                {st.platformLabel}
+                              </Text>
+                            ) : null}
+                            {st.atPlatform ? (
+                              <Text style={styles.atPlatform}>Al binario</Text>
+                            ) : null}
+                          </View>
+                        )}
+                      </View>
+                      <StopDelayBadge
+                        stop={st}
+                        isCancelled={route?.isCancelled}
+                        routeDelaySec={route?.delaySec}
+                      />
+                    </Pressable>
                   </View>
-                </View>
-                <View style={styles.stopTimeCol}>
-                  <Text style={[styles.stopClock, isNext && { color: '#007AFF' }]}>
-                    {formatClockTime(effMs) ?? '--:--'}
-                  </Text>
-                  {effMs ? (
-                    <Text style={styles.stopEta}>{formatCompactMinutes(effMs) ?? ''}</Text>
-                  ) : null}
-                </View>
-              </Pressable>
-            );
-          })
-        )}
-      </ScrollView>
+                );
+              })}
+            </View>
+          )}
+        </ScrollView>
+      </View>
     </DraggableBottomSheet>
   );
 }
 
 const styles = StyleSheet.create({
   headerContainer: {
-    gap: 6,
+    gap: 8,
+  },
+  backPill: {
+    alignSelf: 'flex-start',
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+    paddingHorizontal: 10,
+    paddingVertical: 5,
+    borderRadius: 999,
+    backgroundColor: 'rgba(15, 23, 42, 0.05)',
+    borderWidth: StyleSheet.hairlineWidth,
+    borderColor: LIQUID_COLORS.borderSubtle,
+  },
+  backPillText: {
+    fontSize: 12,
+    fontWeight: '600',
+    color: LIQUID_COLORS.inkPrimary,
+    maxWidth: 260,
   },
   headerTopRow: {
     flexDirection: 'row',
@@ -432,18 +793,27 @@ const styles = StyleSheet.create({
     minWidth: 0,
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 8,
+    gap: 10,
   },
-  headerThumb: {
-    width: 30,
-    height: 30,
-    borderRadius: 9,
-    backgroundColor: '#F1F5F9',
+  logoCard: {
+    width: 56,
+    height: 36,
+    borderRadius: 10,
+    backgroundColor: '#FFFFFF',
+    borderWidth: StyleSheet.hairlineWidth,
+    borderColor: LIQUID_COLORS.borderSubtle,
+    alignItems: 'center',
+    justifyContent: 'center',
+    paddingHorizontal: 4,
+  },
+  headerLogo: {
+    width: 46,
+    height: 26,
   },
   typeAvatar: {
-    width: 28,
-    height: 28,
-    borderRadius: 9,
+    width: 36,
+    height: 36,
+    borderRadius: 10,
     alignItems: 'center',
     justifyContent: 'center',
   },
@@ -451,76 +821,98 @@ const styles = StyleSheet.create({
     flex: 1,
     minWidth: 0,
   },
-  headerTitle: {
-    fontSize: 15,
-    fontWeight: '800',
-    color: '#0F172A',
-  },
-  headerSubRow: {
+  titleLineRow: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: 6,
-    marginTop: 2,
+  },
+  headerTitle: {
+    fontSize: 16,
+    fontWeight: '800',
+    color: LIQUID_COLORS.inkPrimary,
+  },
+  liveDot: {
+    width: 8,
+    height: 8,
+    borderRadius: 999,
+    backgroundColor: '#16A34A',
+  },
+  delayHeadline: {
+    fontSize: 12.5,
+    fontWeight: '700',
+    marginTop: 1,
   },
   headerMeta: {
     fontSize: 11.5,
-    color: '#64748B',
+    color: LIQUID_COLORS.inkMuted,
     fontWeight: '600',
   },
-  headerActions: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 5,
-  },
-  iconCircle: {
-    width: 28,
-    height: 28,
+  closeBtn: {
+    width: 30,
+    height: 30,
     borderRadius: 999,
-    backgroundColor: '#F1F5F9',
+    backgroundColor: 'rgba(15, 23, 42, 0.06)',
     alignItems: 'center',
     justifyContent: 'center',
   },
-  iconCircleFav: {
-    backgroundColor: '#FFE4E6',
+  directionRow: {
+    flexDirection: 'row',
+    alignItems: 'flex-end',
+    justifyContent: 'space-between',
+    gap: 8,
+    paddingTop: 4,
+    borderTopWidth: StyleSheet.hairlineWidth,
+    borderTopColor: 'rgba(15, 23, 42, 0.07)',
   },
-  headerChipBar: {
+  directionLeft: {
+    flex: 1,
+    minWidth: 0,
+  },
+  directionLabel: {
+    fontSize: 10,
+    fontWeight: '700',
+    color: LIQUID_COLORS.inkMuted,
+    letterSpacing: 0.5,
+  },
+  directionValueRow: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 6,
-    flexWrap: 'wrap',
+    gap: 5,
+    marginTop: 2,
   },
-  speedInline: {
-    fontSize: 11.5,
+  directionValue: {
+    fontSize: 13.5,
     fontWeight: '700',
-    color: '#334155',
+    color: LIQUID_COLORS.inkPrimary,
+    flex: 1,
   },
-  nextInline: {
-    fontSize: 11.5,
-    color: '#475569',
-    maxWidth: 130,
+  directionRight: {
+    alignItems: 'flex-end',
+    gap: 4,
+  },
+  updatedAgoText: {
+    fontSize: 10.5,
+    color: LIQUID_COLORS.inkMuted,
+    fontWeight: '500',
   },
   miniPillBtn: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: 4,
-    paddingHorizontal: 8,
+    paddingHorizontal: 9,
     paddingVertical: 3,
     borderRadius: 999,
-    backgroundColor: '#EFF6FF',
+    backgroundColor: LIQUID_COLORS.accentSoft,
     borderWidth: 1,
-    borderColor: '#BFDBFE',
-  },
-  miniPillBtnActive: {
-    backgroundColor: '#007AFF',
-    borderColor: '#007AFF',
+    borderColor: LIQUID_COLORS.accentBorder,
   },
   miniPillBtnText: {
     fontSize: 11,
     fontWeight: '700',
-    color: '#007AFF',
+    color: LIQUID_COLORS.accent,
   },
-  miniPillBtnTextActive: {
-    color: '#FFFFFF',
+  sheetInner: {
+    flex: 1,
   },
   bodyScroll: {
     flex: 1,
@@ -528,49 +920,20 @@ const styles = StyleSheet.create({
   bodyContent: {
     paddingHorizontal: 14,
     paddingTop: 10,
-    paddingBottom: 28,
+    paddingBottom: 16,
     gap: 8,
   },
-  statsGrid: {
-    flexDirection: 'row',
-    gap: 6,
-  },
-  statCell: {
-    flex: 1,
-    backgroundColor: '#F8FAFC',
-    borderRadius: 12,
-    paddingHorizontal: 8,
-    paddingVertical: 6,
-    borderWidth: StyleSheet.hairlineWidth,
-    borderColor: '#E2E8F0',
-  },
-  statLabel: {
-    fontSize: 10,
-    fontWeight: '700',
-    color: '#64748B',
-    textTransform: 'uppercase',
-  },
-  statVal: {
-    fontSize: 12,
-    fontWeight: '800',
-    color: '#0F172A',
-    marginTop: 1,
-  },
   metaBox: {
-    backgroundColor: '#F8FAFC',
-    borderRadius: 12,
     padding: 9,
     gap: 3,
-    borderWidth: StyleSheet.hairlineWidth,
-    borderColor: '#E2E8F0',
   },
   metaLine: {
     fontSize: 11.5,
-    color: '#334155',
+    color: LIQUID_COLORS.inkSecondary,
   },
   metaBold: {
     fontWeight: '700',
-    color: '#0F172A',
+    color: LIQUID_COLORS.inkPrimary,
   },
   noticeLine: {
     fontSize: 11,
@@ -581,47 +944,169 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
-    marginTop: 4,
+    marginTop: 2,
+    marginBottom: 2,
   },
   sectionTitle: {
-    fontSize: 12,
-    fontWeight: '800',
-    color: '#475569',
-    textTransform: 'uppercase',
+    fontSize: 11.5,
+    fontWeight: '700',
+    color: LIQUID_COLORS.inkMuted,
+    letterSpacing: 0.4,
   },
   emptyBox: {
     padding: 12,
-    borderRadius: 12,
-    backgroundColor: '#F8FAFC',
   },
   emptyText: {
     fontSize: 12,
-    color: '#64748B',
+    color: LIQUID_COLORS.inkMuted,
   },
-  stopRow: {
+  roadmapContainer: {
+    paddingTop: 2,
+  },
+  prevToggleRow: {
     flexDirection: 'row',
     alignItems: 'center',
-    paddingVertical: 7,
-    paddingHorizontal: 8,
-    borderRadius: 10,
-    gap: 8,
+    marginBottom: 8,
   },
-  stopRowPassed: {
-    opacity: 0.52,
-  },
-  stopRowNext: {
-    backgroundColor: '#EFF6FF',
-  },
-  timelineCol: {
-    width: 14,
+  prevToggleBtn: {
+    flexDirection: 'row',
     alignItems: 'center',
+    gap: 5,
+    paddingHorizontal: 12,
+    paddingVertical: 6,
+    borderRadius: 999,
+  },
+  prevToggleText: {
+    fontSize: 12,
+    fontWeight: '600',
+    color: LIQUID_COLORS.inkPrimary,
+  },
+  roadmapRow: {
+    flexDirection: 'row',
+    alignItems: 'stretch',
+    minHeight: 40,
+  },
+  leftClockCol: {
+    width: 46,
+    paddingRight: 8,
+    alignItems: 'flex-end',
     justifyContent: 'center',
   },
-  timelineDot: {
-    width: 8,
-    height: 8,
+  leftClockSpacer: {
+    width: 46,
+    paddingRight: 8,
+  },
+  leftClockPrimary: {
+    fontSize: 11.5,
+    fontVariant: ['tabular-nums'],
+  },
+  leftClockUpcoming: {
+    fontWeight: '700',
+    color: LIQUID_COLORS.inkPrimary,
+  },
+  leftClockDelayed: {
+    fontWeight: '800',
+    color: '#DC2626',
+  },
+  leftClockPassed: {
+    fontWeight: '500',
+    color: '#94A3B8',
+  },
+  leftClockStruck: {
+    fontSize: 9.5,
+    color: '#94A3B8',
+    textDecorationLine: 'line-through',
+    fontVariant: ['tabular-nums'],
+  },
+  railCol: {
+    width: 16,
+    alignItems: 'center',
+    justifyContent: 'center',
+    position: 'relative',
+  },
+  timelineColSpacer: {
+    width: 16,
+  },
+  railLine: {
+    position: 'absolute',
+    top: 0,
+    bottom: 0,
+    width: 3,
+    borderRadius: 2,
+  },
+  railLineTopHalf: {
+    position: 'absolute',
+    top: 0,
+    height: '50%',
+    width: 3,
+  },
+  railLineBottomHalf: {
+    position: 'absolute',
+    top: '50%',
+    bottom: 0,
+    width: 3,
+  },
+  railDotPassed: {
+    width: 10,
+    height: 10,
     borderRadius: 999,
-    backgroundColor: '#64748B',
+    borderWidth: 2,
+    backgroundColor: '#FFFFFF',
+    zIndex: 2,
+  },
+  railDotLive: {
+    width: 14,
+    height: 14,
+    borderRadius: 999,
+    borderWidth: 2,
+    borderColor: '#FFFFFF',
+    zIndex: 3,
+  },
+  railDotUpcoming: {
+    width: 10,
+    height: 10,
+    borderRadius: 999,
+    borderWidth: 2,
+    zIndex: 2,
+  },
+  statusBanner: {
+    flex: 1,
+    marginLeft: 8,
+    marginVertical: 5,
+    paddingHorizontal: 12,
+    paddingVertical: 8,
+    borderRadius: 12,
+    justifyContent: 'center',
+  },
+  statusBannerCompleted: {
+    backgroundColor: 'rgba(241, 245, 249, 0.9)',
+  },
+  statusBannerText: {
+    fontSize: 12,
+    fontWeight: '700',
+  },
+  stopCardPassed: {
+    flex: 1,
+    marginLeft: 8,
+    marginVertical: 2,
+    paddingHorizontal: 10,
+    paddingVertical: 6,
+    borderRadius: 12,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+    opacity: 0.65,
+  },
+  stopCardUpcoming: {
+    flex: 1,
+    marginLeft: 8,
+    marginVertical: 2,
+    paddingHorizontal: 10,
+    paddingVertical: 7,
+    borderRadius: 12,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
   },
   stopInfo: {
     flex: 1,
@@ -629,26 +1114,32 @@ const styles = StyleSheet.create({
   },
   stopName: {
     fontSize: 13,
-    fontWeight: '700',
-    color: '#0F172A',
+    fontWeight: '600',
+    color: LIQUID_COLORS.inkSecondary,
+  },
+  stopNameNext: {
+    fontWeight: '800',
+    color: LIQUID_COLORS.inkPrimary,
   },
   stopNamePassed: {
-    fontWeight: '600',
+    fontSize: 12.5,
+    fontWeight: '500',
+    color: LIQUID_COLORS.inkMuted,
   },
   stopSubRow: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: 6,
-    marginTop: 1,
+    marginTop: 2,
   },
   platformTag: {
     fontSize: 10,
     fontWeight: '800',
     color: '#475569',
-    backgroundColor: '#F1F5F9',
+    backgroundColor: 'rgba(15, 23, 42, 0.06)',
     paddingHorizontal: 5,
     paddingVertical: 1,
-    borderRadius: 4,
+    borderRadius: 5,
   },
   platformConfirmed: {
     color: '#0F766E',
@@ -660,20 +1151,99 @@ const styles = StyleSheet.create({
     color: '#15803D',
   },
   stopMeta: {
-    fontSize: 11,
-    color: '#64748B',
+    fontSize: 10.5,
+    color: LIQUID_COLORS.inkMuted,
   },
-  stopTimeCol: {
-    alignItems: 'flex-end',
+  delayPill: {
+    paddingHorizontal: 6,
+    paddingVertical: 2,
+    borderRadius: 6,
+    borderWidth: 1,
   },
-  stopClock: {
-    fontSize: 12.5,
-    fontWeight: '800',
-    color: '#0F172A',
+  delayPillLate: {
+    backgroundColor: 'rgba(220, 38, 38, 0.10)',
+    borderColor: 'rgba(220, 38, 38, 0.25)',
   },
-  stopEta: {
+  delayPillEarly: {
+    backgroundColor: 'rgba(124, 58, 237, 0.10)',
+    borderColor: 'rgba(124, 58, 237, 0.25)',
+  },
+  delayPillText: {
     fontSize: 10.5,
     fontWeight: '700',
-    color: '#16A34A',
+    fontVariant: ['tabular-nums'],
+  },
+  delayPillTextLate: {
+    color: '#DC2626',
+  },
+  delayPillTextEarly: {
+    color: '#7C3AED',
+  },
+  bottomBar: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+    paddingHorizontal: 14,
+    paddingVertical: 10,
+    borderTopWidth: StyleSheet.hairlineWidth,
+    borderTopColor: 'rgba(15, 23, 42, 0.08)',
+    backgroundColor: 'rgba(255, 255, 255, 0.5)',
+  },
+  bottomMainPill: {
+    flex: 1,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 7,
+    height: 38,
+    borderRadius: 999,
+    backgroundColor: LIQUID_COLORS.surfaceStrong,
+    borderWidth: 1,
+    borderColor: LIQUID_COLORS.borderSubtle,
+  },
+  bottomMainPillText: {
+    fontSize: 13,
+    fontWeight: '700',
+    color: LIQUID_COLORS.inkPrimary,
+  },
+  bottomCircleBtn: {
+    width: 38,
+    height: 38,
+    borderRadius: 999,
+    backgroundColor: LIQUID_COLORS.surfaceStrong,
+    borderWidth: 1,
+    borderColor: LIQUID_COLORS.borderSubtle,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  bottomCircleBtnFav: {
+    backgroundColor: 'rgba(254, 249, 195, 0.85)',
+    borderColor: 'rgba(234, 179, 8, 0.4)',
+  },
+  skeletonWrap: {
+    gap: 10,
+    paddingVertical: 6,
+  },
+  skeletonRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 10,
+  },
+  skeletonTime: {
+    width: 38,
+    height: 12,
+    borderRadius: 6,
+    backgroundColor: 'rgba(15,23,42,0.08)',
+  },
+  skeletonDot: {
+    width: 10,
+    height: 10,
+    borderRadius: 999,
+    backgroundColor: 'rgba(15,23,42,0.12)',
+  },
+  skeletonBar: {
+    height: 28,
+    borderRadius: 10,
+    backgroundColor: 'rgba(15,23,42,0.06)',
   },
 });

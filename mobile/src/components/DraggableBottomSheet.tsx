@@ -9,6 +9,8 @@ import {
   type ScaledSize,
 } from 'react-native';
 
+import { LIQUID_COLORS, liquidStyles } from '../theme/liquidGlass';
+
 export type MobileSheetSnap = 'peek' | 'half' | 'full';
 
 export function getMobileSnapHeights(viewportH: number): Record<MobileSheetSnap, number> {
@@ -53,6 +55,8 @@ export function DraggableBottomSheet({
   const dragStartHeightRef = useRef(snaps[currentSnap]);
   const snapRef = useRef<MobileSheetSnap>(currentSnap);
   snapRef.current = currentSnap;
+  const onCloseRef = useRef(onClose);
+  onCloseRef.current = onClose;
 
   useEffect(() => {
     const sub = Dimensions.addEventListener('change', ({ window }: { window: ScaledSize }) => {
@@ -76,6 +80,15 @@ export function DraggableBottomSheet({
     [heightAnim],
   );
 
+  const prevVisibleRef = useRef(visible);
+
+  useEffect(() => {
+    if (visible && !prevVisibleRef.current) {
+      setSnap(initialSnap);
+    }
+    prevVisibleRef.current = visible;
+  }, [visible, initialSnap]);
+
   useEffect(() => {
     if (!visible) return;
     const nextH = snaps[currentSnap];
@@ -84,7 +97,8 @@ export function DraggableBottomSheet({
 
   const resolveNextSnap = useCallback(
     (finalH: number, vy: number): MobileSheetSnap | 'dismiss' => {
-      if (onClose && (vy > 0.85 || finalH < snaps.peek * 0.68)) {
+      const closeFn = onCloseRef.current;
+      if (closeFn && (vy > 0.85 || finalH < snaps.peek * 0.68)) {
         return 'dismiss';
       }
       if (vy < -0.55) {
@@ -93,7 +107,7 @@ export function DraggableBottomSheet({
       if (vy > 0.55) {
         if (snapRef.current === 'full') return 'half';
         if (snapRef.current === 'half') return 'peek';
-        return onClose ? 'dismiss' : 'peek';
+        return closeFn ? 'dismiss' : 'peek';
       }
       const candidates: MobileSheetSnap[] = ['peek', 'half', 'full'];
       let best: MobileSheetSnap = 'half';
@@ -107,7 +121,7 @@ export function DraggableBottomSheet({
       }
       return best;
     },
-    [onClose, snaps],
+    [snaps],
   );
 
   // PanResponder attached to Grabber + Pinned Header ONLY.
@@ -126,7 +140,7 @@ export function DraggableBottomSheet({
           });
         },
         onPanResponderMove: (_evt, gs) => {
-          const minH = onClose ? 44 : snaps.peek;
+          const minH = onCloseRef.current ? 44 : snaps.peek;
           const next = Math.max(
             minH,
             Math.min(snaps.full + 16, dragStartHeightRef.current - gs.dy),
@@ -137,8 +151,9 @@ export function DraggableBottomSheet({
         onPanResponderRelease: (_evt, gs) => {
           const finalH = activeHeightRef.current;
           const decision = resolveNextSnap(finalH, gs.vy);
-          if (decision === 'dismiss' && onClose) {
-            animateToHeight(0, onClose);
+          const closeFn = onCloseRef.current;
+          if (decision === 'dismiss' && closeFn) {
+            animateToHeight(0, closeFn);
           } else if (decision !== 'dismiss') {
             setSnap(decision);
             animateToHeight(snaps[decision]);
@@ -148,15 +163,15 @@ export function DraggableBottomSheet({
           animateToHeight(snaps[snapRef.current]);
         },
       }),
-    [animateToHeight, heightAnim, onClose, resolveNextSnap, snaps],
+    [animateToHeight, heightAnim, resolveNextSnap, snaps],
   );
 
   if (!visible) return null;
 
   return (
-    <Animated.View style={[styles.sheet, { height: heightAnim }]}>
+    <Animated.View style={[styles.sheet, liquidStyles.sheet, { height: heightAnim }]}>
       {/* Grabber + Pinned Header: draggable together */}
-      <View {...handlePanResponder.panHandlers} style={styles.dragZone}>
+      <View {...handlePanResponder.panHandlers} style={[styles.dragZone, liquidStyles.sheetHeader]}>
         <Pressable
           accessibilityRole="adjustable"
           accessibilityLabel="Trascina o tocca per ridimensionare"
@@ -187,22 +202,10 @@ const styles = StyleSheet.create({
     right: 0,
     bottom: 0,
     zIndex: 40,
-    backgroundColor: 'rgba(255,255,255,0.97)',
-    borderTopLeftRadius: 24,
-    borderTopRightRadius: 24,
-    borderTopWidth: StyleSheet.hairlineWidth,
-    borderColor: 'rgba(15,23,42,0.14)',
-    shadowColor: '#0F172A',
-    shadowOffset: { width: 0, height: -4 },
-    shadowOpacity: 0.16,
-    shadowRadius: 16,
-    elevation: 18,
     overflow: 'hidden',
   },
   dragZone: {
-    backgroundColor: 'rgba(255,255,255,0.98)',
-    borderBottomWidth: StyleSheet.hairlineWidth,
-    borderBottomColor: 'rgba(15,23,42,0.09)',
+    backgroundColor: LIQUID_COLORS.sheetHeaderBg,
   },
   grabberRow: {
     width: '100%',

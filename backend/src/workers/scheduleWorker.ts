@@ -890,6 +890,7 @@ export class ScheduleWorker {
           a.priorityRank - b.priorityRank,
       );
 
+      const isMetroOnlyFeed = src.schedule?.mode === 'metro-only';
       const stopArrivals = new Map<string, Array<{ tripIdx: number; sec: number }>>();
       const stopTypeOverrides = new Map<string, VehicleType>();
       for (let ti = 0; ti < compactTrips.length; ti++) {
@@ -900,7 +901,12 @@ export class ScheduleWorker {
           if (!existingType || modePriority[trip.vehicleType] < modePriority[existingType]) {
             stopTypeOverrides.set(sId, trip.vehicleType);
             const parent = idx.stops.get(sId)?.parentStation;
-            if (parent) {
+            if (
+              parent &&
+              parent !== sId &&
+              !isMetroOnlyFeed &&
+              idx.stops.get(parent)?.locationType === 1
+            ) {
               const existingParentType = stopTypeOverrides.get(parent);
               if (
                 !existingParentType ||

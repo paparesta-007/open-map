@@ -1,24 +1,43 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   ActivityIndicator,
+  FlatList,
+  Image,
   Pressable,
   ScrollView,
   StyleSheet,
   Text,
   View,
 } from 'react-native';
-import { Heart, MapPin, RefreshCw, Route, X } from 'lucide-react-native';
+import { RefreshCw, Send, Star, X } from 'lucide-react-native';
 import {
   formatClockTime,
   formatCompactMinutes,
+  resolveOperatorLogo,
   type StopArrivalInfo,
   type StopArrivalsResponse,
   type StopSelection,
   type TimetableTarget,
+  type VehicleType,
 } from '@livetracking/shared';
 import { apiClient } from '../api';
-import { CompactDelayBadge, CompactLineBadge } from './CompactBadges';
+import { getBundledOperatorIcon } from '../assets/operatorIcons';
+import { LIQUID_COLORS } from '../theme/liquidGlass';
+import { CompactLineBadge } from './CompactBadges';
 import { DraggableBottomSheet } from './DraggableBottomSheet';
+
+export interface ScheduledTripSelection {
+  feedId: string;
+  tripId: string;
+  line: string;
+  destination?: string;
+  vehicleType?: VehicleType;
+  operator?: string;
+  scheduledTimeMs?: number;
+  realTimeMs?: number;
+  delaySec?: number;
+  platformLabel?: string;
+}
 
 interface StopArrivalsSheetProps {
   selection: StopSelection | null;
@@ -26,7 +45,7 @@ interface StopArrivalsSheetProps {
   onToggleFavorite: () => void;
   onNavigateToStop: (stop: StopSelection) => void;
   onOpenTimetable: (target: TimetableTarget) => void;
-  onSelectVehicleById: (vehicleId: string) => void;
+  onSelectVehicleById: (vehicleId: string | null, tripFallback?: ScheduledTripSelection) => void;
   onClose: () => void;
 }
 
@@ -43,6 +62,8 @@ export function StopArrivalsSheet({
   const [loading, setLoading] = useState(false);
   const [lineFilter, setLineFilter] = useState<string | null>(null);
 
+  const selectionKey = selection ? `${selection.feedId ?? ''}:${selection.stopId}` : '';
+
   const load = useCallback(async () => {
     if (!selection) return;
     setLoading(true);
@@ -52,7 +73,7 @@ export function StopArrivalsSheet({
         lat: selection.lat,
         lon: selection.lon,
         name: selection.stopName,
-        includeSiblings: true,
+        includeSiblings: false,
       });
       setData(res);
     } catch {
@@ -65,21 +86,36 @@ export function StopArrivalsSheet({
   useEffect(() => {
     setLineFilter(null);
     setData(null);
+  }, [selectionKey]);
+
+  useEffect(() => {
+    if (!selectionKey) return;
     void load();
     const id = setInterval(() => void load(), 20_000);
     return () => clearInterval(id);
-  }, [load]);
+  }, [selectionKey, load]);
 
   const allArrivals = useMemo(
     () => (data?.arrivals ?? []).filter((a) => !a.isPassed),
     [data?.arrivals],
   );
 
+  const resolveDisplayLine = useCallback((arr: StopArrivalInfo): string => {
+    const raw = (arr.line || '').trim();
+    if (raw && raw !== '?') return raw;
+    if (arr.vehicleType === 'train') return 'TRENO';
+    if (arr.vehicleType === 'metro') return 'M';
+    if (arr.vehicleType === 'tram') return 'TRAM';
+    return 'BUS';
+  }, []);
+
   const distinctLines = useMemo(() => {
     const out: Array<{ line: string; count: number }> = [];
     const counts = new Map<string, number>();
     for (const a of allArrivals) {
-      counts.set(a.line, (counts.get(a.line) ?? 0) + 1);
+      const raw = (a.line || '').trim();
+      if (!raw || raw === '?') continue;
+      counts.set(raw, (counts.get(raw) ?? 0) + 1);
     }
     for (const [line, count] of counts.entries()) {
       out.push({ line, count });
@@ -92,52 +128,179 @@ export function StopArrivalsSheet({
     return allArrivals.filter((a) => a.line.toUpperCase() === lineFilter.toUpperCase());
   }, [allArrivals, lineFilter]);
 
+  const renderArrivalItem = useCallback(
+    ({ item: arr }: { item: StopArrivalInfo }) => {
+      if (!selection) return null;
+      const effMs = arr.realTimeMs ?? arr.scheduledTimeMs;
+      const feedId = arr.source || data?.feedId || selection.feedId;
+      const scheduledStr = formatClockTime(arr.scheduledTimeMs);
+      const actualStr = formatClockTime(effMs);
+      const delayMin =
+        typeof arr.delaySec === 'number' && Math.abs(arr.delaySec) >= 45
+          ? Math.round(arr.delaySec / 60)
+          : 0;
+      const isLate = delayMin > 0;
+      const isEarly = delayMin < 0;
+      const showStruck =
+        (isLate || isEarly) &&
+        Boolean(scheduledStr && actualStr && scheduledStr !== actualStr);
+
+      const opLogo = resolveOperatorLogo({
+        operator: arr.operator,
+        line: arr.line,
+        source: arr.source,
+        feedId: data?.feedId || selection.feedId,
+        vehicleType: arr.vehicleType,
+      });
+      const bundledIcon = getBundledOperatorIcon(opLogo?.key);
+
+      return (
+        <Pressable
+          style={styles.arrivalRow}
+          onPress={() => {
+            const tripFallback: ScheduledTripSelection | undefined =
+              feedId && arr.tripId
+                ? {
+                    feedId,
+                    tripId: arr.tripId,
+                    line: arr.line,
+                    destination: arr.destination || arr.origin,
+                    vehicleType: arr.vehicleType,
+                    operator: arr.operator,
+                    scheduledTimeMs: arr.scheduledTimeMs,
+                    realTimeMs: arr.realTimeMs,
+                    delaySec: arr.delaySec,
+                    platformLabel: arr.platformLabel,
+                  }
+                : undefined;
+
+            if (arr.vehicleId || tripFallback) {
+              onSelectVehicleById(arr.vehicleId ?? null, tripFallback);
+            } else if (feedId) {
+              onOpenTimetable({
+                feedId,
+                line: arr.line,
+                stopId: selection.stopId,
+                stopName: selection.stopName,
+                lat: selection.lat,
+                lon: selection.lon,
+              });
+            }
+          }}
+        >
+          {bundledIcon ? (
+            <Image
+              source={bundledIcon}
+              style={styles.opLogoImg}
+              resizeMode="contain"
+            />
+          ) : null}
+          <CompactLineBadge
+            line={resolveDisplayLine(arr)}
+            vehicleType={arr.vehicleType}
+            operator={arr.operator}
+            source={arr.source}
+            feedId={feedId}
+            lat={selection.lat}
+            lon={selection.lon}
+            compact
+          />
+          <View style={styles.arrivalMid}>
+            <Text numberOfLines={1} style={styles.arrivalDest}>
+              {arr.destination || arr.origin || arr.line}
+            </Text>
+            {arr.platformLabel ? (
+              <Text style={styles.platformTag}>{arr.platformLabel}</Text>
+            ) : null}
+          </View>
+
+          <View style={styles.arrivalRight}>
+            <View style={styles.etaTopRow}>
+              {arr.isLive && <View style={styles.liveDot} />}
+              <Text style={styles.etaMain}>
+                {formatCompactMinutes(effMs) ?? '--'}
+              </Text>
+              {delayMin !== 0 && (
+                <Text
+                  style={[
+                    styles.delayInline,
+                    isLate ? styles.delayLate : styles.delayEarly,
+                  ]}
+                >
+                  ({delayMin > 0 ? `+${delayMin}` : delayMin})
+                </Text>
+              )}
+            </View>
+            <View style={styles.clockRow}>
+              {showStruck && (
+                <Text style={styles.clockStruck}>{scheduledStr}</Text>
+              )}
+              <Text
+                style={[
+                  styles.clockMain,
+                  isLate
+                    ? styles.delayLate
+                    : isEarly
+                      ? styles.delayEarly
+                      : undefined,
+                ]}
+              >
+                {actualStr ?? '--:--'}
+              </Text>
+            </View>
+          </View>
+        </Pressable>
+      );
+    },
+    [data?.feedId, onOpenTimetable, onSelectVehicleById, selection],
+  );
+
   if (!selection) return null;
 
   const headerNode = (
     <View style={styles.header}>
-      <View style={styles.headerRow}>
-        <View style={styles.pinBadge}>
-          <MapPin size={15} color="#007AFF" />
-        </View>
-        <View style={styles.headerMain}>
-          <Text numberOfLines={1} style={styles.title}>
+      {/* Title + Close X row (without redundant MapPin #stopCode) */}
+      <View style={styles.topMicroRow}>
+        <View style={{ flex: 1, minWidth: 0 }}>
+          <Text numberOfLines={2} style={styles.title}>
             {data?.stopName || selection.stopName}
           </Text>
-          <Text numberOfLines={1} style={styles.subtitle}>
-            {[
-              (data?.stopCode || selection.stopCode) ? `#${data?.stopCode || selection.stopCode}` : '',
-              data?.directionLabel,
-              data?.desc,
-            ]
-              .filter(Boolean)
-              .join(' · ')}
-          </Text>
+          {data?.directionLabel ? (
+            <Text numberOfLines={1} style={styles.codeText}>
+              {data.directionLabel}
+            </Text>
+          ) : null}
         </View>
-
-        <View style={styles.actions}>
-          <Pressable
-            onPress={onToggleFavorite}
-            style={[styles.iconBtn, isFavorite && styles.iconBtnFav]}
-          >
-            <Heart
-              size={14}
-              color={isFavorite ? '#E11D48' : '#64748B'}
-              fill={isFavorite ? '#E11D48' : 'transparent'}
-            />
-          </Pressable>
-          <Pressable onPress={() => onNavigateToStop(selection)} style={styles.iconBtn}>
-            <Route size={14} color="#007AFF" />
-          </Pressable>
-          <Pressable onPress={() => void load()} style={styles.iconBtn}>
-            <RefreshCw size={14} color="#475569" />
-          </Pressable>
-          <Pressable onPress={onClose} style={styles.iconBtn}>
-            <X size={15} color="#475569" />
-          </Pressable>
-        </View>
+        <Pressable onPress={onClose} style={styles.closeBtn} hitSlop={10}>
+          <X size={16} color={LIQUID_COLORS.inkSecondary} />
+        </Pressable>
       </View>
 
+      {/* Action Bar: Blue Vai pill + Star + Refresh */}
+      <View style={styles.actionsRow}>
+        <Pressable
+          onPress={() => onNavigateToStop(selection)}
+          style={styles.vaiPill}
+        >
+          <Send size={13} color="#FFFFFF" />
+          <Text style={styles.vaiPillText}>Vai</Text>
+        </Pressable>
+        <Pressable
+          onPress={onToggleFavorite}
+          style={[styles.circleBtn, isFavorite && styles.circleBtnFav]}
+        >
+          <Star
+            size={15}
+            color={isFavorite ? '#EAB308' : LIQUID_COLORS.inkSecondary}
+            fill={isFavorite ? '#EAB308' : 'transparent'}
+          />
+        </Pressable>
+        <Pressable onPress={() => void load()} style={styles.circleBtn}>
+          <RefreshCw size={14} color={LIQUID_COLORS.inkSecondary} />
+        </Pressable>
+      </View>
+
+      {/* Line Filter Pills */}
       {distinctLines.length > 0 && (
         <ScrollView
           horizontal
@@ -161,7 +324,7 @@ export function StopArrivalsSheet({
                 style={[styles.filterPill, active && styles.filterPillActive]}
               >
                 <Text style={[styles.filterText, active && styles.filterTextActive]}>
-                  {item.line} ({item.count})
+                  {item.line}
                 </Text>
               </Pressable>
             );
@@ -178,165 +341,133 @@ export function StopArrivalsSheet({
       onClose={onClose}
       header={headerNode}
     >
-      <ScrollView style={styles.scroll} contentContainerStyle={styles.listContent}>
-        {loading && !data ? (
-          <View style={styles.loadingWrap}>
-            <ActivityIndicator size="small" color="#007AFF" />
-            <Text style={styles.loadingText}>Caricamento arrivi...</Text>
-          </View>
-        ) : filtered.length === 0 ? (
-          <View style={styles.emptyWrap}>
-            <Text style={styles.emptyText}>
-              Nessun passaggio imminente trovato per questa fermata.
-            </Text>
-          </View>
-        ) : (
-          filtered.map((arr, idx) => {
-            const effMs = arr.realTimeMs ?? arr.scheduledTimeMs;
-            const feedId = arr.source || data?.feedId || selection.feedId;
-            return (
-              <Pressable
-                key={`${arr.tripId || arr.line}-${idx}`}
-                style={styles.arrivalRow}
-                onPress={() => {
-                  if (arr.vehicleId) {
-                    onSelectVehicleById(arr.vehicleId);
-                  } else if (feedId) {
-                    onOpenTimetable({
-                      feedId,
-                      line: arr.line,
-                      stopId: selection.stopId,
-                      stopName: selection.stopName,
-                      lat: selection.lat,
-                      lon: selection.lon,
-                    });
-                  }
-                }}
-              >
-                <CompactLineBadge
-                  line={arr.line}
-                  vehicleType={arr.vehicleType}
-                  operator={arr.operator}
-                  source={arr.source}
-                  feedId={feedId}
-                  lat={selection.lat}
-                  lon={selection.lon}
-                  compact
-                />
-                <View style={styles.arrivalMid}>
-                  <Text numberOfLines={1} style={styles.arrivalDest}>
-                    {arr.destination || arr.origin || arr.line}
-                  </Text>
-                  <View style={styles.arrivalMetaRow}>
-                    <CompactDelayBadge
-                      delaySec={arr.delaySec}
-                      isCancelled={arr.isCancelled}
-                      isScheduled={!arr.isLive}
-                      compact
-                    />
-                    {arr.platformLabel ? (
-                      <Text style={styles.platformTag}>{arr.platformLabel}</Text>
-                    ) : null}
-                    {arr.operator ? (
-                      <Text numberOfLines={1} style={styles.opText}>
-                        {arr.operator}
-                      </Text>
-                    ) : null}
-                  </View>
-                </View>
-                <View style={styles.arrivalRight}>
-                  <Text style={styles.etaMain}>
-                    {formatCompactMinutes(effMs) ?? '--'}
-                  </Text>
-                  <Text style={styles.clockSub}>
-                    {formatClockTime(effMs) ?? '--:--'}
-                  </Text>
-                </View>
-              </Pressable>
-            );
-          })
-        )}
-      </ScrollView>
+      {loading && !data ? (
+        <View style={styles.loadingWrap}>
+          <ActivityIndicator size="small" color={LIQUID_COLORS.accent} />
+          <Text style={styles.loadingText}>Caricamento arrivi...</Text>
+        </View>
+      ) : filtered.length === 0 ? (
+        <View style={styles.emptyWrap}>
+          <Text style={styles.emptyText}>
+            Nessun passaggio live o programmato trovato per questa fermata.
+          </Text>
+        </View>
+      ) : (
+        <FlatList
+          data={filtered}
+          renderItem={renderArrivalItem}
+          keyExtractor={(item, idx) => `${item.tripId || item.line}-${idx}`}
+          style={styles.scroll}
+          contentContainerStyle={styles.listContent}
+          initialNumToRender={14}
+          maxToRenderPerBatch={14}
+          windowSize={5}
+          removeClippedSubviews
+        />
+      )}
     </DraggableBottomSheet>
   );
 }
 
 const styles = StyleSheet.create({
   header: {
-    gap: 6,
+    gap: 8,
   },
-  headerRow: {
+  topMicroRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+  },
+  codeWrap: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+  },
+  codeText: {
+    fontSize: 12,
+    fontWeight: '600',
+    color: LIQUID_COLORS.inkMuted,
+  },
+  closeBtn: {
+    width: 30,
+    height: 30,
+    borderRadius: 999,
+    backgroundColor: '#F1F5F9',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  title: {
+    fontSize: 17,
+    fontWeight: '800',
+    color: LIQUID_COLORS.inkPrimary,
+    letterSpacing: -0.2,
+  },
+  actionsRow: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: 8,
   },
-  pinBadge: {
-    width: 30,
-    height: 30,
-    borderRadius: 10,
-    backgroundColor: '#EFF6FF',
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  headerMain: {
-    flex: 1,
-    minWidth: 0,
-  },
-  title: {
-    fontSize: 15,
-    fontWeight: '800',
-    color: '#0F172A',
-  },
-  subtitle: {
-    fontSize: 11.5,
-    color: '#64748B',
-    marginTop: 1,
-  },
-  actions: {
+  vaiPill: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 5,
-  },
-  iconBtn: {
-    width: 28,
-    height: 28,
+    gap: 6,
+    backgroundColor: LIQUID_COLORS.accent,
+    paddingHorizontal: 14,
+    paddingVertical: 7,
     borderRadius: 999,
-    backgroundColor: '#F1F5F9',
+  },
+  vaiPillText: {
+    fontSize: 13,
+    fontWeight: '700',
+    color: '#FFFFFF',
+  },
+  circleBtn: {
+    width: 34,
+    height: 34,
+    borderRadius: 999,
+    backgroundColor: '#FFFFFF',
+    borderWidth: 1,
+    borderColor: '#E2E8F0',
     alignItems: 'center',
     justifyContent: 'center',
   },
-  iconBtnFav: {
-    backgroundColor: '#FFE4E6',
+  circleBtnFav: {
+    backgroundColor: '#FEF9C3',
+    borderColor: '#FDE047',
   },
   filterRow: {
     gap: 6,
     paddingRight: 10,
+    paddingTop: 2,
   },
   filterPill: {
-    paddingHorizontal: 9,
-    paddingVertical: 4,
+    paddingHorizontal: 11,
+    paddingVertical: 5,
     borderRadius: 999,
-    backgroundColor: '#F1F5F9',
+    backgroundColor: '#FFFFFF',
+    borderWidth: 1,
+    borderColor: '#E2E8F0',
   },
   filterPillActive: {
-    backgroundColor: '#0F172A',
+    backgroundColor: LIQUID_COLORS.inkPrimary,
+    borderColor: LIQUID_COLORS.inkPrimary,
   },
   filterText: {
-    fontSize: 11,
+    fontSize: 12,
     fontWeight: '700',
-    color: '#475569',
+    color: LIQUID_COLORS.inkPrimary,
   },
   filterTextActive: {
     color: '#FFFFFF',
   },
   scroll: {
     flex: 1,
+    backgroundColor: '#FFFFFF',
   },
   listContent: {
     paddingHorizontal: 14,
-    paddingVertical: 8,
+    paddingVertical: 4,
     paddingBottom: 28,
-    gap: 6,
   },
   loadingWrap: {
     padding: 20,
@@ -347,45 +478,40 @@ const styles = StyleSheet.create({
   },
   loadingText: {
     fontSize: 12.5,
-    color: '#64748B',
+    color: LIQUID_COLORS.inkMuted,
   },
   emptyWrap: {
     padding: 14,
     borderRadius: 12,
-    backgroundColor: '#F8FAFC',
   },
   emptyText: {
     fontSize: 12.5,
-    color: '#64748B',
+    color: LIQUID_COLORS.inkMuted,
   },
   arrivalRow: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 9,
-    backgroundColor: '#F8FAFC',
-    borderRadius: 12,
-    paddingHorizontal: 10,
-    paddingVertical: 8,
-    borderWidth: StyleSheet.hairlineWidth,
-    borderColor: '#E2E8F0',
+    gap: 8,
+    paddingVertical: 10,
+    borderBottomWidth: StyleSheet.hairlineWidth,
+    borderBottomColor: '#E2E8F0',
+  },
+  opLogoImg: {
+    width: 28,
+    height: 18,
   },
   arrivalMid: {
     flex: 1,
     minWidth: 0,
-    gap: 3,
+    gap: 2,
   },
   arrivalDest: {
     fontSize: 13.5,
-    fontWeight: '700',
-    color: '#0F172A',
-  },
-  arrivalMetaRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 5,
-    flexWrap: 'wrap',
+    fontWeight: '600',
+    color: LIQUID_COLORS.inkPrimary,
   },
   platformTag: {
+    alignSelf: 'flex-start',
     fontSize: 10,
     fontWeight: '800',
     color: '#0F766E',
@@ -394,21 +520,53 @@ const styles = StyleSheet.create({
     paddingVertical: 1,
     borderRadius: 4,
   },
-  opText: {
-    fontSize: 10.5,
-    color: '#64748B',
-  },
   arrivalRight: {
     alignItems: 'flex-end',
+    gap: 2,
+  },
+  etaTopRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+  },
+  liveDot: {
+    width: 7,
+    height: 7,
+    borderRadius: 999,
+    backgroundColor: '#16A34A',
   },
   etaMain: {
-    fontSize: 13.5,
+    fontSize: 13,
     fontWeight: '800',
-    color: '#007AFF',
+    color: LIQUID_COLORS.inkPrimary,
+    fontVariant: ['tabular-nums'],
   },
-  clockSub: {
-    fontSize: 11,
-    color: '#64748B',
-    fontWeight: '600',
+  delayInline: {
+    fontSize: 11.5,
+    fontWeight: '700',
+    fontVariant: ['tabular-nums'],
+  },
+  delayLate: {
+    color: '#DC2626',
+  },
+  delayEarly: {
+    color: '#7C3AED',
+  },
+  clockRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 5,
+  },
+  clockStruck: {
+    fontSize: 11.5,
+    color: '#94A3B8',
+    textDecorationLine: 'line-through',
+    fontVariant: ['tabular-nums'],
+  },
+  clockMain: {
+    fontSize: 12,
+    fontWeight: '700',
+    color: LIQUID_COLORS.inkMuted,
+    fontVariant: ['tabular-nums'],
   },
 });

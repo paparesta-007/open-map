@@ -1,19 +1,11 @@
 import React, { useCallback, useMemo, useRef, useState } from 'react';
-import {
-  Platform,
-  Pressable,
-  StyleSheet,
-  Text,
-  View,
-} from 'react-native';
-import MapView, { Marker, Polyline, type Region } from 'react-native-maps';
+import { Pressable, StyleSheet, View } from 'react-native';
 import * as Location from 'expo-location';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Layers, LocateFixed } from 'lucide-react-native';
 import {
   ALL_VEHICLE_TYPES,
   CATEGORY_THEMES,
-  altitudeMetersToZoom,
   resolveMetroLineVisual,
   resolveRoadmapColor,
   resolveTripLegVisual,
@@ -34,41 +26,51 @@ import {
 import { useLiveStream, type MobileOverlaysState } from '../hooks/useLiveStream';
 import { useUserPreferences } from '../hooks/useUserPreferences';
 import {
+  MapLibreWebView,
+  type MapLibreHandle,
+  type MapLibreRegionEvent,
+  type MapPolylineData,
+  type MapVehiclePinData,
+} from './MapLibreWebView';
+import {
   LineTimetableSheet,
   NearbyHubSheet,
   PoiDetailSheet,
   TripPlannerSheet,
   type SelectedMobilePoi,
 } from './PlannerTimetableSheet';
-import { StopArrivalsSheet } from './StopArrivalsSheet';
+import {
+  StopArrivalsSheet,
+  type ScheduledTripSelection,
+} from './StopArrivalsSheet';
 import { TopSearchHud } from './TopSearchHud';
 import { VehicleDetailSheet } from './VehicleDetailSheet';
+import { liquidStyles } from '../theme/liquidGlass';
 
-const INITIAL_REGION: Region = {
-  latitude: 45.0703,
-  longitude: 7.6869,
-  latitudeDelta: 0.08,
-  longitudeDelta: 0.08,
+const INITIAL_CENTER = { lat: 45.0703, lon: 7.6869 };
+const INITIAL_ZOOM = 12.6;
+const INITIAL_BOUNDS: BoundingBox = {
+  minLat: 45.03,
+  maxLat: 45.11,
+  minLon: 7.64,
+  maxLon: 7.73,
 };
 
-function regionToBounds(r: Region): BoundingBox {
-  const halfLat = Math.max(0.002, r.latitudeDelta / 2);
-  const halfLon = Math.max(0.002, r.longitudeDelta / 2);
-  return {
-    minLat: r.latitude - halfLat,
-    maxLat: r.latitude + halfLat,
-    minLon: r.longitude - halfLon,
-    maxLon: r.longitude + halfLon,
-  };
+function deltaToZoom(delta: number): number {
+  return Math.max(3, Math.min(18, Math.log2(360 / Math.max(0.002, delta))));
 }
 
-function regionToAltitudeM(r: Region): number {
-  return Math.max(300, Math.round(r.latitudeDelta * 111_000 * 1.45));
+function zoomAndLatToAltitudeM(zoom: number, lat: number): number {
+  const latDelta = 360 / Math.pow(2, Math.max(2, zoom));
+  const cosLat = Math.max(0.25, Math.cos((lat * Math.PI) / 180));
+  return Math.max(300, Math.round(latDelta * 111_000 * 1.45 * cosLat));
 }
+
+const EMPTY_STOPS: MapStopPin[] = [];
 
 export function LiveMapScreen() {
   const insets = useSafeAreaInsets();
-  const mapRef = useRef<MapView | null>(null);
+  const mapRef = useRef<MapLibreHandle | null>(null);
 
   const {
     trackingMode,
@@ -79,7 +81,11 @@ export function LiveMapScreen() {
     setTrackingMode,
   } = useUserPreferences();
 
-  const [region, setRegion] = useState<Region>(INITIAL_REGION);
+  const [viewport, setViewport] = useState<MapLibreRegionEvent>({
+    center: INITIAL_CENTER,
+    bounds: INITIAL_BOUNDS,
+    zoom: INITIAL_ZOOM,
+  });
   const [mapType, setMapType] = useState<'standard' | 'hybrid'>('standard');
   const [enabledTypes, setEnabledTypes] = useState<Set<VehicleType>>(
     () => new Set(ALL_VEHICLE_TYPES),
@@ -98,14 +104,14 @@ export function LiveMapScreen() {
     essentials: false,
   });
 
-  // Active drawer / bottom sheet state (only one major sheet active at a time for crisp mobile UX)
   const [selectedVehicleId, setSelectedVehicleId] = useState<string | null>(null);
-  const [isolateVehicle, setIsolateVehicle] = useState(false);
+  const [selectedTripFallback, setSelectedTripFallback] =
+    useState<ScheduledTripSelection | null>(null);
   const [selectedStop, setSelectedStop] = useState<StopSelection | null>(null);
+  const [sourceStop, setSourceStop] = useState<StopSelection | null>(null);
   const [selectedPoi, setSelectedPoi] = useState<SelectedMobilePoi | null>(null);
   const [nearbyOpen, setNearbyOpen] = useState(false);
 
-  // Trip Planner + Timetable
   const [tripOpen, setTripOpen] = useState(false);
   const [tripFrom, setTripFrom] = useState<TripPlannerPoint | null>(null);
   const [tripTo, setTripTo] = useState<TripPlannerPoint | null>(null);
@@ -115,11 +121,9 @@ export function LiveMapScreen() {
   const [timetableTarget, setTimetableTarget] = useState<TimetableTarget | null>(null);
   const [lineFocus, setLineFocus] = useState<LineMapFocus | null>(null);
 
-  const bounds = useMemo(() => regionToBounds(region), [region]);
-  const altitudeM = useMemo(() => regionToAltitudeM(region), [region]);
-  const zoom = useMemo(
-    () => altitudeMetersToZoom(altitudeM, region.latitude),
-    [altitudeM, region.latitude],
+  const altitudeM = useMemo(
+    () => zoomAndLatToAltitudeM(viewport.zoom, viewport.center.lat),
+    [viewport.zoom, viewport.center.lat],
   );
 
   const {
@@ -137,21 +141,23 @@ export function LiveMapScreen() {
     connected,
     reconnecting,
   } = useLiveStream({
-    bounds,
+    bounds: viewport.bounds,
     altitudeM,
-    zoom,
+    zoom: viewport.zoom,
     enabledTypes,
     trackingMode,
     selectedVehicleId,
+    selectedTripFallback,
     lineFocus,
-    isolateSelectedVehicle: isolateVehicle,
+    isolateSelectedVehicle: false,
     overlays,
   });
 
   const clearSheets = useCallback(() => {
     setSelectedVehicleId(null);
-    setIsolateVehicle(false);
+    setSelectedTripFallback(null);
     setSelectedStop(null);
+    setSourceStop(null);
     setSelectedPoi(null);
     setNearbyOpen(false);
     setTripOpen(false);
@@ -159,15 +165,7 @@ export function LiveMapScreen() {
   }, []);
 
   const animateTo = useCallback((lat: number, lon: number, delta = 0.035) => {
-    mapRef.current?.animateToRegion(
-      {
-        latitude: lat,
-        longitude: lon,
-        latitudeDelta: delta,
-        longitudeDelta: delta,
-      },
-      450,
-    );
+    mapRef.current?.flyTo(lat, lon, deltaToZoom(delta));
   }, []);
 
   const handleLocateMe = useCallback(async (): Promise<TripPlannerPoint | null> => {
@@ -177,6 +175,7 @@ export function LiveMapScreen() {
       const pos = await Location.getCurrentPositionAsync({
         accuracy: Location.Accuracy.Balanced,
       });
+      mapRef.current?.setUserLocation(pos.coords.latitude, pos.coords.longitude);
       animateTo(pos.coords.latitude, pos.coords.longitude, 0.025);
       return {
         lat: pos.coords.latitude,
@@ -213,273 +212,172 @@ export function LiveMapScreen() {
     }).hex;
   }, [selectedVehicle]);
 
-  const showStopsOnMap = zoom >= 12.6;
+  const vehiclePins = useMemo<MapVehiclePinData[]>(() => {
+    return vehicles.map((v) => {
+      const line = v.meta?.routeId || v.callsign || '';
+      const metro = resolveMetroLineVisual({
+        line,
+        vehicleType: v.type,
+        operator: v.meta?.operator,
+        source: v.meta?.source,
+        city: v.meta?.city,
+        lat: v.lat,
+        lon: v.lon,
+      });
+      const theme = CATEGORY_THEMES[v.type] ?? CATEGORY_THEMES.bus;
+      const roadColor = resolveRoadmapColor({
+        line,
+        callsign: v.callsign,
+        vehicleType: v.type,
+        operator: v.meta?.operator,
+        source: v.meta?.source,
+        city: v.meta?.city,
+        lat: v.lat,
+        lon: v.lon,
+      });
+      const bg = metro?.hex ?? roadColor.hex ?? theme.hex;
+      const fg = metro?.fgHex ?? roadColor.fgHex ?? '#FFFFFF';
+      const label =
+        metro?.code ??
+        (line.length > 6 ? line.slice(0, 5) : line || theme.label.slice(0, 3));
+      return {
+        id: v.id,
+        lat: v.lat,
+        lon: v.lon,
+        heading: v.heading,
+        speed: v.speed,
+        label,
+        bg,
+        fg,
+        isSelected: selectedVehicleId === v.id,
+        isPriority: v.type === 'aircraft' || v.type === 'train',
+      };
+    });
+  }, [selectedVehicleId, vehicles]);
+
+  const polylines = useMemo<MapPolylineData[]>(() => {
+    const out: MapPolylineData[] = [];
+    if (splitActiveShape?.passed && splitActiveShape.passed.length > 1) {
+      out.push({
+        coordinates: splitActiveShape.passed,
+        color: '#64748B',
+        width: 4,
+        dashed: true,
+      });
+    }
+    if (splitActiveShape?.remaining && splitActiveShape.remaining.length > 1) {
+      out.push({
+        coordinates: splitActiveShape.remaining,
+        color: activeRouteColor,
+        width: 5,
+      });
+    }
+    for (const sh of lineFocus?.shapes ?? []) {
+      if (sh.shape.length < 2) continue;
+      out.push({
+        coordinates: sh.shape,
+        color: resolveRoadmapColor({
+          line: sh.line,
+          vehicleType: sh.vehicleType,
+          operator: sh.operator,
+          feedId: sh.feedId,
+        }).hex,
+        width: 4,
+      });
+    }
+    for (const leg of activeTripOption?.legs ?? []) {
+      if (!leg.shape || leg.shape.length < 2) continue;
+      const vis = resolveTripLegVisual(leg);
+      out.push({
+        coordinates: leg.shape,
+        color: leg.mode === 'walk' ? '#475569' : vis.lineBg || '#007AFF',
+        width: leg.mode === 'walk' ? 3 : 5,
+        dashed: leg.mode === 'walk',
+      });
+    }
+    return out;
+  }, [activeRouteColor, activeTripOption?.legs, lineFocus?.shapes, splitActiveShape]);
+
+  const handleSelectPoiFromMap = useCallback(
+    (kind: string, id: string) => {
+      clearSheets();
+      if (kind === 'airport') {
+        const item = airports.find((a) => (a.icao || a.iata) === id);
+        if (item) setSelectedPoi({ kind: 'airport', item });
+      } else if (kind === 'parking') {
+        const item = parkings.find((p) => p.id === id);
+        if (item) setSelectedPoi({ kind: 'parking', item });
+      } else if (kind === 'fuel') {
+        const item = fuelStations.find((f) => f.id === id);
+        if (item) setSelectedPoi({ kind: 'fuel', item });
+      } else if (kind === 'micromobility') {
+        const item = micromobility.find((m) => m.id === id);
+        if (item) setSelectedPoi({ kind: 'micromobility', item });
+      } else if (kind === 'webcam') {
+        const item = webcams.find((w) => w.id === id);
+        if (item) setSelectedPoi({ kind: 'webcam', item });
+      } else if (kind === 'everyday') {
+        const item = (everyday?.items ?? []).find((ev) => ev.id === id);
+        if (item) setSelectedPoi({ kind: 'everyday', item });
+      }
+    },
+    [airports, clearSheets, everyday?.items, fuelStations, micromobility, parkings, webcams],
+  );
+
+  const visibleStops = useMemo(
+    () => (viewport.zoom >= 12.2 ? stops : EMPTY_STOPS),
+    [stops, viewport.zoom],
+  );
+
+  const handleSelectVehicleFromMap = useCallback(
+    (id: string) => {
+      clearSheets();
+      setSelectedVehicleId(id);
+    },
+    [clearSheets],
+  );
+
+  const handleSelectStopFromMap = useCallback(
+    (stop: StopSelection) => {
+      clearSheets();
+      setSelectedStop(stop);
+    },
+    [clearSheets],
+  );
+
+  const handleTapEmptyFromMap = useCallback(() => {
+    if (selectedVehicleId || selectedTripFallback || selectedStop || selectedPoi || nearbyOpen) {
+      clearSheets();
+    }
+  }, [clearSheets, nearbyOpen, selectedPoi, selectedStop, selectedTripFallback, selectedVehicleId]);
 
   return (
     <View style={styles.root}>
-      <MapView
+      <MapLibreWebView
         ref={mapRef}
-        style={StyleSheet.absoluteFill}
-        initialRegion={INITIAL_REGION}
+        initialCenter={INITIAL_CENTER}
+        initialZoom={INITIAL_ZOOM}
         mapType={mapType}
-        showsUserLocation
-        showsMyLocationButton={false}
-        showsCompass={false}
-        onRegionChangeComplete={(r) => setRegion(r)}
-        onPress={() => {
-          // Tapping empty map closes active detail drawer cleanly
-          if (selectedVehicleId || selectedStop || selectedPoi || nearbyOpen) {
-            clearSheets();
-          }
-        }}
-      >
-        {/* Active vehicle route polyline (passed muted + remaining colored) */}
-        {splitActiveShape && splitActiveShape.passed.length > 1 && (
-          <Polyline
-            coordinates={splitActiveShape.passed.map(([lat, lon]) => ({
-              latitude: lat,
-              longitude: lon,
-            }))}
-            strokeColor="rgba(100,116,139,0.55)"
-            strokeWidth={4}
-            lineDashPattern={[6, 4]}
-          />
-        )}
-        {splitActiveShape && splitActiveShape.remaining.length > 1 && (
-          <Polyline
-            coordinates={splitActiveShape.remaining.map(([lat, lon]) => ({
-              latitude: lat,
-              longitude: lon,
-            }))}
-            strokeColor={activeRouteColor}
-            strokeWidth={5}
-          />
-        )}
-
-        {/* Focused line shapes from Timetable */}
-        {lineFocus?.shapes.map((sh, i) => (
-          <Polyline
-            key={`focus-${sh.line}-${i}`}
-            coordinates={sh.shape.map(([lat, lon]) => ({
-              latitude: lat,
-              longitude: lon,
-            }))}
-            strokeColor={
-              resolveRoadmapColor({
-                line: sh.line,
-                vehicleType: sh.vehicleType,
-                operator: sh.operator,
-                feedId: sh.feedId,
-              }).hex
-            }
-            strokeWidth={4}
-          />
-        ))}
-
-        {/* Active Planned Trip Route Legs */}
-        {activeTripOption?.legs.map((leg, idx) => {
-          if (!leg.shape || leg.shape.length < 2) return null;
-          const vis = resolveTripLegVisual(leg);
-          return (
-            <Polyline
-              key={`trip-leg-${idx}`}
-              coordinates={leg.shape.map(([lat, lon]) => ({
-                latitude: lat,
-                longitude: lon,
-              }))}
-              strokeColor={leg.mode === 'walk' ? '#475569' : vis.lineBg || '#007AFF'}
-              strokeWidth={leg.mode === 'walk' ? 3 : 5}
-              lineDashPattern={leg.mode === 'walk' ? [4, 4] : undefined}
-            />
-          );
-        })}
-
-        {/* Transit Stops */}
-        {showStopsOnMap &&
-          stops.map((s) => (
-            <Marker
-              key={`stop-${s.feedId}-${s.stopId}`}
-              coordinate={{ latitude: s.lat, longitude: s.lon }}
-              anchor={{ x: 0.5, y: 0.5 }}
-              tracksViewChanges={false}
-              onPress={(e) => {
-                e.stopPropagation();
-                clearSheets();
-                setSelectedStop({
-                  stopId: s.stopId,
-                  stopName: s.stopName,
-                  stopCode: s.stopCode,
-                  feedId: s.feedId,
-                  lat: s.lat,
-                  lon: s.lon,
-                });
-              }}
-            >
-              <View style={styles.stopMarkerDot} />
-            </Marker>
-          ))}
-
-        {/* Airports */}
-        {airports.map((a) => (
-          <Marker
-            key={`ap-${a.icao}-${a.iata}`}
-            coordinate={{ latitude: a.lat, longitude: a.lon }}
-            tracksViewChanges={false}
-            onPress={(e) => {
-              e.stopPropagation();
-              clearSheets();
-              setSelectedPoi({ kind: 'airport', item: a });
-            }}
-          >
-            <View style={[styles.poiBadge, { backgroundColor: '#E11D48' }]}>
-              <Text style={styles.poiBadgeText}>{a.iata || a.icao}</Text>
-            </View>
-          </Marker>
-        ))}
-
-        {/* Parkings / Fuel / Micromobility / Webcams / Everyday POIs */}
-        {parkings.map((p) => (
-          <Marker
-            key={`pk-${p.id}`}
-            coordinate={{ latitude: p.lat, longitude: p.lon }}
-            tracksViewChanges={false}
-            onPress={(e) => {
-              e.stopPropagation();
-              clearSheets();
-              setSelectedPoi({ kind: 'parking', item: p });
-            }}
-          >
-            <View style={[styles.poiBadge, { backgroundColor: '#0284C7' }]}>
-              <Text style={styles.poiBadgeText}>
-                P {p.freeSpots != null ? p.freeSpots : ''}
-              </Text>
-            </View>
-          </Marker>
-        ))}
-
-        {fuelStations.map((f) => (
-          <Marker
-            key={`fuel-${f.id}`}
-            coordinate={{ latitude: f.lat, longitude: f.lon }}
-            tracksViewChanges={false}
-            onPress={(e) => {
-              e.stopPropagation();
-              clearSheets();
-              setSelectedPoi({ kind: 'fuel', item: f });
-            }}
-          >
-            <View style={[styles.poiBadge, { backgroundColor: '#EA580C' }]}>
-              <Text style={styles.poiBadgeText}>
-                {f.prices[0] ? `${f.prices[0].price.toFixed(2)}` : 'Fuel'}
-              </Text>
-            </View>
-          </Marker>
-        ))}
-
-        {micromobility.map((m) => (
-          <Marker
-            key={`micro-${m.id}`}
-            coordinate={{ latitude: m.lat, longitude: m.lon }}
-            tracksViewChanges={false}
-            onPress={(e) => {
-              e.stopPropagation();
-              clearSheets();
-              setSelectedPoi({ kind: 'micromobility', item: m });
-            }}
-          >
-            <View style={[styles.poiBadge, { backgroundColor: '#16A34A' }]}>
-              <Text style={styles.poiBadgeText}>{m.operator.slice(0, 4)}</Text>
-            </View>
-          </Marker>
-        ))}
-
-        {webcams.map((w) => (
-          <Marker
-            key={`cam-${w.id}`}
-            coordinate={{ latitude: w.lat, longitude: w.lon }}
-            tracksViewChanges={false}
-            onPress={(e) => {
-              e.stopPropagation();
-              clearSheets();
-              setSelectedPoi({ kind: 'webcam', item: w });
-            }}
-          >
-            <View style={[styles.poiBadge, { backgroundColor: '#0369A1' }]}>
-              <Text style={styles.poiBadgeText}>CAM</Text>
-            </View>
-          </Marker>
-        ))}
-
-        {(everyday?.items ?? []).map((ev) => (
-          <Marker
-            key={`ev-${ev.id}`}
-            coordinate={{ latitude: ev.lat, longitude: ev.lon }}
-            tracksViewChanges={false}
-            onPress={(e) => {
-              e.stopPropagation();
-              clearSheets();
-              setSelectedPoi({ kind: 'everyday', item: ev });
-            }}
-          >
-            <View style={[styles.poiBadge, { backgroundColor: '#7C3AED' }]}>
-              <Text style={styles.poiBadgeText}>{ev.category.slice(0, 3).toUpperCase()}</Text>
-            </View>
-          </Marker>
-        ))}
-
-        {/* Live Vehicles */}
-        {vehicles.map((v) => {
-          const isSelected = selectedVehicleId === v.id;
-          const line = v.meta?.routeId || v.callsign || '';
-          const metro = resolveMetroLineVisual({
-            line,
-            vehicleType: v.type,
-            operator: v.meta?.operator,
-            source: v.meta?.source,
-            city: v.meta?.city,
-            lat: v.lat,
-            lon: v.lon,
-          });
-          const theme = CATEGORY_THEMES[v.type] ?? CATEGORY_THEMES.bus;
-          const bg = metro?.hex ?? theme.hex;
-          const fg = metro?.fgHex ?? '#FFFFFF';
-          const shortLabel =
-            metro?.code ??
-            (line.length > 6 ? line.slice(0, 5) : line || theme.label.slice(0, 3));
-
-          return (
-            <Marker
-              key={v.id}
-              coordinate={{ latitude: v.lat, longitude: v.lon }}
-              anchor={{ x: 0.5, y: 0.5 }}
-              tracksViewChanges={isSelected}
-              zIndex={isSelected ? 99 : v.type === 'aircraft' ? 50 : 20}
-              onPress={(e) => {
-                e.stopPropagation();
-                clearSheets();
-                setSelectedVehicleId(v.id);
-              }}
-            >
-              <View
-                style={[
-                  styles.vehiclePin,
-                  { backgroundColor: bg },
-                  isSelected && styles.vehiclePinSelected,
-                ]}
-              >
-                <Text numberOfLines={1} style={[styles.vehiclePinText, { color: fg }]}>
-                  {shortLabel}
-                </Text>
-              </View>
-            </Marker>
-          );
-        })}
-      </MapView>
+        vehicles={vehiclePins}
+        stops={visibleStops}
+        airports={airports}
+        parkings={parkings}
+        fuelStations={fuelStations}
+        micromobility={micromobility}
+        webcams={webcams}
+        everyday={everyday}
+        polylines={polylines}
+        onRegionChange={setViewport}
+        onSelectVehicle={handleSelectVehicleFromMap}
+        onSelectStop={handleSelectStopFromMap}
+        onSelectPoi={handleSelectPoiFromMap}
+        onTapEmpty={handleTapEmptyFromMap}
+      />
 
       {/* Top Search + Category Filter HUD */}
       <TopSearchHud
         topInset={insets.top}
-        viewportCenter={{ lat: region.latitude, lon: region.longitude }}
+        viewportCenter={viewport.center}
         enabledTypes={enabledTypes}
         onToggleType={(t) => {
           setEnabledTypes((prev) => {
@@ -526,8 +424,8 @@ export function LiveMapScreen() {
             feedId: l.feedId,
             line: l.line,
             label: l.longName,
-            lat: l.center?.lat ?? region.latitude,
-            lon: l.center?.lon ?? region.longitude,
+            lat: l.center?.lat ?? viewport.center.lat,
+            lon: l.center?.lon ?? viewport.center.lon,
           });
           setTimetableOpen(true);
           if (l.center) animateTo(l.center.lat, l.center.lon, 0.045);
@@ -542,8 +440,8 @@ export function LiveMapScreen() {
           clearSheets();
           if (!tripFrom) {
             setTripFrom({
-              lat: region.latitude,
-              lon: region.longitude,
+              lat: viewport.center.lat,
+              lon: viewport.center.lon,
               name: 'Centro mappa',
             });
           }
@@ -571,27 +469,36 @@ export function LiveMapScreen() {
           onPress={() =>
             setMapType((prev) => (prev === 'standard' ? 'hybrid' : 'standard'))
           }
-          style={styles.fabBtn}
+          style={[styles.fabBtn, liquidStyles.glassPill]}
           accessibilityLabel="Cambia stile mappa"
         >
           <Layers size={18} color="#0F172A" />
         </Pressable>
         <Pressable
           onPress={() => void handleLocateMe()}
-          style={styles.fabBtn}
+          style={[styles.fabBtn, liquidStyles.glassPill]}
           accessibilityLabel="La mia posizione"
         >
           <LocateFixed size={18} color="#007AFF" />
         </Pressable>
       </View>
 
-      {/* Bottom Sheets (each draggable from grabber + full pinned header!) */}
+      {/* Bottom Sheets */}
       <VehicleDetailSheet
         vehicle={selectedVehicle}
         route={selectedRoute}
         routeLoading={routeLoading}
         isFavorite={selectedVehicle ? isFavorite(`veh:${selectedVehicle.id}`) : false}
-        isIsolated={isolateVehicle}
+        sourceStopName={sourceStop?.stopName}
+        onBackToStop={
+          sourceStop
+            ? () => {
+                const back = sourceStop;
+                clearSheets();
+                setSelectedStop(back);
+              }
+            : undefined
+        }
         onToggleFavorite={() => {
           if (!selectedVehicle) return;
           toggleFavorite({
@@ -606,7 +513,6 @@ export function LiveMapScreen() {
             line: selectedVehicle.meta?.routeId,
           });
         }}
-        onToggleIsolate={() => setIsolateVehicle((prev) => !prev)}
         onCenterVehicle={(v) => animateTo(v.lat, v.lon, 0.02)}
         onSelectStop={(stop) => {
           clearSheets();
@@ -620,7 +526,7 @@ export function LiveMapScreen() {
         }}
         onClose={() => {
           setSelectedVehicleId(null);
-          setIsolateVehicle(false);
+          setSelectedTripFallback(null);
         }}
       />
 
@@ -634,8 +540,8 @@ export function LiveMapScreen() {
             kind: 'stop',
             title: selectedStop.stopName,
             subtitle: selectedStop.stopCode ? `#${selectedStop.stopCode}` : undefined,
-            lat: selectedStop.lat ?? region.latitude,
-            lon: selectedStop.lon ?? region.longitude,
+            lat: selectedStop.lat ?? viewport.center.lat,
+            lon: selectedStop.lon ?? viewport.center.lon,
             feedId: selectedStop.feedId,
             stopId: selectedStop.stopId,
             stopCode: selectedStop.stopCode,
@@ -645,14 +551,14 @@ export function LiveMapScreen() {
           clearSheets();
           if (!tripFrom) {
             setTripFrom({
-              lat: region.latitude,
-              lon: region.longitude,
+              lat: viewport.center.lat,
+              lon: viewport.center.lon,
               name: 'Centro mappa',
             });
           }
           setTripTo({
-            lat: stop.lat ?? region.latitude,
-            lon: stop.lon ?? region.longitude,
+            lat: stop.lat ?? viewport.center.lat,
+            lon: stop.lon ?? viewport.center.lon,
             name: stop.stopName,
             stopId: stop.stopId,
             feedId: stop.feedId,
@@ -664,9 +570,18 @@ export function LiveMapScreen() {
           setTimetableTarget(t);
           setTimetableOpen(true);
         }}
-        onSelectVehicleById={(id) => {
+        onSelectVehicleById={(id, tripFallback) => {
+          const prevStop = selectedStop;
           clearSheets();
-          setSelectedVehicleId(id);
+          setSourceStop(prevStop);
+          if (id) {
+            setSelectedVehicleId(id);
+          } else if (tripFallback) {
+            setSelectedVehicleId(`trip:${tripFallback.feedId}:${tripFallback.tripId}`);
+          }
+          if (tripFallback) {
+            setSelectedTripFallback(tripFallback);
+          }
         }}
         onClose={() => setSelectedStop(null)}
       />
@@ -675,7 +590,7 @@ export function LiveMapScreen() {
         visible={tripOpen}
         from={tripFrom}
         to={tripTo}
-        viewportCenter={{ lat: region.latitude, lon: region.longitude }}
+        viewportCenter={viewport.center}
         onChangeFrom={setTripFrom}
         onChangeTo={setTripTo}
         onSelectedOptionChange={setActiveTripOption}
@@ -693,7 +608,7 @@ export function LiveMapScreen() {
       <LineTimetableSheet
         visible={timetableOpen}
         target={timetableTarget}
-        viewportCenter={{ lat: region.latitude, lon: region.longitude }}
+        viewportCenter={viewport.center}
         onSelectTarget={setTimetableTarget}
         onLineMapFocusChange={setLineFocus}
         onSelectStop={(stop) => {
@@ -713,8 +628,8 @@ export function LiveMapScreen() {
 
       <NearbyHubSheet
         visible={nearbyOpen}
-        lat={region.latitude}
-        lon={region.longitude}
+        lat={viewport.center.lat}
+        lon={viewport.center.lon}
         onSelectStop={(stop) => {
           clearSheets();
           setSelectedStop(stop);
@@ -749,8 +664,8 @@ export function LiveMapScreen() {
           clearSheets();
           if (!tripFrom) {
             setTripFrom({
-              lat: region.latitude,
-              lon: region.longitude,
+              lat: viewport.center.lat,
+              lon: viewport.center.lon,
               name: 'Centro mappa',
             });
           }
@@ -770,52 +685,7 @@ export function LiveMapScreen() {
 const styles = StyleSheet.create({
   root: {
     flex: 1,
-    backgroundColor: '#E2E8F0',
-  },
-  stopMarkerDot: {
-    width: 10,
-    height: 10,
-    borderRadius: 999,
     backgroundColor: '#FFFFFF',
-    borderWidth: 2.5,
-    borderColor: '#007AFF',
-  },
-  vehiclePin: {
-    minWidth: 26,
-    paddingHorizontal: 6,
-    paddingVertical: 3,
-    borderRadius: 8,
-    borderWidth: 1.5,
-    borderColor: '#FFFFFF',
-    shadowColor: '#000',
-    shadowOpacity: 0.25,
-    shadowRadius: 3,
-    shadowOffset: { width: 0, height: 1 },
-    elevation: Platform.OS === 'android' ? 4 : 0,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  vehiclePinSelected: {
-    transform: [{ scale: 1.2 }],
-    borderColor: '#0F172A',
-    borderWidth: 2,
-  },
-  vehiclePinText: {
-    fontSize: 10.5,
-    fontWeight: '800',
-    letterSpacing: -0.2,
-  },
-  poiBadge: {
-    paddingHorizontal: 6,
-    paddingVertical: 3,
-    borderRadius: 8,
-    borderWidth: 1,
-    borderColor: '#FFFFFF',
-  },
-  poiBadgeText: {
-    fontSize: 10,
-    fontWeight: '800',
-    color: '#FFFFFF',
   },
   mapControls: {
     position: 'absolute',
@@ -827,15 +697,10 @@ const styles = StyleSheet.create({
     width: 42,
     height: 42,
     borderRadius: 999,
-    backgroundColor: 'rgba(255,255,255,0.96)',
+    backgroundColor: '#FFFFFF',
     alignItems: 'center',
     justifyContent: 'center',
-    borderWidth: StyleSheet.hairlineWidth,
-    borderColor: 'rgba(15,23,42,0.14)',
-    shadowColor: '#0F172A',
-    shadowOpacity: 0.16,
-    shadowRadius: 8,
-    shadowOffset: { width: 0, height: 2 },
-    elevation: 5,
+    borderWidth: 1,
+    borderColor: '#E2E8F0',
   },
 });

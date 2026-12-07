@@ -371,8 +371,9 @@ export function TelemetryCard({
     ? formatDelayStatus(route?.delaySec, route?.isCancelled, { isScheduled: !hasRealTime })
     : null;
 
-  const previousStops = route?.previousStops ?? [];
-  const upcomingPreview = route?.upcomingStops ?? [];
+  const isCurrentRoute = Boolean(route && route.vehicleId === vehicle.id);
+  const previousStops = isCurrentRoute ? (route?.previousStops ?? []) : [];
+  const upcomingPreview = isCurrentRoute ? (route?.upcomingStops ?? []) : [];
   const [showAllPrevious, setShowAllPrevious] = useState(false);
   const [nowClockMs, setNowClockMs] = useState(() => Date.now());
 
@@ -546,12 +547,21 @@ export function TelemetryCard({
         {/* Transit Route, Destination, Previous Stops (ETA/RTA) & Upcoming Stops (ETA/RTA) */}
         {isSurfaceTransit && (
           <div className="space-y-3.5">
-            {routeLoading && !route ? (
-              <div className="flex items-center gap-2.5 py-2 text-[13px] text-[#636366] animate-pulse">
-                <span className="h-2 w-2 rounded-full bg-neutral-400" />
-                Caricamento percorso e fermate...
+            {routeLoading && !isCurrentRoute ? (
+              <div className="space-y-2.5 py-1 animate-pulse" aria-busy="true">
+                <div className="h-3 w-28 rounded bg-black/[0.08]" />
+                {[0, 1, 2, 3].map((i) => (
+                  <div key={i} className="flex items-center gap-3">
+                    <div className="h-3 w-10 rounded bg-black/[0.07]" />
+                    <div className="h-2.5 w-2.5 rounded-full bg-black/[0.12]" />
+                    <div
+                      className="h-7 flex-1 rounded-xl bg-black/[0.055]"
+                      style={{ maxWidth: i % 2 === 0 ? '78%' : '62%' }}
+                    />
+                  </div>
+                ))}
               </div>
-            ) : route && (route.destination || route.nextStop || route.routeLongName || previousStops.length > 0 || upcomingPreview.length > 0) ? (
+            ) : isCurrentRoute && route && (route.destination || route.nextStop || route.routeLongName || previousStops.length > 0 || upcomingPreview.length > 0) ? (
               <div className="space-y-4">
                 {/* Final Destination / Capolinea */}
                 {(route.destination || route.routeLongName) && (

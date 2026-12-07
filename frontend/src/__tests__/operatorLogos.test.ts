@@ -109,6 +109,56 @@ describe('theme & operator logo resolution', () => {
     ).toBe('sncf');
   });
 
+  it('never leaks Italo or foreign rail logos onto Italian regional trains', () => {
+    expect(
+      resolveOperatorLogo({
+        vehicleType: 'train',
+        line: 'REG 2024',
+        source: 'italia-italo',
+        feedId: 'italia-italo',
+      })?.key,
+    ).toBe('regionale');
+    expect(
+      resolveOperatorLogo({
+        vehicleType: 'train',
+        line: 'RV 2012',
+        source: 'italia-italo',
+        feedId: 'italia-italo',
+      })?.key,
+    ).toBe('regionale');
+    expect(
+      resolveOperatorLogo({
+        vehicleType: 'train',
+        line: 'R 10432',
+        source: 'italia-italo',
+        feedId: 'italia-italo',
+      })?.key,
+    ).toBe('regionale');
+    expect(
+      resolveOperatorLogo({
+        vehicleType: 'train',
+        operator: 'Trenitalia',
+        callsign: 'R 4120 VR',
+        line: 'R 4120',
+      })?.key,
+    ).toBe('regionale');
+    expect(
+      resolveOperatorLogo({
+        vehicleType: 'train',
+        operator: 'Trenitalia',
+        callsign: 'REG 1234',
+        routeId: 'ventv_01',
+      })?.key,
+    ).toBe('regionale');
+    expect(
+      resolveRailServiceLabel({
+        vehicleType: 'train',
+        line: 'RV 2012',
+        feedId: 'italia-italo',
+      }),
+    ).toBe('Regionale Veloce');
+  });
+
   it('resolves official fuel brand logo paths for uploaded PNG badges', () => {
     expect(matchFuelBrandKey('Agip Eni')).toBe('eni');
     expect(matchFuelBrandKey('Agip')).toBe('agip');

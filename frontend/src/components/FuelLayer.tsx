@@ -10,8 +10,9 @@ import {
 } from '../utils/mapStyles';
 import { selectFuelStationsForAltitude } from '../utils/fuelDensity';
 import { ensureFuelBrandSprite, ensureStaticMapSprites } from '../utils/vehicleIcons';
+import { fetchOverpassFuelFallback } from '../../../shared/utils/fuelFallback';
 
-const FUEL_VISIBLE_ALTITUDE_M = 24_000;
+const FUEL_VISIBLE_ALTITUDE_M = 45_000;
 
 const FUEL_SOURCE_ID = 'fuel-stations-source';
 const FUEL_PINS_LAYER_ID = 'fuel-pins-layer';
@@ -149,7 +150,7 @@ export function FuelLayer({
     const insideItaly =
       bbox.maxLat >= 35.0 && bbox.minLat <= 48.0 && bbox.maxLon >= 6.0 && bbox.minLon <= 19.0;
 
-    if (!visible || !insideItaly || altitude > FUEL_VISIBLE_ALTITUDE_M) {
+    if (!visible || altitude > FUEL_VISIBLE_ALTITUDE_M) {
       setStations([]);
       return;
     }
@@ -179,15 +180,38 @@ export function FuelLayer({
         if (fuelType) params.set('fuelType', fuelType);
         if (selfOnly) params.set('selfOnly', 'true');
 
-        const res = await fetch(`${API_HTTP_BASE}/api/fuel/bbox?${params.toString()}`, {
-          signal: controller.signal,
-        });
-        if (!res.ok) return;
-        const json = (await res.json()) as FuelStationsResponse;
+        let nextStations: FuelStationRecord[] = [];
+        let extractedAt: string | undefined;
+        if (insideItaly) {
+          try {
+            const res = await fetch(`${API_HTTP_BASE}/api/fuel/bbox?${params.toString()}`, {
+              signal: controller.signal,
+            });
+            if (res.ok) {
+              const json = (await res.json()) as FuelStationsResponse;
+              nextStations = json.stations ?? [];
+              extractedAt = json.extractedAt;
+            }
+          } catch {
+            // Fall through to Overpass fallback
+          }
+        }
+        if (nextStations.length === 0 && !controller.signal.aborted) {
+          nextStations = await fetchOverpassFuelFallback(
+            {
+              minLat: queryMinLat,
+              maxLat: queryMaxLat,
+              minLon: queryMinLon,
+              maxLon: queryMaxLon,
+            },
+            altitude <= 4_000 ? 180 : 120,
+            controller.signal,
+          );
+        }
         if (!controller.signal.aborted) {
-          setStations(json.stations ?? []);
-          if (json.stations?.length) {
-            onCacheRef.current?.(json.stations, json.extractedAt);
+          setStations(nextStations);
+          if (nextStations.length) {
+            onCacheRef.current?.(nextStations, extractedAt);
           }
         }
       } catch {
@@ -206,7 +230,7 @@ export function FuelLayer({
       id: FUEL_PINS_LAYER_ID,
       type: 'symbol',
       source: FUEL_SOURCE_ID,
-      minzoom: 11.2,
+      minzoom: 10.0,
       layout: {
         'icon-image': ['get', 'iconImage'],
         'icon-size': ['get', 'iconScale'],

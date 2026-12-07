@@ -4,6 +4,7 @@ import {
   buildLineWhitelistVehicleIds,
   buildSubscribePayload,
   evaluateVehicleZoomVisibility,
+  fetchOverpassFuelFallback,
   type AirportPin,
   type BoundingBox,
   type DeltaPayload,
@@ -23,6 +24,7 @@ import {
   type WebcamRecord,
 } from '@livetracking/shared';
 import { API_WS_URL, apiClient } from '../api';
+import type { ScheduledTripSelection } from '../components/StopArrivalsSheet';
 
 export interface MobileOverlaysState {
   airports: boolean;
@@ -45,6 +47,7 @@ interface LiveStreamOptions {
   enabledTypes: Set<VehicleType>;
   trackingMode: VehicleTrackingMode;
   selectedVehicleId: string | null;
+  selectedTripFallback?: ScheduledTripSelection | null;
   lineFocus: LineMapFocus | null;
   isolateSelectedVehicle: boolean;
   overlays: MobileOverlaysState;
@@ -60,7 +63,9 @@ const DEFAULT_STATS: StoreStats = {
   total: 0,
 };
 
-const MAX_MOBILE_MARKERS = 140;
+const MAX_MOBILE_MARKERS = 250;
+const MAX_MOBILE_STOPS = 120;
+const DELTA_FLUSH_THROTTLE_MS = 250;
 
 function spatialSubsample(
   list: VehicleRecord[],
@@ -99,13 +104,20 @@ export function useLiveStream({
   enabledTypes,
   trackingMode,
   selectedVehicleId,
+  selectedTripFallback = null,
   lineFocus,
   isolateSelectedVehicle,
   overlays,
 }: LiveStreamOptions) {
   const wsRef = useRef<WebSocket | null>(null);
   const rawMapRef = useRef<Map<string, VehicleRecord>>(new Map());
+  const latestStatsRef = useRef<StoreStats>(DEFAULT_STATS);
   const lastPrewarmKeyRef = useRef<string>('');
+  const initialStopsFetchedRef = useRef(false);
+  const initialPrewarmDoneRef = useRef(false);
+  const lastSentSubRef = useRef<string>('');
+  const lastDeltaFlushAtRef = useRef<number>(0);
+  const pendingDeltaTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const [vehicles, setVehicles] = useState<VehicleRecord[]>([]);
   const [stats, setStats] = useState<StoreStats>(DEFAULT_STATS);
   const [connected, setConnected] = useState(false);
@@ -158,21 +170,42 @@ export function useLiveStream({
       }
     }
 
+    setStats(latestStatsRef.current);
     setVehicles(spatialSubsample(filtered, bounds, MAX_MOBILE_MARKERS, selectedVehicleId));
   }, [altitudeM, bounds, enabledTypes, isolateSelectedVehicle, lineFocus, selectedVehicleId]);
+
+  const subPayloadRef = useRef<string>('');
+  subPayloadRef.current = buildSubscribePayload({
+    bbox: bounds,
+    altitude: Math.round(altitudeM),
+    filters: subscribeFilters,
+    delta: trackingMode !== 'livesim',
+  });
 
   const sendSubscribe = useCallback(() => {
     const ws = wsRef.current;
     if (!ws || ws.readyState !== WebSocket.OPEN) return;
-    ws.send(
-      buildSubscribePayload({
-        bbox: bounds,
-        altitude: Math.round(altitudeM),
-        filters: subscribeFilters,
-        delta: trackingMode !== 'livesim',
-      }),
-    );
-  }, [altitudeM, bounds, subscribeFilters, trackingMode]);
+    if (lastSentSubRef.current === subPayloadRef.current) return;
+    lastSentSubRef.current = subPayloadRef.current;
+    ws.send(subPayloadRef.current);
+  }, []);
+
+  const scheduleDeltaFlush = useCallback(() => {
+    const now = Date.now();
+    const elapsed = now - lastDeltaFlushAtRef.current;
+    if (elapsed >= DELTA_FLUSH_THROTTLE_MS) {
+      lastDeltaFlushAtRef.current = now;
+      flushVisibleVehicles();
+      return;
+    }
+    if (!pendingDeltaTimerRef.current) {
+      pendingDeltaTimerRef.current = setTimeout(() => {
+        pendingDeltaTimerRef.current = null;
+        lastDeltaFlushAtRef.current = Date.now();
+        flushVisibleVehicles();
+      }, DELTA_FLUSH_THROTTLE_MS - elapsed);
+    }
+  }, [flushVisibleVehicles]);
 
   useEffect(() => {
     let closed = false;
@@ -192,14 +225,8 @@ export function useLiveStream({
         attempt = 0;
         setConnected(true);
         setReconnecting(false);
-        ws.send(
-          buildSubscribePayload({
-            bbox: bounds,
-            altitude: Math.round(altitudeM),
-            filters: subscribeFilters,
-            delta: trackingMode !== 'livesim',
-          }),
-        );
+        lastSentSubRef.current = subPayloadRef.current;
+        ws.send(subPayloadRef.current);
       };
 
       ws.onmessage = (evt) => {
@@ -210,13 +237,17 @@ export function useLiveStream({
             | DeltaPayload
             | { type: 'pong' };
           if (msg.type === 'snapshot') {
+            if (msg.subscribed === false) {
+              if (msg.stats) latestStatsRef.current = msg.stats;
+              return;
+            }
             const nextMap = new Map<string, VehicleRecord>();
             for (const v of msg.vehicles ?? []) {
               nextMap.set(v.id, v);
             }
             rawMapRef.current = nextMap;
-            if (msg.stats) setStats(msg.stats);
-            flushVisibleVehicles();
+            if (msg.stats) latestStatsRef.current = msg.stats;
+            scheduleDeltaFlush();
           } else if (msg.type === 'delta') {
             const map = rawMapRef.current;
             for (const id of msg.removed ?? []) {
@@ -225,8 +256,8 @@ export function useLiveStream({
             for (const v of msg.upserted ?? []) {
               map.set(v.id, v);
             }
-            if (msg.stats) setStats(msg.stats);
-            flushVisibleVehicles();
+            if (msg.stats) latestStatsRef.current = msg.stats;
+            scheduleDeltaFlush();
           }
         } catch {
           // Ignore malformed WS frame
@@ -259,16 +290,28 @@ export function useLiveStream({
     return () => {
       closed = true;
       if (reconnectTimer) clearTimeout(reconnectTimer);
+      if (pendingDeltaTimerRef.current) {
+        clearTimeout(pendingDeltaTimerRef.current);
+        pendingDeltaTimerRef.current = null;
+      }
       clearInterval(pingInterval);
       wsRef.current?.close();
       wsRef.current = null;
     };
   }, []);
 
+  // Send WS subscribe only when viewport/filter subscription actually changes (instant on first change, 45ms debounce on pan)
   useEffect(() => {
-    sendSubscribe();
+    const timer = setTimeout(() => {
+      sendSubscribe();
+    }, 45);
+    return () => clearTimeout(timer);
+  }, [sendSubscribe, bounds, altitudeM, subscribeFilters, trackingMode]);
+
+  // Re-filter visible markers locally without triggering a WS re-subscribe
+  useEffect(() => {
     flushVisibleVehicles();
-  }, [sendSubscribe, flushVisibleVehicles]);
+  }, [flushVisibleVehicles]);
 
   // Prewarm GTFS feeds when zooming into an area
   useEffect(() => {
@@ -278,27 +321,38 @@ export function useLiveStream({
     const key = `${Math.round(centerLat * 4)}:${Math.round(centerLon * 4)}`;
     if (lastPrewarmKeyRef.current === key) return;
     lastPrewarmKeyRef.current = key;
+    const delay = initialPrewarmDoneRef.current ? 150 : 0;
+    initialPrewarmDoneRef.current = true;
     const timer = setTimeout(() => {
       void apiClient.prewarmViewport(centerLat, centerLon).catch(() => {});
-    }, 250);
+    }, delay);
     return () => clearTimeout(timer);
   }, [bounds, zoom]);
 
-  // Fetch stops in bounds at medium/high zoom
+  // Fetch stops in bounds at medium/high zoom (instant on first load, 100ms debounce on pan)
   useEffect(() => {
     if (zoom < 12.6) {
       setStops([]);
       return;
     }
     const ctrl = new AbortController();
+    const delay = initialStopsFetchedRef.current ? 100 : 0;
     const timer = setTimeout(async () => {
       try {
         const res = await apiClient.getStopsInBounds(bounds, false, ctrl.signal);
-        setStops((res.stops ?? []).slice(0, 120));
+        initialStopsFetchedRef.current = true;
+        const cLat = (bounds.minLat + bounds.maxLat) / 2;
+        const cLon = (bounds.minLon + bounds.maxLon) / 2;
+        const sorted = [...(res.stops ?? [])].sort(
+          (a, b) =>
+            Math.hypot(a.lat - cLat, a.lon - cLon) -
+            Math.hypot(b.lat - cLat, b.lon - cLon),
+        );
+        setStops(sorted.slice(0, MAX_MOBILE_STOPS));
       } catch {
         // Abort or transient error
       }
-    }, 220);
+    }, delay);
     return () => {
       ctrl.abort();
       clearTimeout(timer);
@@ -327,11 +381,27 @@ export function useLiveStream({
         setParkings([]);
       }
 
-      if (overlays.fuel && zoom >= 12) {
+      if (overlays.fuel && zoom >= 10.5) {
         apiClient
           .getFuelInBounds(bounds, { max: 100 }, ctrl.signal)
-          .then((r) => setFuelStations(r.stations ?? []))
-          .catch(() => {});
+          .then(async (r) => {
+            const list = r.stations ?? [];
+            if (list.length > 0) {
+              setFuelStations(list);
+              return;
+            }
+            const fb = await fetchOverpassFuelFallback(bounds, 100, ctrl.signal);
+            if (!ctrl.signal.aborted) setFuelStations(fb);
+          })
+          .catch(async () => {
+            if (ctrl.signal.aborted) return;
+            try {
+              const fb = await fetchOverpassFuelFallback(bounds, 100, ctrl.signal);
+              if (!ctrl.signal.aborted) setFuelStations(fb);
+            } catch {
+              // ignore
+            }
+          });
       } else {
         setFuelStations([]);
       }
@@ -377,28 +447,92 @@ export function useLiveStream({
     };
   }, [bounds, zoom, overlays]);
 
-  // Fetch selected vehicle route details & poll every 18s
+  const [selectedVehicle, setSelectedVehicle] = useState<VehicleRecord | null>(null);
+
+  // Fetch selected vehicle or scheduled trip route details & poll every 18s
   useEffect(() => {
-    if (!selectedVehicleId) {
+    const hasSelection = Boolean(selectedVehicleId || selectedTripFallback);
+    if (!hasSelection) {
       setSelectedRoute(null);
+      setSelectedVehicle(null);
       setRouteLoading(false);
       return;
     }
+
     let cancelled = false;
     const ctrl = new AbortController();
 
-    const load = async (initial: boolean) => {
-      if (initial) setRouteLoading(true);
+    const loadTripStatus = async () => {
+      if (!selectedTripFallback) return false;
       try {
-        const res = await apiClient.getVehicleRoute(selectedVehicleId, ctrl.signal);
+        const res = await apiClient.getTripStatus(
+          {
+            feedId: selectedTripFallback.feedId,
+            tripId: selectedTripFallback.tripId,
+            line: selectedTripFallback.line,
+            destination: selectedTripFallback.destination,
+            scheduledTimeMs: selectedTripFallback.scheduledTimeMs,
+            realTimeMs: selectedTripFallback.realTimeMs,
+            delaySec: selectedTripFallback.delaySec,
+            platformLabel: selectedTripFallback.platformLabel,
+          },
+          ctrl.signal,
+        );
         if (!cancelled) {
-          setSelectedRoute(res);
+          if (res.vehicle) setSelectedVehicle(res.vehicle);
+          if (res.route) setSelectedRoute(res.route);
           setRouteLoading(false);
         }
+        return true;
       } catch {
-        if (!cancelled) setRouteLoading(false);
+        return false;
       }
     };
+
+    const load = async (initial: boolean) => {
+      if (initial) setRouteLoading(true);
+      if (selectedVehicleId && !selectedVehicleId.startsWith('trip:')) {
+        try {
+          const res = await apiClient.getVehicleRoute(selectedVehicleId, ctrl.signal);
+          if (!cancelled) {
+            setSelectedRoute(res);
+            setRouteLoading(false);
+          }
+          return;
+        } catch {
+          // Fall through to scheduled trip status fallback
+        }
+      }
+      const ok = await loadTripStatus();
+      if (!ok && !cancelled) setRouteLoading(false);
+    };
+
+    // Show immediate placeholder for scheduled trips while getTripStatus loads
+    if (selectedTripFallback && (!selectedVehicleId || selectedVehicleId.startsWith('trip:'))) {
+      setSelectedVehicle((prev) =>
+        prev?.id === `trip:${selectedTripFallback.feedId}:${selectedTripFallback.tripId}`
+          ? prev
+          : {
+              id: `trip:${selectedTripFallback.feedId}:${selectedTripFallback.tripId}`,
+              type: selectedTripFallback.vehicleType ?? 'bus',
+              callsign: selectedTripFallback.line,
+              lat: (bounds.minLat + bounds.maxLat) / 2,
+              lon: (bounds.minLon + bounds.maxLon) / 2,
+              altitude: 0,
+              speed: 0,
+              heading: 0,
+              updatedAt: Date.now(),
+              meta: {
+                routeId: selectedTripFallback.line,
+                destination: selectedTripFallback.destination,
+                operator: selectedTripFallback.operator,
+                source: selectedTripFallback.feedId,
+                isScheduled: true,
+                tripStatus: 'scheduled',
+              },
+            },
+      );
+    }
 
     void load(true);
     const interval = setInterval(() => {
@@ -410,15 +544,19 @@ export function useLiveStream({
       ctrl.abort();
       clearInterval(interval);
     };
-  }, [selectedVehicleId]);
+  }, [selectedVehicleId, selectedTripFallback]);
 
-  const selectedVehicle = useMemo(() => {
-    if (!selectedVehicleId) return null;
-    return (
+  useEffect(() => {
+    if (!selectedVehicleId || selectedVehicleId.startsWith('trip:')) {
+      return;
+    }
+    const live =
       rawMapRef.current.get(selectedVehicleId) ??
       vehicles.find((v) => v.id === selectedVehicleId) ??
-      null
-    );
+      null;
+    if (live) {
+      setSelectedVehicle(live);
+    }
   }, [selectedVehicleId, vehicles]);
 
   return {

@@ -41,6 +41,7 @@ export interface PathwayRouteResult {
 }
 
 export interface GtfsTripMeta {
+  tripId?: string;
   routeId: string;
   headsign: string;
   shapeId: string;
@@ -271,6 +272,7 @@ export function buildCompactGtfsIndex(files: Map<string, string>): CompactGtfsIn
     if (!tripId || !routeId) return;
 
     const meta: GtfsTripMeta = {
+      tripId,
       routeId,
       headsign: getCol(h, row, 'trip_headsign'),
       shapeId: getCol(h, row, 'shape_id'),

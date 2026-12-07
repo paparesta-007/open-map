@@ -713,6 +713,26 @@ export class GtfsSqliteStore {
     }
   }
 
+  updateMetroStops(feedId: string, metroStopIds: Set<string>): void {
+    if (!this.enabled || metroStopIds.size === 0) return;
+    const entry = this.getEntry(feedId);
+    if (!entry) return;
+    try {
+      const stmt = this.getStmt(
+        entry,
+        'mark_stop_metro',
+        'UPDATE stops SET is_metro = 1 WHERE stop_id = ? AND is_metro = 0',
+      );
+      entry.db.transaction(() => {
+        for (const sid of metroStopIds) {
+          stmt.run(sid);
+        }
+      })();
+    } catch {
+      // Non-fatal: in-memory overrides still apply
+    }
+  }
+
   getStop(feedId: string, stopId: string): SqliteStopRow | null {
     const entry = this.getEntry(feedId);
     if (!entry) return null;

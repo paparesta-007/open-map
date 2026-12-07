@@ -1288,13 +1288,18 @@ export class RouteService {
 
   registerStopTypeOverrides(feedId: string, overrides: Map<string, VehicleType>): void {
     this.stopTypeOverrides.set(feedId, overrides);
+    const metroIds = new Set<string>();
+    for (const [stopId, vType] of overrides) {
+      if (vType === 'metro') metroIds.add(stopId);
+    }
     const idx = this.staticCache.get(feedId);
-    if (idx) {
-      const metroIds = idx.metroStopIds ?? new Set<string>();
-      for (const [stopId, vType] of overrides) {
-        if (vType === 'metro') metroIds.add(stopId);
-      }
-      if (metroIds.size > 0) idx.metroStopIds = metroIds;
+    if (idx && metroIds.size > 0) {
+      const merged = idx.metroStopIds ?? new Set<string>();
+      for (const sid of metroIds) merged.add(sid);
+      idx.metroStopIds = merged;
+    }
+    if (this.sqliteStore.enabled && metroIds.size > 0) {
+      this.sqliteStore.updateMetroStops(feedId, metroIds);
     }
   }
 
@@ -1305,7 +1310,7 @@ export class RouteService {
   private resolveStopVehicleType(
     feedId: string,
     stopId: string,
-    stopName: string,
+    _stopName: string,
     cfg: TransitFeedConfig,
     idx?: CompactGtfsIndex | null,
   ): VehicleType {
@@ -1314,7 +1319,6 @@ export class RouteService {
     const override = overrides?.get(stopId) ?? overrides?.get(baseId);
     if (override) return override;
     if (idx?.metroStopIds?.has(stopId) || idx?.metroStopIds?.has(baseId)) return 'metro';
-    if (feedId === 'torino-gtt' && /^METRO\b/i.test(stopName.trim())) return 'metro';
     return cfg.defaultType;
   }
 
@@ -1427,12 +1431,14 @@ export class RouteService {
       if (vehicle.type === 'ship') {
         resolved = await this.shipEnrichment.enrichExistingRoute(vehicle, resolved);
       }
-      setBoundedLru(
-        this.resolvedCache,
-        vehicleId,
-        { data: resolved, expiresAt: now + RESOLVED_TTL_MS },
-        150,
-      );
+      if (resolved.allStops.length > 0 || vehicle.type === 'ship') {
+        setBoundedLru(
+          this.resolvedCache,
+          vehicleId,
+          { data: resolved, expiresAt: now + RESOLVED_TTL_MS },
+          150,
+        );
+      }
       return resolved;
     }
 
@@ -1470,12 +1476,14 @@ export class RouteService {
     if (vehicle.type === 'ship') {
       resolved = await this.shipEnrichment.enrichExistingRoute(vehicle, resolved);
     }
-    setBoundedLru(
-      this.resolvedCache,
-      vehicleId,
-      { data: resolved, expiresAt: now + RESOLVED_TTL_MS },
-      150,
-    );
+    if (resolved.allStops.length > 0 || vehicle.type === 'ship') {
+      setBoundedLru(
+        this.resolvedCache,
+        vehicleId,
+        { data: resolved, expiresAt: now + RESOLVED_TTL_MS },
+        150,
+      );
+    }
     return resolved;
   }
 
@@ -5886,7 +5894,7 @@ export class RouteService {
     }
 
     const result = await this.computeStopArrivals(stopId, options);
-    if (cacheKey) {
+    if (cacheKey && result.arrivals.length > 0) {
       setBoundedLru(
         this.stopArrivalsResponseCache,
         cacheKey,
@@ -6011,10 +6019,10 @@ export class RouteService {
             ? Promise.resolve(lazyView)
             : this.staticCache.has(feedId)
               ? this.loadStaticIndex(cfg)
-              : raceWithTimeout(this.loadStaticIndex(cfg), 2_000, null),
+              : raceWithTimeout(this.loadStaticIndex(cfg), 3_500, null),
           raceWithTimeout(
             this.loadTripUpdates(cfg),
-            1_200,
+            1_500,
             this.tripUpdatesCache.get(feedId) ?? null,
           ),
         ]);
@@ -6118,13 +6126,21 @@ export class RouteService {
             (isMetroRoute ? 'metro' : classified?.type) ??
             resolvedStopType ??
             cfg.defaultType;
+          const fallbackTypeLabel =
+            vehicleType === 'train'
+              ? 'TRENO'
+              : vehicleType === 'metro'
+                ? 'M'
+                : vehicleType === 'tram'
+                  ? 'TRAM'
+                  : 'BUS';
           let line =
             classified?.cleanRoute ||
             routeMeta?.shortName ||
             liveVehicle?.meta?.routeId ||
             rawRId ||
             liveVehicle?.callsign ||
-            '?';
+            fallbackTypeLabel;
 
           if (feedId === 'fr-sncf' && targetStopId.startsWith('StopPoint:OCE')) {
             if (/OCEOUIGO/i.test(targetStopId)) line = 'OUIGO';
@@ -6545,9 +6561,26 @@ export class RouteService {
         if (stopSchedules.size === 0) continue;
 
         const dayInfo = getZonedDayInfo(staticIdx?.agencyTimezone, now);
-        const activeToday = staticIdx
+        let activeToday = staticIdx
           ? getActiveServiceIdsForDate(staticIdx, dayInfo.today, dayInfo.weekdayIdx)
           : null;
+        if (
+          activeToday &&
+          activeToday.size === 0 &&
+          staticIdx?.calendar &&
+          staticIdx.calendar.size > 0
+        ) {
+          const allExpired = Array.from(staticIdx.calendar.values()).every(
+            (c) => c.endDate < dayInfo.today,
+          );
+          if (allExpired) {
+            const fallback = new Set<string>();
+            for (const [sid, cal] of staticIdx.calendar) {
+              if (cal.days[dayInfo.weekdayIdx]) fallback.add(sid);
+            }
+            if (fallback.size > 0) activeToday = fallback;
+          }
+        }
         const activeYesterday = staticIdx
           ? getActiveServiceIdsForDate(staticIdx, dayInfo.yesterday, dayInfo.yesterdayWeekdayIdx)
           : null;
@@ -6666,14 +6699,22 @@ export class RouteService {
 
             const isPassed = enRouteBeforeStop ? false : rtMs < now - 90_000;
 
-            const rawShort = routeMeta?.shortName || tripMeta?.routeId || '';
+            const rawShort =
+              routeMeta?.shortName ||
+              liveVehicle?.meta?.routeId ||
+              tripMeta?.routeId ||
+              liveVehicle?.callsign ||
+              '';
             const classified = cfg.classify ? cfg.classify(rawShort, '') : undefined;
-            const line = classified?.cleanRoute || rawShort || '?';
+            const vType =
+              (isMetroRoute ? 'metro' : classified?.type) ?? resolvedStopType ?? cfg.defaultType;
+            const line =
+              classified?.cleanRoute ||
+              rawShort ||
+              (vType === 'train' ? 'TRENO' : vType === 'metro' ? 'M' : vType === 'tram' ? 'TRAM' : 'BUS');
             const destLabel = tripMeta?.headsign?.trim() || routeMeta?.longName || undefined;
             const schedDedupKey = `${sid}|${line}|${schedMs}|${normalizeStopName(destLabel || '')}`;
             if (emittedSchedKeys.has(schedDedupKey)) continue;
-            const vType =
-              (isMetroRoute ? 'metro' : classified?.type) ?? resolvedStopType ?? cfg.defaultType;
 
             seenTripKeys.add(key);
             emittedSchedKeys.add(schedDedupKey);
@@ -6749,12 +6790,14 @@ export class RouteService {
 
               const rawShort = routeMeta?.shortName || tripMeta?.routeId || '';
               const classified = cfg.classify ? cfg.classify(rawShort, '') : undefined;
-              const line = classified?.cleanRoute || rawShort || '?';
-              const dedupKey = `${sid}|${tripMeta?.routeId ?? line}|${schedMs}`;
-              if (emittedSchedKeys.has(dedupKey)) continue;
-
               const vType =
                 (isMetroRoute ? 'metro' : classified?.type) ?? resolvedStopType ?? cfg.defaultType;
+              const line =
+                classified?.cleanRoute ||
+                rawShort ||
+                (vType === 'train' ? 'TRENO' : vType === 'metro' ? 'M' : vType === 'tram' ? 'TRAM' : 'BUS');
+              const dedupKey = `${sid}|${tripMeta?.routeId ?? line}|${schedMs}`;
+              if (emittedSchedKeys.has(dedupKey)) continue;
 
               seenTripKeys.add(nextKey);
               emittedSchedKeys.add(dedupKey);
@@ -7542,10 +7585,13 @@ export class RouteService {
     );
     if (!ctx) return this.buildTrailRoute(vehicle, trail);
 
-    const resolvedTripId = tripId || tuEntry?.tripId || '';
-    const staticStops = resolvedTripId
-      ? await this.loadTripStopTimes(feedCfg, resolvedTripId)
+    const primaryTripId = tripId || tuEntry?.tripId || '';
+    let staticStops = primaryTripId
+      ? await this.loadTripStopTimes(feedCfg, primaryTripId)
       : [];
+    if (staticStops.length === 0 && ctx.tripId && ctx.tripId !== primaryTripId) {
+      staticStops = await this.loadTripStopTimes(feedCfg, ctx.tripId);
+    }
 
     const neededStopIds = new Set<string>();
     for (const st of staticStops) neededStopIds.add(st.stopId);
@@ -7953,13 +7999,23 @@ export class RouteService {
     }
 
     const shouldLoadStaticStops =
-      Boolean(resolvedTripId) &&
+      Boolean(resolvedTripId || tripMeta?.tripId) &&
       Boolean(feedCfg?.staticGtfsUrl) &&
       !feedCfg?.staticGtfsUrl?.startsWith('http://localhost');
 
-    const staticStops = shouldLoadStaticStops && feedCfg
-      ? await this.loadTripStopTimes(feedCfg, resolvedTripId)
-      : [];
+    let staticStops =
+      shouldLoadStaticStops && feedCfg && resolvedTripId
+        ? await this.loadTripStopTimes(feedCfg, resolvedTripId)
+        : [];
+    if (
+      staticStops.length === 0 &&
+      shouldLoadStaticStops &&
+      feedCfg &&
+      tripMeta?.tripId &&
+      tripMeta.tripId !== resolvedTripId
+    ) {
+      staticStops = await this.loadTripStopTimes(feedCfg, tripMeta.tripId);
+    }
 
     if (staticStops.length >= 2) {
       for (const st of staticStops) {
@@ -8249,7 +8305,7 @@ export class RouteService {
                 feedCfg.staticGtfsUrl!,
                 feedCfg.headers ?? {},
               ),
-              1_800,
+              3_500,
               false,
             );
             if (indexedInTime) {
@@ -8550,7 +8606,7 @@ export class RouteService {
                 feedCfg.staticGtfsUrl!,
                 feedCfg.headers ?? {},
               ),
-              2_200,
+              3_500,
               false,
             );
             if (indexedInTime) {
@@ -8806,11 +8862,12 @@ export class RouteService {
               for (const row of rows) {
                 metroStops.add(row.stopId);
                 const parent = index.stops.get(row.stopId)?.parentStation;
-                if (parent) metroStops.add(parent);
+                if (parent && index.stops.get(parent)?.locationType === 1) metroStops.add(parent);
               }
             }
             if (metroStops.size > 0) {
               index.metroStopIds = metroStops;
+              this.sqliteStore.updateMetroStops(feedCfg.id, metroStops);
             }
             return;
           }
@@ -8836,7 +8893,7 @@ export class RouteService {
             if (!sid) return;
             metroStops.add(sid);
             const parent = index.stops.get(sid)?.parentStation;
-            if (parent) metroStops.add(parent);
+            if (parent && index.stops.get(parent)?.locationType === 1) metroStops.add(parent);
           },
           feedCfg.headers ?? {},
           18_000,
@@ -8844,6 +8901,7 @@ export class RouteService {
 
         if (metroStops.size > 0) {
           index.metroStopIds = metroStops;
+          this.sqliteStore.updateMetroStops(feedCfg.id, metroStops);
         }
       } catch {
         // Non-fatal: surface classification continues

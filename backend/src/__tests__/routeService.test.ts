@@ -1788,4 +1788,124 @@ describe('RouteService & TransitFeed Classifiers', () => {
       vi.useRealTimers();
     }
   });
+
+  it('keeps surface bus stops named "METRO ..." classified as bus in bbox and search unless served by metro trips', async () => {
+    const store = new InMemorySpatialStore(60_000);
+    const routeService = new RouteService(
+      store,
+      [
+        {
+          id: 'torino-gtt',
+          operator: 'GTT Torino',
+          city: 'Torino',
+          url: 'http://localhost/gtt.pb',
+          staticGtfsUrl: 'https://mock.test/gtt.zip',
+          defaultType: 'bus',
+        },
+      ],
+      {
+        maxStaticFeeds: 2,
+        routeGeometry: new RouteGeometryService({ enabled: false }),
+      },
+    );
+
+    const staticIdx = buildCompactGtfsIndex(
+      new Map([
+        ['routes.txt', 'route_id,route_short_name,route_long_name,route_type\n101U,M1,Metro M1,1\n4N,4N,via Sacchi - strada del Drosso,3\n'],
+        [
+          'stops.txt',
+          [
+            'stop_id,stop_code,stop_name,stop_lat,stop_lon',
+            'BUS_PAL,2100,METRO PALEOCAPA,45.0612,7.6780',
+            'M_PN,8200,METRO PORTA NUOVA,45.0620,7.6785',
+          ].join('\n'),
+        ],
+      ]),
+    );
+    staticIdx.metroStopIds = new Set(['M_PN']);
+    routeService.seedStaticIndex('torino-gtt', staticIdx);
+
+    const bboxStops = await routeService.getStopsInBounds({
+      minLat: 45.055,
+      maxLat: 45.07,
+      minLon: 7.67,
+      maxLon: 7.69,
+    });
+    expect(bboxStops.find((s) => s.stopId === 'BUS_PAL')?.vehicleType).toBe('bus');
+    expect(bboxStops.find((s) => s.stopId === 'M_PN')?.vehicleType).toBe('metro');
+
+    const searched = await routeService.searchStops('metro paleocapa', 45.061, 7.678, 6);
+    expect(searched.find((s) => s.stopId === 'BUS_PAL')?.vehicleType).toBe('bus');
+  });
+
+  it('resolves full stop sequence via fallback trip when live vehicle lacks a matching tripId', async () => {
+    const store = new InMemorySpatialStore(60_000);
+    const now = Date.now();
+    store.upsert({
+      id: 'torino-gtt:401',
+      type: 'bus',
+      callsign: 'Linea 4N',
+      lat: 45.0618,
+      lon: 7.6781,
+      altitude: 0,
+      speed: 6,
+      heading: 90,
+      updatedAt: now,
+      meta: {
+        operator: 'GTT Torino',
+        city: 'Torino',
+        routeId: '4N',
+        rawRouteId: '4N',
+        tripId: 'UNMATCHED_RT_TRIP',
+        directionId: 0,
+        source: 'torino-gtt',
+      },
+    });
+
+    const routeService = new RouteService(
+      store,
+      [
+        {
+          id: 'torino-gtt',
+          operator: 'GTT Torino',
+          city: 'Torino',
+          url: 'http://localhost/gtt.pb',
+          staticGtfsUrl: 'https://mock.test/gtt.zip',
+          defaultType: 'bus',
+        },
+      ],
+      {
+        maxStaticFeeds: 2,
+        routeGeometry: new RouteGeometryService({ enabled: false }),
+      },
+    );
+
+    const staticIdx = buildCompactGtfsIndex(
+      new Map([
+        ['routes.txt', 'route_id,route_short_name,route_long_name,route_type\n4N,4N,via Sacchi - strada del Drosso,3\n'],
+        [
+          'stops.txt',
+          [
+            'stop_id,stop_code,stop_name,stop_lat,stop_lon',
+            'S_SACCHI,101,via Sacchi,45.0615,7.6775',
+            'S_DROSSO,102,strada del Drosso,45.0150,7.6300',
+          ].join('\n'),
+        ],
+        ['trips.txt', 'route_id,service_id,trip_id,trip_headsign,direction_id\n4N,W,T_4N_FALLBACK,strada del Drosso,0\n'],
+      ]),
+    );
+    routeService.seedStaticIndex('torino-gtt', staticIdx);
+    (routeService as unknown as { tripStopTimesCache: Map<string, unknown> }).tripStopTimesCache.set(
+      'torino-gtt:T_4N_FALLBACK',
+      [
+        { stopId: 'S_SACCHI', sequence: 1, arrivalSec: 36_000 },
+        { stopId: 'S_DROSSO', sequence: 2, arrivalSec: 37_200 },
+      ],
+    );
+
+    const details = await routeService.getVehicleRoute('torino-gtt:401');
+    expect(details).not.toBeNull();
+    expect(details!.routeLongName).toBe('via Sacchi - strada del Drosso');
+    expect(details!.allStops.map((s) => s.id)).toEqual(['S_SACCHI', 'S_DROSSO']);
+  });
 });

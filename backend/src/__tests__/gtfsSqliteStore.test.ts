@@ -118,6 +118,16 @@ describe('GtfsSqliteStore', () => {
     expect(foundRoutes).not.toBeNull();
     expect(foundRoutes!.map((r) => r.meta.shortName)).toEqual(['5', '59', '590']);
 
+    // updateMetroStops marks newly resolved metro stops in SQLite without touching bus stops
+    store.updateMetroStops('torino-gtt', new Set(['S2']));
+    expect(store.getStop('torino-gtt', 'S2')?.isMetro).toBe(true);
+    expect(store.getStop('torino-gtt', 'S4')?.isMetro).toBe(false);
+
+    // Fallback trip context returns the matched fallback tripId when live tripId is missing
+    const fallbackCtx = store.getTripContext('torino-gtt', 'UNKNOWN_TRIP', '', '59', 0, '');
+    expect(fallbackCtx?.matchedExactTrip).toBe(false);
+    expect(fallbackCtx?.tripId).toBe('T1');
+
     store.closeAll();
   });
 });

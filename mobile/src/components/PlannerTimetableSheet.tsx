@@ -53,7 +53,8 @@ import {
   type WebcamRecord,
 } from '@livetracking/shared';
 import { apiClient } from '../api';
-import { CompactDelayBadge, CompactLineBadge } from './CompactBadges';
+import { planTripLocally } from '../utils/localTripPlanner';
+import { CompactLineBadge } from './CompactBadges';
 import { DraggableBottomSheet } from './DraggableBottomSheet';
 
 // ---------------------------------------------------------------------------
@@ -151,21 +152,13 @@ export function TripPlannerSheet({
     const ctrl = new AbortController();
     setLoading(true);
     setErrorMsg(null);
-    apiClient
-      .planTrip(
-        {
-          fromLat: from.lat,
-          fromLon: from.lon,
-          fromName: from.name,
-          toLat: to.lat,
-          toLon: to.lon,
-          toName: to.name,
-          departureMs: Date.now(),
-          mode,
-          sort,
-        },
-        ctrl.signal,
-      )
+    planTripLocally({
+      from,
+      to,
+      mode,
+      sort,
+      signal: ctrl.signal,
+    })
       .then((res) => {
         setPlanData(res);
         const best =
@@ -185,70 +178,118 @@ export function TripPlannerSheet({
     [planData?.options, selectedId],
   );
 
+  const cycleSort = useCallback(() => {
+    const order: TripSortMode[] = ['recommended', 'fastest', 'fewest_transfers', 'cheapest'];
+    const nextIdx = (order.indexOf(sort) + 1) % order.length;
+    setSort(order[nextIdx]);
+  }, [sort]);
+
+  const sortLabel =
+    sort === 'fastest'
+      ? 'Più veloce'
+      : sort === 'fewest_transfers'
+        ? 'Meno cambi'
+        : sort === 'cheapest'
+          ? 'Economico'
+          : 'Consigliato';
+
   if (!visible) return null;
 
   const headerNode = (
-    <View style={styles.sheetHead}>
-      <View style={styles.sheetTopRow}>
-        <View style={styles.sheetTitleWrap}>
-          <View style={[styles.badgeIcon, { backgroundColor: '#EFF6FF' }]}>
-            <Route size={15} color="#007AFF" />
-          </View>
-          <Text style={styles.sheetTitle}>Percorso A→B</Text>
-          {loading && <ActivityIndicator size="small" color="#007AFF" />}
-        </View>
+    <View style={styles.appleHead}>
+      <View style={styles.appleTopRow}>
+        <Text style={styles.appleTitle}>Percorso</Text>
         <View style={styles.rowGap5}>
-          <Pressable
-            onPress={() => {
-              const prevFrom = from;
-              onChangeFrom(to);
-              onChangeTo(prevFrom);
-            }}
-            style={styles.iconBtn}
-          >
-            <ArrowUpDown size={14} color="#475569" />
-          </Pressable>
+          {loading && <ActivityIndicator size="small" color="#8E8E93" />}
           <Pressable
             onPress={async () => {
               const pt = await onRequestCurrentLocation();
               if (pt) onChangeFrom(pt);
             }}
-            style={styles.iconBtn}
+            style={styles.appleIconBtn}
+            accessibilityLabel="Usa posizione attuale"
           >
-            <LocateFixed size={14} color="#007AFF" />
+            <LocateFixed size={15} color="#007AFF" />
           </Pressable>
-          <Pressable onPress={onClose} style={styles.iconBtn}>
-            <X size={15} color="#475569" />
+          <Pressable onPress={onClose} style={styles.appleIconBtn} accessibilityLabel="Chiudi">
+            <X size={15} color="#636366" />
           </Pressable>
         </View>
       </View>
 
-      {/* Compact From / To pills inside draggable header */}
-      <View style={styles.routeInputsRow}>
+      {/* Apple Maps stacked From / To container */}
+      <View style={styles.appleRouteCard}>
+        <View style={styles.appleRouteCol}>
+          <Pressable
+            onPress={() => {
+              setEditingField('from');
+              setSearchQuery(from?.name || '');
+            }}
+            style={styles.appleRouteRow}
+          >
+            <View style={styles.dotOrigin} />
+            <Text
+              numberOfLines={1}
+              style={[styles.appleRouteText, !from?.name && styles.appleRoutePlaceholder]}
+            >
+              {from?.name || 'Partenza'}
+            </Text>
+          </Pressable>
+          <View style={styles.appleHairline} />
+          <Pressable
+            onPress={() => {
+              setEditingField('to');
+              setSearchQuery(to?.name || '');
+            }}
+            style={styles.appleRouteRow}
+          >
+            <View style={styles.dotDest} />
+            <Text
+              numberOfLines={1}
+              style={[styles.appleRouteText, !to?.name && styles.appleRoutePlaceholder]}
+            >
+              {to?.name || 'Destinazione'}
+            </Text>
+          </Pressable>
+        </View>
+
         <Pressable
           onPress={() => {
-            setEditingField('from');
-            setSearchQuery(from?.name || '');
+            const prevFrom = from;
+            onChangeFrom(to);
+            onChangeTo(prevFrom);
           }}
-          style={[styles.pointPill, editingField === 'from' && styles.pointPillActive]}
+          style={styles.appleSwapBtn}
+          accessibilityLabel="Inverti partenza e arrivo"
         >
-          <Text style={styles.pointTag}>DA</Text>
-          <Text numberOfLines={1} style={styles.pointText}>
-            {from?.name || 'Scegli partenza'}
-          </Text>
+          <ArrowUpDown size={14} color="#636366" />
         </Pressable>
-        <Pressable
-          onPress={() => {
-            setEditingField('to');
-            setSearchQuery(to?.name || '');
-          }}
-          style={[styles.pointPill, editingField === 'to' && styles.pointPillActive]}
-        >
-          <Text style={styles.pointTag}>A</Text>
-          <Text numberOfLines={1} style={styles.pointText}>
-            {to?.name || 'Scegli arrivo'}
-          </Text>
-        </Pressable>
+      </View>
+
+      {/* Compact Apple Segmented Mode Control */}
+      <View style={styles.appleSegmented}>
+        {(
+          [
+            { id: 'all', label: 'Tutti' },
+            { id: 'transit', label: 'Mezzi' },
+            { id: 'car', label: 'Auto' },
+            { id: 'bike', label: 'Bici' },
+            { id: 'walk', label: 'Piedi' },
+          ] as Array<{ id: TripModeFilter; label: string }>
+        ).map((m) => {
+          const active = mode === m.id;
+          return (
+            <Pressable
+              key={m.id}
+              onPress={() => setMode(m.id)}
+              style={[styles.appleSegItem, active && styles.appleSegItemActive]}
+            >
+              <Text style={[styles.appleSegText, active && styles.appleSegTextActive]}>
+                {m.label}
+              </Text>
+            </Pressable>
+          );
+        })}
       </View>
     </View>
   );
@@ -257,12 +298,12 @@ export function TripPlannerSheet({
     <DraggableBottomSheet visible={visible} initialSnap="half" onClose={onClose} header={headerNode}>
       <ScrollView
         style={styles.scroll}
-        contentContainerStyle={styles.bodyContent}
+        contentContainerStyle={styles.appleBodyContent}
         keyboardShouldPersistTaps="handled"
       >
         {editingField && (
-          <View style={styles.pickerBox}>
-            <View style={styles.searchRow}>
+          <View style={styles.applePickerBox}>
+            <View style={styles.appleSearchRow}>
               <TextInput
                 autoFocus
                 value={searchQuery}
@@ -270,18 +311,18 @@ export function TripPlannerSheet({
                 placeholder={
                   editingField === 'from' ? 'Cerca partenza...' : 'Cerca destinazione...'
                 }
-                placeholderTextColor="#94A3B8"
-                style={styles.pickerInput}
+                placeholderTextColor="#8E8E93"
+                style={styles.appleSearchInput}
               />
-              {searching && <ActivityIndicator size="small" color="#007AFF" />}
-              <Pressable onPress={() => setEditingField(null)}>
-                <Text style={styles.linkBlue}>Chiudi</Text>
+              {searching && <ActivityIndicator size="small" color="#8E8E93" />}
+              <Pressable onPress={() => setEditingField(null)} hitSlop={8}>
+                <Text style={styles.appleActionText}>Fine</Text>
               </Pressable>
             </View>
             {suggestions.map((item, idx) => (
               <Pressable
                 key={`${item.id}-${idx}`}
-                style={styles.suggestRow}
+                style={styles.appleSuggestRow}
                 onPress={() => {
                   const pt: TripPlannerPoint = {
                     lat: item.lat,
@@ -296,13 +337,13 @@ export function TripPlannerSheet({
                   setSearchQuery('');
                 }}
               >
-                <MapPin size={14} color="#007AFF" />
+                <MapPin size={14} color="#8E8E93" />
                 <View style={{ flex: 1, minWidth: 0 }}>
-                  <Text numberOfLines={1} style={styles.suggestTitle}>
+                  <Text numberOfLines={1} style={styles.applePrimaryText}>
                     {item.name}
                   </Text>
                   {item.subtitle ? (
-                    <Text numberOfLines={1} style={styles.suggestSub}>
+                    <Text numberOfLines={1} style={styles.appleSecondaryText}>
                       {item.subtitle}
                     </Text>
                   ) : null}
@@ -312,65 +353,31 @@ export function TripPlannerSheet({
           </View>
         )}
 
-        {/* Mode + Sort filter chips */}
-        <ScrollView
-          horizontal
-          showsHorizontalScrollIndicator={false}
-          contentContainerStyle={styles.chipsScroll}
-        >
-          {(
-            [
-              { id: 'all', label: 'Tutti' },
-              { id: 'transit', label: 'Trasporto pubblico' },
-              { id: 'train', label: 'Treni' },
-              { id: 'car', label: 'Auto' },
-              { id: 'bike', label: 'Bici' },
-              { id: 'walk', label: 'A piedi' },
-            ] as Array<{ id: TripModeFilter; label: string }>
-          ).map((m) => (
-            <Pressable
-              key={m.id}
-              onPress={() => setMode(m.id)}
-              style={[styles.filterPill, mode === m.id && styles.filterPillActive]}
-            >
-              <Text style={[styles.filterText, mode === m.id && styles.filterTextActive]}>
-                {m.label}
-              </Text>
+        {/* Section Header + Compact Sort Toggle */}
+        {(planData?.options?.length ?? 0) > 0 && (
+          <View style={styles.appleSectionBar}>
+            <Text style={styles.appleSectionLabel}>
+              {planData!.options.length}{' '}
+              {planData!.options.length === 1 ? 'PERCORSO' : 'PERCORSI'}
+            </Text>
+            <Pressable onPress={cycleSort} style={styles.appleSortBtn}>
+              <Text style={styles.appleSortText}>{sortLabel} ▾</Text>
             </Pressable>
-          ))}
-        </ScrollView>
+          </View>
+        )}
 
-        <ScrollView
-          horizontal
-          showsHorizontalScrollIndicator={false}
-          contentContainerStyle={styles.chipsScroll}
-        >
-          {(
-            [
-              { id: 'recommended', label: 'Consigliato' },
-              { id: 'fastest', label: 'Più veloce' },
-              { id: 'safest', label: 'Più sicuro' },
-              { id: 'fewest_transfers', label: 'Meno cambi' },
-              { id: 'cheapest', label: 'Economico' },
-            ] as Array<{ id: TripSortMode; label: string }>
-          ).map((s) => (
-            <Pressable
-              key={s.id}
-              onPress={() => setSort(s.id)}
-              style={[styles.sortPill, sort === s.id && styles.sortPillActive]}
-            >
-              <Text style={[styles.sortText, sort === s.id && styles.sortTextActive]}>
-                {s.label}
-              </Text>
-            </Pressable>
-          ))}
-        </ScrollView>
+        {errorMsg ? <Text style={styles.appleSecondaryText}>{errorMsg}</Text> : null}
 
-        {errorMsg ? <Text style={styles.emptyText}>{errorMsg}</Text> : null}
+        {!loading && from && to && (planData?.options?.length ?? 0) === 0 && !errorMsg && (
+          <Text style={styles.appleSecondaryText}>
+            Nessun percorso trovato per questa modalità.
+          </Text>
+        )}
 
         {(planData?.options ?? []).map((opt) => {
           const active = opt.id === selectedId;
           const durMin = Math.max(1, Math.round(opt.totalDurationSec / 60));
+          const distKm = (opt.totalDistanceMeters / 1000).toFixed(1);
           return (
             <Pressable
               key={opt.id}
@@ -378,92 +385,102 @@ export function TripPlannerSheet({
                 setSelectedId(opt.id);
                 onSelectedOptionChange(opt);
               }}
-              style={[styles.optionCard, active && styles.optionCardActive]}
+              style={[styles.appleOptionRow, active && styles.appleOptionRowActive]}
             >
-              <View style={styles.optionTop}>
-                <View style={styles.legBadgesRow}>
-                  {opt.legs.map((leg, lIdx) => {
-                    if (leg.mode === 'walk') {
-                      return (
-                        <Text key={lIdx} style={styles.walkBadge}>
-                          {Math.max(1, Math.round(leg.durationSec / 60))}m
-                        </Text>
-                      );
-                    }
-                    const vis = resolveTripLegVisual(leg);
+              <View style={styles.appleOptionTop}>
+                <View style={styles.appleOptionLeft}>
+                  <Text style={styles.appleDuration}>
+                    {durMin} <Text style={styles.appleDurationUnit}>min</Text>
+                  </Text>
+                  <Text style={styles.appleClockRange}>
+                    {formatClockTime(opt.departureMs)} – {formatClockTime(opt.arrivalMs)}
+                  </Text>
+                </View>
+                <Text style={styles.appleMetaRight}>
+                  {distKm} km · {opt.transfers === 0 ? 'Diretto' : `${opt.transfers} cambi`}
+                </Text>
+              </View>
+
+              {/* Compact Leg Chain */}
+              <View style={styles.legBadgesRow}>
+                {opt.legs.map((leg, lIdx) => {
+                  if (leg.mode === 'walk') {
                     return (
-                      <View
-                        key={lIdx}
-                        style={[styles.miniLineChip, { backgroundColor: vis.lineBg }]}
+                      <Text key={lIdx} style={styles.appleWalkPill}>
+                        A piedi {Math.max(1, Math.round(leg.durationSec / 60))}m
+                      </Text>
+                    );
+                  }
+                  if (leg.mode === 'car' || leg.mode === 'bike') {
+                    return (
+                      <Text key={lIdx} style={styles.appleWalkPill}>
+                        {leg.mode === 'car' ? 'Auto' : 'Bici'} · {distKm} km
+                      </Text>
+                    );
+                  }
+                  const vis = resolveTripLegVisual(leg);
+                  return (
+                    <View
+                      key={lIdx}
+                      style={[styles.miniLineChip, { backgroundColor: vis.lineBg }]}
+                    >
+                      <Text style={[styles.miniLineText, { color: vis.lineFg }]}>
+                        {vis.lineCode || leg.mode}
+                      </Text>
+                    </View>
+                  );
+                })}
+              </View>
+
+              {/* Inline Compact Steps for Selected Option */}
+              {active && opt.legs.length > 0 && (
+                <View style={styles.appleStepsWrap}>
+                  {opt.legs.map((leg, idx) => {
+                    const vis = resolveTripLegVisual(leg);
+                    const isTransit = leg.mode === 'transit';
+                    return (
+                      <Pressable
+                        key={idx}
+                        style={styles.appleStepRow}
+                        onPress={() => {
+                          if (leg.vehicleId) onSelectVehicleById(leg.vehicleId);
+                        }}
                       >
-                        <Text style={[styles.miniLineText, { color: vis.lineFg }]}>
-                          {vis.lineCode || leg.mode}
-                        </Text>
-                      </View>
+                        <View
+                          style={[
+                            styles.appleStepBar,
+                            { backgroundColor: isTransit ? vis.lineBg : '#C7C7CC' },
+                          ]}
+                        />
+                        <View style={{ flex: 1, minWidth: 0 }}>
+                          <View style={styles.rowBetween}>
+                            <Text numberOfLines={1} style={styles.appleStepTitle}>
+                              {leg.mode === 'walk'
+                                ? `Cammina ${Math.round(leg.distanceMeters)} m`
+                                : leg.mode === 'car'
+                                  ? `Guida ${(leg.distanceMeters / 1000).toFixed(1)} km`
+                                  : leg.mode === 'bike'
+                                    ? `Pedala ${(leg.distanceMeters / 1000).toFixed(1)} km`
+                                    : `${vis.lineCode || leg.line} → ${leg.headsign || leg.toName}`}
+                            </Text>
+                            <Text style={styles.appleStepTime}>
+                              {formatClockTime(leg.departureMs) ??
+                                `${Math.max(1, Math.round(leg.durationSec / 60))}m`}
+                            </Text>
+                          </View>
+                          <Text numberOfLines={1} style={styles.appleSecondaryText}>
+                            {leg.fromName} → {leg.toName}
+                            {leg.platformLabel ? ` · ${leg.platformLabel}` : ''}
+                          </Text>
+                        </View>
+                      </Pressable>
                     );
                   })}
                 </View>
-                <Text style={styles.optionDuration}>{durMin} min</Text>
-              </View>
-              <View style={styles.optionBottom}>
-                <Text numberOfLines={1} style={styles.optionMeta}>
-                  {formatClockTime(opt.departureMs)} → {formatClockTime(opt.arrivalMs)} ·{' '}
-                  {opt.transfers === 0 ? 'Diretto' : `${opt.transfers} cambi`}
-                  {opt.estimatedCostEur != null ? ` · €${opt.estimatedCostEur.toFixed(2)}` : ''}
-                </Text>
-                {opt.safetyBadge ? (
-                  <Text style={styles.safetyTag}>{opt.safetyBadge}</Text>
-                ) : null}
-              </View>
+              )}
             </Pressable>
           );
         })}
-
-        {/* Expanded legs of selected itinerary */}
-        {selectedOption && (
-          <View style={styles.legsBox}>
-            <Text style={styles.sectionTitle}>Dettaglio tratte</Text>
-            {selectedOption.legs.map((leg, idx) => {
-              const vis = resolveTripLegVisual(leg);
-              return (
-                <Pressable
-                  key={idx}
-                  style={styles.legRow}
-                  onPress={() => {
-                    if (leg.vehicleId) onSelectVehicleById(leg.vehicleId);
-                  }}
-                >
-                  <View
-                    style={[
-                      styles.legBar,
-                      {
-                        backgroundColor:
-                          leg.mode === 'walk' ? '#94A3B8' : vis.lineBg || '#007AFF',
-                      },
-                    ]}
-                  />
-                  <View style={{ flex: 1, minWidth: 0, gap: 2 }}>
-                    <View style={styles.rowBetween}>
-                      <Text numberOfLines={1} style={styles.legTitle}>
-                        {leg.mode === 'walk'
-                          ? `A piedi · ${Math.round(leg.distanceMeters)} m`
-                          : `${vis.lineCode || leg.line || leg.mode} → ${leg.headsign || leg.toName}`}
-                      </Text>
-                      <Text style={styles.legClock}>
-                        {formatClockTime(leg.departureMs) ?? `${Math.round(leg.durationSec / 60)}m`}
-                      </Text>
-                    </View>
-                    <Text numberOfLines={1} style={styles.legSub}>
-                      {leg.fromName} → {leg.toName}
-                      {leg.stopCount ? ` (${leg.stopCount} fermate)` : ''}
-                      {leg.platformLabel ? ` · ${leg.platformLabel}` : ''}
-                    </Text>
-                  </View>
-                </Pressable>
-              );
-            })}
-          </View>
-        )}
       </ScrollView>
     </DraggableBottomSheet>
   );
@@ -1580,5 +1597,262 @@ const styles = StyleSheet.create({
     color: '#FFFFFF',
     fontWeight: '800',
     fontSize: 13,
+  },
+  // Apple Maps Compact Monochrome Grayscale Styles for TripPlannerSheet
+  appleHead: {
+    gap: 8,
+  },
+  appleTopRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+  },
+  appleTitle: {
+    fontSize: 17,
+    fontWeight: '700',
+    color: '#1C1C1E',
+    letterSpacing: -0.3,
+  },
+  appleIconBtn: {
+    width: 30,
+    height: 30,
+    borderRadius: 999,
+    backgroundColor: '#F2F2F7',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  appleRouteCard: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    backgroundColor: '#F2F2F7',
+    borderRadius: 12,
+    paddingLeft: 11,
+    paddingRight: 6,
+    paddingVertical: 2,
+  },
+  appleRouteCol: {
+    flex: 1,
+    minWidth: 0,
+  },
+  appleRouteRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+    paddingVertical: 7,
+  },
+  appleHairline: {
+    height: StyleSheet.hairlineWidth,
+    backgroundColor: '#D1D1D6',
+    marginLeft: 16,
+  },
+  dotOrigin: {
+    width: 8,
+    height: 8,
+    borderRadius: 999,
+    borderWidth: 2,
+    borderColor: '#007AFF',
+    backgroundColor: '#FFFFFF',
+  },
+  dotDest: {
+    width: 8,
+    height: 8,
+    borderRadius: 999,
+    backgroundColor: '#1C1C1E',
+  },
+  appleRouteText: {
+    flex: 1,
+    fontSize: 13,
+    fontWeight: '600',
+    color: '#1C1C1E',
+  },
+  appleRoutePlaceholder: {
+    color: '#8E8E93',
+    fontWeight: '500',
+  },
+  appleSwapBtn: {
+    width: 30,
+    height: 30,
+    borderRadius: 999,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  appleSegmented: {
+    flexDirection: 'row',
+    backgroundColor: '#F2F2F7',
+    borderRadius: 9,
+    padding: 2,
+  },
+  appleSegItem: {
+    flex: 1,
+    paddingVertical: 5,
+    borderRadius: 7,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  appleSegItemActive: {
+    backgroundColor: '#FFFFFF',
+    borderWidth: StyleSheet.hairlineWidth,
+    borderColor: '#E5E5EA',
+  },
+  appleSegText: {
+    fontSize: 11.5,
+    fontWeight: '600',
+    color: '#636366',
+  },
+  appleSegTextActive: {
+    color: '#1C1C1E',
+    fontWeight: '700',
+  },
+  appleBodyContent: {
+    paddingHorizontal: 14,
+    paddingTop: 10,
+    paddingBottom: 28,
+    gap: 8,
+  },
+  applePickerBox: {
+    backgroundColor: '#FFFFFF',
+    borderRadius: 12,
+    borderWidth: 1,
+    borderColor: '#E5E5EA',
+    overflow: 'hidden',
+  },
+  appleSearchRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+    paddingHorizontal: 11,
+    paddingVertical: 8,
+    backgroundColor: '#F2F2F7',
+  },
+  appleSearchInput: {
+    flex: 1,
+    fontSize: 13.5,
+    color: '#1C1C1E',
+  },
+  appleActionText: {
+    fontSize: 13,
+    fontWeight: '600',
+    color: '#007AFF',
+  },
+  appleSuggestRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 9,
+    paddingHorizontal: 11,
+    paddingVertical: 8,
+    borderTopWidth: StyleSheet.hairlineWidth,
+    borderTopColor: '#E5E5EA',
+  },
+  appleSectionBar: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    paddingVertical: 2,
+  },
+  appleSectionLabel: {
+    fontSize: 11,
+    fontWeight: '700',
+    color: '#8E8E93',
+    letterSpacing: 0.4,
+  },
+  appleSortBtn: {
+    paddingHorizontal: 8,
+    paddingVertical: 3,
+    borderRadius: 7,
+    backgroundColor: '#F2F2F7',
+  },
+  appleSortText: {
+    fontSize: 11.5,
+    fontWeight: '600',
+    color: '#3A3A3C',
+  },
+  appleOptionRow: {
+    backgroundColor: '#FFFFFF',
+    borderRadius: 12,
+    padding: 11,
+    borderWidth: 1,
+    borderColor: '#E5E5EA',
+    gap: 6,
+  },
+  appleOptionRowActive: {
+    borderColor: '#1C1C1E',
+    borderWidth: 1.5,
+  },
+  appleOptionTop: {
+    flexDirection: 'row',
+    alignItems: 'baseline',
+    justifyContent: 'space-between',
+    gap: 8,
+  },
+  appleOptionLeft: {
+    flexDirection: 'row',
+    alignItems: 'baseline',
+    gap: 8,
+  },
+  appleDuration: {
+    fontSize: 17,
+    fontWeight: '800',
+    color: '#1C1C1E',
+    letterSpacing: -0.3,
+  },
+  appleDurationUnit: {
+    fontSize: 12.5,
+    fontWeight: '600',
+    color: '#636366',
+  },
+  appleClockRange: {
+    fontSize: 12,
+    fontWeight: '600',
+    color: '#636366',
+  },
+  appleMetaRight: {
+    fontSize: 11.5,
+    fontWeight: '600',
+    color: '#8E8E93',
+  },
+  appleWalkPill: {
+    fontSize: 11,
+    fontWeight: '600',
+    color: '#636366',
+    backgroundColor: '#F2F2F7',
+    paddingHorizontal: 7,
+    paddingVertical: 2,
+    borderRadius: 6,
+  },
+  appleStepsWrap: {
+    marginTop: 4,
+    paddingTop: 8,
+    borderTopWidth: StyleSheet.hairlineWidth,
+    borderTopColor: '#E5E5EA',
+    gap: 7,
+  },
+  appleStepRow: {
+    flexDirection: 'row',
+    gap: 8,
+  },
+  appleStepBar: {
+    width: 3,
+    borderRadius: 3,
+    marginVertical: 2,
+  },
+  appleStepTitle: {
+    flex: 1,
+    fontSize: 12.5,
+    fontWeight: '600',
+    color: '#1C1C1E',
+  },
+  appleStepTime: {
+    fontSize: 12,
+    fontWeight: '700',
+    color: '#1C1C1E',
+  },
+  applePrimaryText: {
+    fontSize: 13,
+    fontWeight: '600',
+    color: '#1C1C1E',
+  },
+  appleSecondaryText: {
+    fontSize: 11.5,
+    color: '#636366',
   },
 });

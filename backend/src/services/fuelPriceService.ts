@@ -285,6 +285,14 @@ export class FuelPriceService {
         console.warn(`[FuelPriceService] Impossibile scaricare CSV MIMIT: ${msg}`);
       } finally {
         this.inFlightRefresh = undefined;
+        if (!this.stopped && this.stations.length === 0) {
+          const retryTimer = setTimeout(() => {
+            if (!this.stopped && this.stations.length === 0) {
+              void this.refresh();
+            }
+          }, 60_000);
+          retryTimer.unref();
+        }
       }
     })();
 

@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from 'react';
-import { Bell, CalendarClock, ChevronDown, ChevronUp, MapPin, Maximize2, X } from 'lucide-react';
+import { Bell, CalendarClock, ChevronDown, ChevronUp, Maximize2, X } from 'lucide-react';
 import { CATEGORY_THEMES } from '../config/theme';
 import type { StopArrivalsResponse, StopSelection } from '../types';
 import { formatClockTime, formatCompactMinutes, formatDelayStatus } from '../utils/routeFormatting';
@@ -178,13 +178,7 @@ export function StopArrivalsCard({
   const todayDateKey = new Date().toDateString();
 
   const title = data?.stopName || stop.stopName;
-  const rawCode = data?.stopCode || stop.stopCode || stop.stopId;
-  const cleanCode =
-    rawCode
-      .replace(/^(?:StopArea|StopPoint):OCE(?:[^-]+-)?/i, '')
-      .replace(/:(?:station|platform:.*|p:.*)$/i, '')
-      .trim() || rawCode;
-  const rawLines = data?.lines ?? [];
+  const rawLines = (data?.lines ?? []).filter((l) => l && l.trim() !== '?');
   const lines = useMemo(() => {
     if (!hasMovementTabs) return rawLines;
     const present = new Set(movementScopedArrivals.map((a) => a.line.toUpperCase()));
@@ -282,15 +276,11 @@ export function StopArrivalsCard({
       >
         <div className="flex items-start justify-between gap-2">
           <div className="min-w-0 flex-1">
-            <div className="flex flex-wrap items-center gap-1.5 text-xs text-neutral-500">
-              <span className="inline-flex items-center gap-1 font-medium text-neutral-700">
-                <MapPin className="h-3.5 w-3.5 text-neutral-400" />
-                #{cleanCode}
-              </span>
-              {!isTrainStop && data?.directionLabel && (
-                <span>· {data.directionLabel.replace(/^Dir\.\s*/i, '')}</span>
-              )}
-            </div>
+            {!isTrainStop && data?.directionLabel && (
+              <div className="flex flex-wrap items-center gap-1.5 text-xs text-neutral-500">
+                <span>{data.directionLabel.replace(/^Dir\.\s*/i, '')}</span>
+              </div>
+            )}
             <div className="mt-0.5 flex items-center gap-2 min-w-0">
               <h3 className="truncate text-base font-semibold text-neutral-900">{title}</h3>
               {stationMetroVisuals.length > 0 && (
@@ -485,7 +475,7 @@ export function StopArrivalsCard({
           <div className="px-4 py-6 text-center text-sm text-neutral-500">
             {selectedLine
               ? `Nessun passaggio imminente per la linea ${selectedLine}.`
-              : 'Nessun passaggio live rilevato per questa fermata al momento.'}
+              : 'Nessun passaggio live o programmato trovato per questa fermata al momento.'}
           </div>
         ) : (
           <>
@@ -566,7 +556,18 @@ export function StopArrivalsCard({
                     arr.scheduledTimeMs - arr.realTimeMs > 45_000));
               const hasClockShift = Boolean(eta && rta && eta !== rta && (isDelayedRta || isEarlyRta));
               const isGenericTrain =
-                arr.vehicleType === 'train' && arr.line.trim().toLowerCase() === 'treno';
+                arr.vehicleType === 'train' &&
+                (arr.line.trim().toLowerCase() === 'treno' || arr.line.trim() === '?');
+              const cleanLineLabel =
+                arr.line && arr.line.trim() !== '?'
+                  ? arr.line
+                  : arr.vehicleType === 'train'
+                    ? 'TRENO'
+                    : arr.vehicleType === 'metro'
+                      ? 'M'
+                      : arr.vehicleType === 'tram'
+                        ? 'TRAM'
+                        : 'BUS';
               const metroVis =
                 metroVisualByLine.get(arr.line.toUpperCase()) ??
                 (arr.vehicleType === 'metro'
@@ -688,7 +689,7 @@ export function StopArrivalsCard({
                                 className="h-3 w-3"
                               />
                             )}
-                            <span>{isGenericTrain ? 'TRENO' : arr.line}</span>
+                            <span>{isGenericTrain ? 'TRENO' : cleanLineLabel}</span>
                           </span>
                         )}
                         <span className="min-w-0 truncate text-[13px] font-medium text-neutral-900">
