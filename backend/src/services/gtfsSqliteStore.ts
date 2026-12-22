@@ -2467,6 +2467,11 @@ export class GtfsSqliteStore {
         'meta_saved_at',
         "SELECT value FROM meta WHERE key = 'savedAt'",
       ).get() as { value?: string } | undefined;
+      const hasMetroRow = this.getStmt(
+        entry,
+        'meta_has_metro',
+        "SELECT value FROM meta WHERE key = 'hasMetroRoutes'",
+      ).get() as { value?: string } | undefined;
       const agencyTimezone = tzRow?.value || 'Europe/Rome';
       const savedAt = Number(savedAtRow?.value || Date.now());
 
@@ -2518,10 +2523,20 @@ export class GtfsSqliteStore {
       ).all() as Array<{ stop_id: string }>;
       for (const m of metroRows) metroStopIds.add(m.stop_id);
 
+      const stopCountRow = this.getStmt(entry, 'stops_count', 'SELECT COUNT(*) AS c FROM stops').get() as
+        | { c: number }
+        | undefined;
+      const stopCount = stopCountRow?.c ?? 0;
+
       const tripCountRow = this.getStmt(entry, 'trips_count', 'SELECT COUNT(*) AS c FROM trips').get() as
         | { c: number }
         | undefined;
       const tripCount = tripCountRow?.c ?? 0;
+
+      const routeCountRow = this.getStmt(entry, 'routes_count', 'SELECT COUNT(*) AS c FROM routes').get() as
+        | { c: number }
+        | undefined;
+      const routeCount = routeCountRow?.c ?? 0;
 
       const stopCache = new Map<string, GtfsStopMeta | null>();
       const tripCache = new Map<string, GtfsTripMeta | null>();
@@ -2535,37 +2550,69 @@ export class GtfsSqliteStore {
         return row?.meta;
       };
 
+      const getNearbyStopPairs = (): Array<[string, GtfsStopMeta]> => {
+        const center =
+          nearCenter ??
+          (() => {
+            for (const v of stopCache.values()) {
+              if (v) return { lat: v.lat, lon: v.lon };
+            }
+            return undefined;
+          })();
+        const nearby = center
+          ? (this.queryStopsInBBox(
+              feedId,
+              center.lat - 0.01,
+              center.lat + 0.01,
+              center.lon - 0.012,
+              center.lon + 0.012,
+            ) ?? [])
+          : [];
+        return nearby.map((r) => [r.stopId, r.meta]);
+      };
+
       const stopsProxy = new Proxy(new Map<string, GtfsStopMeta>(), {
         get: (_target, prop) => {
           if (prop === 'get') return (id: string) => getStopMeta(id);
           if (prop === 'has') return (id: string) => Boolean(getStopMeta(id));
-          if (prop === Symbol.iterator) {
-            return () => {
-              const center =
-                nearCenter ??
-                (() => {
-                  for (const v of stopCache.values()) {
-                    if (v) return { lat: v.lat, lon: v.lon };
-                  }
-                  return undefined;
-                })();
-              const nearby = center
-                ? (this.queryStopsInBBox(
-                    feedId,
-                    center.lat - 0.01,
-                    center.lat + 0.01,
-                    center.lon - 0.012,
-                    center.lon + 0.012,
-                  ) ?? [])
-                : [];
-              const pairs: Array<[string, GtfsStopMeta]> = nearby.map((r) => [r.stopId, r.meta]);
-              return pairs[Symbol.iterator]();
-            };
+          if (prop === Symbol.iterator || prop === 'entries') {
+            return () => getNearbyStopPairs()[Symbol.iterator]();
           }
-          if (prop === 'size') return stopCache.size;
+          if (prop === 'keys') {
+            return () => getNearbyStopPairs().map((p) => p[0])[Symbol.iterator]();
+          }
+          if (prop === 'values') {
+            return () => getNearbyStopPairs().map((p) => p[1])[Symbol.iterator]();
+          }
+          if (prop === 'size') return stopCount;
           return undefined;
         },
       });
+
+      const getAllTripPairs = (): Array<[string, GtfsTripMeta]> => {
+        const rows = this.getStmt(
+          entry,
+          'trips_all',
+          'SELECT trip_id, route_id, service_id, headsign, direction_id, shape_id FROM trips',
+        ).all() as Array<{
+          trip_id: string;
+          route_id: string;
+          service_id: string | null;
+          headsign: string;
+          direction_id: number;
+          shape_id: string;
+        }>;
+        return rows.map((r) => [
+          r.trip_id,
+          {
+            routeId: r.route_id,
+            serviceId: r.service_id ?? undefined,
+            headsign: r.headsign,
+            directionId: r.direction_id,
+            shapeId: r.shape_id,
+          },
+        ]);
+      };
 
       const tripsProxy = new Proxy(new Map<string, GtfsTripMeta>(), {
         get: (_target, prop) => {
@@ -2598,10 +2645,43 @@ export class GtfsSqliteStore {
               return val ?? undefined;
             };
           }
+          if (prop === 'has') {
+            return (id: string): boolean => Boolean(tripsProxy.get(id));
+          }
+          if (prop === Symbol.iterator || prop === 'entries') {
+            return () => getAllTripPairs()[Symbol.iterator]();
+          }
+          if (prop === 'keys') {
+            return () => getAllTripPairs().map((p) => p[0])[Symbol.iterator]();
+          }
+          if (prop === 'values') {
+            return () => getAllTripPairs().map((p) => p[1])[Symbol.iterator]();
+          }
           if (prop === 'size') return tripCount;
           return undefined;
         },
       });
+
+      const getAllRoutePairs = (): Array<[string, GtfsRouteMeta]> => {
+        const rows = this.getStmt(
+          entry,
+          'routes_all',
+          'SELECT route_id, short_name, long_name, route_type FROM routes',
+        ).all() as Array<{
+          route_id: string;
+          short_name: string;
+          long_name: string;
+          route_type: number | null;
+        }>;
+        return rows.map((r) => [
+          r.route_id,
+          {
+            shortName: r.short_name,
+            longName: r.long_name,
+            routeType: r.route_type ?? undefined,
+          },
+        ]);
+      };
 
       const routesProxy = new Proxy(new Map<string, GtfsRouteMeta>(), {
         get: (_target, prop) => {
@@ -2626,6 +2706,19 @@ export class GtfsSqliteStore {
               return val ?? undefined;
             };
           }
+          if (prop === 'has') {
+            return (id: string): boolean => Boolean(routesProxy.get(id));
+          }
+          if (prop === Symbol.iterator || prop === 'entries') {
+            return () => getAllRoutePairs()[Symbol.iterator]();
+          }
+          if (prop === 'keys') {
+            return () => getAllRoutePairs().map((p) => p[0])[Symbol.iterator]();
+          }
+          if (prop === 'values') {
+            return () => getAllRoutePairs().map((p) => p[1])[Symbol.iterator]();
+          }
+          if (prop === 'size') return routeCount;
           return undefined;
         },
       });
@@ -2667,7 +2760,8 @@ export class GtfsSqliteStore {
         agencyTimezone,
         calendar,
         calendarDates,
-        metroStopIds: metroStopIds.size > 0 ? metroStopIds : undefined,
+        hasMetroRoutes: hasMetroRow?.value === '1' || metroStopIds.size > 0,
+        metroStopIds,
         createdAt: savedAt,
       };
     } catch {

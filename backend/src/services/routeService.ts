@@ -2982,22 +2982,98 @@ export class RouteService {
       }
     }
 
-    await Promise.all(
-      Array.from(feedIds)
-        .slice(0, 24)
-        .map((fid) => {
-          const cfg = this.feedsById.get(fid);
-          return cfg ? this.loadStaticIndex(cfg) : Promise.resolve(null);
-        }),
-    );
+    const limitedFeedIds = Array.from(feedIds).slice(0, 24);
+    const sqliteFeedIds = new Set<string>();
+    const nonSqliteConfigs: TransitFeedConfig[] = [];
+    for (const fid of limitedFeedIds) {
+      const cfg = this.feedsById.get(fid);
+      if (!cfg) continue;
+      if (this.sqliteStore.enabled && this.sqliteStore.hasDatabase(fid, cfg.staticGtfsUrl)) {
+        sqliteFeedIds.add(fid);
+      } else {
+        nonSqliteConfigs.push(cfg);
+      }
+    }
+
+    if (nonSqliteConfigs.length > 0) {
+      await Promise.all(nonSqliteConfigs.map((cfg) => this.loadStaticIndex(cfg)));
+    }
 
     const urbanCap = options?.urbanRadiusMeters ?? maxRadiusMeters;
     const rawList: Array<MapStopPin & { distanceMeters: number }> = [];
+    const modePriority: Record<VehicleType, number> = {
+      train: 0,
+      metro: 1,
+      tram: 2,
+      bus: 3,
+      ship: 4,
+      aircraft: 5,
+    };
 
-    for (const feedId of feedIds) {
+    for (const feedId of limitedFeedIds) {
       const cfg = this.feedsById.get(feedId);
+      if (!cfg) continue;
+      const isCoach = isIntercityCoachFeed(feedId, cfg);
+
+      if (sqliteFeedIds.has(feedId)) {
+        const rows = this.sqliteStore.queryStopsInBBox(
+          feedId,
+          lat - degLat * 1.2,
+          lat + degLat * 1.2,
+          lon - degLon * 1.2,
+          lon + degLon * 1.2,
+        );
+        if (rows) {
+          const overrides = this.stopTypeOverrides.get(feedId);
+          for (const { stopId, meta, isMetro, routeTypes } of rows) {
+            if (/:(platform:|p:)/i.test(stopId)) continue;
+            const baseId = RouteService.canonicalStationBaseId(stopId);
+            if (
+              (meta.locationType === 1 || /:station$/i.test(stopId)) &&
+              baseId !== stopId &&
+              this.sqliteStore.getStop(feedId, baseId)
+            ) {
+              continue;
+            }
+            const d = haversineDistanceMeters(lat, lon, meta.lat, meta.lon);
+            if (d > maxRadiusMeters) continue;
+
+            const override = overrides?.get(stopId) ?? overrides?.get(baseId);
+            const modeSet = new Set<VehicleType>();
+            if (override) modeSet.add(override);
+            if (isMetro) modeSet.add('metro');
+            if (routeTypes && routeTypes.length > 0) {
+              for (const rt of routeTypes) {
+                const mapped = mapGtfsRouteTypeToVehicleType(rt);
+                if (mapped) modeSet.add(mapped);
+              }
+            }
+            const vehicleTypes = Array.from(modeSet).sort(
+              (a, b) => (modePriority[a] ?? 9) - (modePriority[b] ?? 9),
+            );
+            const vType: VehicleType =
+              override ?? vehicleTypes[0] ?? (isMetro ? 'metro' : cfg.defaultType);
+            if (vType !== 'train' && !isCoach && d > urbanCap) continue;
+
+            rawList.push({
+              stopId,
+              stopCode: meta.code,
+              stopName: meta.name,
+              desc: meta.desc,
+              feedId,
+              vehicleType: vType,
+              ...(vehicleTypes.length > 1 ? { vehicleTypes } : {}),
+              lat: meta.lat,
+              lon: meta.lon,
+              distanceMeters: Math.round(d),
+            });
+          }
+          continue;
+        }
+      }
+
       const idx = this.staticCache.get(feedId);
-      if (!cfg || !idx) continue;
+      if (!idx) continue;
 
       for (const [stopId, meta] of idx.stops) {
         if (/:(platform:|p:)/i.test(stopId)) continue;
@@ -3010,7 +3086,6 @@ export class RouteService {
         if (d > maxRadiusMeters) continue;
 
         const vType = this.resolveStopVehicleType(feedId, stopId, meta.name, cfg, idx);
-        const isCoach = isIntercityCoachFeed(feedId, cfg);
         if (vType !== 'train' && !isCoach && d > urbanCap) continue;
 
         rawList.push({
@@ -3358,10 +3433,11 @@ export class RouteService {
       const feedTasks = Array.from(byFeed.entries()).map(async ([feedId, stopList]) => {
         const cfg = this.feedsById.get(feedId);
         if (!cfg) return;
-        const [idx, tuFeed] = await Promise.all([
-          this.loadStaticIndex(cfg),
-          this.loadTripUpdates(cfg),
-        ]);
+        const hasSqlite =
+          this.sqliteStore.enabled && this.sqliteStore.hasDatabase(feedId, cfg.staticGtfsUrl);
+        const [idx, tuFeed] = hasSqlite
+          ? [this.staticCache.get(feedId) ?? getIndexForFeed(feedId, cfg), await this.loadTripUpdates(cfg)]
+          : await Promise.all([this.loadStaticIndex(cfg), this.loadTripUpdates(cfg)]);
         const stopMap = new Map(stopList.map((s) => [s.stopId, s]));
         const seenFeedTripStop = new Set<string>();
 
@@ -9105,6 +9181,24 @@ export class RouteService {
           feedCfg.staticGtfsUrl!,
           feedCfg.headers ?? {},
         );
+        if (!index && this.sqliteStore.enabled && this.sqliteStore.hasDatabase(feedCfg.id, feedCfg.staticGtfsUrl)) {
+          const lazyView = this.sqliteStore.createLazyIndexView(feedCfg.id, feedCfg.staticGtfsUrl);
+          if (lazyView) {
+            const overrides = this.stopTypeOverrides.get(feedCfg.id);
+            if (overrides) {
+              const metroIds = lazyView.metroStopIds ?? new Set<string>();
+              for (const [stopId, vType] of overrides) {
+                if (vType === 'metro') metroIds.add(stopId);
+              }
+              lazyView.metroStopIds = metroIds;
+            }
+            setBoundedLru(this.staticCache, feedCfg.id, lazyView, this.maxStaticFeeds);
+            if (!this.sqliteStore.getMeta(feedCfg.id)?.stopTimesReady) {
+              void this.ensureDiskStopTimes(feedCfg);
+            }
+            return lazyView;
+          }
+        }
         if (!index) {
           let files = await this.diskCache.loadStaticFiles(
             feedCfg.id,

@@ -71,6 +71,21 @@ describe('Routing optimization (Q1 2-transfer SQLite, S5 dedup, M1 Park&Ride, M2
     // Reverse direction (D -> B) must return empty because stop_idx must increase
     const rev = store.findConnectingPatternTrips('torino-q1', ['D'], ['B'], 32700, 34500, new Set(['SVC']), 5);
     expect(rev).toEqual([]);
+
+    const lazy = store.createLazyIndexView('torino-q1', url);
+    expect(lazy).not.toBeNull();
+    expect(lazy!.stops.size).toBe(4);
+    expect(lazy!.routes.size).toBe(1);
+    expect(Array.from(lazy!.routes.entries())[0]?.[1].shortName).toBe('M1');
+    expect(Array.from(lazy!.routes)).toHaveLength(1);
+    expect(Array.from(lazy!.routes.keys())).toEqual(['M1']);
+    expect(Array.from(lazy!.routes.values())[0]?.longName).toBe('Fermi - Bengasi');
+    expect(lazy!.trips.size).toBe(2);
+    expect(Array.from(lazy!.trips.keys()).sort()).toEqual(['M1_T1', 'M1_T2']);
+    expect(Array.from(lazy!.trips)).toHaveLength(2);
+    expect(Array.from(lazy!.trips.values()).map((t) => t.routeId)).toEqual(['M1', 'M1']);
+    expect(lazy!.metroStopIds).toBeInstanceOf(Set);
+    expect(lazy!.hasMetroRoutes).toBe(false);
     store.closeAll();
   });
 
