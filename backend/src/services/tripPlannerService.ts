@@ -676,6 +676,8 @@ export class TripPlannerService {
     // 1. Public Transit + Rail options
     if (transitRes.status === 'fulfilled' && transitRes.value.length > 0) {
       allOptions.push(...transitRes.value);
+    } else if (transitRes.status === 'rejected') {
+      console.error('[TripPlannerService] queryTransitItineraries failed:', transitRes.reason);
     }
 
     // 2. Car + Parking + MIMIT fuel cost estimate

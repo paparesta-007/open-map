@@ -330,4 +330,38 @@ describe('Routing optimization (Q1 2-transfer SQLite, S5 dedup, M1 Park&Ride, M2
     expect(carPark!.estimatedCostEur).toBe(car!.estimatedCostEur);
     expect(carPark!.subtitle).toContain('Pedaggio ~');
   });
+
+  it('reopens evicted SQLite handles transparently inside createLazyIndexView proxies', async () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'gtfs-evict-'));
+    tmpDirs.push(dir);
+    const store = new GtfsSqliteStore({ cacheDir: dir, enabled: true, maxOpenDbs: 2 });
+
+    const makeIdx = (label: string): CompactGtfsIndex => ({
+      routes: new Map([[`R_${label}`, { shortName: label, longName: `Line ${label}`, routeType: 3 }]]),
+      stops: new Map([[`S_${label}`, { name: `Stop ${label}`, lat: 45.06, lon: 7.67 }]]),
+      trips: new Map([[`T_${label}`, { routeId: `R_${label}`, headsign: 'Center', shapeId: '', directionId: 0, serviceId: 'SVC' }]]),
+      routeFallbackTrips: new Map(),
+      shapes: new Map(),
+      agencyTimezone: 'Europe/Rome',
+      calendar: new Map([['SVC', { days: [true, true, true, true, true, true, true], startDate: '20260101', endDate: '20261231' }]]),
+      createdAt: Date.now(),
+    });
+
+    await store.saveCompactIndex('f1', 'https://example.com/f1.zip', makeIdx('1'));
+    await store.saveCompactIndex('f2', 'https://example.com/f2.zip', makeIdx('2'));
+    await store.saveCompactIndex('f3', 'https://example.com/f3.zip', makeIdx('3'));
+
+    const lazy1 = store.createLazyIndexView('f1', 'https://example.com/f1.zip')!;
+    // Opening f2 and f3 forces f1 to be evicted & closed (maxOpenDbs = 2)
+    store.createLazyIndexView('f2', 'https://example.com/f2.zip');
+    store.createLazyIndexView('f3', 'https://example.com/f3.zip');
+
+    // lazy1 proxies must transparently reopen f1 instead of throwing "database connection is not open"
+    expect(lazy1.trips.get('T_1')?.routeId).toBe('R_1');
+    expect(lazy1.routes.get('R_1')?.shortName).toBe('1');
+    expect(lazy1.stops.get('S_1')?.name).toBe('Stop 1');
+    expect(Array.from(lazy1.routes)).toHaveLength(1);
+    expect(Array.from(lazy1.trips)).toHaveLength(1);
+    store.closeAll();
+  });
 });

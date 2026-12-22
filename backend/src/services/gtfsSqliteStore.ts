@@ -143,7 +143,7 @@ export class GtfsSqliteStore {
         !process.env.VITEST);
     const defaultDir = path.resolve(process.cwd(), '.cache/gtfs');
     this.cacheDir = path.resolve(options?.cacheDir ?? (process.env.GTFS_CACHE_DIR || defaultDir));
-    this.maxOpenDbs = Math.max(2, options?.maxOpenDbs ?? 6);
+    this.maxOpenDbs = Math.max(2, options?.maxOpenDbs ?? 16);
   }
 
   private getStorageKey(feedId: string, url?: string): string {
@@ -2809,29 +2809,37 @@ export class GtfsSqliteStore {
         },
       });
 
+      const getLiveEntry = (): OpenDbEntry | null => this.getEntry(feedId, url);
+
       const getAllTripPairs = (): Array<[string, GtfsTripMeta]> => {
-        const rows = this.getStmt(
-          entry,
-          'trips_all',
-          'SELECT trip_id, route_id, service_id, headsign, direction_id, shape_id FROM trips',
-        ).all() as Array<{
-          trip_id: string;
-          route_id: string;
-          service_id: string | null;
-          headsign: string;
-          direction_id: number;
-          shape_id: string;
-        }>;
-        return rows.map((r) => [
-          r.trip_id,
-          {
-            routeId: r.route_id,
-            serviceId: r.service_id ?? undefined,
-            headsign: r.headsign,
-            directionId: r.direction_id,
-            shapeId: r.shape_id,
-          },
-        ]);
+        const cur = getLiveEntry();
+        if (!cur) return [];
+        try {
+          const rows = this.getStmt(
+            cur,
+            'trips_all',
+            'SELECT trip_id, route_id, service_id, headsign, direction_id, shape_id FROM trips',
+          ).all() as Array<{
+            trip_id: string;
+            route_id: string;
+            service_id: string | null;
+            headsign: string;
+            direction_id: number;
+            shape_id: string;
+          }>;
+          return rows.map((r) => [
+            r.trip_id,
+            {
+              routeId: r.route_id,
+              serviceId: r.service_id ?? undefined,
+              headsign: r.headsign,
+              directionId: r.direction_id,
+              shapeId: r.shape_id,
+            },
+          ]);
+        } catch {
+          return [];
+        }
       };
 
       const tripsProxy = new Proxy(new Map<string, GtfsTripMeta>(), {
@@ -2839,30 +2847,36 @@ export class GtfsSqliteStore {
           if (prop === 'get') {
             return (id: string): GtfsTripMeta | undefined => {
               if (tripCache.has(id)) return tripCache.get(id) ?? undefined;
-              const r = this.getStmt(
-                entry,
-                'trip_by_id',
-                'SELECT trip_id, route_id, service_id, headsign, direction_id, shape_id FROM trips WHERE trip_id = ?',
-              ).get(id) as
-                | {
-                    route_id: string;
-                    service_id: string | null;
-                    headsign: string;
-                    direction_id: number;
-                    shape_id: string;
-                  }
-                | undefined;
-              const val: GtfsTripMeta | null = r
-                ? {
-                    routeId: r.route_id,
-                    serviceId: r.service_id ?? undefined,
-                    headsign: r.headsign,
-                    directionId: r.direction_id,
-                    shapeId: r.shape_id,
-                  }
-                : null;
-              tripCache.set(id, val);
-              return val ?? undefined;
+              const cur = getLiveEntry();
+              if (!cur) return undefined;
+              try {
+                const r = this.getStmt(
+                  cur,
+                  'trip_by_id',
+                  'SELECT trip_id, route_id, service_id, headsign, direction_id, shape_id FROM trips WHERE trip_id = ?',
+                ).get(id) as
+                  | {
+                      route_id: string;
+                      service_id: string | null;
+                      headsign: string;
+                      direction_id: number;
+                      shape_id: string;
+                    }
+                  | undefined;
+                const val: GtfsTripMeta | null = r
+                  ? {
+                      routeId: r.route_id,
+                      serviceId: r.service_id ?? undefined,
+                      headsign: r.headsign,
+                      directionId: r.direction_id,
+                      shapeId: r.shape_id,
+                    }
+                  : null;
+                tripCache.set(id, val);
+                return val ?? undefined;
+              } catch {
+                return undefined;
+              }
             };
           }
           if (prop === 'has') {
@@ -2883,24 +2897,30 @@ export class GtfsSqliteStore {
       });
 
       const getAllRoutePairs = (): Array<[string, GtfsRouteMeta]> => {
-        const rows = this.getStmt(
-          entry,
-          'routes_all',
-          'SELECT route_id, short_name, long_name, route_type FROM routes',
-        ).all() as Array<{
-          route_id: string;
-          short_name: string;
-          long_name: string;
-          route_type: number | null;
-        }>;
-        return rows.map((r) => [
-          r.route_id,
-          {
-            shortName: r.short_name,
-            longName: r.long_name,
-            routeType: r.route_type ?? undefined,
-          },
-        ]);
+        const cur = getLiveEntry();
+        if (!cur) return [];
+        try {
+          const rows = this.getStmt(
+            cur,
+            'routes_all',
+            'SELECT route_id, short_name, long_name, route_type FROM routes',
+          ).all() as Array<{
+            route_id: string;
+            short_name: string;
+            long_name: string;
+            route_type: number | null;
+          }>;
+          return rows.map((r) => [
+            r.route_id,
+            {
+              shortName: r.short_name,
+              longName: r.long_name,
+              routeType: r.route_type ?? undefined,
+            },
+          ]);
+        } catch {
+          return [];
+        }
       };
 
       const routesProxy = new Proxy(new Map<string, GtfsRouteMeta>(), {
@@ -2908,22 +2928,28 @@ export class GtfsSqliteStore {
           if (prop === 'get') {
             return (id: string): GtfsRouteMeta | undefined => {
               if (routeCache.has(id)) return routeCache.get(id) ?? undefined;
-              const r = this.getStmt(
-                entry,
-                'route_by_id',
-                'SELECT short_name, long_name, route_type FROM routes WHERE route_id = ?',
-              ).get(id) as
-                | { short_name: string; long_name: string; route_type: number | null }
-                | undefined;
-              const val: GtfsRouteMeta | null = r
-                ? {
-                    shortName: r.short_name,
-                    longName: r.long_name,
-                    routeType: r.route_type ?? undefined,
-                  }
-                : null;
-              routeCache.set(id, val);
-              return val ?? undefined;
+              const cur = getLiveEntry();
+              if (!cur) return undefined;
+              try {
+                const r = this.getStmt(
+                  cur,
+                  'route_by_id',
+                  'SELECT short_name, long_name, route_type FROM routes WHERE route_id = ?',
+                ).get(id) as
+                  | { short_name: string; long_name: string; route_type: number | null }
+                  | undefined;
+                const val: GtfsRouteMeta | null = r
+                  ? {
+                      shortName: r.short_name,
+                      longName: r.long_name,
+                      routeType: r.route_type ?? undefined,
+                    }
+                  : null;
+                routeCache.set(id, val);
+                return val ?? undefined;
+              } catch {
+                return undefined;
+              }
             };
           }
           if (prop === 'has') {
@@ -2948,23 +2974,29 @@ export class GtfsSqliteStore {
           if (prop === 'get') {
             return (id: string): Float32Array | undefined => {
               if (shapeCache.has(id)) return shapeCache.get(id) ?? undefined;
-              const sRow = this.getStmt(
-                entry,
-                'shape_by_id',
-                'SELECT coords FROM shapes WHERE shape_id = ?',
-              ).get(id) as { coords: Buffer | Uint8Array } | undefined;
-              if (!sRow?.coords) {
-                shapeCache.set(id, null);
+              const cur = getLiveEntry();
+              if (!cur) return undefined;
+              try {
+                const sRow = this.getStmt(
+                  cur,
+                  'shape_by_id',
+                  'SELECT coords FROM shapes WHERE shape_id = ?',
+                ).get(id) as { coords: Buffer | Uint8Array } | undefined;
+                if (!sRow?.coords) {
+                  shapeCache.set(id, null);
+                  return undefined;
+                }
+                const buf = sRow.coords;
+                const arr = new Float32Array(
+                  buf.buffer,
+                  buf.byteOffset,
+                  Math.floor(buf.byteLength / 4),
+                );
+                shapeCache.set(id, arr);
+                return arr;
+              } catch {
                 return undefined;
               }
-              const buf = sRow.coords;
-              const arr = new Float32Array(
-                buf.buffer,
-                buf.byteOffset,
-                Math.floor(buf.byteLength / 4),
-              );
-              shapeCache.set(id, arr);
-              return arr;
             };
           }
           return undefined;

@@ -3456,6 +3456,7 @@ export class RouteService {
 
       const hits: SchedStopHit[] = [];
       const feedTasks = Array.from(byFeed.entries()).map(async ([feedId, stopList]) => {
+        try {
         const cfg = this.feedsById.get(feedId);
         if (!cfg) return;
         const hasSqlite =
@@ -3693,6 +3694,10 @@ export class RouteService {
               if (applyRailLiveHint(candidate)) hits.push(candidate);
             }
           }
+        }
+        } catch (err) {
+          const msg = err instanceof Error ? err.message : String(err);
+          console.warn(`[RouteService] collectWindowHits failed (${feedId}): ${msg}`);
         }
       });
 
