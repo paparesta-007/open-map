@@ -677,12 +677,14 @@ export function TelemetryCard({
                         >
                           {visiblePreviousStops.map((stop, idx) => (
                             <li key={`prev-${stop.id}-${idx}`} className="pl-3.5 relative">
-                              <StopLeftClock
-                                stop={stop}
-                                mode="passed"
-                                isCancelled={route.isCancelled}
-                                routeDelaySec={route.delaySec}
-                              />
+                              <div className="opacity-65">
+                                <StopLeftClock
+                                  stop={stop}
+                                  mode="passed"
+                                  isCancelled={route.isCancelled}
+                                  routeDelaySec={route.delaySec}
+                                />
+                              </div>
                               <span
                                 className="absolute -left-[6px] top-1/2 -translate-y-1/2 h-2.5 w-2.5 rounded-full border-2 bg-white"
                                 style={{ borderColor: `${roadmapColor.hex}75` }}
@@ -690,7 +692,7 @@ export function TelemetryCard({
                               <button
                                 type="button"
                                 onClick={() => handleStopClick(stop)}
-                                className="flex w-full items-center justify-between gap-2.5 rounded-xl px-2.5 py-1.5 text-left opacity-75 transition hover:bg-white/70 hover:opacity-100 cursor-pointer"
+                                className="flex w-full items-center justify-between gap-2.5 rounded-xl px-2.5 py-1.5 text-left opacity-55 transition hover:bg-white/70 hover:opacity-95 cursor-pointer"
                                 title="Clicca per vedere tutti i mezzi e le rotte"
                               >
                                 <span className="truncate text-[13px] font-medium leading-snug text-[#636366]">
@@ -719,7 +721,7 @@ export function TelemetryCard({
 
                       {/* Live Vehicle SVG Marker directly on the vertical roadmap rail */}
                       <div
-                        className="relative border-l-[3px] py-2.5"
+                        className="relative border-l-[3px] py-1.5"
                         style={{
                           borderColor: isCompletedTrip ? '#9CA3AF' : roadmapColor.hex,
                         }}
@@ -739,15 +741,15 @@ export function TelemetryCard({
                             </div>
                           </>
                         ) : (
-                          <div className="relative flex items-center pl-5 min-h-[28px]">
-                            <span className="absolute -left-[15.5px] top-1/2 -translate-y-1/2 flex h-7 w-7 items-center justify-center">
+                          <div className="relative min-h-[44px]">
+                            <span className="absolute -left-[21.5px] top-1/2 -translate-y-1/2 flex h-10 w-10 items-center justify-center">
                               <span
                                 aria-hidden="true"
-                                className="beacon-ring absolute inline-flex h-full w-full rounded-full opacity-45"
+                                className="beacon-ring absolute inline-flex h-10 w-10 rounded-full opacity-40"
                                 style={{ backgroundColor: roadmapColor.hex }}
                               />
                               <span
-                                className="relative flex h-7 w-7 items-center justify-center rounded-full border-2 border-white shadow-[0_4px_12px_rgba(12,18,32,0.22)]"
+                                className="relative flex h-10 w-10 items-center justify-center rounded-full border-[2.5px] border-white shadow-[0_6px_16px_rgba(12,18,32,0.24)]"
                                 style={{
                                   backgroundColor: roadmapColor.hex,
                                   color: roadmapColor.fgHex,
@@ -758,16 +760,9 @@ export function TelemetryCard({
                                 <VehicleGlyph
                                   type={vehicle.type}
                                   isHelicopter={vehicle.meta?.isHelicopter}
-                                  className="h-3.5 w-3.5"
+                                  className="h-5 w-5"
                                 />
                               </span>
-                            </span>
-                            <span className="truncate text-[11.5px] font-medium text-[#636366]">
-                              {tripStatus === 'passed_stop' && vehicle.meta?.lastDetectedStopName
-                                ? `Ultimo passaggio: ${vehicle.meta.lastDetectedStopName}`
-                                : upcomingPreview[0]?.name
-                                  ? `Verso ${upcomingPreview[0].name}`
-                                  : 'In movimento'}
                             </span>
                           </div>
                         )}
@@ -799,9 +794,7 @@ export function TelemetryCard({
                               <button
                                 type="button"
                                 onClick={() => handleStopClick(stop)}
-                                className={`flex w-full items-center justify-between gap-2.5 rounded-xl px-2.5 py-2 text-left transition hover:bg-white/75 cursor-pointer ${
-                                  idx === 0 ? 'bg-white/80 shadow-2xs ring-1 ring-black/[0.07]' : ''
-                                }`}
+                                className="flex w-full items-center justify-between gap-2.5 rounded-xl px-2.5 py-1.5 text-left transition hover:bg-white/75 cursor-pointer"
                                 title="Clicca per vedere tutti i mezzi e le rotte"
                               >
                                 <span
