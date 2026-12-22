@@ -6,7 +6,11 @@ import { GtfsSqliteStore } from '../services/gtfsSqliteStore.js';
 import { TripPlannerService } from '../services/tripPlannerService.js';
 import { InMemorySpatialStore } from '../store/spatialStore.js';
 import type { TripOption } from '../types.js';
-import type { CompactGtfsIndex } from '../utils/gtfsParser.js';
+import {
+  getActiveServiceIdsWithFallback,
+  getExpiredSubscheduleServiceIds,
+  type CompactGtfsIndex,
+} from '../utils/gtfsParser.js';
 
 describe('Routing optimization (Q1 2-transfer SQLite, S5 dedup, M1 Park&Ride, M2 Sharing+Transit, tolls)', () => {
   const tmpDirs: string[] = [];
@@ -363,5 +367,92 @@ describe('Routing optimization (Q1 2-transfer SQLite, S5 dedup, M1 Park&Ride, M2
     expect(Array.from(lazy1.routes)).toHaveLength(1);
     expect(Array.from(lazy1.trips)).toHaveLength(1);
     store.closeAll();
+  });
+
+  it('falls back cleanly for expired calendars, calendar_dates-only feeds, and holidays', () => {
+    // 1. Exact match inside calendar range
+    const calIdx: CompactGtfsIndex = {
+      routes: new Map(),
+      stops: new Map(),
+      trips: new Map(),
+      routeFallbackTrips: new Map(),
+      shapes: new Map(),
+      agencyTimezone: 'Europe/Rome',
+      calendar: new Map([
+        ['SUMMER_MON', { days: [true, false, false, false, false, false, false], startDate: '20260701', endDate: '20260831' }],
+        ['WINTER_MON', { days: [true, false, false, false, false, false, false], startDate: '20260901', endDate: '20261231' }],
+        ['WINTER_SUN', { days: [false, false, false, false, false, false, true], startDate: '20260901', endDate: '20261231' }],
+      ]),
+      calendarDates: new Map([
+        ['WINTER_MON', [{ date: '20261225', exceptionType: 2 }]],
+      ]),
+      createdAt: Date.now(),
+    };
+    const exactMon = getActiveServiceIdsWithFallback(calIdx, '20261221', 0);
+    expect(exactMon ? Array.from(exactMon) : []).toEqual(['WINTER_MON']);
+
+    // 2. Expired calendar.txt (2027-02-15 is Monday, past 2026-12-31) picks latest range band only
+    const expiredMon = getActiveServiceIdsWithFallback(calIdx, '20270215', 0);
+    expect(expiredMon ? Array.from(expiredMon) : []).toEqual(['WINTER_MON']);
+
+    // 3. Holiday (2026-12-25 Christmas) with weekday excluded falls back to Sunday/festivo schedule
+    const holidayIdx: CompactGtfsIndex = {
+      ...calIdx,
+      calendar: new Map([
+        ['WINTER_MON', { days: [true, true, true, true, true, false, false], startDate: '20260901', endDate: '20261231' }],
+        ['WINTER_SUN', { days: [false, false, false, false, false, false, true], startDate: '20260901', endDate: '20261231' }],
+      ]),
+      calendarDates: new Map([
+        ['WINTER_MON', [{ date: '20261225', exceptionType: 2 }]],
+      ]),
+    };
+    const christmas = getActiveServiceIdsWithFallback(holidayIdx, '20261225', 4);
+    expect(christmas ? Array.from(christmas) : []).toEqual(['WINTER_SUN']);
+
+    // 4. calendar_dates.txt-only feed queried past last date returns nearest matching weekday
+    const datesOnlyIdx: CompactGtfsIndex = {
+      routes: new Map(),
+      stops: new Map(),
+      trips: new Map(),
+      routeFallbackTrips: new Map(),
+      shapes: new Map(),
+      agencyTimezone: 'Europe/Rome',
+      calendarDates: new Map([
+        ['SVC_MON_OLD', [{ date: '20261228', exceptionType: 1 }]], // Monday
+        ['SVC_MON_NEW', [{ date: '20270111', exceptionType: 1 }]], // Monday (closer to 20270215)
+        ['SVC_SUN', [{ date: '20270110', exceptionType: 1 }]],     // Sunday
+      ]),
+      createdAt: Date.now(),
+    };
+    const pastDatesOnly = getActiveServiceIdsWithFallback(datesOnlyIdx, '20270215', 0);
+    expect(pastDatesOnly ? Array.from(pastDatesOnly) : []).toEqual(['SVC_MON_NEW']);
+  });
+
+  it('returns expired sub-schedule services without overriding active holiday suspensions', () => {
+    const mixedIdx: CompactGtfsIndex = {
+      routes: new Map(),
+      stops: new Map(),
+      trips: new Map(),
+      routeFallbackTrips: new Map(),
+      shapes: new Map(),
+      agencyTimezone: 'Europe/Rome',
+      calendar: new Map([
+        ['EXTRA_E', { days: [true, true, true, true, true, false, false], startDate: '20261221', endDate: '20271231' }],
+        ['718087U', { days: [true, true, true, true, true, false, false], startDate: '20261221', endDate: '20270129' }],
+        ['718088U', { days: [false, false, false, false, false, false, true], startDate: '20261227', endDate: '20270131' }],
+      ]),
+      calendarDates: new Map([
+        ['718087U', [{ date: '20261225', exceptionType: 2 }]],
+      ]),
+      createdAt: Date.now(),
+    };
+
+    // 2027-02-15 (Mon): 718087U expired on 2027-01-29 while EXTRA_E is still active
+    const expiredFeb = getExpiredSubscheduleServiceIds(mixedIdx, '20270215', 0);
+    expect(expiredFeb ? Array.from(expiredFeb) : []).toEqual(['718087U']);
+
+    // 2026-12-25 (Christmas): 718087U is within active range (endDate >= 20261225), must NOT override suspension
+    const christmas = getExpiredSubscheduleServiceIds(mixedIdx, '20261225', 4);
+    expect(christmas).toBeNull();
   });
 });

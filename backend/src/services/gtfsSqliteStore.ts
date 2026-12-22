@@ -2093,8 +2093,10 @@ export class GtfsSqliteStore {
   }
 
   /**
-   * Returns active service IDs for a date, falling back to weekday-only matching
-   * when static feeds have expired calendar end_date (e.g. milano-atm).
+   * Returns active service IDs for a date, falling back to holiday-aware weekday
+   * matching across `services` (latest end_date band) and `service_exceptions`
+   * when static feeds have holiday exclusions or expired calendar dates.
+   * Returns null only when no usable services exist at all.
    */
   getActiveServiceIdsWithWeekdayFallback(
     feedId: string,
@@ -2102,23 +2104,102 @@ export class GtfsSqliteStore {
     weekdayIdx: number,
   ): Set<string> | null {
     const strict = this.getActiveServiceIds(feedId, yyyymmdd, weekdayIdx);
-    if (strict && strict.size > 0) return strict;
+    if (strict === null || strict.size > 0) return strict;
     const entry = this.getEntry(feedId);
-    if (!entry) return strict;
+    if (!entry) return null;
+
+    const ITALIAN_HOLIDAYS = new Set([
+      '0101', '0106', '0425', '0501', '0602', '0815', '1101', '1208', '1225', '1226',
+    ]);
+    const rawOrder = ITALIAN_HOLIDAYS.has(yyyymmdd.slice(4))
+      ? [6, weekdayIdx, 0]
+      : [weekdayIdx, 0, 6];
+    const order = Array.from(new Set(rawOrder));
+    const dayCols = ['mon', 'tue', 'wed', 'thu', 'fri', 'sat', 'sun'];
+    const toUtcMs = (d: string): number =>
+      Date.UTC(Number(d.slice(0, 4)), Number(d.slice(4, 6)) - 1, Number(d.slice(6, 8)));
+    const targetMs = toUtcMs(yyyymmdd);
+    const toDateStr = (ms: number): string => {
+      const dt = new Date(ms);
+      return `${dt.getUTCFullYear()}${String(dt.getUTCMonth() + 1).padStart(2, '0')}${String(dt.getUTCDate()).padStart(2, '0')}`;
+    };
+
     try {
-      const dayCols = ['mon', 'tue', 'wed', 'thu', 'fri', 'sat', 'sun'];
-      const dayCol = dayCols[weekdayIdx] || 'mon';
-      const rows = this.getStmt(
-        entry,
-        `svc_weekday_${dayCol}`,
-        `SELECT service_id FROM services WHERE ${dayCol} = 1`,
-      ).all() as Array<{ service_id: string }>;
-      const out = new Set<string>();
-      for (const r of rows) out.add(r.service_id);
-      return out;
+      for (const wd of order) {
+        const dayCol = dayCols[wd] || 'mon';
+        const maxRow = this.getStmt(
+          entry,
+          `svc_max_end_${dayCol}`,
+          `SELECT MAX(end_date) AS max_end FROM services WHERE ${dayCol} = 1`,
+        ).get() as { max_end: string | null } | undefined;
+        if (maxRow?.max_end) {
+          const bandFloor = toDateStr(toUtcMs(maxRow.max_end) - 14 * 86_400_000);
+          const rows = this.getStmt(
+            entry,
+            `svc_weekday_band_${dayCol}`,
+            `SELECT service_id FROM services WHERE ${dayCol} = 1 AND end_date >= ?`,
+          ).all(bandFloor) as Array<{ service_id: string }>;
+          if (rows.length > 0) {
+            const out = new Set<string>();
+            for (const r of rows) out.add(r.service_id);
+            return out;
+          }
+        }
+      }
     } catch {
-      return strict;
+      // fall through to service_exceptions
     }
+
+    try {
+      const excDates = this.getStmt(
+        entry,
+        'se_distinct_exc1_dates',
+        'SELECT DISTINCT date FROM service_exceptions WHERE exception_type = 1',
+      ).all() as Array<{ date: string }>;
+      if (excDates.length > 0) {
+        const pickNearestDate = (targetWd: number | null): string | null => {
+          let best: string | null = null;
+          let bestDiff = Infinity;
+          for (const row of excDates) {
+            const dMs = toUtcMs(row.date);
+            if (!Number.isFinite(dMs)) continue;
+            if (targetWd !== null) {
+              const wd = (new Date(dMs).getUTCDay() + 6) % 7;
+              if (wd !== targetWd) continue;
+            }
+            const diff = Math.abs(dMs - targetMs);
+            if (diff < bestDiff) {
+              bestDiff = diff;
+              best = row.date;
+            }
+          }
+          return best;
+        };
+
+        let chosenDate: string | null = null;
+        for (const wd of order) {
+          chosenDate = pickNearestDate(wd);
+          if (chosenDate) break;
+        }
+        if (!chosenDate) chosenDate = pickNearestDate(null);
+        if (chosenDate) {
+          const svcRows = this.getStmt(
+            entry,
+            'se_exc1_by_date',
+            'SELECT service_id FROM service_exceptions WHERE date = ? AND exception_type = 1',
+          ).all(chosenDate) as Array<{ service_id: string }>;
+          if (svcRows.length > 0) {
+            const out = new Set<string>();
+            for (const r of svcRows) out.add(r.service_id);
+            return out;
+          }
+        }
+      }
+    } catch {
+      // fall through to null
+    }
+
+    return null;
   }
 
   /**

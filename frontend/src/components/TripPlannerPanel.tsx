@@ -6,6 +6,7 @@ import {
   Bike,
   Bus,
   Car,
+  Check,
   ChevronDown,
   ChevronRight,
   ChevronUp,
@@ -45,13 +46,20 @@ import {
   formatCompactMinutes,
   formatDelayBadge,
 } from '../utils/routeFormatting';
+import {
+  isValidLocalDateString,
+  isValidLocalTimeString,
+  parseCoordPair,
+  toLocalDateInputValue,
+  toLocalTimeInputValue,
+  type TimingMode,
+} from '../utils/urlRouting';
 import { VehicleGlyph } from '../utils/vehicleIcons';
 import { PlatformBadge } from './PlatformBadge';
 import { ResponsiveSheet, type SheetSnap } from './ResponsiveSheet';
 
 type ModeFilter = TripModeFilter;
 type SortBy = TripSortMode;
-type TimingMode = 'now' | 'depart_at' | 'arrive_by';
 
 const SAFETY_PILL_CLS: Record<TripSafetyLevel, string> = {
   assured: 'border-emerald-200/80 bg-emerald-50/85 text-emerald-800',
@@ -92,7 +100,14 @@ interface TripPlannerPanelProps {
   recentTrips: RecentTripRecord[];
   onAddReminder: (rem: DepartureReminder) => void;
   onSelectParking: (parking: ParkingRecord) => void;
-  onShareTrip?: () => void;
+  onShareTrip?: (timing: { mode: TimingMode; date: string; time: string }) => void;
+  initialTimingMode?: TimingMode;
+  initialCustomDate?: string;
+  initialCustomTime?: string;
+  initialModeFilter?: ModeFilter;
+  initialSortBy?: SortBy;
+  onTimingChange?: (timing: { mode: TimingMode; date: string; time: string }) => void;
+  onFilterSortChange?: (opts: { modeFilter: ModeFilter; sortBy: SortBy }) => void;
   viewportCenter?: { lat: number; lon: number };
   onClose: () => void;
 }
@@ -153,13 +168,6 @@ function renderAutocompleteIcon(kind: AutocompleteKind) {
         </span>
       );
   }
-}
-
-function toLocalDateInputValue(d: Date): string {
-  const y = d.getFullYear();
-  const m = String(d.getMonth() + 1).padStart(2, '0');
-  const day = String(d.getDate()).padStart(2, '0');
-  return `${y}-${m}-${day}`;
 }
 
 function formatDurationCompact(sec: number): string {
@@ -356,6 +364,13 @@ export function TripPlannerPanel({
   onAddReminder: _onAddReminder,
   onSelectParking,
   onShareTrip,
+  initialTimingMode,
+  initialCustomDate,
+  initialCustomTime,
+  initialModeFilter,
+  initialSortBy,
+  onTimingChange,
+  onFilterSortChange,
   onInspectLegVehicle,
   viewportCenter,
   onClose,
@@ -365,14 +380,20 @@ export function TripPlannerPanel({
   const [sheetSnap, setSheetSnap] = useState<SheetSnap>('half');
   const [activeField, setActiveField] = useState<'from' | 'to' | null>(null);
   const [suggestions, setSuggestions] = useState<AutocompleteCandidate[]>([]);
-  const [timingMode, setTimingMode] = useState<TimingMode>('now');
-  const [customDate, setCustomDate] = useState(() => toLocalDateInputValue(new Date()));
-  const [customTime, setCustomTime] = useState(() => {
-    const d = new Date();
-    return `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`;
-  });
-  const [modeFilter, setModeFilter] = useState<ModeFilter>('all');
-  const [sortBy, setSortBy] = useState<SortBy>('recommended');
+  const [timingMode, setTimingMode] = useState<TimingMode>(initialTimingMode ?? 'now');
+  const [customDate, setCustomDate] = useState(() =>
+    initialCustomDate && isValidLocalDateString(initialCustomDate)
+      ? initialCustomDate
+      : toLocalDateInputValue(new Date()),
+  );
+  const [customTime, setCustomTime] = useState(() =>
+    initialCustomTime && isValidLocalTimeString(initialCustomTime)
+      ? initialCustomTime
+      : toLocalTimeInputValue(new Date()),
+  );
+  const [modeFilter, setModeFilter] = useState<ModeFilter>(initialModeFilter ?? 'all');
+  const [sortBy, setSortBy] = useState<SortBy>(initialSortBy ?? 'recommended');
+  const [shareCopied, setShareCopied] = useState(false);
   const [detailOptionId, setDetailOptionId] = useState<string | null>(restoreDetailOptionId ?? null);
   const [expandedStopLeg, setExpandedStopLeg] = useState<string | null>(null);
   const [locatingField, setLocatingField] = useState<'from' | 'to' | null>(null);
@@ -400,20 +421,32 @@ export function TripPlannerPanel({
     setToQuery(to?.name ?? '');
   }, [to?.name, to?.lat, to?.lon]);
 
-  const computeTargetMs = (): number => {
+  const computeTargetMs = (): number | null => {
     if (timingMode === 'now') return Date.now();
+    if (!isValidLocalDateString(customDate) || !isValidLocalTimeString(customTime)) return null;
     const [hh, mm] = customTime.split(':').map(Number);
-    if (!Number.isFinite(hh) || !Number.isFinite(mm)) return Date.now();
     const [yy, mo, dd] = customDate.split('-').map(Number);
-    const d =
-      Number.isFinite(yy) && Number.isFinite(mo) && Number.isFinite(dd)
-        ? new Date(yy, mo - 1, dd, hh, mm, 0, 0)
-        : new Date();
-    if (!Number.isFinite(yy)) {
-      d.setHours(hh, mm, 0, 0);
-    }
-    return d.getTime();
+    return new Date(yy, mo - 1, dd, hh, mm, 0, 0).getTime();
   };
+
+  const formatDayTagIfDifferent = (ms?: number): string | null => {
+    if (typeof ms !== 'number' || !Number.isFinite(ms)) return null;
+    const d = new Date(ms);
+    const now = new Date();
+    if (
+      d.getFullYear() === now.getFullYear() &&
+      d.getMonth() === now.getMonth() &&
+      d.getDate() === now.getDate()
+    ) {
+      return null;
+    }
+    return new Intl.DateTimeFormat('it-IT', { day: 'numeric', month: 'short' }).format(d);
+  };
+
+  useEffect(() => {
+    onTimingChange?.({ mode: timingMode, date: customDate, time: customTime });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [timingMode, customDate, customTime]);
 
   useEffect(() => {
     if (!activeField) {
@@ -536,9 +569,18 @@ export function TripPlannerPanel({
   }, [activeField, fromQuery, toQuery, viewportCenter?.lat, viewportCenter?.lon]);
 
   useEffect(() => {
-    if (from && to) {
-      onRunPlan(from, to, { mode: timingMode, targetMs: computeTargetMs() });
+    if (!from || !to) return;
+    const targetMs = computeTargetMs();
+    if (targetMs === null) return;
+    const run = () => {
+      onRunPlan(from, to, { mode: timingMode, targetMs, sort: sortBy, modeFilter });
+    };
+    if (timingMode === 'now') {
+      run();
+      return;
     }
+    const timer = window.setTimeout(run, 220);
+    return () => window.clearTimeout(timer);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [from?.lat, from?.lon, to?.lat, to?.lon, timingMode, customDate, customTime]);
 
@@ -618,7 +660,7 @@ export function TripPlannerPanel({
     const depTimes = scheduledOptions
       .map((o) => o.departureMs)
       .filter((t): t is number => typeof t === 'number');
-    const anchorMs = depTimes.length > 0 ? Math.min(...depTimes) : computeTargetMs();
+    const anchorMs = depTimes.length > 0 ? Math.min(...depTimes) : (computeTargetMs() ?? Date.now());
     setLoadingMoreDir('earlier');
     try {
       const addedIds = await onLoadMorePlan('earlier', anchorMs);
@@ -640,7 +682,7 @@ export function TripPlannerPanel({
     const depTimes = scheduledOptions
       .map((o) => o.departureMs)
       .filter((t): t is number => typeof t === 'number');
-    const anchorMs = depTimes.length > 0 ? Math.max(...depTimes) : computeTargetMs();
+    const anchorMs = depTimes.length > 0 ? Math.max(...depTimes) : (computeTargetMs() ?? Date.now());
     setLoadingMoreDir('later');
     try {
       const addedIds = await onLoadMorePlan('later', anchorMs);
@@ -691,10 +733,12 @@ export function TripPlannerPanel({
   const handleChangeSort = (nextSort: SortBy) => {
     setSortBy(nextSort);
     setDetailOptionId(null);
-    if (from && to) {
+    onFilterSortChange?.({ modeFilter, sortBy: nextSort });
+    const targetMs = computeTargetMs();
+    if (from && to && targetMs !== null) {
       onRunPlan(from, to, {
         mode: timingMode,
-        targetMs: computeTargetMs(),
+        targetMs,
         silent: true,
         sort: nextSort,
         modeFilter,
@@ -705,10 +749,12 @@ export function TripPlannerPanel({
   const handleChangeModeFilter = (nextMode: ModeFilter) => {
     setModeFilter(nextMode);
     setDetailOptionId(null);
-    if (from && to) {
+    onFilterSortChange?.({ modeFilter: nextMode, sortBy });
+    const targetMs = computeTargetMs();
+    if (from && to && targetMs !== null) {
       onRunPlan(from, to, {
         mode: timingMode,
-        targetMs: computeTargetMs(),
+        targetMs,
         silent: true,
         sort: sortBy,
         modeFilter: nextMode,
@@ -760,7 +806,12 @@ export function TripPlannerPanel({
             {from && to && (
               <button
                 type="button"
-                onClick={() => onRunPlan(from, to, { mode: timingMode, targetMs: computeTargetMs() })}
+                onClick={() => {
+                  const targetMs = computeTargetMs();
+                  if (targetMs !== null) {
+                    onRunPlan(from, to, { mode: timingMode, targetMs, sort: sortBy, modeFilter });
+                  }
+                }}
                 title="Ricalcola percorsi"
                 aria-label="Ricalcola percorsi"
                 className="flex h-8 w-8 items-center justify-center rounded-full bg-black/[0.05] text-[#636366] hover:bg-black/[0.09] hover:text-[#1D1D1F] cursor-pointer"
@@ -771,12 +822,20 @@ export function TripPlannerPanel({
             {from && to && onShareTrip && (
               <button
                 type="button"
-                onClick={onShareTrip}
-                title="Condividi percorso"
-                aria-label="Condividi percorso"
-                className="flex h-8 w-8 items-center justify-center rounded-full bg-black/[0.05] text-[#636366] hover:bg-black/[0.09] hover:text-[#1D1D1F] cursor-pointer"
+                onClick={() => {
+                  onShareTrip({ mode: timingMode, date: customDate, time: customTime });
+                  setShareCopied(true);
+                  window.setTimeout(() => setShareCopied(false), 1800);
+                }}
+                title="Condividi link percorso"
+                aria-label="Condividi link percorso"
+                className={`flex h-8 w-8 items-center justify-center rounded-full cursor-pointer transition ${
+                  shareCopied
+                    ? 'bg-emerald-500/15 text-[#15803D]'
+                    : 'bg-black/[0.05] text-[#636366] hover:bg-black/[0.09] hover:text-[#1D1D1F]'
+                }`}
               >
-                <Share2 className="h-4 w-4" />
+                {shareCopied ? <Check className="h-4 w-4" /> : <Share2 className="h-4 w-4" />}
               </button>
             )}
             <button
@@ -806,6 +865,21 @@ export function TripPlannerPanel({
                 onChange={(e) => {
                   setFromQuery(e.target.value);
                   setActiveField('from');
+                }}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter') {
+                    const coord = parseCoordPair(fromQuery);
+                    if (coord) {
+                      e.preventDefault();
+                      onChangeFrom({
+                        lat: coord.lat,
+                        lon: coord.lon,
+                        name: `${coord.lat.toFixed(4)}, ${coord.lon.toFixed(4)}`,
+                      });
+                      setActiveField(null);
+                      setSuggestions([]);
+                    }
+                  }
                 }}
                 placeholder="Origine"
                 className="w-full bg-transparent px-2.5 py-2.5 md:py-2 text-[15px] md:text-[13px] text-neutral-900 placeholder-neutral-400 outline-none"
@@ -849,6 +923,21 @@ export function TripPlannerPanel({
                 onChange={(e) => {
                   setToQuery(e.target.value);
                   setActiveField('to');
+                }}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter') {
+                    const coord = parseCoordPair(toQuery);
+                    if (coord) {
+                      e.preventDefault();
+                      onChangeTo({
+                        lat: coord.lat,
+                        lon: coord.lon,
+                        name: `${coord.lat.toFixed(4)}, ${coord.lon.toFixed(4)}`,
+                      });
+                      setActiveField(null);
+                      setSuggestions([]);
+                    }
+                  }
                 }}
                 placeholder="Destinazione"
                 className="w-full bg-transparent px-2.5 py-2.5 md:py-2 text-[15px] md:text-[13px] text-neutral-900 placeholder-neutral-400 outline-none"
@@ -947,27 +1036,55 @@ export function TripPlannerPanel({
             <option value="arrive_by">Arriva entro</option>
           </select>
 
-          {timingMode !== 'now' && (
-            <>
-              <input
-                type="date"
-                value={customDate}
-                min={toLocalDateInputValue(new Date())}
-                onChange={(e) => {
-                  if (e.target.value) setCustomDate(e.target.value);
-                }}
-                aria-label="Data partenza o arrivo"
-                className="tnum rounded-full border border-black/[0.08] bg-white/85 px-2.5 py-1 text-xs font-medium text-[#1D1D1F] outline-none hover:bg-white focus:border-[#007AFF] cursor-pointer transition"
-              />
-              <input
-                type="time"
-                value={customTime}
-                onChange={(e) => setCustomTime(e.target.value)}
-                aria-label="Orario partenza o arrivo"
-                className="tnum rounded-full border border-black/[0.08] bg-white/85 px-2.5 py-1 text-xs font-medium text-[#1D1D1F] outline-none hover:bg-white focus:border-[#007AFF] cursor-pointer transition"
-              />
-            </>
-          )}
+          {timingMode !== 'now' && (() => {
+            const todayStr = toLocalDateInputValue(new Date());
+            const tom = new Date();
+            tom.setDate(tom.getDate() + 1);
+            const tomorrowStr = toLocalDateInputValue(tom);
+            return (
+              <>
+                <button
+                  type="button"
+                  onClick={() => setCustomDate(todayStr)}
+                  className={`rounded-full px-2.5 py-1 text-xs font-medium transition cursor-pointer ${
+                    customDate === todayStr
+                      ? 'bg-[#1D1D1F] text-white'
+                      : 'border border-black/[0.08] bg-white/80 text-[#636366] hover:bg-white hover:text-[#1D1D1F]'
+                  }`}
+                >
+                  Oggi
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setCustomDate(tomorrowStr)}
+                  className={`rounded-full px-2.5 py-1 text-xs font-medium transition cursor-pointer ${
+                    customDate === tomorrowStr
+                      ? 'bg-[#1D1D1F] text-white'
+                      : 'border border-black/[0.08] bg-white/80 text-[#636366] hover:bg-white hover:text-[#1D1D1F]'
+                  }`}
+                >
+                  Domani
+                </button>
+                <input
+                  type="date"
+                  value={customDate}
+                  min={todayStr}
+                  onChange={(e) => {
+                    if (e.target.value) setCustomDate(e.target.value);
+                  }}
+                  aria-label="Data partenza o arrivo"
+                  className="tnum rounded-full border border-black/[0.08] bg-white/85 px-2.5 py-1 text-xs font-medium text-[#1D1D1F] outline-none hover:bg-white focus:border-[#007AFF] cursor-pointer transition"
+                />
+                <input
+                  type="time"
+                  value={customTime}
+                  onChange={(e) => setCustomTime(e.target.value)}
+                  aria-label="Orario partenza o arrivo"
+                  className="tnum rounded-full border border-black/[0.08] bg-white/85 px-2.5 py-1 text-xs font-medium text-[#1D1D1F] outline-none hover:bg-white focus:border-[#007AFF] cursor-pointer transition"
+                />
+              </>
+            );
+          })()}
         </div>
 
       </div>
@@ -1100,6 +1217,9 @@ export function TripPlannerPanel({
                     {formatDurationCompact(detailOption.totalDurationSec)}
                   </span>
                   <span className="tnum text-[13px] font-medium text-[#636366]">
+                    {formatDayTagIfDifferent(detailOption.departureMs)
+                      ? `${formatDayTagIfDifferent(detailOption.departureMs)} · `
+                      : ''}
                     {formatClockTime(detailOption.departureMs)} – {formatClockTime(detailOption.arrivalMs)}
                   </span>
                 </div>
@@ -1706,6 +1826,9 @@ export function TripPlannerPanel({
                         {formatDurationCompact(opt.totalDurationSec)}
                       </div>
                       <div className="mt-1 text-xs text-neutral-500">
+                        {formatDayTagIfDifferent(opt.departureMs)
+                          ? `${formatDayTagIfDifferent(opt.departureMs)} · `
+                          : ''}
                         {formatClockTime(opt.departureMs)} – {formatClockTime(opt.arrivalMs)}
                       </div>
                     </div>

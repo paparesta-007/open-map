@@ -179,6 +179,7 @@ interface FilterHUDProps {
   onToggleMapLabels?: () => void;
   onLocateMe?: () => void;
   locatingUser?: boolean;
+  onNavigateHome?: () => void;
 }
 
 const MAP_STYLE_OPTIONS: Array<{ id: MapStyle; label: string }> = [
@@ -285,6 +286,7 @@ export function FilterHUD({
   onToggleMapLabels,
   onLocateMe,
   locatingUser = false,
+  onNavigateHome,
 }: FilterHUDProps) {
   const [searchResults, setSearchResults] = useState<UnifiedSearchResponse | null>(null);
   const [searchLoading, setSearchLoading] = useState(false);
@@ -597,6 +599,17 @@ export function FilterHUD({
         } flex flex-col gap-2 md:right-auto md:top-3.5 md:left-4 md:max-w-[calc(100vw-2rem)]`}
       >
         <div className="flex flex-wrap items-center gap-1.5 md:flex-nowrap md:gap-2">
+          {onNavigateHome && (
+            <button
+              type="button"
+              onClick={onNavigateHome}
+              title="Torna alla home"
+              aria-label="Torna alla home"
+              className="pointer-events-auto liquid-glass-pill flex h-11 w-11 shrink-0 items-center justify-center rounded-full text-[#636366] transition hover:text-[#1D1D1F] md:h-9 md:w-9 cursor-pointer"
+            >
+              <Home className="h-4 w-4 md:h-3.5 md:w-3.5" />
+            </button>
+          )}
           {/* Search Bar + Floating Dropdown */}
           <div ref={searchBoxContainerRef} className="pointer-events-auto relative flex-1 md:flex-none">
             <div className="liquid-glass-pill relative z-40 flex h-11 w-full items-center rounded-full transition focus-within:ring-2 focus-within:ring-[#007AFF]/45 md:h-9 md:w-[272px]">

@@ -67,6 +67,7 @@ interface WindowedScheduleFeed {
   allowedRouteIds?: Set<string>;
   activeDateKey: string;
   activeServices: Set<string>;
+  activeServicesByDate?: Map<string, Set<string> | null>;
   windowTrips: CompactScheduledTrip[];
   windowTripsById: Map<string, CompactScheduledTrip>;
   windowStops: Map<string, { code?: string; name: string; lat: number; lon: number }>;
@@ -1240,15 +1241,28 @@ export class ScheduleWorker {
       const byTrip = map?.get(stopId);
       if (!byTrip || byTrip.size === 0) return [];
       const { yyyymmdd, weekdayIdx, secOfDay } = getZonedClock(wFeed.agencyTimezone, nowMs);
-      if (wFeed.activeDateKey !== yyyymmdd) {
-        const svcs = sqliteStore.getActiveServiceIdsWithWeekdayFallback(
-          wFeed.sqliteFeedId,
-          yyyymmdd,
-          weekdayIdx,
-        );
-        if (svcs) {
-          wFeed.activeServices = svcs;
-          wFeed.activeDateKey = yyyymmdd;
+      const isLiveWindow = Math.abs(nowMs - Date.now()) < 5 * 3600_000;
+      let activeSvcs: Set<string> | null;
+      if (wFeed.activeDateKey === yyyymmdd) {
+        activeSvcs = wFeed.activeServices.size > 0 ? wFeed.activeServices : null;
+      } else {
+        if (!wFeed.activeServicesByDate) {
+          wFeed.activeServicesByDate = new Map();
+        }
+        if (wFeed.activeServicesByDate.has(yyyymmdd)) {
+          activeSvcs = wFeed.activeServicesByDate.get(yyyymmdd) ?? null;
+        } else {
+          const fetched = sqliteStore.getActiveServiceIdsWithWeekdayFallback(
+            wFeed.sqliteFeedId,
+            yyyymmdd,
+            weekdayIdx,
+          );
+          if (wFeed.activeServicesByDate.size >= 8) {
+            const oldestKey = wFeed.activeServicesByDate.keys().next().value;
+            if (oldestKey !== undefined) wFeed.activeServicesByDate.delete(oldestKey);
+          }
+          wFeed.activeServicesByDate.set(yyyymmdd, fetched);
+          activeSvcs = fetched;
         }
       }
       const checkAfterMidnight = secOfDay < 12_600 ? secOfDay + 86_400 : secOfDay;
@@ -1258,9 +1272,10 @@ export class ScheduleWorker {
         const ctx = sqliteStore.getTripContext(wFeed.sqliteFeedId, tripId, '', '', 0, '');
         if (!ctx?.tripMeta) continue;
         if (
-          wFeed.activeServices.size > 0 &&
+          activeSvcs &&
+          activeSvcs.size > 0 &&
           ctx.tripMeta.serviceId &&
-          !wFeed.activeServices.has(ctx.tripMeta.serviceId)
+          !activeSvcs.has(ctx.tripMeta.serviceId)
         ) {
           continue;
         }
@@ -1284,11 +1299,11 @@ export class ScheduleWorker {
           ? arr.sec - (secOfDay + 86_400)
           : arr.sec - secOfDay;
         const schedMs = nowMs + deltaSec * 1000;
-        const rt = wFeed.rtUpdates.get(tripId);
+        const rt = isLiveWindow ? wFeed.rtUpdates.get(tripId) : undefined;
         const delaySec = typeof rt?.delaySec === 'number' ? rt.delaySec : 0;
         const realMs = schedMs + delaySec * 1000;
         const vid = `${wFeed.cfg.id}:${tripId}`;
-        const isActive = this.store.get(vid) !== undefined;
+        const isActive = isLiveWindow && this.store.get(vid) !== undefined;
         const isPassed = (realMs - nowMs) / 1000 < -60;
 
         results.push({
@@ -1306,8 +1321,8 @@ export class ScheduleWorker {
             scheduledTimeMs: schedMs,
             realTimeMs: realMs,
             delaySec,
-            isCancelled: rt?.isCancelled || undefined,
-            isLive: isActive || Boolean(rt),
+            isCancelled: isLiveWindow ? rt?.isCancelled || undefined : undefined,
+            isLive: isLiveWindow && (isActive || Boolean(rt)),
             isPassed,
           },
         });
@@ -1325,6 +1340,7 @@ export class ScheduleWorker {
     if (!entries || entries.length === 0) return [];
 
     const { secOfDay } = getZonedClock(feed.idx.agencyTimezone, nowMs);
+    const isLiveWindow = Math.abs(nowMs - Date.now()) < 5 * 3600_000;
     const checkAfterMidnight = secOfDay < 12_600 ? secOfDay + 86_400 : secOfDay;
 
     const results: Array<{ arrival: StopArrivalInfo; sortSec: number; isPassed: boolean }> = [];
@@ -1338,11 +1354,11 @@ export class ScheduleWorker {
         ? item.sec - (secOfDay + 86_400)
         : item.sec - secOfDay;
       const schedMs = nowMs + deltaSec * 1000;
-      const rt = feed.rtUpdates.get(trip.tripId);
+      const rt = isLiveWindow ? feed.rtUpdates.get(trip.tripId) : undefined;
       const delaySec = typeof rt?.delaySec === 'number' ? rt.delaySec : 0;
       const realMs = schedMs + delaySec * 1000;
       const vid = `${feed.cfg.id}:${trip.tripId}`;
-      const isActive = this.store.get(vid) !== undefined;
+      const isActive = isLiveWindow && this.store.get(vid) !== undefined;
       const isPassed = (realMs - nowMs) / 1000 < -60;
 
       results.push({
@@ -1360,8 +1376,8 @@ export class ScheduleWorker {
           scheduledTimeMs: schedMs,
           realTimeMs: realMs,
           delaySec,
-          isCancelled: rt?.isCancelled || undefined,
-          isLive: isActive || Boolean(rt),
+          isCancelled: isLiveWindow ? rt?.isCancelled || undefined : undefined,
+          isLive: isLiveWindow && (isActive || Boolean(rt)),
           isPassed,
         },
       });

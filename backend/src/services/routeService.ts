@@ -37,6 +37,8 @@ import {
   computeGtfsPathwayTime,
   computeStationAccessPathway,
   getActiveServiceIdsForDate,
+  getActiveServiceIdsWithFallback,
+  getExpiredSubscheduleServiceIds,
   getZonedDayInfo,
   parseCsvLine,
   queryStopsInBBoxFromIndex,
@@ -3526,7 +3528,7 @@ export class RouteService {
         );
         const dayInfo = getZonedDayInfo(idx?.agencyTimezone, minMs);
         const activeTodaySet = idx
-          ? getActiveServiceIdsForDate(idx, dayInfo.today, dayInfo.weekdayIdx)
+          ? getActiveServiceIdsWithFallback(idx, dayInfo.today, dayInfo.weekdayIdx)
           : null;
         let schedByStop: Map<string, Map<string, StaticStopArrivalEntry>> | null = null;
         if (stopSet.size > 0 && cfg.staticGtfsUrl && !cfg.staticGtfsUrl.startsWith('http://localhost')) {
@@ -3535,97 +3537,140 @@ export class RouteService {
             midnightEpochMs: number;
             activeServices: Set<string> | null;
             isNextDay: boolean;
+            yyyymmdd: string;
+            weekdayIdx: number;
           }> = [
             {
               midnightEpochMs: dayInfo.midnightEpochMs,
               activeServices: activeTodaySet,
               isNextDay: false,
+              yyyymmdd: dayInfo.today,
+              weekdayIdx: dayInfo.weekdayIdx,
             },
           ];
           if (maxMs > dayInfo.midnightEpochMs + 82_800_000) {
             daySpecs.push({
               midnightEpochMs: dayInfo.tomorrowMidnightEpochMs,
-              activeServices: idx ? getActiveServiceIdsForDate(idx, dayInfo.tomorrow, dayInfo.tomorrowWeekdayIdx) : null,
+              activeServices: idx ? getActiveServiceIdsWithFallback(idx, dayInfo.tomorrow, dayInfo.tomorrowWeekdayIdx) : null,
               isNextDay: true,
+              yyyymmdd: dayInfo.tomorrow,
+              weekdayIdx: dayInfo.tomorrowWeekdayIdx,
             });
           }
 
-          for (const { midnightEpochMs, activeServices, isNextDay } of daySpecs) {
+          const scanStopTrips = (
+            st: MapStopPin & { distanceMeters: number },
+            sid: string,
+            byTrip: Map<string, StaticStopArrivalEntry>,
+            midnightEpochMs: number,
+            activeServices: Set<string> | null,
+            isNextDay: boolean,
+          ): number => {
+            let added = 0;
+            for (const [tid, entry] of byTrip) {
+              if (isNextDay && entry.sec >= 86400) continue;
+              // BusOne/Italo GTFS embeds multi-train transfers (e.g. NTV-9955-8995 = 9955/8995) as
+              // single synthetic trips; skip them so RAPTOR composes the real transfer from individual trains.
+              if (/^NTV-\d{3,5}-\d{3,5}(?:-|$)/i.test(tid.trim())) continue;
+              const tMeta = idx?.trips.get(tid);
+              if (activeServices && (!tMeta?.serviceId || !activeServices.has(tMeta.serviceId))) {
+                continue;
+              }
+              const schedMs = midnightEpochMs + entry.sec * 1000;
+              const applyLive =
+                isLiveQueryWindow && !isNextDay && schedMs <= effectiveDepMs + 8 * 3600_000;
+              const tuEntry = applyLive ? tuFeed?.byTripId.get(tid) : undefined;
+              if (tuEntry?.isCancelled) continue;
+              const tuMatch = tuEntry?.stopUpdates.find((u) => u.stopId === sid);
+              const rawDelaySec = tuMatch?.delaySec ?? tuEntry?.delaySec;
+              const delaySec =
+                typeof rawDelaySec === 'number' && Math.abs(rawDelaySec) <= 4 * 3600
+                  ? rawDelaySec
+                  : undefined;
+              const validTuArr =
+                tuMatch?.arrivalTimeMs !== undefined &&
+                Math.abs(tuMatch.arrivalTimeMs - schedMs) <= 4 * 3600_000
+                  ? tuMatch.arrivalTimeMs
+                  : undefined;
+              const rtMs =
+                validTuArr ??
+                (typeof delaySec === 'number' ? schedMs + delaySec * 1000 : schedMs);
+              // Keep window slightly generous on scheduledMs too so we detect missed-because-early runs
+              if (rtMs < minMs && schedMs < minMs) continue;
+              if (rtMs > maxMs + 30 * 60_000) continue;
+              if (rtMs > maxMs && schedMs > maxMs) continue;
+
+              const rMeta = tMeta?.routeId ? idx?.routes.get(tMeta.routeId) : undefined;
+              const rawShort = rMeta?.shortName || tMeta?.routeId || '?';
+              const classified = cfg.classify ? cfg.classify(rawShort, rMeta?.longName || '', rMeta?.routeType) : undefined;
+              const line = classified?.cleanRoute || rawShort;
+              const vType = classified?.type ?? st.vehicleType ?? cfg.defaultType;
+              const liveV = applyLive ? vehiclesByTrip.get(tid) : undefined;
+              const isTrainMode = vType === 'train' || liveV?.type === 'train' || cfg.defaultType === 'train';
+              const rawTrainNum = isTrainMode ? extractRailTrainNumber(tid, liveV?.id) : undefined;
+              const displayLine =
+                rawTrainNum && /^(RV|FR|FA|FB|IC|ICN|EC|EN|SFM|REG|R)$/i.test(line.trim()) && !line.includes(rawTrainNum)
+                  ? `${line.trim().toUpperCase()} ${rawTrainNum}`
+                  : line;
+              const k = `${sid}|${tid}|${schedMs}`;
+              if (seenFeedTripStop.has(k)) continue;
+              seenFeedTripStop.add(k);
+              seenFeedTripStop.add(`${sid}|${tid}`);
+
+              const candidate: SchedStopHit = {
+                stop: st,
+                feedId,
+                cfg,
+                tripId: tid,
+                routeId: tMeta?.routeId || rawShort,
+                line: displayLine,
+                operator: liveV?.meta?.operator || cfg.operator,
+                vehicleType: liveV?.type ?? vType,
+                headsign: tMeta?.headsign || rMeta?.longName || '',
+                timeMs: rtMs,
+                scheduledMs: schedMs,
+                delaySec,
+                seq: entry.seq,
+                isLive: Boolean(liveV || (tuEntry && (delaySec !== undefined || validTuArr !== undefined))),
+                vehicleId: liveV?.id,
+                shapeId: tMeta?.shapeId,
+              };
+              if (filterUrbanLongDistance && isLongDistanceRailLine(candidate.feedId, candidate.line, candidate.vehicleType)) {
+                continue;
+              }
+              if (!applyLive || applyRailLiveHint(candidate)) {
+                hits.push(candidate);
+                added++;
+              }
+            }
+            return added;
+          };
+
+          for (const daySpec of daySpecs) {
+            const expiredSvcs =
+              daySpec.activeServices !== null && idx
+                ? getExpiredSubscheduleServiceIds(idx, daySpec.yyyymmdd, daySpec.weekdayIdx)
+                : null;
             for (const [sid, byTrip] of schedByStop) {
               const st = stopMap.get(sid);
               if (!st) continue;
-              for (const [tid, entry] of byTrip) {
-                if (isNextDay && entry.sec >= 86400) continue;
-                // BusOne/Italo GTFS embeds multi-train transfers (e.g. NTV-9955-8995 = 9955/8995) as
-                // single synthetic trips; skip them so RAPTOR composes the real transfer from individual trains.
-                if (/^NTV-\d{3,5}-\d{3,5}(?:-|$)/i.test(tid.trim())) continue;
-                const tMeta = idx?.trips.get(tid);
-                if (activeServices && (!tMeta?.serviceId || !activeServices.has(tMeta.serviceId))) {
-                  continue;
-                }
-                const schedMs = midnightEpochMs + entry.sec * 1000;
-                const applyLive =
-                  isLiveQueryWindow && !isNextDay && schedMs <= effectiveDepMs + 8 * 3600_000;
-                const tuEntry = applyLive ? tuFeed?.byTripId.get(tid) : undefined;
-                if (tuEntry?.isCancelled) continue;
-                const tuMatch = tuEntry?.stopUpdates.find((u) => u.stopId === sid);
-                const rawDelaySec = tuMatch?.delaySec ?? tuEntry?.delaySec;
-                const delaySec =
-                  typeof rawDelaySec === 'number' && Math.abs(rawDelaySec) <= 4 * 3600
-                    ? rawDelaySec
-                    : undefined;
-                const validTuArr =
-                  tuMatch?.arrivalTimeMs !== undefined &&
-                  Math.abs(tuMatch.arrivalTimeMs - schedMs) <= 4 * 3600_000
-                    ? tuMatch.arrivalTimeMs
-                    : undefined;
-                const rtMs =
-                  validTuArr ??
-                  (typeof delaySec === 'number' ? schedMs + delaySec * 1000 : schedMs);
-                // Keep window slightly generous on scheduledMs too so we detect missed-because-early runs
-                if (rtMs < minMs && schedMs < minMs) continue;
-                if (rtMs > maxMs + 30 * 60_000) continue;
-                if (rtMs > maxMs && schedMs > maxMs) continue;
-
-                const rMeta = tMeta?.routeId ? idx?.routes.get(tMeta.routeId) : undefined;
-                const rawShort = rMeta?.shortName || tMeta?.routeId || '?';
-                const classified = cfg.classify ? cfg.classify(rawShort, rMeta?.longName || '', rMeta?.routeType) : undefined;
-                const line = classified?.cleanRoute || rawShort;
-                const vType = classified?.type ?? st.vehicleType ?? cfg.defaultType;
-                const liveV = applyLive ? vehiclesByTrip.get(tid) : undefined;
-                const isTrainMode = vType === 'train' || liveV?.type === 'train' || cfg.defaultType === 'train';
-                const rawTrainNum = isTrainMode ? extractRailTrainNumber(tid, liveV?.id) : undefined;
-                const displayLine =
-                  rawTrainNum && /^(RV|FR|FA|FB|IC|ICN|EC|EN|SFM|REG|R)$/i.test(line.trim()) && !line.includes(rawTrainNum)
-                    ? `${line.trim().toUpperCase()} ${rawTrainNum}`
-                    : line;
-                const k = `${sid}|${tid}|${schedMs}`;
-                if (seenFeedTripStop.has(k)) continue;
-                seenFeedTripStop.add(k);
-                seenFeedTripStop.add(`${sid}|${tid}`);
-
-                const candidate: SchedStopHit = {
-                  stop: st,
-                  feedId,
-                  cfg,
-                  tripId: tid,
-                  routeId: tMeta?.routeId || rawShort,
-                  line: displayLine,
-                  operator: liveV?.meta?.operator || cfg.operator,
-                  vehicleType: liveV?.type ?? vType,
-                  headsign: tMeta?.headsign || rMeta?.longName || '',
-                  timeMs: rtMs,
-                  scheduledMs: schedMs,
-                  delaySec,
-                  seq: entry.seq,
-                  isLive: Boolean(liveV || (tuEntry && (delaySec !== undefined || validTuArr !== undefined))),
-                  vehicleId: liveV?.id,
-                  shapeId: tMeta?.shapeId,
-                };
-                if (filterUrbanLongDistance && isLongDistanceRailLine(candidate.feedId, candidate.line, candidate.vehicleType)) {
-                  continue;
-                }
-                if (!applyLive || applyRailLiveHint(candidate)) hits.push(candidate);
+              const added = scanStopTrips(
+                st,
+                sid,
+                byTrip,
+                daySpec.midnightEpochMs,
+                daySpec.activeServices,
+                daySpec.isNextDay,
+              );
+              if (added === 0 && expiredSvcs && expiredSvcs.size > 0) {
+                scanStopTrips(
+                  st,
+                  sid,
+                  byTrip,
+                  daySpec.midnightEpochMs,
+                  expiredSvcs,
+                  daySpec.isNextDay,
+                );
               }
             }
           }
@@ -5999,7 +6044,7 @@ export class RouteService {
 
     const dayInfo = getZonedDayInfo(idx?.agencyTimezone, now);
     const activeToday = idx
-      ? getActiveServiceIdsForDate(idx, dayInfo.today, dayInfo.weekdayIdx)
+      ? getActiveServiceIdsWithFallback(idx, dayInfo.today, dayInfo.weekdayIdx)
       : null;
 
     // Collect trips passing through contextual filterStopIds from stopScheduleCache if populated
@@ -7068,31 +7113,14 @@ export class RouteService {
         if (stopSchedules.size === 0) continue;
 
         const dayInfo = getZonedDayInfo(staticIdx?.agencyTimezone, now);
-        let activeToday = staticIdx
-          ? getActiveServiceIdsForDate(staticIdx, dayInfo.today, dayInfo.weekdayIdx)
+        const activeToday = staticIdx
+          ? getActiveServiceIdsWithFallback(staticIdx, dayInfo.today, dayInfo.weekdayIdx)
           : null;
-        if (
-          activeToday &&
-          activeToday.size === 0 &&
-          staticIdx?.calendar &&
-          staticIdx.calendar.size > 0
-        ) {
-          const allExpired = Array.from(staticIdx.calendar.values()).every(
-            (c) => c.endDate < dayInfo.today,
-          );
-          if (allExpired) {
-            const fallback = new Set<string>();
-            for (const [sid, cal] of staticIdx.calendar) {
-              if (cal.days[dayInfo.weekdayIdx]) fallback.add(sid);
-            }
-            if (fallback.size > 0) activeToday = fallback;
-          }
-        }
         const activeYesterday = staticIdx
-          ? getActiveServiceIdsForDate(staticIdx, dayInfo.yesterday, dayInfo.yesterdayWeekdayIdx)
+          ? getActiveServiceIdsWithFallback(staticIdx, dayInfo.yesterday, dayInfo.yesterdayWeekdayIdx)
           : null;
         const activeTomorrow = staticIdx
-          ? getActiveServiceIdsForDate(staticIdx, dayInfo.tomorrow, dayInfo.tomorrowWeekdayIdx)
+          ? getActiveServiceIdsWithFallback(staticIdx, dayInfo.tomorrow, dayInfo.tomorrowWeekdayIdx)
           : null;
 
         const resolveSchedEpoch = (tripId: string, sec: number): number | null => {
