@@ -488,7 +488,6 @@ function VehicleLayerImpl({
         map.addSource(VEHICLES_SRC, {
           type: 'geojson',
           data: EMPTY_FC,
-          promoteId: 'pickId',
           maxzoom: 14,
           buffer: 32,
         });
@@ -497,7 +496,6 @@ function VehicleLayerImpl({
         map.addSource(CONES_SRC, {
           type: 'geojson',
           data: EMPTY_FC,
-          promoteId: 'pickId',
           maxzoom: 14,
           buffer: 32,
         });
@@ -1521,18 +1519,10 @@ function VehicleLayerImpl({
         onLiveTelemetryRef.current?.(null);
       }
 
-      syncGeoJsonIncremental(vehiclesSrc, vehicleFeatures, vehicleDiffState, (f) => {
-        const g = (f.geometry as GeoJSON.Point).coordinates;
-        const p = f.properties!;
-        return `${g[0].toFixed(6)}|${g[1].toFixed(6)}|${p.mode}|${p.isSelected}|${p.spriteId}|${Math.round((p.heading ?? 0) * 2)}|${Math.round((p.iconScale ?? 1) * 100)}|${Math.round((p.badgeRadius ?? 0) * 10)}|${p.badgeText ?? ''}|${p.dotSize ?? 0}|${p.color ?? ''}|${p.label ?? ''}|${p.priority ?? 0}`;
-      });
+      vehiclesSrc.setData({ type: 'FeatureCollection', features: vehicleFeatures });
       if (coneFeatures.length > 0 || hadCones) {
         hadCones = coneFeatures.length > 0;
-        syncGeoJsonIncremental(conesSrc, coneFeatures, coneDiffState, (f) => {
-          const g = (f.geometry as GeoJSON.Point).coordinates;
-          const p = f.properties!;
-          return `${g[0].toFixed(6)}|${g[1].toFixed(6)}|${p.coneId}|${Math.round((p.heading ?? 0) * 2)}|${Math.round((p.coneScale ?? 1) * 100)}`;
-        });
+        conesSrc.setData({ type: 'FeatureCollection', features: coneFeatures });
       }
       if (models3dSrc && (models3dFeatures.length > 0 || had3dModels)) {
         had3dModels = models3dFeatures.length > 0;
