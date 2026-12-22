@@ -1,4 +1,4 @@
-import { useEffect, useRef } from 'react';
+import { memo, useEffect, useRef } from 'react';
 import type {
   DataDrivenPropertyValueSpecification,
   GeoJSONSource,
@@ -162,7 +162,7 @@ export function buildPlannedRouteGeoJson(
   };
 }
 
-export function PlannedRouteLayer({ map, from, to, option }: PlannedRouteLayerProps) {
+function PlannedRouteLayerImpl({ map, from, to, option }: PlannedRouteLayerProps) {
   const linesRef = useRef<GeoJSON.FeatureCollection>(EMPTY_FC);
   const pointsRef = useRef<GeoJSON.FeatureCollection>(EMPTY_FC);
 
@@ -304,6 +304,25 @@ export function PlannedRouteLayer({ map, from, to, option }: PlannedRouteLayerPr
     const setup = () => {
       ensureLayers();
     };
+    const handleStyleData = () => {
+      try {
+        if (!map.getStyle()) return;
+        if (
+          map.getSource(PLAN_LINES_SRC) &&
+          map.getSource(PLAN_POINTS_SRC) &&
+          map.getLayer(LAYER_WALK) &&
+          map.getLayer(LAYER_MAIN_CASING) &&
+          map.getLayer(LAYER_MAIN_FILL) &&
+          map.getLayer(LAYER_POINTS) &&
+          map.getLayer(LAYER_POINT_LABELS)
+        ) {
+          return;
+        }
+        ensureLayers();
+      } catch {
+        // Ignore mid-teardown style calls
+      }
+    };
     const onIdleEnsure = () => {
       if (!map.getLayer(LAYER_MAIN_FILL) || !map.getSource(PLAN_LINES_SRC)) {
         ensureLayers();
@@ -314,13 +333,13 @@ export function PlannedRouteLayer({ map, from, to, option }: PlannedRouteLayerPr
       ensureLayers();
     }
     map.on('style.load', setup);
-    map.on('styledata', setup);
+    map.on('styledata', handleStyleData);
     map.on('load', setup);
     map.on('idle', onIdleEnsure);
 
     return () => {
       map.off('style.load', setup);
-      map.off('styledata', setup);
+      map.off('styledata', handleStyleData);
       map.off('load', setup);
       map.off('idle', onIdleEnsure);
       safeRemoveLayer(map, LAYER_POINT_LABELS);
@@ -336,3 +355,5 @@ export function PlannedRouteLayer({ map, from, to, option }: PlannedRouteLayerPr
 
   return null;
 }
+
+export const PlannedRouteLayer = memo(PlannedRouteLayerImpl);

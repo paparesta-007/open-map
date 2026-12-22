@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { memo, useEffect, useRef, useState } from 'react';
 import type { GeoJSONSource, Map as MapLibreMap } from 'maplibre-gl';
 import { fetchAirportsInBounds } from '../hooks/useAirportBoard';
 import type { AirportPin, BoundingBox } from '../types';
@@ -30,7 +30,7 @@ const EMPTY_FC: GeoJSON.FeatureCollection = {
   features: [],
 };
 
-export function AirportLayer({
+function AirportLayerImpl({
   map,
   bbox,
   altitude,
@@ -162,3 +162,5 @@ export function AirportLayer({
 
   return null;
 }
+
+export const AirportLayer = memo(AirportLayerImpl);

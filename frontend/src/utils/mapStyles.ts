@@ -210,7 +210,7 @@ export async function resolveMapLibreStyle(mode: MapStyle): Promise<StyleSpecifi
         'esri-satellite': {
           type: 'raster',
           tiles: [ESRI_SATELLITE_TILES],
-          tileSize: 256,
+          tileSize: typeof window !== 'undefined' && (window.devicePixelRatio || 1) >= 2 ? 128 : 256,
           maxzoom: 19,
           attribution: 'Tiles © Esri World Imagery • Labels © OpenFreeMap',
         },
@@ -380,7 +380,7 @@ export function safeRemoveSource(map: MapLibreMap, sourceId: string): void {
 
 export function applyLightGlobeAtmosphere(map: MapLibreMap): void {
   try {
-    map.setProjection({ type: 'globe' });
+    syncProjectionForZoom(map);
     map.setSky({
       'sky-color': '#F5F5F4',
       'sky-horizon-blend': 0.55,
@@ -392,5 +392,174 @@ export function applyLightGlobeAtmosphere(map: MapLibreMap): void {
     });
   } catch {
     // Graceful no-op on partial/mock Map instances
+  }
+}
+
+const CUSTOM_OVERLAY_PREFIXES = [
+  'overlay-anchor-',
+  'vehicles-',
+  'stops-',
+  'airports-',
+  'airport-',
+  'fuel-',
+  'parking-',
+  'micromobility-',
+  'webcam-',
+  'everyday-',
+  'route-',
+  'planned-route-',
+  'selected-place-',
+  'esri-satellite',
+];
+
+const projectionModeByMap = new WeakMap<MapLibreMap, 'globe' | 'mercator'>();
+
+/**
+ * Switches MapLibre projection between 'globe' (world/continent view) and 'mercator'
+ * (regional/street view) with hysteresis to avoid thrashing and improve crispness & FPS.
+ */
+export function syncProjectionForZoom(map: MapLibreMap): void {
+  try {
+    const z = map.getZoom();
+    const current = projectionModeByMap.get(map);
+    if (z >= 6.8 && current !== 'mercator') {
+      projectionModeByMap.set(map, 'mercator');
+      map.setProjection({ type: 'mercator' });
+    } else if (z <= 6.2 && current !== 'globe') {
+      projectionModeByMap.set(map, 'globe');
+      map.setProjection({ type: 'globe' });
+    }
+  } catch {
+    // Ignore on partial/mock maps
+  }
+}
+
+interface SatelliteSnapshot {
+  hiddenBaseLayerIds: string[];
+  originalSymbolPaint: Array<{
+    layerId: string;
+    haloColor: unknown;
+    haloWidth: unknown;
+    haloBlur: unknown;
+  }>;
+  applied: boolean;
+}
+
+const satelliteSnapshotByMap = new WeakMap<MapLibreMap, SatelliteSnapshot>();
+
+/**
+ * Zero-rebuild instant toggle between base vector map and Esri World Imagery satellite.
+ * Avoids destructive `map.setStyle()` so all overlay sources, layers, and sprites stay alive.
+ */
+export function applySatelliteModeOnMap(map: MapLibreMap, isSatellite: boolean): void {
+  try {
+    const style = map.getStyle();
+    if (!style || !Array.isArray(style.layers)) return;
+
+    let snap = satelliteSnapshotByMap.get(map);
+    if (!snap) {
+      const hiddenBaseLayerIds: string[] = [];
+      const originalSymbolPaint: SatelliteSnapshot['originalSymbolPaint'] = [];
+      for (const layer of style.layers) {
+        const id = layer.id;
+        if (CUSTOM_OVERLAY_PREFIXES.some((p) => id.startsWith(p))) continue;
+        if (id === 'building-3d' || layer.type === 'fill-extrusion') continue;
+        if (layer.type === 'symbol') {
+          const p = (layer.paint ?? {}) as Record<string, unknown>;
+          originalSymbolPaint.push({
+            layerId: id,
+            haloColor: p['text-halo-color'],
+            haloWidth: p['text-halo-width'],
+            haloBlur: p['text-halo-blur'],
+          });
+          continue;
+        }
+        if (id.includes('boundary')) continue;
+        hiddenBaseLayerIds.push(id);
+      }
+      snap = { hiddenBaseLayerIds, originalSymbolPaint, applied: false };
+      satelliteSnapshotByMap.set(map, snap);
+    }
+
+    if (isSatellite) {
+      if (!map.getSource('esri-satellite')) {
+        const tileSize =
+          typeof window !== 'undefined' && (window.devicePixelRatio || 1) >= 2 ? 128 : 256;
+        map.addSource('esri-satellite', {
+          type: 'raster',
+          tiles: [ESRI_SATELLITE_TILES],
+          tileSize,
+          maxzoom: 19,
+          attribution: 'Tiles © Esri World Imagery • Labels © OpenFreeMap',
+        });
+      }
+      if (!map.getLayer('esri-satellite-base')) {
+        const beforeLayer = style.layers.find(
+          (l) =>
+            !CUSTOM_OVERLAY_PREFIXES.some((p) => l.id.startsWith(p)) &&
+            (l.type === 'symbol' || l.id.includes('boundary')),
+        );
+        const firstAnchor = style.layers.find((l) => l.id.startsWith('overlay-anchor-'));
+        const beforeId = beforeLayer?.id ?? firstAnchor?.id;
+        map.addLayer(
+          {
+            id: 'esri-satellite-base',
+            type: 'raster',
+            source: 'esri-satellite',
+            layout: { visibility: 'visible' },
+            paint: {
+              'raster-saturation': -0.08,
+              'raster-contrast': 0.04,
+            },
+          },
+          beforeId,
+        );
+      } else {
+        map.setLayoutProperty('esri-satellite-base', 'visibility', 'visible');
+      }
+
+      for (const id of snap.hiddenBaseLayerIds) {
+        if (map.getLayer(id)) {
+          map.setLayoutProperty(id, 'visibility', 'none');
+        }
+      }
+      for (const item of snap.originalSymbolPaint) {
+        if (!map.getLayer(item.layerId)) continue;
+        map.setPaintProperty(item.layerId, 'text-halo-color', 'rgba(255,255,255,0.94)');
+        map.setPaintProperty(item.layerId, 'text-halo-width', 1.6);
+        map.setPaintProperty(item.layerId, 'text-halo-blur', 0.5);
+      }
+      snap.applied = true;
+    } else if (snap.applied) {
+      if (map.getLayer('esri-satellite-base')) {
+        map.setLayoutProperty('esri-satellite-base', 'visibility', 'none');
+      }
+      for (const id of snap.hiddenBaseLayerIds) {
+        if (map.getLayer(id)) {
+          map.setLayoutProperty(id, 'visibility', 'visible');
+        }
+      }
+      for (const item of snap.originalSymbolPaint) {
+        if (!map.getLayer(item.layerId)) continue;
+        map.setPaintProperty(
+          item.layerId,
+          'text-halo-color',
+          (item.haloColor ?? 'rgba(255,255,255,0.85)') as string,
+        );
+        map.setPaintProperty(
+          item.layerId,
+          'text-halo-width',
+          (item.haloWidth ?? 1.0) as number,
+        );
+        map.setPaintProperty(
+          item.layerId,
+          'text-halo-blur',
+          (item.haloBlur ?? 0.5) as number,
+        );
+      }
+      snap.applied = false;
+    }
+  } catch {
+    // Graceful no-op while style transitions
   }
 }

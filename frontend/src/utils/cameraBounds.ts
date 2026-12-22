@@ -88,3 +88,50 @@ export function computeCameraBounds(map: maplibregl.Map): {
     altitude,
   };
 }
+
+/**
+ * Returns tight viewport bounds (+padRatio margin, no 0.45° aviation minimum)
+ * for urban POI / parking / fuel / micromobility layers so offscreen data is not fetched.
+ */
+export function getTightViewportBounds(
+  map: maplibregl.Map | null | undefined,
+  fallbackBBox: BoundingBox,
+  padRatio = 0.2,
+): BoundingBox {
+  if (!map) return fallbackBBox;
+  try {
+    const b = map.getBounds();
+    if (!b) return fallbackBBox;
+    const south = b.getSouth();
+    const north = b.getNorth();
+    const west = b.getWest();
+    const east = b.getEast();
+    if (
+      !Number.isFinite(south) ||
+      !Number.isFinite(north) ||
+      !Number.isFinite(west) ||
+      !Number.isFinite(east)
+    ) {
+      return fallbackBBox;
+    }
+    const latPad = Math.max(0.005, (north - south) * padRatio);
+    const rawLonSpan = west <= east ? east - west : 360 - west + east;
+    const lonPad = Math.max(0.006, rawLonSpan * padRatio);
+    if (rawLonSpan + lonPad * 2 >= 340) {
+      return {
+        minLat: clampNumber(south - latPad, -85, 85),
+        maxLat: clampNumber(north + latPad, -85, 85),
+        minLon: -180,
+        maxLon: 180,
+      };
+    }
+    return {
+      minLat: clampNumber(south - latPad, -85, 85),
+      maxLat: clampNumber(north + latPad, -85, 85),
+      minLon: normalizeLonDeg(west - lonPad),
+      maxLon: normalizeLonDeg(east + lonPad),
+    };
+  } catch {
+    return fallbackBBox;
+  }
+}

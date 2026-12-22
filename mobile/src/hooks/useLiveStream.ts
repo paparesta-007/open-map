@@ -148,9 +148,12 @@ export function useLiveStream({
       : null;
 
     const filtered: VehicleRecord[] = [];
-    let hashCounter = 0;
     for (const v of all) {
-      hashCounter = (hashCounter + 17) % 100;
+      let hash = 0;
+      for (let hi = 0; hi < v.id.length; hi++) {
+        hash = ((hash << 5) - hash + v.id.charCodeAt(hi)) | 0;
+      }
+      const detHash = Math.abs(hash) % 100;
       const isSelected = selectedVehicleId === v.id;
       if (isolateSelectedVehicle && selectedVehicleId && !isSelected) continue;
       if (lineWhitelist && !isSelected && !lineWhitelist.has(v.id)) continue;
@@ -160,7 +163,7 @@ export function useLiveStream({
         record: v,
         altitude: altitudeM,
         hasPrimaryLongRange: enabledTypes.has('aircraft') || enabledTypes.has('train'),
-        hash: hashCounter,
+        hash: detHash,
         isSelected,
         isHovered: false,
         isExplicitlyWhitelisted: Boolean(lineWhitelist?.has(v.id)),
@@ -179,7 +182,7 @@ export function useLiveStream({
     bbox: bounds,
     altitude: Math.round(altitudeM),
     filters: subscribeFilters,
-    delta: trackingMode !== 'livesim',
+    delta: true,
   });
 
   const sendSubscribe = useCallback(() => {

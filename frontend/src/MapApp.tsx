@@ -73,6 +73,7 @@ import type {
   ParkingRecord,
   PlaceSearchResult,
   RegionPreset,
+  StopLineShape,
   StopSelection,
   TripLeg,
   TripModeFilter,
@@ -244,6 +245,37 @@ function IsolatedHoverTooltip({
   return <HoverTooltip info={info} />;
 }
 
+const EMPTY_ROUTE_SHAPES: StopLineShape[] = [];
+const EMPTY_EVERYDAY_LAYERS: EverydayLayerKey[] = [];
+
+function IsolatedTelemetryCard({
+  liveTelemetryListenerRef,
+  baseVehicle,
+  ...props
+}: {
+  liveTelemetryListenerRef: React.MutableRefObject<((v: VehicleRecord | null) => void) | null>;
+  baseVehicle: VehicleRecord;
+} & Omit<React.ComponentProps<typeof TelemetryCard>, 'vehicle'>) {
+  const [liveVehicle, setLiveVehicle] = useState<VehicleRecord | null>(null);
+
+  useEffect(() => {
+    setLiveVehicle(null);
+  }, [baseVehicle.id]);
+
+  useEffect(() => {
+    liveTelemetryListenerRef.current = setLiveVehicle;
+    return () => {
+      if (liveTelemetryListenerRef.current === setLiveVehicle) {
+        liveTelemetryListenerRef.current = null;
+      }
+    };
+  }, [liveTelemetryListenerRef]);
+
+  const activeVehicle =
+    liveVehicle && liveVehicle.id === baseVehicle.id ? liveVehicle : baseVehicle;
+  return <TelemetryCard {...props} vehicle={activeVehicle} />;
+}
+
 export interface MapAppProps {
   onNavigateHome?: () => void;
 }
@@ -314,7 +346,10 @@ export default function MapApp({ onNavigateHome }: MapAppProps = {}) {
   const [highlightedLineShape, setHighlightedLineShape] = useState<
     Array<[number, number]> | null
   >(null);
-  const [liveSelectedVehicle, setLiveSelectedVehicle] = useState<VehicleRecord | null>(null);
+  const liveTelemetryListenerRef = useRef<((v: VehicleRecord | null) => void) | null>(null);
+  const setLiveSelectedVehicle = useCallback((v: VehicleRecord | null) => {
+    liveTelemetryListenerRef.current?.(v);
+  }, []);
   const [fetchedSelectedVehicle, setFetchedSelectedVehicle] = useState<VehicleRecord | null>(null);
   const [fetchedTripRoute, setFetchedTripRoute] = useState<VehicleRouteDetails | null>(null);
   const selectedTripFallbackRef = useRef<TripSelectionFallback | null>(null);
@@ -833,7 +868,7 @@ export default function MapApp({ onNavigateHome }: MapAppProps = {}) {
         setSelectedMicromobility(null);
         setSelectedWebcam(null);
         setSelectedPlace(null);
-        setLiveSelectedVehicle((prev) => (prev && prev.id === effectiveId ? prev : null));
+        setLiveSelectedVehicle(null);
         setFetchedSelectedVehicle((prev) => (prev && prev.id === effectiveId ? prev : null));
         setFetchedTripRoute((prev) => (prev && prev.vehicleId === effectiveId ? prev : null));
         if (options?.flyTo && !effectiveId.startsWith('trip:')) {
@@ -2096,16 +2131,13 @@ export default function MapApp({ onNavigateHome }: MapAppProps = {}) {
 
   const selectedVehicle = useMemo(() => {
     if (!selectedId) return null;
-    if (liveSelectedVehicle && liveSelectedVehicle.id === selectedId) {
-      return liveSelectedVehicle;
-    }
     return (
       vehicleMap.get(selectedId) ??
       (fetchedSelectedVehicle && fetchedSelectedVehicle.id === selectedId
         ? fetchedSelectedVehicle
         : null)
     );
-  }, [selectedId, liveSelectedVehicle, vehicleMap, fetchedSelectedVehicle]);
+  }, [selectedId, vehicleMap, fetchedSelectedVehicle]);
 
   const vehiclesForLayer = useMemo(() => {
     if (
@@ -2244,7 +2276,7 @@ export default function MapApp({ onNavigateHome }: MapAppProps = {}) {
                   ? null
                   : highlightedLineShape
               }
-              stationRouteShapes={plannerOpen ? [] : effectiveRouteShapes}
+              stationRouteShapes={plannerOpen ? EMPTY_ROUTE_SHAPES : effectiveRouteShapes}
               hasFocusedStopLine={
                 !plannerOpen && Boolean(isLineTimetableActive || selectedStopLine)
               }
@@ -2301,7 +2333,7 @@ export default function MapApp({ onNavigateHome }: MapAppProps = {}) {
               map={map}
               bbox={cameraBBox}
               altitude={cameraAltitude}
-              activeLayers={isLineIsolated ? [] : everydayLayers}
+              activeLayers={isLineIsolated ? EMPTY_EVERYDAY_LAYERS : everydayLayers}
               essentialsSubfilter={essentialsSubfilter}
               selectedPoiId={selectedEverydayPoi?.id ?? null}
               onPoisCache={handleEverydayPoisCache}
@@ -2457,8 +2489,9 @@ export default function MapApp({ onNavigateHome }: MapAppProps = {}) {
       )}
 
       {selectedVehicle && (
-        <TelemetryCard
-          vehicle={selectedVehicle}
+        <IsolatedTelemetryCard
+          liveTelemetryListenerRef={liveTelemetryListenerRef}
+          baseVehicle={selectedVehicle}
           route={selectedRoute}
           routeLoading={routeLoading}
           followSelected={followSelected}

@@ -309,7 +309,7 @@ export class ClientGateway {
 
       for (let i = 0; i < vehicles.length; i++) {
         const v = vehicles[i];
-        const fp = `${v.updatedAt}|${Math.round(v.lat * 1e5)}|${Math.round(v.lon * 1e5)}|${Math.round(v.heading ?? 0)}|${Math.round(v.speed ?? 0)}|${v.callsign}`;
+        const fp = `${Math.round(v.lat * 1e5)}|${Math.round(v.lon * 1e5)}|${Math.round(v.heading ?? 0)}|${Math.round(v.speed ?? 0)}|${v.callsign}|${v.meta?.routeId ?? ''}`;
         nextFingerprints.set(v.id, fp);
         if (prevMap && prevMap.get(v.id) !== fp) {
           upserted.push(v);

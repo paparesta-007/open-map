@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { memo, useEffect, useRef, useState } from 'react';
 import type { GeoJSONSource, Map as MapLibreMap, SymbolLayerSpecification } from 'maplibre-gl';
 import { snapBBoxToGrid } from '../utils/bboxSnap';
 import { API_HTTP_BASE } from '../hooks/useStopArrivals';
@@ -10,7 +10,7 @@ import {
   safeRemoveSource,
 } from '../utils/mapStyles';
 import { selectFuelStationsForAltitude } from '../utils/fuelDensity';
-import { ensureFuelBrandSprite, ensureStaticMapSprites } from '../utils/vehicleIcons';
+import { ensureFuelBrandSprite, ensureFuelPinSprite } from '../utils/vehicleIcons';
 import { fetchOverpassFuelFallback } from '../../../shared/utils/fuelFallback';
 
 const FUEL_VISIBLE_ALTITUDE_M = 45_000;
@@ -130,7 +130,7 @@ function formatFuelLabelParts(
   };
 }
 
-export function FuelLayer({
+function FuelLayerImpl({
   map,
   bbox,
   altitude,
@@ -333,7 +333,7 @@ export function FuelLayer({
     fcRef.current = { type: 'FeatureCollection', features };
     try {
       if (!map.getStyle()) return;
-      ensureStaticMapSprites(map);
+      ensureFuelPinSprite(map);
       ensureOverlayAnchors(map);
       if (!map.getSource(FUEL_SOURCE_ID)) {
         map.addSource(FUEL_SOURCE_ID, {
@@ -374,7 +374,7 @@ export function FuelLayer({
     const syncLayers = () => {
       try {
         if (!map.getStyle()) return;
-        ensureStaticMapSprites(map);
+        ensureFuelPinSprite(map);
         ensureOverlayAnchors(map);
 
         if (!map.getSource(FUEL_SOURCE_ID)) {
@@ -425,3 +425,5 @@ export function FuelLayer({
 
   return null;
 }
+
+export const FuelLayer = memo(FuelLayerImpl);

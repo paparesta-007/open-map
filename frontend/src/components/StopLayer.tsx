@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { memo, useCallback, useEffect, useRef, useState } from 'react';
 import type { GeoJSONSource, LayerSpecification, Map as MapLibreMap } from 'maplibre-gl';
 import { snapBBoxToGrid } from '../utils/bboxSnap';
 import type { BoundingBox, MapStopPin } from '../types';
@@ -123,7 +123,7 @@ const EMPTY_FC: GeoJSON.FeatureCollection = {
   features: [],
 };
 
-export function StopLayer({ map, bbox, altitude, selectedStopId, visible = true }: StopLayerProps) {
+function StopLayerImpl({ map, bbox, altitude, selectedStopId, visible = true }: StopLayerProps) {
   const [stops, setStops] = useState<MapStopPin[]>([]);
   const fcRef = useRef<GeoJSON.FeatureCollection>(EMPTY_FC);
   const fetchedCacheRef = useRef<{
@@ -134,6 +134,7 @@ export function StopLayer({ map, bbox, altitude, selectedStopId, visible = true 
   } | null>(null);
   const lastPrewarmRef = useRef<{ key: string; at: number } | null>(null);
   const zoomModeRef = useRef<'all' | 'rail' | 'hidden' | null>(null);
+  const lastStopRenderSigRef = useRef<string>('');
 
   useEffect(() => {
     if (altitude > RAIL_STATION_MAX_ALTITUDE_M) {
@@ -355,6 +356,11 @@ export function StopLayer({ map, bbox, altitude, selectedStopId, visible = true 
     // thin deterministically at wider zoom without ever flipping winners on tiny pans.
     const zoom = map.getZoom();
     const gridZoom = Math.max(8, Math.floor(zoom));
+    const renderSig = `${visible ? 1 : 0}|${gridZoom}|${showStreetLabels ? 1 : 0}|${showRailLabels ? 1 : 0}|${selectedStopId ?? ''}|${stops.length}|${stops[0]?.stopId ?? ''}|${stops[stops.length - 1]?.stopId ?? ''}`;
+    if (lastStopRenderSigRef.current === renderSig) {
+      return;
+    }
+    lastStopRenderSigRef.current = renderSig;
     const worldPx = 512 * Math.pow(2, gridZoom);
 
     type IndexedStop = {
@@ -363,6 +369,7 @@ export function StopLayer({ map, bbox, altitude, selectedStopId, visible = true 
       isSelected: boolean;
       score: number;
       cellKey: string;
+      rank: number;
     };
 
     const indexed: IndexedStop[] = stops.map((s, idx) => {
@@ -379,6 +386,7 @@ export function StopLayer({ map, bbox, altitude, selectedStopId, visible = true 
         isSelected,
         score: getStopHierarchyScore(s, isSelected),
         cellKey: `${cx},${cy}`,
+        rank: 0,
       };
     });
 
@@ -396,6 +404,9 @@ export function StopLayer({ map, bbox, altitude, selectedStopId, visible = true 
         if (arr.length > 1) {
           arr.sort((a, b) => b.score - a.score || a.stop.stopId.localeCompare(b.stop.stopId));
         }
+        for (let r = 0; r < arr.length; r++) {
+          arr[r].rank = r;
+        }
       }
     }
 
@@ -405,14 +416,10 @@ export function StopLayer({ map, bbox, altitude, selectedStopId, visible = true 
       const s = item.stop;
       const isSelected = item.isSelected;
 
-      let cellRank = 0;
-      if (crowdWeight > 0 && !isSelected) {
-        const cell = cells.get(item.cellKey);
-        if (cell && cell.length > 1) {
-          cellRank = cell.indexOf(item);
-        }
+      const cellRank = crowdWeight > 0 && !isSelected ? item.rank : 0;
+      if (crowdWeight > 0 && !isSelected && cellRank > 0) {
         // Deterministically thin crowded stop clusters at wider zoom so icons stay crisp and readable
-        if (cellRank > 0) continue;
+        continue;
       }
 
       const pickId = `stop::${encodeURIComponent(s.stopId)}::${encodeURIComponent(s.stopName)}::${encodeURIComponent(s.stopCode || '')}::${encodeURIComponent(s.feedId)}::${s.lat}::${s.lon}`;
@@ -517,6 +524,7 @@ export function StopLayer({ map, bbox, altitude, selectedStopId, visible = true 
   useEffect(() => {
     const onStyleLoad = () => {
       zoomModeRef.current = null;
+      lastStopRenderSigRef.current = '';
       syncLayers();
       syncZoomVisibility();
     };
@@ -537,3 +545,5 @@ export function StopLayer({ map, bbox, altitude, selectedStopId, visible = true 
 
   return null;
 }
+
+export const StopLayer = memo(StopLayerImpl);

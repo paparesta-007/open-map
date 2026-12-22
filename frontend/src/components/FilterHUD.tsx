@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState, type RefObject } from 'react';
+import { memo, useEffect, useMemo, useRef, useState, type RefObject } from 'react';
 import {
   Activity,
   AlertTriangle,
@@ -221,7 +221,7 @@ const SEARCH_TABS: Array<{ id: SearchTabId; label: string }> = [
   { id: 'more', label: 'Altro' },
 ];
 
-export function FilterHUD({
+function FilterHUDImpl({
   status,
   activeFilters,
   onToggleFilter,
@@ -2187,3 +2187,5 @@ export function FilterHUD({
     </>
   );
 }
+
+export const FilterHUD = memo(FilterHUDImpl);

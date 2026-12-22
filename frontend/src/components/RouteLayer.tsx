@@ -1,4 +1,4 @@
-import { useEffect, useRef } from 'react';
+import { memo, useEffect, useRef } from 'react';
 import type {
   DataDrivenPropertyValueSpecification,
   GeoJSONSource,
@@ -75,7 +75,7 @@ const EMPTY_FC: GeoJSON.FeatureCollection = {
   features: [],
 };
 
-export function RouteLayer({
+function RouteLayerImpl({
   map,
   vehicle,
   route,
@@ -485,3 +485,5 @@ export function RouteLayer({
 
   return null;
 }
+
+export const RouteLayer = memo(RouteLayerImpl);

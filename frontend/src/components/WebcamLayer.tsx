@@ -1,10 +1,10 @@
-import { useEffect, useRef, useState } from 'react';
+import { memo, useEffect, useRef, useState } from 'react';
 import type { GeoJSONSource, Map as MapLibreMap } from 'maplibre-gl';
 import { snapBBoxToGrid } from '../utils/bboxSnap';
 import { API_HTTP_BASE } from '../hooks/useStopArrivals';
 import type { BoundingBox, WebcamRecord, WebcamsResponse } from '../types';
 import { ensureOverlayAnchors, OVERLAY_ANCHORS } from '../utils/mapStyles';
-import { ensureStaticMapSprites } from '../utils/vehicleIcons';
+import { ensureWebcamSprite } from '../utils/vehicleIcons';
 
 const WEBCAM_SOURCE_ID = 'webcam-source';
 const WEBCAM_CLUSTERS_LAYER_ID = 'webcam-clusters-layer';
@@ -23,7 +23,7 @@ interface WebcamLayerProps {
   onWebcamsCache?: (webcams: WebcamRecord[]) => void;
 }
 
-export function WebcamLayer({
+function WebcamLayerImpl({
   map,
   visible,
   bbox,
@@ -105,7 +105,7 @@ export function WebcamLayer({
     fcRef.current = { type: 'FeatureCollection', features };
     try {
       if (!map.getStyle()) return;
-      ensureStaticMapSprites(map);
+      ensureWebcamSprite(map);
       ensureOverlayAnchors(map);
       const src = map.getSource(WEBCAM_SOURCE_ID) as GeoJSONSource | undefined;
       if (src) {
@@ -120,7 +120,7 @@ export function WebcamLayer({
     const syncLayers = () => {
       try {
         if (!map.getStyle()) return;
-        ensureStaticMapSprites(map);
+        ensureWebcamSprite(map);
         ensureOverlayAnchors(map);
 
         if (!map.getSource(WEBCAM_SOURCE_ID)) {
@@ -267,3 +267,5 @@ export function WebcamLayer({
 
   return null;
 }
+
+export const WebcamLayer = memo(WebcamLayerImpl);

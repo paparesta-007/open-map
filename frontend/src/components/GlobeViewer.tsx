@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { memo, useEffect, useRef, useState } from 'react';
 import maplibregl from 'maplibre-gl';
 import 'maplibre-gl/dist/maplibre-gl.css';
 import type {
@@ -11,9 +11,10 @@ import type {
 import { altitudeMetersToZoom, computeCameraBounds } from '../utils/cameraBounds';
 import {
   applyLightGlobeAtmosphere,
+  applySatelliteModeOnMap,
   ensureOverlayAnchors,
-  resolveMapLibreStyle,
   suppressBaseTransitPoisOnMap,
+  syncProjectionForZoom,
 } from '../utils/mapStyles';
 import { ensureStaticMapSprites } from '../utils/vehicleIcons';
 
@@ -135,7 +136,7 @@ function queryTopInteractivePickId(
   );
 }
 
-export function GlobeViewer({
+function GlobeViewerImpl({
   mapStyle,
   onMapStyleChange,
   onCameraChange,
@@ -210,6 +211,7 @@ export function GlobeViewer({
     const isTouchDevice =
       typeof window !== 'undefined' &&
       Boolean(window.matchMedia?.('(pointer: coarse)').matches);
+    const dpr = typeof window !== 'undefined' ? window.devicePixelRatio || 1 : 1;
     const map = new maplibregl.Map({
       container,
       style: 'https://tiles.openfreemap.org/styles/liberty',
@@ -218,8 +220,14 @@ export function GlobeViewer({
       pitch: appliedMapStyleRef.current === '3d' ? 48 : 0,
       bearing: 0,
       maxPitch: isInitialSatellite ? 0 : 75,
-      pixelRatio: Math.min(window.devicePixelRatio || 1, 3),
-      maxTileCacheSize: isTouchDevice ? 30 : 80,
+      pixelRatio: Math.min(dpr, 2),
+      canvasContextAttributes: {
+        antialias: !isTouchDevice && dpr <= 1.5,
+        powerPreference: 'high-performance',
+      },
+      validateStyle: import.meta.env.DEV,
+      refreshExpiredTiles: false,
+      maxTileCacheZoomLevels: isTouchDevice ? 3 : 5,
       fadeDuration: 0,
       cancelPendingTileRequestsWhileZooming: true,
       renderWorldCopies: false,
@@ -278,6 +286,9 @@ export function GlobeViewer({
       syncBuildingsWithPitch();
       ensureStaticMapSprites(map);
       ensureOverlayAnchors(map);
+      if (appliedMapStyleRef.current === 'satellite') {
+        applySatelliteModeOnMap(map, true);
+      }
     };
 
     map.on('style.load', handleStyleLoad);
@@ -285,6 +296,21 @@ export function GlobeViewer({
     map.on('pitchend', handlePitch);
 
     let debounceTimer: number | null = null;
+    let mapMovingTimer: number | null = null;
+    const handleMoveStart = () => {
+      if (mapMovingTimer !== null) {
+        window.clearTimeout(mapMovingTimer);
+        mapMovingTimer = null;
+      }
+      document.documentElement.classList.add('map-moving');
+    };
+    const handleMoveEndForBlur = () => {
+      if (mapMovingTimer !== null) window.clearTimeout(mapMovingTimer);
+      mapMovingTimer = window.setTimeout(() => {
+        mapMovingTimer = null;
+        document.documentElement.classList.remove('map-moving');
+      }, 120);
+    };
     const emitBounds = () => {
       if (debounceTimer !== null) window.clearTimeout(debounceTimer);
       debounceTimer = window.setTimeout(() => {
@@ -293,9 +319,17 @@ export function GlobeViewer({
         onCameraChangeRef.current(bbox, altitude);
       }, 150);
     };
+    const handleZoomEnd = () => {
+      if (!destroyed) syncProjectionForZoom(map);
+      emitBounds();
+    };
 
-    map.on('moveend', emitBounds);
-    map.on('zoomend', emitBounds);
+    map.on('movestart', handleMoveStart);
+    map.on('moveend', () => {
+      handleMoveEndForBlur();
+      emitBounds();
+    });
+    map.on('zoomend', handleZoomEnd);
     map.on('dragstart', () => {
       onUserPanStartRef.current?.();
     });
@@ -525,44 +559,46 @@ export function GlobeViewer({
     let lastHoverPickId: string | null = null;
     let lastHoverX = 0;
     let lastHoverY = 0;
-    map.on('mousemove', (e) => {
-      if (destroyed || mapPickActiveRef.current) return;
-      if (
-        (e.originalEvent && e.originalEvent.buttons !== 0) ||
-        map.isMoving() ||
-        map.isZooming() ||
-        map.isRotating()
-      ) {
-        return;
-      }
-      const now = performance.now();
-      if (now - lastHoverMs < 160) return;
-      lastHoverMs = now;
-
-      const pickId = queryTopInteractivePickId(map, e.point, 3);
-      if (pickId) {
+    if (!isTouchDevice) {
+      map.on('mousemove', (e) => {
+        if (destroyed || mapPickActiveRef.current) return;
         if (
-          pickId === lastHoverPickId &&
-          Math.abs(e.point.x - lastHoverX) < 4 &&
-          Math.abs(e.point.y - lastHoverY) < 4
+          (e.originalEvent && e.originalEvent.buttons !== 0) ||
+          map.isMoving() ||
+          map.isZooming() ||
+          map.isRotating()
         ) {
           return;
         }
-        lastHoverPickId = pickId;
-        lastHoverX = e.point.x;
-        lastHoverY = e.point.y;
-        map.getCanvas().style.cursor = 'pointer';
-        onHoverPickRef.current({
-          id: pickId,
-          x: e.point.x,
-          y: e.point.y,
-        });
-      } else if (lastHoverPickId !== null) {
-        lastHoverPickId = null;
-        map.getCanvas().style.cursor = 'grab';
-        onHoverPickRef.current(null);
-      }
-    });
+        const now = performance.now();
+        if (now - lastHoverMs < 160) return;
+        lastHoverMs = now;
+
+        const pickId = queryTopInteractivePickId(map, e.point, 3);
+        if (pickId) {
+          if (
+            pickId === lastHoverPickId &&
+            Math.abs(e.point.x - lastHoverX) < 4 &&
+            Math.abs(e.point.y - lastHoverY) < 4
+          ) {
+            return;
+          }
+          lastHoverPickId = pickId;
+          lastHoverX = e.point.x;
+          lastHoverY = e.point.y;
+          map.getCanvas().style.cursor = 'pointer';
+          onHoverPickRef.current({
+            id: pickId,
+            x: e.point.x,
+            y: e.point.y,
+          });
+        } else if (lastHoverPickId !== null) {
+          lastHoverPickId = null;
+          map.getCanvas().style.cursor = 'grab';
+          onHoverPickRef.current(null);
+        }
+      });
+    }
 
     setMapInstance(map);
 
@@ -571,6 +607,8 @@ export function GlobeViewer({
       resizeObserver?.disconnect();
       window.visualViewport?.removeEventListener('resize', handleViewportResize);
       if (debounceTimer !== null) window.clearTimeout(debounceTimer);
+      if (mapMovingTimer !== null) window.clearTimeout(mapMovingTimer);
+      document.documentElement.classList.remove('map-moving');
       setMapInstance(null);
       map.remove();
     };
@@ -611,23 +649,27 @@ export function GlobeViewer({
       return;
     }
 
-    let cancelled = false;
-    void resolveMapLibreStyle(mapStyle).then((spec) => {
-      if (cancelled) return;
-      mapInstance.setMaxPitch(isSatellite ? 0 : 75);
-      mapInstance.setStyle(spec);
-      if (want3d && currentPitch < 18) {
-        programmaticPitchUntilRef.current = Date.now() + 850;
-        mapInstance.easeTo({ pitch: 48, duration: 700 });
-      } else if (!want3d && currentPitch > 1) {
-        programmaticPitchUntilRef.current = Date.now() + 500;
-        mapInstance.easeTo({ pitch: 0, duration: isSatellite ? 350 : 550 });
+    // Zero-rebuild instant toggle between normal/3d and satellite
+    mapInstance.setMaxPitch(isSatellite ? 0 : 75);
+    applySatelliteModeOnMap(mapInstance, isSatellite);
+    try {
+      if (mapInstance.getLayer('building-3d')) {
+        mapInstance.setLayoutProperty(
+          'building-3d',
+          'visibility',
+          !isSatellite && (want3d || currentPitch > 8) ? 'visible' : 'none',
+        );
       }
-    });
-
-    return () => {
-      cancelled = true;
-    };
+    } catch {
+      // Ignore if layer is absent during style swaps
+    }
+    if (want3d && currentPitch < 18) {
+      programmaticPitchUntilRef.current = Date.now() + 850;
+      mapInstance.easeTo({ pitch: 48, duration: 700 });
+    } else if (!want3d && currentPitch > 1) {
+      programmaticPitchUntilRef.current = Date.now() + 500;
+      mapInstance.easeTo({ pitch: 0, duration: isSatellite ? 350 : 550 });
+    }
   }, [mapInstance, mapStyle]);
 
   useEffect(() => {
@@ -686,3 +728,5 @@ export function GlobeViewer({
     </div>
   );
 }
+
+export const GlobeViewer = memo(GlobeViewerImpl);

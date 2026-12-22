@@ -1,11 +1,12 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { memo, useEffect, useMemo, useRef, useState } from 'react';
 import type { GeoJSONSource, LayerSpecification, Map as MapLibreMap } from 'maplibre-gl';
 import type { BoundingBox, MicromobilityRecord, MicromobilityResponse } from '../types';
 import { snapBBoxToGrid } from '../utils/bboxSnap';
 import { API_HTTP_BASE } from '../hooks/useStopArrivals';
 import { OVERLAY_ANCHORS } from '../utils/mapStyles';
 import { buildFeatureSignature, spatialThinByAltitude } from '../utils/spatialThin';
-import { ensureMicromobilitySprite, ensureStaticMapSprites } from '../utils/vehicleIcons';
+import { ensureMicromobilitySprite } from '../utils/vehicleIcons';
+import { getTightViewportBounds } from '../utils/cameraBounds';
 
 interface MicromobilityLayerProps {
   map: MapLibreMap | null;
@@ -104,7 +105,7 @@ export function buildMicromobilityLayerSpec(): LayerSpecification {
   };
 }
 
-export function MicromobilityLayer({
+function MicromobilityLayerImpl({
   map,
   bbox,
   altitude,
@@ -140,7 +141,8 @@ export function MicromobilityLayer({
     }
 
     if (!bbox) return;
-    const snapped = snapBBoxToGrid(bbox);
+    const tightBounds = getTightViewportBounds(map, bbox, 0.2);
+    const snapped = snapBBoxToGrid(tightBounds);
     if (lastFetchKeyRef.current === snapped.key) return;
 
     const timer = window.setTimeout(() => {
@@ -184,7 +186,6 @@ export function MicromobilityLayer({
         return;
       }
 
-      ensureStaticMapSprites(map);
       if (!map.getSource(SOURCE_ID)) {
         map.addSource(SOURCE_ID, {
           type: 'geojson',
@@ -235,17 +236,22 @@ export function MicromobilityLayer({
       }
     };
 
-    syncLayers();
-    map.on('style.load', () => {
+    const handleStyleLoad = () => {
       lastRenderSigRef.current = '';
       syncLayers();
-    });
+    };
+
+    syncLayers();
+    map.on('style.load', handleStyleLoad);
     map.on('styledata', handleStyleData);
 
     return () => {
+      map.off('style.load', handleStyleLoad);
       map.off('styledata', handleStyleData);
     };
   }, [map, items, altitude, shouldShow, selectedMicromobilityId]);
 
   return null;
 }
+
+export const MicromobilityLayer = memo(MicromobilityLayerImpl);

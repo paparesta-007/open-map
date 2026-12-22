@@ -23,7 +23,7 @@ export type IconVariant =
   | 'bus'
   | 'ship';
 
-const ICON_SIZE = 256;
+const ICON_SIZE = 128;
 
 function createHiDpiCanvas(draw: (ctx: CanvasRenderingContext2D) => void): HTMLCanvasElement {
   const canvas = document.createElement('canvas');
@@ -34,7 +34,7 @@ function createHiDpiCanvas(draw: (ctx: CanvasRenderingContext2D) => void): HTMLC
     ctx.clearRect(0, 0, ICON_SIZE, ICON_SIZE);
     ctx.imageSmoothingEnabled = true;
     ctx.imageSmoothingQuality = 'high';
-    ctx.scale(4, 4); // 4x supersampling over 64x64 space (256x256 @ pixelRatio 6/8 = razor sharp HiDPI)
+    ctx.scale(2, 2); // 2x supersampling over 64x64 space (128x128 @ pixelRatio 3/4 = razor sharp HiDPI without non-mipmap shimmer)
     ctx.lineJoin = 'round';
     ctx.lineCap = 'round';
     draw(ctx);
@@ -737,17 +737,24 @@ export function extractVehicleBadgeLabel(record: VehicleRecord): string {
   return cs.length > 10 ? cs.slice(0, 10) : cs;
 }
 
+const staticSpriteImageDataCache = new Map<string, ImageData>();
+
 function registerCanvasSprite(
   map: MapLibreMap,
   spriteId: string,
-  canvas: HTMLCanvasElement,
-  pixelRatio = 6,
+  buildCanvas: () => HTMLCanvasElement,
+  pixelRatio = 3,
 ): void {
   try {
     if (map.hasImage(spriteId)) return;
-    const ctx = canvas.getContext('2d', { willReadFrequently: true });
-    if (!ctx) return;
-    const imgData = ctx.getImageData(0, 0, canvas.width, canvas.height);
+    let imgData = staticSpriteImageDataCache.get(spriteId);
+    if (!imgData) {
+      const canvas = buildCanvas();
+      const ctx = canvas.getContext('2d', { willReadFrequently: true });
+      if (!ctx) return;
+      imgData = ctx.getImageData(0, 0, canvas.width, canvas.height);
+      staticSpriteImageDataCache.set(spriteId, imgData);
+    }
     map.addImage(spriteId, imgData, { pixelRatio });
   } catch {
     // Map style may still be initializing; sprite will register on style.load / next tick
@@ -797,14 +804,14 @@ export function ensureHeadingConeSprite(
 ): string {
   if (!colorHex || /^#(fff|ffffff|f8fafc)$/i.test(colorHex.trim())) {
     if (!map.hasImage(`cone:${type}`)) {
-      registerCanvasSprite(map, `cone:${type}`, buildHeadingConeCanvas(type), 6);
+      registerCanvasSprite(map, `cone:${type}`, () => buildHeadingConeCanvas(type), 3);
     }
     return `cone:${type}`;
   }
   const cleanHex = colorHex.replace('#', '').toLowerCase();
   const spriteId = `cone:${type}:${cleanHex}`;
   if (!map.hasImage(spriteId)) {
-    registerCanvasSprite(map, spriteId, buildHeadingConeCanvas(type, colorHex), 6);
+    registerCanvasSprite(map, spriteId, () => buildHeadingConeCanvas(type, colorHex), 3);
   }
   return spriteId;
 }
@@ -952,7 +959,7 @@ const FUEL_BRAND_PNG_PATHS: Partial<Record<FuelBrandKey, string>> = {
   tamoil: '/fuel-brands/tamoil.png',
 };
 
-const FUEL_BRAND_SPRITE_PIXEL_RATIO = 6;
+const FUEL_BRAND_SPRITE_PIXEL_RATIO = 3;
 
 const FUEL_BRAND_STYLES: Record<
   FuelBrandKey,
@@ -1113,7 +1120,7 @@ function registerFuelBrandSprite(map: MapLibreMap, key: FuelBrandKey): string {
 
   if (!map.hasImage(spriteId)) {
     fallbackSet.add(spriteId);
-    registerCanvasSprite(map, spriteId, buildFuelBrandCanvas(key), 6);
+    registerCanvasSprite(map, spriteId, () => buildFuelBrandCanvas(key), 3);
     if (!map.hasImage(spriteId)) {
       fallbackSet.delete(spriteId);
     }
@@ -1174,9 +1181,23 @@ export function resolveFuelBrandSpriteId(brand?: string): string {
   return key ? `fuel:brand:${key}` : 'fuel:pin';
 }
 
+export function ensureFuelPinSprite(map: MapLibreMap): string {
+  if (map.isStyleLoaded() && !map.hasImage('fuel:pin')) {
+    registerCanvasSprite(map, 'fuel:pin', buildFuelPinCanvas, 3);
+  }
+  return 'fuel:pin';
+}
+
+export function ensureWebcamSprite(map: MapLibreMap): string {
+  if (map.isStyleLoaded() && !map.hasImage('webcam:pin')) {
+    registerCanvasSprite(map, 'webcam:pin', buildWebcamPinCanvas, 3);
+  }
+  return 'webcam:pin';
+}
+
 export function ensureFuelBrandSprite(map: MapLibreMap, brand?: string): string {
   const key = matchFuelBrandKey(brand);
-  if (!key) return 'fuel:pin';
+  if (!key) return ensureFuelPinSprite(map);
   return map.isStyleLoaded() ? registerFuelBrandSprite(map, key) : `fuel:brand:${key}`;
 }
 
@@ -1369,7 +1390,7 @@ export function ensureMicromobilitySprite(
   if (map.isStyleLoaded() && !map.hasImage(spriteId)) {
     const normCategory: MicromobilityVehicleCategory =
       category === 'ebike' ? 'bike' : category;
-    registerCanvasSprite(map, spriteId, buildMicromobilityPinCanvas(brandKey, normCategory), 6);
+    registerCanvasSprite(map, spriteId, () => buildMicromobilityPinCanvas(brandKey, normCategory), 3);
   }
   return spriteId;
 }
@@ -1509,7 +1530,7 @@ export function ensureEverydayPoiSprite(
 ): EverydaySpriteKey {
   const spriteId = resolveEverydaySpriteId(category, status);
   if (map.isStyleLoaded() && !map.hasImage(spriteId)) {
-    registerCanvasSprite(map, spriteId, buildEverydayPoiPinCanvas(spriteId), 6);
+    registerCanvasSprite(map, spriteId, () => buildEverydayPoiPinCanvas(spriteId), 3);
   }
   return spriteId;
 }
@@ -1826,7 +1847,7 @@ export function ensureMultiModeStopSprite(
   const [t1, t2] = unique;
   const spriteId = `stop:multi:${t1}+${t2}`;
   if (!map.hasImage(spriteId)) {
-    registerCanvasSprite(map, spriteId, buildMultiModeStopCanvas(t1, t2), 8);
+    registerCanvasSprite(map, spriteId, () => buildMultiModeStopCanvas(t1, t2), 4);
   }
   return spriteId;
 }
@@ -1839,53 +1860,29 @@ export function ensureStaticMapSprites(map: MapLibreMap): void {
   if (activeEnsureSpritesMaps.has(map)) return;
   activeEnsureSpritesMaps.add(map);
   try {
-    const jetCanvas = drawJetIcon();
-  registerCanvasSprite(map, 'veh:aircraft', jetCanvas);
-  registerCanvasSprite(map, 'veh:aircraft_medium', jetCanvas);
-  registerCanvasSprite(map, 'veh:aircraft_heavy', drawHeavyJetIcon());
-  registerCanvasSprite(map, 'veh:aircraft_regional', drawRegionalAircraftIcon());
-  registerCanvasSprite(map, 'veh:aircraft_light', drawLightAircraftIcon());
-  registerCanvasSprite(map, 'veh:helicopter', drawHelicopterIcon());
-  registerCanvasSprite(map, 'veh:train', drawTrainIcon());
-  registerCanvasSprite(map, 'veh:tram', drawTramIcon());
-  registerCanvasSprite(map, 'veh:metro', drawMetroIcon());
-  registerCanvasSprite(map, 'veh:bus', drawBusIcon());
-  registerCanvasSprite(map, 'veh:ship', drawShipIcon());
-  registerCanvasSprite(map, 'veh2d:train', draw2dTrainSprite());
-  registerCanvasSprite(map, 'veh2d:train_front', draw2dTrainCarSprite('front'));
-  registerCanvasSprite(map, 'veh2d:train_mid', draw2dTrainCarSprite('mid'));
-  registerCanvasSprite(map, 'veh2d:train_rear', draw2dTrainCarSprite('rear'));
-  registerCanvasSprite(map, 'veh2d:tram', draw2dTramSprite());
-  registerCanvasSprite(map, 'veh2d:tram_front', draw2dTramCarSprite(true));
-  registerCanvasSprite(map, 'veh2d:tram_rear', draw2dTramCarSprite(false));
-  registerCanvasSprite(map, 'veh2d:bus', draw2dBusSprite());
+    registerCanvasSprite(map, 'veh:aircraft', drawJetIcon, 3);
+    registerCanvasSprite(map, 'veh:aircraft_medium', drawJetIcon, 3);
+    registerCanvasSprite(map, 'veh:aircraft_heavy', drawHeavyJetIcon, 3);
+    registerCanvasSprite(map, 'veh:aircraft_regional', drawRegionalAircraftIcon, 3);
+    registerCanvasSprite(map, 'veh:aircraft_light', drawLightAircraftIcon, 3);
+    registerCanvasSprite(map, 'veh:helicopter', drawHelicopterIcon, 3);
+    registerCanvasSprite(map, 'veh:train', drawTrainIcon, 3);
+    registerCanvasSprite(map, 'veh:tram', drawTramIcon, 3);
+    registerCanvasSprite(map, 'veh:metro', drawMetroIcon, 3);
+    registerCanvasSprite(map, 'veh:bus', drawBusIcon, 3);
+    registerCanvasSprite(map, 'veh:ship', drawShipIcon, 3);
 
-  for (const t of CONE_TYPES) {
-    registerCanvasSprite(map, `cone:${t}`, buildHeadingConeCanvas(t));
-  }
-  for (const t of STOP_TYPES) {
-    registerCanvasSprite(map, `stop:${t}`, buildStopPinCanvas(t), 8);
-  }
-  registerCanvasSprite(map, 'stop:metro_it', buildItalianMetroStopCanvas(), 8);
-  registerCanvasSprite(map, 'airport:pin', buildAirportPinCanvas());
-  registerCanvasSprite(map, 'fuel:pin', buildFuelPinCanvas());
-  for (const key of Object.keys(FUEL_BRAND_STYLES) as FuelBrandKey[]) {
-    registerFuelBrandSprite(map, key);
-  }
-  registerCanvasSprite(map, 'webcam:pin', buildWebcamPinCanvas());
-  registerCanvasSprite(map, 'parking:ok', buildParkingPinCanvas('ok'));
-  registerCanvasSprite(map, 'parking:low', buildParkingPinCanvas('low'));
-  registerCanvasSprite(map, 'parking:full', buildParkingPinCanvas('full'));
-    for (const brand of Object.keys(MICROMOBILITY_BRAND_PALETTE) as GbfsBrandKey[]) {
-      registerCanvasSprite(map, `micro:${brand}:scooter`, buildMicromobilityPinCanvas(brand, 'scooter'));
-      registerCanvasSprite(map, `micro:${brand}:bike`, buildMicromobilityPinCanvas(brand, 'bike'));
-      registerCanvasSprite(map, `micro:${brand}:moped`, buildMicromobilityPinCanvas(brand, 'moped'));
-      registerCanvasSprite(map, `micro:${brand}:car`, buildMicromobilityPinCanvas(brand, 'car'));
-      registerCanvasSprite(map, `micro:${brand}:station`, buildMicromobilityPinCanvas(brand, 'station'));
+    for (const t of CONE_TYPES) {
+      registerCanvasSprite(map, `cone:${t}`, () => buildHeadingConeCanvas(t), 3);
     }
-    for (const poiKey of Object.keys(EVERYDAY_SPRITE_STYLES) as EverydaySpriteKey[]) {
-      registerCanvasSprite(map, poiKey, buildEverydayPoiPinCanvas(poiKey), 6);
+    for (const t of STOP_TYPES) {
+      registerCanvasSprite(map, `stop:${t}`, () => buildStopPinCanvas(t), 4);
     }
+    registerCanvasSprite(map, 'stop:metro_it', buildItalianMetroStopCanvas, 4);
+    registerCanvasSprite(map, 'airport:pin', buildAirportPinCanvas, 3);
+    registerCanvasSprite(map, 'parking:ok', () => buildParkingPinCanvas('ok'), 3);
+    registerCanvasSprite(map, 'parking:low', () => buildParkingPinCanvas('low'), 3);
+    registerCanvasSprite(map, 'parking:full', () => buildParkingPinCanvas('full'), 3);
   } finally {
     activeEnsureSpritesMaps.delete(map);
   }
@@ -1938,8 +1935,8 @@ export function ensureNumberedCircleSprite(
   registerCanvasSprite(
     map,
     spriteId,
-    drawCleanCircleBadge(type, cleanLabel, customHex, customFgHex),
-    8,
+    () => drawCleanCircleBadge(type, cleanLabel, customHex, customFgHex),
+    4,
   );
   return spriteId;
 }
@@ -1953,8 +1950,12 @@ export function ensureCustom2dSprite(
   const cleanHex = colorHex.replace('#', '').toLowerCase();
   const spriteId = `veh2d:${type}:${cleanHex}`;
   if (!map.hasImage(spriteId)) {
-    const canvas = type === 'bus' ? draw2dBusSprite(colorHex) : draw2dTrainSprite(colorHex);
-    registerCanvasSprite(map, spriteId, canvas, 6);
+    registerCanvasSprite(
+      map,
+      spriteId,
+      () => (type === 'bus' ? draw2dBusSprite(colorHex) : draw2dTrainSprite(colorHex)),
+      3,
+    );
   }
   return spriteId;
 }
@@ -1968,7 +1969,7 @@ export function ensureCustom2dTrainCarSprite(
   const cleanHex = colorHex.replace('#', '').toLowerCase();
   const spriteId = `veh2d:train_${part}:${cleanHex}`;
   if (!map.hasImage(spriteId)) {
-    registerCanvasSprite(map, spriteId, draw2dTrainCarSprite(part, colorHex), 6);
+    registerCanvasSprite(map, spriteId, () => draw2dTrainCarSprite(part, colorHex), 3);
   }
   return spriteId;
 }
@@ -2019,7 +2020,7 @@ export function ensureMetroIconSprite(map: MapLibreMap): string {
     });
 
   if (!map.hasImage(spriteId)) {
-    registerCanvasSprite(map, spriteId, drawMetroCanvas(cachedMetroImg ?? undefined), 6);
+    registerCanvasSprite(map, spriteId, () => drawMetroCanvas(cachedMetroImg ?? undefined), 3);
   }
   if (cachedMetroImg) return spriteId;
 
@@ -2035,10 +2036,11 @@ export function ensureMetroIconSprite(map: MapLibreMap): string {
       const ctx = canvas.getContext('2d', { willReadFrequently: true });
       if (!ctx) return;
       const imgData = ctx.getImageData(0, 0, canvas.width, canvas.height);
+      staticSpriteImageDataCache.set(spriteId, imgData);
       for (const m of metroImgListeners) {
         try {
           if (m.hasImage(spriteId)) m.updateImage(spriteId, imgData);
-          else m.addImage(spriteId, imgData, { pixelRatio: 6 });
+          else m.addImage(spriteId, imgData, { pixelRatio: 3 });
           m.triggerRepaint();
         } catch {
           // Ignore map unmount
@@ -2113,7 +2115,7 @@ export function ensureOperatorSprite(map: MapLibreMap, key: OperatorLogoKey): st
   const cachedImg = loadedOperatorImages.get(key);
 
   if (!map.hasImage(spriteId)) {
-    registerCanvasSprite(map, spriteId, drawOperatorMedallionCanvas(key, cachedImg), 6);
+    registerCanvasSprite(map, spriteId, () => drawOperatorMedallionCanvas(key, cachedImg), 3);
   }
 
   if (cachedImg) return spriteId;
@@ -2137,6 +2139,7 @@ export function ensureOperatorSprite(map: MapLibreMap, key: OperatorLogoKey): st
       const ctx = canvas.getContext('2d', { willReadFrequently: true });
       if (!ctx) return;
       const imgData = ctx.getImageData(0, 0, canvas.width, canvas.height);
+      staticSpriteImageDataCache.set(spriteId, imgData);
       const targets = listenersByOperatorKey.get(key);
       if (!targets) return;
       for (const m of targets) {
@@ -2144,7 +2147,7 @@ export function ensureOperatorSprite(map: MapLibreMap, key: OperatorLogoKey): st
           if (m.hasImage(spriteId)) {
             m.updateImage(spriteId, imgData);
           } else {
-            m.addImage(spriteId, imgData, { pixelRatio: 6 });
+            m.addImage(spriteId, imgData, { pixelRatio: 3 });
           }
           m.triggerRepaint();
         } catch {

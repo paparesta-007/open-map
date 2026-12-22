@@ -106,7 +106,11 @@ function buildMapLibreHtml(
     zoom: ${initZoom},
     attributionControl: false,
     pitchWithRotate: false,
-    dragRotate: false
+    dragRotate: false,
+    fadeDuration: 0,
+    cancelPendingTileRequestsWhileZooming: true,
+    refreshExpiredTiles: false,
+    pixelRatio: Math.min(window.devicePixelRatio || 2, 2.5)
   });
 
   var mapReady = false;
@@ -406,7 +410,7 @@ function buildMapLibreHtml(
     if (coneCache[key]) return key;
     if (map.hasImage(key)) { coneCache[key] = true; return key; }
 
-    var dpr = Math.min(2, window.devicePixelRatio || 2);
+    var dpr = Math.min(3, Math.ceil(window.devicePixelRatio || 2));
     var size = 56 * dpr;
     var c = document.createElement('canvas');
     c.width = size;
@@ -442,7 +446,7 @@ function buildMapLibreHtml(
     if (badgeCache[key]) return key;
     if (map.hasImage(key)) { badgeCache[key] = true; return key; }
 
-    var dpr = Math.min(2, window.devicePixelRatio || 2);
+    var dpr = Math.min(3, Math.ceil(window.devicePixelRatio || 2));
     var text = String(label || '•').slice(0, 6);
     var c = document.createElement('canvas');
     var ctx = c.getContext('2d');
@@ -495,7 +499,8 @@ function buildMapLibreHtml(
       map.addSource('satellite-src', {
         type: 'raster',
         tiles: ['https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}'],
-        tileSize: 256
+        tileSize: (window.devicePixelRatio || 1) >= 2 ? 128 : 256,
+        maxzoom: 19
       });
       map.addLayer({
         id: 'satellite-layer',
@@ -524,7 +529,7 @@ function buildMapLibreHtml(
     }
 
     if (!map.getSource('stops-src')) {
-      map.addSource('stops-src', { type: 'geojson', data: { type: 'FeatureCollection', features: [] } });
+      map.addSource('stops-src', { type: 'geojson', data: { type: 'FeatureCollection', features: [] }, maxzoom: 14, buffer: 32 });
       // Add labels BEFORE icons so stop icons always sit above labels and are never hidden by text collision.
       map.addLayer({
         id: 'stops-labels-layer',
@@ -567,7 +572,7 @@ function buildMapLibreHtml(
     }
 
     if (!map.getSource('pois-src')) {
-      map.addSource('pois-src', { type: 'geojson', data: { type: 'FeatureCollection', features: [] } });
+      map.addSource('pois-src', { type: 'geojson', data: { type: 'FeatureCollection', features: [] }, maxzoom: 14, buffer: 32 });
       map.addLayer({
         id: 'pois-circle',
         type: 'circle',
@@ -596,7 +601,7 @@ function buildMapLibreHtml(
     }
 
     if (!map.getSource('vehicles-cones-src')) {
-      map.addSource('vehicles-cones-src', { type: 'geojson', data: { type: 'FeatureCollection', features: [] } });
+      map.addSource('vehicles-cones-src', { type: 'geojson', data: { type: 'FeatureCollection', features: [] }, maxzoom: 14, buffer: 32 });
       map.addLayer({
         id: 'vehicles-cones-layer',
         type: 'symbol',
@@ -613,7 +618,7 @@ function buildMapLibreHtml(
     }
 
     if (!map.getSource('vehicles-src')) {
-      map.addSource('vehicles-src', { type: 'geojson', data: { type: 'FeatureCollection', features: [] } });
+      map.addSource('vehicles-src', { type: 'geojson', data: { type: 'FeatureCollection', features: [] }, maxzoom: 14, buffer: 32 });
       map.addLayer({
         id: 'vehicles-layer',
         type: 'symbol',

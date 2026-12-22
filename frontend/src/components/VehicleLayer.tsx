@@ -1,4 +1,4 @@
-import { useEffect, useRef } from 'react';
+import { memo, useEffect, useRef } from 'react';
 import type { GeoJSONSource, Map as MapLibreMap } from 'maplibre-gl';
 import { CATEGORY_THEMES } from '../config/theme';
 import type { MapStyle, VehicleRecord, VehicleTrackingMode, VehicleType } from '../types';
@@ -111,10 +111,19 @@ interface TrackedVehicle {
   metaKey: string;
   variant: IconVariant;
   badgeLabel: string;
+  badgeColor: string;
+  crownColor: string;
   spriteId: string;
   coneId: string;
   opBadge: OperatorLogoInfo | null;
   metroVisual: MetroLineVisual | null;
+  cached3dFeatures?: GeoJSON.Feature[];
+  cached3dLat?: number;
+  cached3dLon?: number;
+  cached3dHeading?: number;
+  cached3dRearHeading?: number;
+  cached3dSelected?: boolean;
+  cached3dHovered?: boolean;
   anchorLat: number;
   anchorLon: number;
   anchorTimeMs: number;
@@ -380,7 +389,7 @@ const EMPTY_FC: GeoJSON.FeatureCollection = {
   features: [],
 };
 
-export function VehicleLayer({
+function VehicleLayerImpl({
   map,
   vehicles,
   mapStyle,
@@ -479,6 +488,7 @@ export function VehicleLayer({
         map.addSource(VEHICLES_SRC, {
           type: 'geojson',
           data: EMPTY_FC,
+          promoteId: 'pickId',
           maxzoom: 14,
           buffer: 32,
         });
@@ -487,6 +497,7 @@ export function VehicleLayer({
         map.addSource(CONES_SRC, {
           type: 'geojson',
           data: EMPTY_FC,
+          promoteId: 'pickId',
           maxzoom: 14,
           buffer: 32,
         });
@@ -495,6 +506,9 @@ export function VehicleLayer({
         map.addSource(MODELS_3D_SRC, {
           type: 'geojson',
           data: EMPTY_FC,
+          maxzoom: 14,
+          buffer: 32,
+          tolerance: 0.5,
         });
       }
 
@@ -715,9 +729,147 @@ export function VehicleLayer({
       }
     };
 
+    interface IncrementalDiffState {
+      initialized: boolean;
+      sigs: Map<string, string>;
+    }
+    const vehicleDiffState: IncrementalDiffState = { initialized: false, sigs: new Map() };
+    const coneDiffState: IncrementalDiffState = { initialized: false, sigs: new Map() };
+
+    const resetDiffStates = () => {
+      vehicleDiffState.initialized = false;
+      vehicleDiffState.sigs.clear();
+      coneDiffState.initialized = false;
+      coneDiffState.sigs.clear();
+    };
+
+    const syncGeoJsonIncremental = (
+      src: GeoJSONSource,
+      features: GeoJSON.Feature[],
+      state: IncrementalDiffState,
+      makeSig: (f: GeoJSON.Feature) => string,
+    ) => {
+      const hasUpdateData =
+        typeof (src as GeoJSONSource & { updateData?: unknown }).updateData === 'function';
+      if (!state.initialized || !hasUpdateData) {
+        state.sigs.clear();
+        for (let i = 0; i < features.length; i++) {
+          const f = features[i];
+          const pid = String(f.properties?.pickId ?? '');
+          if (pid) state.sigs.set(pid, makeSig(f));
+        }
+        state.initialized = true;
+        src.setData({ type: 'FeatureCollection', features });
+        return;
+      }
+
+      const seen = new Set<string>();
+      const add: GeoJSON.Feature[] = [];
+      const update: GeoJSON.Feature[] = [];
+
+      for (let i = 0; i < features.length; i++) {
+        const f = features[i];
+        const pid = String(f.properties?.pickId ?? '');
+        if (!pid) continue;
+        seen.add(pid);
+        const sig = makeSig(f);
+        const prevSig = state.sigs.get(pid);
+        if (prevSig === undefined) {
+          add.push(f);
+          state.sigs.set(pid, sig);
+        } else if (prevSig !== sig) {
+          // Use full-feature replacement via remove+add fallback-safe properties update?
+          // MapLibre v5 GeoJSONSource.updateData accepts `update` with { id, newGeometry, addOrUpdateProperties }
+          const geom = f.geometry as GeoJSON.Point;
+          update.push({
+            type: 'Feature',
+            id: pid,
+            geometry: geom,
+            properties: f.properties,
+          });
+          state.sigs.set(pid, sig);
+        }
+      }
+
+      const remove: string[] = [];
+      for (const prevId of state.sigs.keys()) {
+        if (!seen.has(prevId)) {
+          remove.push(prevId);
+        }
+      }
+      for (let i = 0; i < remove.length; i++) {
+        state.sigs.delete(remove[i]);
+      }
+
+      if (add.length === 0 && update.length === 0 && remove.length === 0) {
+        return;
+      }
+
+      try {
+        (src as GeoJSONSource & {
+          updateData: (diff: {
+            add?: GeoJSON.Feature[];
+            update?: Array<{
+              id: string;
+              newGeometry?: GeoJSON.Geometry;
+              addOrUpdateProperties?: Array<{ key: string; value: unknown }>;
+            }>;
+            remove?: string[];
+          }) => void;
+        }).updateData({
+          ...(add.length > 0 ? { add } : {}),
+          ...(update.length > 0
+            ? {
+                update: update.map((u) => ({
+                  id: String(u.id),
+                  newGeometry: u.geometry,
+                  addOrUpdateProperties: Object.entries(u.properties ?? {}).map(([key, value]) => ({
+                    key,
+                    value,
+                  })),
+                })),
+              }
+            : {}),
+          ...(remove.length > 0 ? { remove } : {}),
+        });
+      } catch {
+        // Safe fallback to full setData if MapLibre rejects a diff payload
+        state.sigs.clear();
+        for (let i = 0; i < features.length; i++) {
+          const f = features[i];
+          const pid = String(f.properties?.pickId ?? '');
+          if (pid) state.sigs.set(pid, makeSig(f));
+        }
+        src.setData({ type: 'FeatureCollection', features });
+      }
+    };
+
+    const handleStyleLoadForVehicles = () => {
+      resetDiffStates();
+      setupLayers();
+    };
+
+    const handleStyleDataForVehicles = () => {
+      try {
+        if (!map.getStyle()) return;
+        if (
+          map.getSource(VEHICLES_SRC) &&
+          map.getSource(CONES_SRC) &&
+          map.getSource(MODELS_3D_SRC) &&
+          ALL_VEHICLE_LAYERS.every((l) => map.getLayer(l))
+        ) {
+          return;
+        }
+        resetDiffStates();
+        setupLayers();
+      } catch {
+        // Ignore mid-destroy style calls
+      }
+    };
+
     setupLayers();
-    map.on('style.load', setupLayers);
-    map.on('styledata', setupLayers);
+    map.on('style.load', handleStyleLoadForVehicles);
+    map.on('styledata', handleStyleDataForVehicles);
 
     // Real-time GPU interpolation & GeoJSON push loop (on-demand when idle/fast)
     let rafId = 0;
@@ -1010,23 +1162,25 @@ export function VehicleLayer({
           ) {
             wants3dBox = true;
             if (!isSelected) surface3dBudget--;
-            const agencyColor =
-              opBadge?.mainColor || resolveAgencyBadgeColor(rec, metroVisual?.hex);
-            const agencyCrown =
-              opBadge?.crownColor ||
-              (!opBadge
-                ? resolveOperatorLogo({
-                    vehicleType: rec.type,
-                    operator: rec.meta?.operator,
-                    callsign: rec.callsign,
-                    line: rec.meta?.routeId,
-                    routeId: rec.meta?.rawRouteId,
-                    source: rec.meta?.source,
-                  })?.crownColor
-                : undefined) ||
-              agencyColor;
-            models3dFeatures.push(
-              ...buildVehicle3dFeatures({
+            const canReuse3d =
+              item.cached3dFeatures &&
+              item.cached3dLat !== undefined &&
+              item.cached3dLon !== undefined &&
+              item.cached3dHeading !== undefined &&
+              item.cached3dRearHeading !== undefined &&
+              Math.abs(lat - item.cached3dLat) < 4e-6 &&
+              Math.abs(lon - item.cached3dLon) < 4e-6 &&
+              Math.abs(heading - item.cached3dHeading) < 1 &&
+              Math.abs(rearHeading - item.cached3dRearHeading) < 1 &&
+              item.cached3dSelected === isSelected &&
+              item.cached3dHovered === isHovered;
+
+            if (canReuse3d) {
+              for (let k = 0; k < item.cached3dFeatures!.length; k++) {
+                models3dFeatures.push(item.cached3dFeatures![k]);
+              }
+            } else {
+              const built = buildVehicle3dFeatures({
                 id,
                 type: rec.type,
                 lat,
@@ -1036,10 +1190,20 @@ export function VehicleLayer({
                 isSelected,
                 isHovered,
                 shipSize: rec.meta?.shipSize,
-                mainColor: agencyColor,
-                crownColor: agencyCrown,
-              }),
-            );
+                mainColor: item.badgeColor,
+                crownColor: item.crownColor,
+              });
+              item.cached3dFeatures = built;
+              item.cached3dLat = lat;
+              item.cached3dLon = lon;
+              item.cached3dHeading = heading;
+              item.cached3dRearHeading = rearHeading;
+              item.cached3dSelected = isSelected;
+              item.cached3dHovered = isHovered;
+              for (let k = 0; k < built.length; k++) {
+                models3dFeatures.push(built[k]);
+              }
+            }
           }
         }
 
@@ -1060,8 +1224,8 @@ export function VehicleLayer({
           }
         }
 
-        // Select operator logo or default directional icon (in 2D, surface transit uses circles + heading cones)
-        const badgeColor = resolveAgencyBadgeColor(rec, metroVisual?.hex);
+        // Select cached badge color or default directional icon
+        const badgeColor = item.badgeColor;
         let spriteId = item.spriteId;
         if (mode === 'circle' && opBadge && !map.hasImage(spriteId)) {
           spriteId = ensureOperatorSprite(map, opBadge.key);
@@ -1203,6 +1367,7 @@ export function VehicleLayer({
               coordinates: [lon, lat],
             },
             properties: {
+              pickId: id,
               coneId: item.coneId,
               heading,
               coneScale: baseScale * (isSelected ? 1.48 : 1.32),
@@ -1275,12 +1440,12 @@ export function VehicleLayer({
           : 0.22;
         const cellDegLat = Math.max(0.002, spanLat / 18);
         const cellDegLon = Math.max(0.0025, spanLon / 22);
-        const buckets = new Map<string, typeof circleCandidates>();
+        const buckets = new Map<number, typeof circleCandidates>();
 
         for (const c of circleCandidates) {
           const gy = Math.floor(c.lat / cellDegLat);
           const gx = Math.floor(c.lon / cellDegLon);
-          const key = `${gy}:${gx}`;
+          const key = ((gy + 32768) << 16) | ((gx + 32768) & 0xffff);
           let arr = buckets.get(key);
           if (!arr) {
             arr = [];
@@ -1356,10 +1521,18 @@ export function VehicleLayer({
         onLiveTelemetryRef.current?.(null);
       }
 
-      vehiclesSrc.setData({ type: 'FeatureCollection', features: vehicleFeatures });
+      syncGeoJsonIncremental(vehiclesSrc, vehicleFeatures, vehicleDiffState, (f) => {
+        const g = (f.geometry as GeoJSON.Point).coordinates;
+        const p = f.properties!;
+        return `${g[0].toFixed(6)}|${g[1].toFixed(6)}|${p.mode}|${p.isSelected}|${p.spriteId}|${Math.round((p.heading ?? 0) * 2)}|${Math.round((p.iconScale ?? 1) * 100)}|${Math.round((p.badgeRadius ?? 0) * 10)}|${p.badgeText ?? ''}|${p.dotSize ?? 0}|${p.color ?? ''}|${p.label ?? ''}|${p.priority ?? 0}`;
+      });
       if (coneFeatures.length > 0 || hadCones) {
         hadCones = coneFeatures.length > 0;
-        conesSrc.setData({ type: 'FeatureCollection', features: coneFeatures });
+        syncGeoJsonIncremental(conesSrc, coneFeatures, coneDiffState, (f) => {
+          const g = (f.geometry as GeoJSON.Point).coordinates;
+          const p = f.properties!;
+          return `${g[0].toFixed(6)}|${g[1].toFixed(6)}|${p.coneId}|${Math.round((p.heading ?? 0) * 2)}|${Math.round((p.coneScale ?? 1) * 100)}`;
+        });
       }
       if (models3dSrc && (models3dFeatures.length > 0 || had3dModels)) {
         had3dModels = models3dFeatures.length > 0;
@@ -1419,8 +1592,8 @@ export function VehicleLayer({
       map.off('dragend', endInteraction);
       map.off('zoomend', endInteraction);
       map.off('pitchend', endInteraction);
-      map.off('style.load', setupLayers);
-      map.off('styledata', setupLayers);
+      map.off('style.load', handleStyleLoadForVehicles);
+      map.off('styledata', handleStyleDataForVehicles);
       for (const layerId of ALL_VEHICLE_LAYERS) {
         safeRemoveLayer(map, layerId);
       }
@@ -1459,6 +1632,24 @@ export function VehicleLayer({
       const nextBadgeLabel = metaUnchanged ? existing!.badgeLabel : extractVehicleBadgeLabel(v);
       const opBadge = metaUnchanged ? existing!.opBadge : resolveMapOperatorBadge(v);
       const metroVisual = metaUnchanged ? existing!.metroVisual : resolveMapMetroVisual(v);
+      const nextBadgeColor = metaUnchanged
+        ? existing!.badgeColor
+        : resolveAgencyBadgeColor(v, metroVisual?.hex);
+      const nextCrownColor = metaUnchanged
+        ? existing!.crownColor
+        : opBadge?.crownColor ||
+          (!opBadge
+            ? resolveOperatorLogo({
+                vehicleType: v.type,
+                operator: v.meta?.operator,
+                callsign: v.callsign,
+                line: v.meta?.routeId,
+                routeId: v.meta?.rawRouteId,
+                source: v.meta?.source,
+              })?.crownColor
+            : undefined) ||
+          opBadge?.mainColor ||
+          nextBadgeColor;
       const isCircle = isUprightCircleType(v.type) || Boolean(opBadge);
       const nextSpriteId = metaUnchanged
         ? existing!.spriteId
@@ -1474,16 +1665,19 @@ export function VehicleLayer({
             ? ensureHeadingConeSprite(
                 map,
                 v.type,
-                v.type === 'train'
-                  ? opBadge?.mainColor
-                  : resolveAgencyBadgeColor(v, metroVisual?.hex),
+                v.type === 'train' ? opBadge?.mainColor : nextBadgeColor,
               )
             : '';
 
       if (existing) {
+        if (!metaUnchanged) {
+          existing.cached3dFeatures = undefined;
+        }
         existing.metaKey = metaKey;
         existing.variant = nextVariant;
         existing.badgeLabel = nextBadgeLabel;
+        existing.badgeColor = nextBadgeColor;
+        existing.crownColor = nextCrownColor;
         existing.spriteId = nextSpriteId;
         existing.coneId = nextConeId;
         existing.opBadge = opBadge;
@@ -1566,6 +1760,8 @@ export function VehicleLayer({
           metaKey,
           variant: nextVariant,
           badgeLabel: nextBadgeLabel,
+          badgeColor: nextBadgeColor,
+          crownColor: nextCrownColor,
           spriteId: nextSpriteId,
           coneId: nextConeId,
           opBadge,
@@ -1600,3 +1796,5 @@ export function VehicleLayer({
 
   return null;
 }
+
+export const VehicleLayer = memo(VehicleLayerImpl);
