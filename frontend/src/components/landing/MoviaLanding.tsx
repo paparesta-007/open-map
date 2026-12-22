@@ -17,6 +17,7 @@ import { ScrollTrigger } from 'gsap/ScrollTrigger';
 import MoviaJourney, { Network } from './MoviaJourney';
 import MoviaOperators from './MoviaOperators';
 import { Arrivals, Doors } from './MoviaScrollScenes';
+import { API_HTTP_BASE } from '../../hooks/useStopArrivals';
 import './movia.css';
 
 gsap.registerPlugin(ScrollTrigger);
@@ -169,6 +170,22 @@ function Planner() {
 
 export function MoviaLanding({ onNavigate }: { onNavigate: (to: string) => void }) {
   const [menu, setMenu] = useState(false);
+  const [liveCount, setLiveCount] = useState<number | null>(null);
+
+  useEffect(() => {
+    const ac = new AbortController();
+    fetch(`${API_HTTP_BASE}/api/stats`, { signal: ac.signal })
+      .then((r) => (r.ok ? r.json() : null))
+      .then((json: { total?: number } | null) => {
+        if (json && typeof json.total === 'number' && json.total > 0) {
+          setLiveCount(json.total);
+        }
+      })
+      .catch(() => {
+        // Silent fallback when offline
+      });
+    return () => ac.abort();
+  }, []);
 
   const openMap = () => {
     setMenu(false);
@@ -271,8 +288,14 @@ export function MoviaLanding({ onNavigate }: { onNavigate: (to: string) => void 
             </em>
           </h1>
           <p>
-            Segui bus, tram e metro in diretta, controlla gli arrivi e trova il percorso migliore
-            per muoverti a Milano.
+            Segui bus, tram e metro in diretta a Torino e in tutta Italia, controlla gli arrivi e
+            trova il percorso migliore.
+            {liveCount !== null ? (
+              <span className="mt-2.5 flex items-center gap-2 text-[13px] font-semibold text-[#15803D]">
+                <span className="h-2 w-2 rounded-full bg-[#15803D]" />
+                {liveCount.toLocaleString('it-IT')} mezzi live attivi ora
+              </span>
+            ) : null}
           </p>
           <div className="actions flex items-center">
             <button className="primary" onClick={openMap}>

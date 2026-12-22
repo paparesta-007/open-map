@@ -899,13 +899,12 @@ article:last-child .sample {
 }
 .window-scene {
   position: sticky;
-  top: calc(50svh - min(17vw, 240px));
+  top: 88px;
   align-self: start;
-  height: min(34vw, 550px);
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
   isolation: isolate;
-  display: grid;
-  justify-items: center;
-  align-items: end;
 }
 .skyline {
   position: absolute;

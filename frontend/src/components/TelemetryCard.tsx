@@ -741,28 +741,17 @@ export function TelemetryCard({
                             </div>
                           </>
                         ) : (
-                          <div className="relative min-h-[44px]">
-                            <span className="absolute -left-[21.5px] top-1/2 -translate-y-1/2 flex h-10 w-10 items-center justify-center">
-                              <span
-                                aria-hidden="true"
-                                className="beacon-ring absolute inline-flex h-10 w-10 rounded-full opacity-40"
-                                style={{ backgroundColor: roadmapColor.hex }}
+                          <div className="relative min-h-[28px] py-1">
+                            <span
+                              className="absolute -left-[15.5px] top-1/2 -translate-y-1/2 flex h-7 w-7 items-center justify-center rounded-full border-2 border-[#1D1D1F] bg-white text-[#1D1D1F] shadow-sm"
+                              title="Posizione attuale del mezzo"
+                              aria-label="Posizione attuale del mezzo"
+                            >
+                              <VehicleGlyph
+                                type={vehicle.type}
+                                isHelicopter={vehicle.meta?.isHelicopter}
+                                className="h-3.5 w-3.5"
                               />
-                              <span
-                                className="relative flex h-10 w-10 items-center justify-center rounded-full border-[2.5px] border-white shadow-[0_6px_16px_rgba(12,18,32,0.24)]"
-                                style={{
-                                  backgroundColor: roadmapColor.hex,
-                                  color: roadmapColor.fgHex,
-                                }}
-                                title="Posizione attuale del mezzo"
-                                aria-label="Posizione attuale del mezzo"
-                              >
-                                <VehicleGlyph
-                                  type={vehicle.type}
-                                  isHelicopter={vehicle.meta?.isHelicopter}
-                                  className="h-5 w-5"
-                                />
-                              </span>
                             </span>
                           </div>
                         )}

@@ -159,91 +159,105 @@ export default function MoviaJourney() {
           <MapPin size={18} /> Viaggio dal finestrino
         </span>
         <h2>Dove vuoi andare?</h2>
-        <div className="route-select">
-          <div>
-            <small>Partenza</small>Torino Lingotto
-          </div>
-          <ArrowRight aria-hidden="true" />
-          <div ref={selectWrapRef} className="relative">
-            <button
-              type="button"
-              aria-haspopup="listbox"
-              aria-expanded={selectOpen}
-              onClick={() => setSelectOpen((o) => !o)}
-              className="flex min-w-[215px] items-center justify-between gap-4 rounded-2xl bg-[#eff5ff] px-5 py-3 text-left text-[#1959ee] transition hover:bg-[#e3eeff] cursor-pointer"
-            >
-              <span>
-                <small className="!m-0 !mb-0.5 block text-[13px] font-medium text-[#56585e]">
-                  Destinazione
-                </small>
-                <span className="block text-[clamp(20px,2vw,30px)] font-bold tracking-[-0.04em] leading-tight">
-                  {journeys[index].to}
-                </span>
-              </span>
-              <ChevronDown
-                size={22}
-                className={`shrink-0 transition-transform duration-200 ${selectOpen ? 'rotate-180' : ''}`}
-              />
-            </button>
-
-            {selectOpen && (
-              <div
-                role="listbox"
-                aria-label="Scegli destinazione"
-                className="absolute left-0 top-[calc(100%+10px)] z-40 min-w-[260px] overflow-hidden rounded-2xl border border-white/80 bg-white/92 p-1.5 shadow-[0_18px_42px_rgba(15,23,42,0.16)] backdrop-blur-2xl"
-              >
-                {journeys.map((j, i) => {
-                  const active = i === index;
-                  const changes = j.stops.length === 3 ? '1 cambio' : '2 cambi';
-                  return (
-                    <button
-                      key={j.to}
-                      type="button"
-                      role="option"
-                      aria-selected={active}
-                      onClick={() => {
-                        choose(i);
-                        setCurrent(0);
-                        setSelectOpen(false);
-                      }}
-                      className={`flex w-full items-center justify-between gap-3 rounded-xl px-3.5 py-2.5 text-left transition cursor-pointer ${
-                        active
-                          ? 'bg-[#eff5ff] text-[#1959ee]'
-                          : 'text-[#111] hover:bg-black/[0.04]'
-                      }`}
-                    >
-                      <span>
-                        <span className="block text-[15px] font-semibold leading-tight">
-                          {j.to}
-                        </span>
-                        <span className="mt-0.5 block text-[12px] font-medium text-[#56585e]">
-                          {j.duration} · {changes}
-                        </span>
-                      </span>
-                      {active && <Check size={16} className="shrink-0 text-[#1959ee]" />}
-                    </button>
-                  );
-                })}
-              </div>
-            )}
-          </div>
-        </div>
-        <div className="trip-summary" aria-live="polite">
-          <Clock3 size={17} />
-          {duration} · {stops.length === 3 ? '1 cambio' : '2 cambi'}
-          <span>Itinerario e orari dimostrativi</span>
-        </div>
       </div>
       <div className="route-layout wrap">
         <div className="window-scene">
-          <div
-            className="skyline"
-            style={{ backgroundPosition: `${(current * 100) / (stops.length - 1)}% center` }}
-          />
-          <img key={stop.line} className="ride" src={`/${stop.image}.webp`} alt={stop.line} />
-          <div className="destination">
-            <b>{stop.line}</b>
-            <span key={stop.name}>{stop.name}</span>
+          {/* Keep Partenza / Destinazione / Summary sticky WITH the vehicle scene */}
+          <div className="w-full mb-4">
+            <div className="route-select !gap-4">
+              <div>
+                <small>Partenza</small>
+                <span className="block text-[clamp(18px,1.6vw,26px)] font-bold tracking-[-0.03em]">
+                  Torino Lingotto
+                </span>
+              </div>
+              <ArrowRight aria-hidden="true" className="!h-5 !w-5 shrink-0" />
+              <div ref={selectWrapRef} className="relative">
+                <button
+                  type="button"
+                  aria-haspopup="listbox"
+                  aria-expanded={selectOpen}
+                  onClick={() => setSelectOpen((o) => !o)}
+                  className="flex min-w-[185px] items-center justify-between gap-3 rounded-2xl bg-[#eff5ff] px-4 py-2.5 text-left text-[#1959ee] hover:bg-[#e3eeff] cursor-pointer"
+                >
+                  <span>
+                    <small className="!m-0 block text-[12px] font-medium text-[#56585e]">
+                      Destinazione
+                    </small>
+                    <span className="block text-[clamp(18px,1.6vw,26px)] font-bold tracking-[-0.03em] leading-tight">
+                      {journeys[index].to}
+                    </span>
+                  </span>
+                  <ChevronDown
+                    size={20}
+                    className={`shrink-0 transition-transform duration-200 ${selectOpen ? 'rotate-180' : ''}`}
+                  />
+                </button>
+
+                {selectOpen && (
+                  <div
+                    role="listbox"
+                    aria-label="Scegli destinazione"
+                    className="absolute left-0 top-[calc(100%+8px)] z-50 min-w-[248px] overflow-hidden rounded-2xl border border-[#e5e7eb] bg-white p-1.5 shadow-[0_14px_38px_rgba(15,23,42,0.14)]"
+                  >
+                    {journeys.map((j, i) => {
+                      const active = i === index;
+                      const changes = j.stops.length === 3 ? '1 cambio' : '2 cambi';
+                      return (
+                        <button
+                          key={j.to}
+                          type="button"
+                          role="option"
+                          aria-selected={active}
+                          onClick={() => {
+                            choose(i);
+                            setCurrent(0);
+                            setSelectOpen(false);
+                          }}
+                          className={`flex w-full items-center justify-between gap-3 rounded-xl px-3 py-2 text-left cursor-pointer ${
+                            active
+                              ? 'bg-[#eff5ff] text-[#1959ee]'
+                              : 'text-[#111] hover:bg-black/[0.04]'
+                          }`}
+                        >
+                          <span>
+                            <span className="block text-[15px] font-semibold leading-tight">
+                              {j.to}
+                            </span>
+                            <span className="mt-0.5 block text-[12px] font-medium text-[#56585e]">
+                              {j.duration} · {changes}
+                            </span>
+                          </span>
+                          {active && <Check size={16} className="shrink-0 text-[#1959ee]" />}
+                        </button>
+                      );
+                    })}
+                  </div>
+                )}
+              </div>
+            </div>
+            <div className="trip-summary !mt-3 !text-[14px]" aria-live="polite">
+              <Clock3 size={15} />
+              {duration} · {stops.length === 3 ? '1 cambio' : '2 cambi'}
+              <span>Itinerario e orari dimostrativi</span>
+            </div>
+          </div>
+
+          <div className="relative flex w-full flex-1 flex-col items-center justify-end min-h-[240px]">
+            <div
+              className="skyline"
+              style={{ backgroundPosition: `${(current * 100) / (stops.length - 1)}% center` }}
+            />
+            <img
+              key={stop.line}
+              className="ride mix-blend-multiply"
+              src={`/${stop.image}.webp`}
+              alt={stop.line}
+            />
+            <div className="destination relative z-[2]">
+              <b>{stop.line}</b>
+              <span key={stop.name}>{stop.name}</span>
+            </div>
           </div>
         </div>
         <div ref={route} className="itinerary">

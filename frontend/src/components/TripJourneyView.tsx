@@ -7,7 +7,6 @@ import {
   MapPin,
   Navigation,
   Radio,
-  Sparkles,
 } from 'lucide-react';
 import type { DepartureReminder, TripLeg, TripOption } from '../types';
 import { formatClockTime, formatDelayBadge } from '../utils/routeFormatting';
@@ -339,116 +338,103 @@ export function TripJourneyView({
   };
 
   return (
-    <div className="pb-12">
-      {/* Top Floating Liquid Glass Switcher Bar */}
-      <div className="sticky top-0 z-20 px-3 pt-2 pb-1">
-        <div className="liquid-glass-floating flex items-center gap-1.5 rounded-full p-1.5">
-          <button
-            type="button"
-            onClick={onBack}
-            className="inline-flex min-h-[32px] shrink-0 items-center gap-1 rounded-full bg-black/[0.06] px-2.5 py-1 text-xs font-semibold text-[#1D1D1F] hover:bg-black/[0.1] cursor-pointer"
-          >
-            <ArrowLeft className="h-3.5 w-3.5" />
-            Opzioni
-          </button>
-          <div className="flex flex-1 items-center gap-1 overflow-x-auto no-scrollbar">
-            {allOptions.slice(0, 6).map((opt) => {
-              const active = opt.id === option.id;
-              return (
-                <button
-                  key={`sw-${opt.id}`}
-                  type="button"
-                  onClick={() => onSelectOption(opt)}
-                  className={`tnum min-h-[32px] shrink-0 rounded-full px-2.5 py-1 text-xs font-semibold transition cursor-pointer ${
-                    active
-                      ? 'bg-[#1959EE] text-white shadow-xs'
-                      : 'bg-white/75 text-[#56585E] hover:bg-white hover:text-[#1D1D1F]'
-                  }`}
-                >
-                  {formatDurationCompact(opt.totalDurationSec)}
-                </button>
-              );
-            })}
-          </div>
+    <div className="pb-12 bg-white">
+      {/* Clean flat top switcher strip (no stacked floating pills) */}
+      <div className="sticky top-0 z-20 flex items-center gap-1.5 border-b border-black/[0.06] bg-white px-3 py-2">
+        <button
+          type="button"
+          onClick={onBack}
+          className="inline-flex min-h-[30px] shrink-0 items-center gap-1 rounded-full bg-black/[0.05] px-2.5 py-1 text-xs font-semibold text-[#1D1D1F] hover:bg-black/[0.1] cursor-pointer"
+        >
+          <ArrowLeft className="h-3.5 w-3.5" />
+          Opzioni
+        </button>
+        <div className="flex flex-1 items-center gap-1 overflow-x-auto no-scrollbar">
+          {allOptions.slice(0, 6).map((opt) => {
+            const active = opt.id === option.id;
+            return (
+              <button
+                key={`sw-${opt.id}`}
+                type="button"
+                onClick={() => onSelectOption(opt)}
+                className={`tnum min-h-[30px] shrink-0 rounded-full px-2.5 py-1 text-xs font-semibold transition cursor-pointer ${
+                  active
+                    ? 'bg-[#1959EE] text-white'
+                    : 'text-[#56585E] hover:bg-black/[0.05] hover:text-[#1D1D1F]'
+                }`}
+              >
+                {formatDurationCompact(opt.totalDurationSec)}
+              </button>
+            );
+          })}
         </div>
       </div>
 
-      {/* Exact Movia Window Scene × Liquid Glass (sticky as you scroll!) */}
-      <div className="sticky top-[52px] z-10 mx-3 mt-1.5 overflow-hidden rounded-[26px] border border-white/80 bg-white/82 backdrop-blur-2xl shadow-[0_14px_34px_rgba(15,23,42,0.12)]">
-        <div className="relative h-[182px] sm:h-[200px] w-full overflow-hidden flex flex-col items-center justify-end pb-3">
-          {/* Horizontally Parallaxing Skyline from Landing Page */}
+      {/* Flat edge-to-edge sticky vehicle window scene (zero floating boxes/pills over art) */}
+      <div className="sticky top-[47px] z-10 border-b border-black/[0.06] bg-white">
+        <div className="relative flex h-[156px] sm:h-[172px] w-full flex-col items-center justify-end overflow-hidden pb-2.5">
+          {/* Horizontally Parallaxing Skyline */}
           <div
             aria-hidden="true"
-            className="pointer-events-none absolute inset-x-[-14%] top-0 bottom-7 opacity-40 transition-[background-position] duration-700 ease-out"
+            className="pointer-events-none absolute inset-x-[-12%] top-0 bottom-7 opacity-35 transition-[background-position] duration-700 ease-out"
             style={{
               backgroundImage: 'url("/panorama.webp")',
               backgroundRepeat: 'no-repeat',
               backgroundSize: 'auto 100%',
               backgroundPosition: `${steps.length > 1 ? (currentIdx * 100) / (steps.length - 1) : 50}% center`,
-              WebkitMaskImage: 'linear-gradient(90deg, transparent, black 16%, black 84%, transparent)',
-              maskImage: 'linear-gradient(90deg, transparent, black 16%, black 84%, transparent)',
+              WebkitMaskImage: 'linear-gradient(90deg, transparent, black 14%, black 86%, transparent)',
+              maskImage: 'linear-gradient(90deg, transparent, black 14%, black 86%, transparent)',
             }}
           />
 
-          {/* Top Summary Pill */}
-          <div className="absolute top-2.5 inset-x-3 flex items-center justify-between gap-2 text-[11.5px] font-semibold">
-            <span className="liquid-glass-pill inline-flex items-center gap-1 rounded-full px-2.5 py-1 text-[#1D1D1F] tnum">
-              <Sparkles className="h-3 w-3 text-[#1959EE]" />
-              {formatDurationCompact(option.totalDurationSec)}
-            </span>
-            <span className="liquid-glass-pill rounded-full px-2.5 py-1 text-[#56585E] tnum">
-              {formatClockTime(option.departureMs)} – {formatClockTime(option.arrivalMs)}
-            </span>
-          </div>
-
-          {/* Animated Sliding Vehicle Cutout */}
+          {/* Clean Transparent Vehicle Illustration */}
           {shownArt ? (
             <img
               key={shownArt.src}
               src={shownArt.src}
               alt={shownArt.label}
-              className={`movia-ride relative z-[1] max-h-[108px] sm:max-h-[122px] w-[82%] object-contain object-bottom ${
-                shownArt.isJpgWhiteBg ? 'mix-blend-multiply' : ''
-              }`}
+              className="movia-ride relative z-[1] max-h-[104px] sm:max-h-[118px] w-[80%] object-contain object-bottom mix-blend-multiply"
             />
           ) : (
-            <div className="relative z-[1] mb-4 flex h-16 w-16 items-center justify-center rounded-2xl bg-[#1959EE]/10 text-[#1959EE]">
+            <div className="relative z-[1] mb-3 flex h-14 w-14 items-center justify-center rounded-2xl bg-[#1959EE]/10 text-[#1959EE]">
               {activeStep?.leg.mode === 'car' ? (
-                <Car className="h-8 w-8" />
+                <Car className="h-7 w-7" />
               ) : (
-                <Footprints className="h-8 w-8" />
+                <Footprints className="h-7 w-7" />
               )}
             </div>
           )}
 
-          {/* Movia Destination Pill */}
-          <div className="relative z-[2] mt-1.5 flex max-w-[92%] items-center gap-2 rounded-full border border-white/90 bg-white/88 px-2.5 py-1 shadow-[0_6px_18px_rgba(15,23,42,0.10)] backdrop-blur-md">
+          {/* Single Flat Inline Caption (line badge + stop + time) */}
+          <div className="relative z-[2] mt-1 flex max-w-[94%] items-center gap-2 text-[12.5px]">
             <span
-              className="shrink-0 rounded-md px-2 py-0.5 text-[11.5px] font-bold text-white leading-tight"
+              className="shrink-0 rounded-md px-2 py-0.5 text-[11px] font-bold text-white leading-tight"
               style={{ backgroundColor: activeAccent }}
             >
               {activeStep?.badgeText || shownArt?.label || 'Percorso'}
             </span>
             <span
               key={activeStep?.id}
-              className="truncate text-[13px] font-semibold tracking-tight text-[#1D1D1F]"
+              className="truncate font-semibold tracking-tight text-[#1D1D1F]"
             >
               {activeStep?.title}
+            </span>
+            <span className="shrink-0 tnum text-[11.5px] text-[#6E6E73]">
+              · {formatClockTime(option.departureMs)}–{formatClockTime(option.arrivalMs)}
             </span>
           </div>
         </div>
       </div>
 
-      {/* Scroll-Synced Movia Rail & Interactive Step Cards */}
+      {/* Flat Editorial Scroll-Synced Rail (no heavy card boxes around every stop) */}
       <div
         ref={listRef}
-        className="relative mx-4 mt-6 pl-10"
+        className="relative mx-4 mt-5 pl-9"
         style={{ ['--progress' as string]: String(progress) }}
       >
-        {/* Rail Track Background + Animated Fill + Moving Pin */}
         <div
           aria-hidden="true"
-          className="absolute left-[13px] top-3 bottom-3 w-[5px] -translate-x-1/2 rounded-full bg-[#D9E5FF]"
+          className="absolute left-[11px] top-3 bottom-3 w-[4px] -translate-x-1/2 rounded-full bg-[#D9E5FF]"
         >
           <span
             className="block w-full rounded-full transition-[height] duration-150"
@@ -458,17 +444,16 @@ export function TripJourneyView({
             }}
           />
           <i
-            className="absolute left-1/2 flex h-7 w-7 -translate-x-1/2 -translate-y-1/2 items-center justify-center rounded-full text-white shadow-[0_0_0_3px_white,0_4px_14px_rgba(25,89,238,0.45)] transition-[top,background-color] duration-150"
+            className="absolute left-1/2 flex h-6 w-6 -translate-x-1/2 -translate-y-1/2 items-center justify-center rounded-full border-2 border-[#1D1D1F] bg-white text-[#1D1D1F] shadow-sm transition-[top] duration-150"
             style={{
               top: `${Math.round(progress * 100)}%`,
-              backgroundColor: activeAccent,
             }}
           >
-            <MapPin className="h-3.5 w-3.5" />
+            <MapPin className="h-3 w-3" />
           </i>
         </div>
 
-        <ol className="space-y-6 pb-20">
+        <ol className="divide-y divide-black/[0.06] pb-16">
           {steps.map((step, i) => {
             const isCurrent = i === currentIdx;
             const delayInfo =
@@ -487,16 +472,14 @@ export function TripJourneyView({
                 key={step.id}
                 data-step-idx={i}
                 onClick={() => scrollToStep(i)}
-                className={`relative rounded-2xl border p-3.5 transition-all duration-300 cursor-pointer ${
-                  isCurrent
-                    ? 'border-[#1959EE]/25 bg-white/92 shadow-[0_10px_28px_rgba(25,89,238,0.10)] backdrop-blur-xl'
-                    : 'border-black/[0.06] bg-white/62 opacity-75 hover:opacity-100'
+                className={`relative py-4 transition-opacity duration-200 cursor-pointer ${
+                  isCurrent ? 'opacity-100' : 'opacity-65 hover:opacity-100'
                 }`}
               >
                 {/* Node dot on rail */}
                 <span
                   aria-hidden="true"
-                  className="absolute -left-[27px] top-5 h-3.5 w-3.5 -translate-x-1/2 rounded-full border-[3px] bg-white transition-colors"
+                  className="absolute -left-[25px] top-5 h-3 w-3 -translate-x-1/2 rounded-full border-[2.5px] bg-white"
                   style={{ borderColor: isCurrent ? step.accent : '#1959EE' }}
                 />
 
