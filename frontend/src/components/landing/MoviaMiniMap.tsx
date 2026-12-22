@@ -3,7 +3,7 @@ import maplibregl, { type GeoJSONSource } from 'maplibre-gl';
 import 'maplibre-gl/dist/maplibre-gl.css';
 import { API_HTTP_BASE } from '../../hooks/useStopArrivals';
 import { CATEGORY_THEMES } from '../../config/theme';
-import type { VehicleRecord } from '../../types';
+import type { VehicleRecord, VehicleType } from '../../types';
 
 const MILANO_BBOX = {
   minLat: 45.41,
@@ -22,9 +22,42 @@ interface HoverBadge {
   y: number;
 }
 
+const MODE_LEGEND: Array<{ type: VehicleType; label: string; letter: string }> = [
+  { type: 'metro', label: 'Metro', letter: 'M' },
+  { type: 'tram', label: 'Tram', letter: 'T' },
+  { type: 'bus', label: 'Bus', letter: 'B' },
+  { type: 'train', label: 'Treno', letter: 'R' },
+];
+
+function createMiniModeSprite(color: string, letter: string): ImageData | null {
+  const size = 44;
+  const c = document.createElement('canvas');
+  c.width = size;
+  c.height = size;
+  const ctx = c.getContext('2d');
+  if (!ctx) return null;
+
+  const r = size / 2 - 3;
+  ctx.beginPath();
+  ctx.arc(size / 2, size / 2, r, 0, Math.PI * 2);
+  ctx.fillStyle = color;
+  ctx.fill();
+  ctx.lineWidth = 3;
+  ctx.strokeStyle = '#ffffff';
+  ctx.stroke();
+
+  ctx.fillStyle = '#ffffff';
+  ctx.font = '800 20px "Inter Variable", system-ui, sans-serif';
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.fillText(letter, size / 2, size / 2 + 1);
+
+  return ctx.getImageData(0, 0, size, size);
+}
+
 /**
  * Non-interactive ("castrata") live Milano mini-map for the landing page.
- * Displays real live vehicles with hover-only tooltip — zero pan, zoom, or click.
+ * Displays real live vehicles with clear mode badges (M/T/B/R) and hover-only tooltip.
  */
 export function MoviaMiniMap() {
   const containerRef = useRef<HTMLDivElement>(null);
@@ -39,7 +72,7 @@ export function MoviaMiniMap() {
       container,
       style: 'https://tiles.openfreemap.org/styles/positron',
       center: [9.19, 45.4642],
-      zoom: 12.4,
+      zoom: 12.6,
       interactive: false,
       attributionControl: false,
       fadeDuration: 0,
@@ -54,10 +87,19 @@ export function MoviaMiniMap() {
       type: 'FeatureCollection',
       features: vehicles.map((v) => {
         const theme = CATEGORY_THEMES[v.type] ?? CATEGORY_THEMES.bus;
+        const iconId =
+          v.type === 'metro'
+            ? 'mini:metro'
+            : v.type === 'tram'
+              ? 'mini:tram'
+              : v.type === 'train'
+                ? 'mini:train'
+                : 'mini:bus';
         return {
           type: 'Feature',
           geometry: { type: 'Point', coordinates: [v.lon, v.lat] },
           properties: {
+            iconId,
             line: (v.meta?.routeId || v.callsign || v.type).trim(),
             operator: v.meta?.operator || '',
             type: theme.label,
@@ -92,20 +134,26 @@ export function MoviaMiniMap() {
 
     map.on('load', () => {
       if (!alive) return;
+      for (const m of MODE_LEGEND) {
+        const id = `mini:${m.type}`;
+        if (!map.hasImage(id)) {
+          const img = createMiniModeSprite(CATEGORY_THEMES[m.type].hex, m.letter);
+          if (img) map.addImage(id, img, { pixelRatio: 2 });
+        }
+      }
       map.addSource(SRC_ID, {
         type: 'geojson',
         data: { type: 'FeatureCollection', features: [] },
       });
       map.addLayer({
         id: LAYER_ID,
-        type: 'circle',
+        type: 'symbol',
         source: SRC_ID,
-        paint: {
-          'circle-radius': 5.5,
-          'circle-color': ['get', 'color'],
-          'circle-stroke-width': 1.8,
-          'circle-stroke-color': '#ffffff',
-          'circle-opacity': 0.94,
+        layout: {
+          'icon-image': ['get', 'iconId'],
+          'icon-size': 0.95,
+          'icon-allow-overlap': true,
+          'icon-ignore-placement': true,
         },
       });
       void loadVehicles();
@@ -155,17 +203,32 @@ export function MoviaMiniMap() {
 
   return (
     <section id="live-milano" className="wrap section">
-      <div className="mb-5 flex flex-wrap items-end justify-between gap-3">
+      <div className="mb-4 flex flex-wrap items-end justify-between gap-3">
         <div>
           <span className="label">Milano · Diretta</span>
           <h2 className="!mb-0 !mt-3">La rete in movimento</h2>
         </div>
-        {count !== null && count > 0 && (
-          <span className="inline-flex items-center gap-2 rounded-full border border-[#15803D]/20 bg-[#15803D]/8 px-3.5 py-1.5 text-[13px] font-semibold text-[#15803D]">
-            <span className="h-2 w-2 rounded-full bg-[#15803D] animate-pulse" />
-            {count} mezzi attivi ora
-          </span>
-        )}
+        <div className="flex flex-wrap items-center gap-3">
+          <div className="flex items-center gap-2 text-[12px] font-semibold text-[#56585e]">
+            {MODE_LEGEND.map((m) => (
+              <span key={m.type} className="inline-flex items-center gap-1">
+                <span
+                  className="inline-flex h-5 w-5 items-center justify-center rounded-full text-[10px] font-extrabold text-white"
+                  style={{ backgroundColor: CATEGORY_THEMES[m.type].hex }}
+                >
+                  {m.letter}
+                </span>
+                {m.label}
+              </span>
+            ))}
+          </div>
+          {count !== null && count > 0 && (
+            <span className="inline-flex items-center gap-2 rounded-full border border-[#15803D]/20 bg-[#15803D]/8 px-3 py-1 text-[12.5px] font-semibold text-[#15803D]">
+              <span className="h-2 w-2 rounded-full bg-[#15803D] animate-pulse" />
+              {count} live
+            </span>
+          )}
+        </div>
       </div>
 
       <div className="relative h-[340px] sm:h-[420px] w-full overflow-hidden rounded-[26px] border border-[#e5e7eb] bg-[#f4f6f9] shadow-[0_14px_40px_rgba(15,23,42,0.08)]">
@@ -188,16 +251,15 @@ export function MoviaMiniMap() {
                 <span className="tnum font-medium text-[#56585e]">· {hover.speedKmh} km/h</span>
               )}
             </div>
-            {hover.operator && (
-              <div className="mt-0.5 text-[11px] text-[#56585e]">
-                {hover.type} · {hover.operator}
-              </div>
-            )}
+            <div className="mt-0.5 text-[11px] text-[#56585e]">
+              {hover.type}
+              {hover.operator ? ` · ${hover.operator}` : ''}
+            </div>
           </div>
         )}
       </div>
       <p className="!mt-3 !max-w-none text-[13px] text-[#56585e]">
-        Passa il cursore su un mezzo per vederne linea e velocità. Per esplorare e pianificare percorsi apri la mappa completa.
+        Passa il cursore su un mezzo per vederne linea, tipo e velocità. Per esplorare e pianificare percorsi apri la mappa completa.
       </p>
     </section>
   );

@@ -69,7 +69,15 @@ export function resolveLegVehicleArt(leg: TripLeg): VehicleArt | null {
       isJpgWhiteBg: true,
     };
   }
-  if (leg.mode === 'bike' || leg.mode === 'car' || leg.mode === 'micromobility') {
+  if (leg.mode === 'car') {
+    return {
+      src: '/vehicles/car.jpg',
+      label: 'Auto',
+      accent: '#2563EB',
+      isJpgWhiteBg: true,
+    };
+  }
+  if (leg.mode === 'bike' || leg.mode === 'micromobility') {
     return null;
   }
 
@@ -199,7 +207,7 @@ function buildJourneySteps(option: TripOption): JourneyStopStep[] {
         description: `Verso ${leg.toName || 'destinazione'}${leg.distanceMeters ? ` (${(leg.distanceMeters / 1000).toFixed(1)} km)` : ''}.`,
         badgeText: 'Auto',
         accent: '#0F172A',
-        art: null,
+        art: art,
         leg,
         isTransit: false,
       });
@@ -310,8 +318,28 @@ export function TripJourneyView({
       const maxScroll = Math.max(0, scroller.scrollHeight - scroller.clientHeight);
       const clamped = maxScroll > 0 ? Math.max(0, Math.min(1, scroller.scrollTop / maxScroll)) : 0;
       setProgress(clamped);
-      const nextIdx = Math.round(clamped * (steps.length - 1));
-      setCurrentIdx((prev) => (prev === nextIdx ? prev : nextIdx));
+
+      // Switch active step strictly based on the rail pin position vs actual <li> top offsets
+      if (clamped >= 0.96) {
+        setCurrentIdx(steps.length - 1);
+        return;
+      }
+      if (clamped <= 0.02) {
+        setCurrentIdx(0);
+        return;
+      }
+      const listHeight = listEl.offsetHeight;
+      const pinOffsetPx = clamped * listHeight;
+      const items = listEl.querySelectorAll<HTMLElement>('[data-step-idx]');
+      let matched = 0;
+      for (let i = 0; i < items.length; i++) {
+        if (items[i].offsetTop <= pinOffsetPx + 24) {
+          matched = i;
+        } else {
+          break;
+        }
+      }
+      setCurrentIdx((prev) => (prev === matched ? prev : matched));
     };
 
     const onScroll = () => {
@@ -388,16 +416,20 @@ export function TripJourneyView({
         </div>
       </div>
 
-      {/* Vehicle Scene with Matching 2D Perspective Background (metro / rail / highway) */}
+      {/* Vehicle Scene with Matching 2D Perspective Background (metro / rail / highway / walk) */}
       {(() => {
         const bgSrc =
-          activeStep?.isTransit && activeStep.leg.vehicleType === 'metro'
-            ? '/vehicles/bg_metro.jpg'
-            : activeStep?.isTransit && activeStep.leg.vehicleType === 'train'
-              ? '/vehicles/bg_rail.jpg'
-              : activeStep?.isTransit && activeStep.leg.vehicleType === 'bus'
-                ? '/vehicles/bg_highway.jpg'
-                : null;
+          activeStep?.leg.mode === 'walk'
+            ? '/vehicles/bg_walk.jpg'
+            : activeStep?.leg.mode === 'car'
+              ? '/vehicles/bg_highway.jpg'
+              : activeStep?.isTransit && activeStep.leg.vehicleType === 'metro'
+                ? '/vehicles/bg_metro.jpg'
+                : activeStep?.isTransit && activeStep.leg.vehicleType === 'train'
+                  ? '/vehicles/bg_rail.jpg'
+                  : activeStep?.isTransit && activeStep.leg.vehicleType === 'bus'
+                    ? '/vehicles/bg_highway.jpg'
+                    : null;
         return (
       <div className="border-b border-black/[0.06] bg-white md:sticky md:top-[47px] md:z-10">
         <div className="relative flex h-[156px] sm:h-[172px] w-full flex-col items-center justify-center overflow-hidden px-4 py-2">
