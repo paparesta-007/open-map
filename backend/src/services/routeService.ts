@@ -3565,8 +3565,10 @@ export class RouteService {
             midnightEpochMs: number,
             activeServices: Set<string> | null,
             isNextDay: boolean,
-          ): number => {
+            nonLongDistanceOnly = false,
+          ): { added: number; nonLongDistanceAdded: number } => {
             let added = 0;
+            let nonLongDistanceAdded = 0;
             for (const [tid, entry] of byTrip) {
               if (isNextDay && entry.sec >= 86400) continue;
               // BusOne/Italo GTFS embeds multi-train transfers (e.g. NTV-9955-8995 = 9955/8995) as
@@ -3614,6 +3616,8 @@ export class RouteService {
                   : line;
               const k = `${sid}|${tid}|${schedMs}`;
               if (seenFeedTripStop.has(k)) continue;
+              const isLdRail = isLongDistanceRailLine(feedId, displayLine, liveV?.type ?? vType);
+              if (nonLongDistanceOnly && isLdRail) continue;
               seenFeedTripStop.add(k);
               seenFeedTripStop.add(`${sid}|${tid}`);
 
@@ -3635,15 +3639,18 @@ export class RouteService {
                 vehicleId: liveV?.id,
                 shapeId: tMeta?.shapeId,
               };
-              if (filterUrbanLongDistance && isLongDistanceRailLine(candidate.feedId, candidate.line, candidate.vehicleType)) {
+              if (filterUrbanLongDistance && isLdRail) {
                 continue;
               }
               if (!applyLive || applyRailLiveHint(candidate)) {
                 hits.push(candidate);
                 added++;
+                if (!isLdRail && candidate.vehicleType === 'train') {
+                  nonLongDistanceAdded++;
+                }
               }
             }
-            return added;
+            return { added, nonLongDistanceAdded };
           };
 
           for (const daySpec of daySpecs) {
@@ -3654,7 +3661,7 @@ export class RouteService {
             for (const [sid, byTrip] of schedByStop) {
               const st = stopMap.get(sid);
               if (!st) continue;
-              const added = scanStopTrips(
+              const res = scanStopTrips(
                 st,
                 sid,
                 byTrip,
@@ -3662,7 +3669,7 @@ export class RouteService {
                 daySpec.activeServices,
                 daySpec.isNextDay,
               );
-              if (added === 0 && expiredSvcs && expiredSvcs.size > 0) {
+              if (res.added === 0 && expiredSvcs && expiredSvcs.size > 0) {
                 scanStopTrips(
                   st,
                   sid,
@@ -3670,6 +3677,24 @@ export class RouteService {
                   daySpec.midnightEpochMs,
                   expiredSvcs,
                   daySpec.isNextDay,
+                );
+              } else if (
+                cfg.defaultType === 'train' &&
+                res.nonLongDistanceAdded === 0 &&
+                expiredSvcs &&
+                expiredSvcs.size > 0
+              ) {
+                // On mixed rail feeds (e.g. Trenitalia where AV services run to June
+                // while RV/REG services ended Dec 12), recover non-AV regional/IC runs
+                // without duplicating active high-speed departures.
+                scanStopTrips(
+                  st,
+                  sid,
+                  byTrip,
+                  daySpec.midnightEpochMs,
+                  expiredSvcs,
+                  daySpec.isNextDay,
+                  true,
                 );
               }
             }
@@ -4180,7 +4205,7 @@ export class RouteService {
         }
         bestDirectByLine.set(cand.key, cand);
         keptDepTimesByLine.set(cand.key, [cand.oHit.timeMs]);
-      } else if (extraDirectByTrip.length < 16) {
+      } else if (extraDirectByTrip.length < 20) {
         const prevDeps = keptDepTimesByLine.get(cand.key) ?? [];
         const tooClose = prevDeps.some((t) => Math.abs(cand.oHit.timeMs - t) < minSpacingMs);
         if (!tooClose) {
@@ -4192,7 +4217,7 @@ export class RouteService {
           });
         }
       }
-      if (bestDirectByLine.size >= 10 && extraDirectByTrip.length >= 16) break;
+      if (bestDirectByLine.size >= 14 && extraDirectByTrip.length >= 20) break;
     }
 
     // Helper: pick mode-balanced hits so duplicate calendar variants & high-frequency bus lines
@@ -5303,8 +5328,20 @@ export class RouteService {
       return p.oHit.timeMs - originWalkSec * 1000;
     };
 
+    type CandidateCategory = 'hs_rail' | 'regional_rail' | 'coach' | 'urban_transit';
+    const getCandidateCategory = (c: CandidatePlan): CandidateCategory => {
+      const cHits: SchedStopHit[] = [c.oHit];
+      if (c.midBridge?.secondBoardHit) cHits.push(c.midBridge.secondBoardHit);
+      if (c.midBridge?.thirdRailBridge?.railBoardHit) cHits.push(c.midBridge.thirdRailBridge.railBoardHit);
+      if (cHits.some((h) => isLongDistanceRailLine(h.feedId, h.line, h.vehicleType))) return 'hs_rail';
+      if (cHits.some((h) => h.vehicleType === 'train')) return 'regional_rail';
+      if (cHits.some((h) => isIntercityCoachFeed(h.feedId, h.cfg))) return 'coach';
+      return 'urban_transit';
+    };
+
     const filteredTransferPlansRaw = transferPlans.filter((t) => {
       const tWalk = t.walkSecTotal ?? 0;
+      const tCat = getCandidateCategory(t);
       const legsToCheck: Array<{ feedId: string; tripId: string; line: string; arrMs: number }> = [
         {
           feedId: t.oHit.feedId,
@@ -5339,11 +5376,13 @@ export class RouteService {
         }
       }
 
-      // RAPTOR Pareto dominance: a 0-transfer direct itinerary dominates any transfer
-      // itinerary that does not beat it meaningfully in arrival time (depart-at) or
-      // departure time (arrive-by) without excessive walking.
+      // Category-aware RAPTOR Pareto dominance: fast/expensive HS rail never kills
+      // slower/cheaper regional trains or intercity coaches, and regional rail never kills coach.
       const tLeaveMs = planOriginLeaveMs(t);
       for (const d of finalDirectCandidates) {
+        const dCat = getCandidateCategory(d);
+        if (dCat === 'hs_rail' && (tCat === 'regional_rail' || tCat === 'coach')) continue;
+        if (dCat === 'regional_rail' && tCat === 'coach') continue;
         const dWalk = d.walkSecTotal ?? 0;
         const walkOk = dWalk <= 1080 || dWalk <= tWalk + 180;
         if (!walkOk) continue;
@@ -5379,8 +5418,12 @@ export class RouteService {
     for (const cand of sortedTransfersForPareto) {
       const cLeaveMs = planOriginLeaveMs(cand);
       const cWalk = cand.walkSecTotal ?? 0;
+      const cCat = getCandidateCategory(cand);
       const dominated = paretoTransferPlans.some((kept) => {
         if (kept.transfers > cand.transfers) return false;
+        const kCat = getCandidateCategory(kept);
+        if (kCat === 'hs_rail' && cCat !== 'hs_rail') return false;
+        if (kCat === 'regional_rail' && cCat === 'coach') return false;
         // Risky tight connections (< 6 min buffer) never Pareto-dominate a safer onward trip
         if (kept.coincidenceSummary?.status === 'at_risk' && kept.dHit.tripId !== cand.dHit.tripId) {
           return false;
@@ -5412,37 +5455,81 @@ export class RouteService {
       ...finalDirectCandidates,
       ...paretoTransferPlans,
     ];
-    const hasReasonableWalk = allCandidates.some((c) => (c.walkSecTotal ?? 0) <= 1350);
+    // Never emit absurd multi-kilometer walking transit legs (e.g. 102 min across Milan)
+    const walkCappedCandidates = allCandidates.filter((c) => {
+      const totalWalk = c.walkSecTotal ?? 0;
+      if (totalWalk > 3300) return false;
+      const startWalk = estimateWalkMetrics(from.lat, from.lon, c.oHit.stop.lat, c.oHit.stop.lon).durationSec;
+      const endWalk = estimateWalkMetrics(c.dHit.stop.lat, c.dHit.stop.lon, to.lat, to.lon).durationSec;
+      if (startWalk > 2100 || endWalk > 2100) return false;
+      return true;
+    });
+    const basePool = walkCappedCandidates.length > 0 ? walkCappedCandidates : allCandidates.filter((c) => (c.walkSecTotal ?? 0) <= 3600);
+    const hasReasonableWalk = basePool.some((c) => (c.walkSecTotal ?? 0) <= 1350);
     const filteredCandidates = hasReasonableWalk
-      ? allCandidates.filter((c) => (c.walkSecTotal ?? 0) <= 1800)
-      : allCandidates;
+      ? basePool.filter((c) => (c.walkSecTotal ?? 0) <= 2700)
+      : basePool;
 
-    const chosen = filteredCandidates
-      .sort((a, b) => {
-        const aWalk = a.walkSecTotal ?? 0;
-        const bWalk = b.walkSecTotal ?? 0;
-        const aWalkPen = aWalk * 1_600 + (aWalk > 900 ? (aWalk - 900) * 3_500 : 0);
-        const bWalkPen = bWalk * 1_600 + (bWalk > 900 ? (bWalk - 900) * 3_500 : 0);
-        const aDurPen = Math.max(0, a.totalArrMs - a.oHit.timeMs) * 0.12;
-        const bDurPen = Math.max(0, b.totalArrMs - b.oHit.timeMs) * 0.12;
-        // RAPTOR direct-first priority: 10 min penalty per transfer so direct routes
-        // rank ahead unless a transfer genuinely saves > 10 minutes.
-        const aTransferPen = a.transfers * 600_000;
-        const bTransferPen = b.transfers * 600_000;
-        if (arriveByMs !== undefined) {
-          const aScore = arriveByMs - a.totalArrMs + aTransferPen + aWalkPen;
-          const bScore = arriveByMs - b.totalArrMs + bTransferPen + bWalkPen;
-          return aScore - bScore;
+    const scoredCandidates = filteredCandidates.sort((a, b) => {
+      const aWalk = a.walkSecTotal ?? 0;
+      const bWalk = b.walkSecTotal ?? 0;
+      const aWalkPen = aWalk * 1_600 + (aWalk > 900 ? (aWalk - 900) * 3_500 : 0);
+      const bWalkPen = bWalk * 1_600 + (bWalk > 900 ? (bWalk - 900) * 3_500 : 0);
+      const aDurPen = Math.max(0, a.totalArrMs - a.oHit.timeMs) * 0.12;
+      const bDurPen = Math.max(0, b.totalArrMs - b.oHit.timeMs) * 0.12;
+      // RAPTOR direct-first priority: 10 min penalty per transfer so direct routes
+      // rank ahead unless a transfer genuinely saves > 10 minutes.
+      const aTransferPen = a.transfers * 600_000;
+      const bTransferPen = b.transfers * 600_000;
+      if (arriveByMs !== undefined) {
+        const aScore = arriveByMs - a.totalArrMs + aTransferPen + aWalkPen;
+        const bScore = arriveByMs - b.totalArrMs + bTransferPen + bWalkPen;
+        return aScore - bScore;
+      }
+      return (
+        a.totalArrMs +
+        aTransferPen +
+        aWalkPen +
+        aDurPen -
+        (b.totalArrMs + bTransferPen + bWalkPen + bDurPen)
+      );
+    });
+
+    const maxOut = options?.maxOptions ?? 16;
+    let chosen: CandidatePlan[];
+    if (straightDistM >= 25_000 && scoredCandidates.length > maxOut * 0.5) {
+      // Reserve diversity slots on intercity routes so Regionale/IC and Coach (FlixBus)
+      // always appear alongside Frecciarossa / Italo.
+      const quotas: Record<CandidateCategory, number> = {
+        hs_rail: 4,
+        regional_rail: 4,
+        coach: 3,
+        urban_transit: 2,
+      };
+      const pickedSet = new Set<CandidatePlan>();
+      const counts: Record<CandidateCategory, number> = {
+        hs_rail: 0,
+        regional_rail: 0,
+        coach: 0,
+        urban_transit: 0,
+      };
+      chosen = [];
+      for (const c of scoredCandidates) {
+        if (chosen.length >= maxOut) break;
+        const cat = getCandidateCategory(c);
+        if (counts[cat] < quotas[cat]) {
+          counts[cat]++;
+          pickedSet.add(c);
+          chosen.push(c);
         }
-        return (
-          a.totalArrMs +
-          aTransferPen +
-          aWalkPen +
-          aDurPen -
-          (b.totalArrMs + bTransferPen + bWalkPen + bDurPen)
-        );
-      })
-      .slice(0, options?.maxOptions ?? 16);
+      }
+      for (const c of scoredCandidates) {
+        if (chosen.length >= maxOut) break;
+        if (!pickedSet.has(c)) chosen.push(c);
+      }
+    } else {
+      chosen = scoredCandidates.slice(0, maxOut);
+    }
 
     // Build all chosen options in PARALLEL; only top 3 perform blocking network snapping (S1)
     const builtRaw = await Promise.all(chosen.map(async (c, i): Promise<TripOption | null> => {
@@ -5658,6 +5745,8 @@ export class RouteService {
           } else {
             estEur += Math.min(45, Math.max(1.8, km * 0.092));
           }
+        } else if (isIntercityCoachFeed(leg.source || '', this.feedsById.get(leg.source || ''))) {
+          estEur += Math.min(65, Math.max(4.99, km * 0.068));
         } else {
           const feedKey = leg.source || '';
           if (!seenUrbanFeeds.has(feedKey)) {

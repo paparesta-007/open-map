@@ -717,44 +717,60 @@ export function TelemetryCard({
                         </ol>
                       )}
 
-                      {/* Unified Position or Trip Completion Row */}
+                      {/* Live Vehicle SVG Marker directly on the vertical roadmap rail */}
                       <div
-                        className="relative border-l-[3px] pl-3.5 py-1.5"
+                        className="relative border-l-[3px] py-2.5"
                         style={{
                           borderColor: isCompletedTrip ? '#9CA3AF' : roadmapColor.hex,
                         }}
                       >
-                        <span
-                          className={`absolute -left-[7.5px] top-1/2 -translate-y-1/2 h-3.5 w-3.5 rounded-full border-2 border-white shadow-xs ${
-                            isCompletedTrip ? '' : 'animate-pulse'
-                          }`}
-                          style={{
-                            backgroundColor: isCompletedTrip ? '#6B7280' : roadmapColor.hex,
-                          }}
-                        />
-                        <div
-                          className="flex items-center justify-between gap-2 rounded-xl px-3 py-1.5 text-[12px] font-semibold shadow-xs"
-                          style={
-                            isCompletedTrip
-                              ? { backgroundColor: '#F3F4F6', color: '#1F2937' }
-                              : {
+                        {route.isCancelled ? (
+                          <>
+                            <span className="absolute -left-[7.5px] top-1/2 -translate-y-1/2 h-3.5 w-3.5 rounded-full border-2 border-white bg-[#DC2626] shadow-xs" />
+                            <div className="ml-4 inline-flex items-center rounded-full bg-red-50 px-2.5 py-1 text-[11.5px] font-semibold text-[#B91C1C]">
+                              Corsa annullata
+                            </div>
+                          </>
+                        ) : isCompletedTrip ? (
+                          <>
+                            <span className="absolute -left-[7.5px] top-1/2 -translate-y-1/2 h-3.5 w-3.5 rounded-full border-2 border-white bg-[#6B7280] shadow-xs" />
+                            <div className="ml-4 inline-flex items-center rounded-full bg-black/[0.06] px-2.5 py-1 text-[11.5px] font-semibold text-[#3A3A3C]">
+                              Arrivato al capolinea
+                            </div>
+                          </>
+                        ) : (
+                          <div className="relative flex items-center pl-5 min-h-[28px]">
+                            <span className="absolute -left-[15.5px] top-1/2 -translate-y-1/2 flex h-7 w-7 items-center justify-center">
+                              <span
+                                aria-hidden="true"
+                                className="beacon-ring absolute inline-flex h-full w-full rounded-full opacity-45"
+                                style={{ backgroundColor: roadmapColor.hex }}
+                              />
+                              <span
+                                className="relative flex h-7 w-7 items-center justify-center rounded-full border-2 border-white shadow-[0_4px_12px_rgba(12,18,32,0.22)]"
+                                style={{
                                   backgroundColor: roadmapColor.hex,
                                   color: roadmapColor.fgHex,
-                                }
-                          }
-                        >
-                          <span className="truncate">
-                            {route.isCancelled
-                              ? 'Corsa annullata / soppressa'
-                              : isCompletedTrip
-                                ? 'Corsa conclusa · Arrivato al capolinea'
-                                : tripStatus === 'passed_stop'
-                                  ? vehicle.meta?.lastDetectedStopName
-                                    ? `Ultimo rilevamento: ${vehicle.meta.lastDetectedStopName}`
-                                    : 'Corsa in viaggio (dato da orario)'
-                                  : 'Posizione attuale'}
-                          </span>
-                        </div>
+                                }}
+                                title="Posizione attuale del mezzo"
+                                aria-label="Posizione attuale del mezzo"
+                              >
+                                <VehicleGlyph
+                                  type={vehicle.type}
+                                  isHelicopter={vehicle.meta?.isHelicopter}
+                                  className="h-3.5 w-3.5"
+                                />
+                              </span>
+                            </span>
+                            <span className="truncate text-[11.5px] font-medium text-[#636366]">
+                              {tripStatus === 'passed_stop' && vehicle.meta?.lastDetectedStopName
+                                ? `Ultimo passaggio: ${vehicle.meta.lastDetectedStopName}`
+                                : upcomingPreview[0]?.name
+                                  ? `Verso ${upcomingPreview[0].name}`
+                                  : 'In movimento'}
+                            </span>
+                          </div>
+                        )}
                       </div>
 
                       {/* Upcoming segment with thick vivid vertical bar */}

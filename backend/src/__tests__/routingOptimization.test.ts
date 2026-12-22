@@ -3,7 +3,11 @@ import os from 'node:os';
 import path from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { GtfsSqliteStore } from '../services/gtfsSqliteStore.js';
-import { TripPlannerService } from '../services/tripPlannerService.js';
+import {
+  enrichTripOptions,
+  rankAndFilterTripOptions,
+  TripPlannerService,
+} from '../services/tripPlannerService.js';
 import { InMemorySpatialStore } from '../store/spatialStore.js';
 import type { TripOption } from '../types.js';
 import {
@@ -454,5 +458,65 @@ describe('Routing optimization (Q1 2-transfer SQLite, S5 dedup, M1 Park&Ride, M2
     // 2026-12-25 (Christmas): 718087U is within active range (endDate >= 20261225), must NOT override suspension
     const christmas = getExpiredSubscheduleServiceIds(mixedIdx, '20261225', 4);
     expect(christmas).toBeNull();
+  });
+
+  it('promotes regional rail & coach diversity and penalizes excessive walks in recommendations', () => {
+    const now = Date.now();
+    const mk = (
+      id: string,
+      opts: Partial<TripOption> & { line: string; vType: 'train' | 'bus'; source: string; operator: string },
+    ): TripOption => ({
+      id,
+      modeSummary: opts.vType === 'train' ? 'train' : 'transit',
+      title: opts.line,
+      subtitle: 'Torino → Milano',
+      totalDurationSec: opts.totalDurationSec ?? 3600,
+      totalDistanceMeters: opts.totalDistanceMeters ?? 140_000,
+      walkingDistanceMeters: opts.walkingDistanceMeters ?? 500,
+      transfers: opts.transfers ?? 0,
+      departureMs: opts.departureMs ?? now + 600_000,
+      arrivalMs: (opts.departureMs ?? now + 600_000) + (opts.totalDurationSec ?? 3600) * 1000,
+      estimatedCostEur: opts.estimatedCostEur ?? 25,
+      co2Grams: 3500,
+      hasLiveData: false,
+      tags: ['direct'],
+      legs: [
+        {
+          mode: 'transit',
+          vehicleType: opts.vType,
+          line: opts.line,
+          operator: opts.operator,
+          source: opts.source,
+          fromName: 'Torino',
+          toName: 'Milano',
+          fromLat: 45.06,
+          fromLon: 7.67,
+          toLat: 45.48,
+          toLon: 9.2,
+          distanceMeters: 140_000,
+          durationSec: opts.totalDurationSec ?? 3600,
+          shape: [[45.06, 7.67], [45.48, 9.2]],
+        },
+      ],
+    });
+
+    const { options, recommendedOptionId } = enrichTripOptions([
+      mk('fr-1', { line: 'FR 9587', vType: 'train', source: 'italia-trenitalia', operator: 'Trenitalia', totalDurationSec: 3600, departureMs: now + 600_000, estimatedCostEur: 25 }),
+      mk('fr-2', { line: 'FR 9589', vType: 'train', source: 'italia-trenitalia', operator: 'Trenitalia', totalDurationSec: 3600, departureMs: now + 900_000, estimatedCostEur: 25 }),
+      mk('fr-3', { line: 'FR 9591', vType: 'train', source: 'italia-trenitalia', operator: 'Trenitalia', totalDurationSec: 3600, departureMs: now + 1200_000, estimatedCostEur: 25 }),
+      mk('long-walk', { line: 'FR 9500', vType: 'train', source: 'italia-trenitalia', operator: 'Trenitalia', totalDurationSec: 3300, walkingDistanceMeters: 7800, departureMs: now + 300_000 }),
+      mk('rv-1', { line: 'RV 2021', vType: 'train', source: 'italia-trenitalia', operator: 'Trenitalia', totalDurationSec: 6900, departureMs: now + 1800_000, estimatedCostEur: 12.9 }),
+      mk('flix-1', { line: 'N405', vType: 'bus', source: 'europa-flixbus', operator: 'FlixBus', totalDurationSec: 7200, departureMs: now + 2400_000, estimatedCostEur: 9.5 }),
+    ]);
+
+    // Excessive 7.8 km walk must NEVER win recommendedOptionId over practical FR
+    expect(recommendedOptionId).toBe('fr-1');
+
+    const ranked = rankAndFilterTripOptions(options, 'recommended', 'all', recommendedOptionId);
+    // Top 3 intercity cards immediately surface HS rail + Regionale + Coach!
+    const top3Ids = ranked.slice(0, 3).map((o) => o.id);
+    expect(top3Ids).toContain('fr-1');
+    expect(top3Ids).toContain('rv-1');
+    expect(top3Ids).toContain('flix-1');
   });
 });

@@ -267,22 +267,26 @@ export function enrichTripOptions(options: TripOption[]): {
   const recPool = enriched.filter((o) => o.modeBucket === 'scheduled');
   const candidates = recPool.length > 0 ? recPool : enriched;
   const recommended = [...candidates].sort((a, b) => {
+    const aWalkPen = a.walkingDistanceMeters > 1600 ? (a.walkingDistanceMeters - 1600) * 1.4 : 0;
+    const bWalkPen = b.walkingDistanceMeters > 1600 ? (b.walkingDistanceMeters - 1600) * 1.4 : 0;
     const scoreA =
       a.totalDurationSec +
       safetyPenaltySec[a.safetyLevel ?? 'assured'] +
-      a.transfers * 240 -
+      a.transfers * 240 +
+      aWalkPen -
       (a.hasLiveData ? 120 : 0);
     const scoreB =
       b.totalDurationSec +
       safetyPenaltySec[b.safetyLevel ?? 'assured'] +
-      b.transfers * 240 -
+      b.transfers * 240 +
+      bWalkPen -
       (b.hasLiveData ? 120 : 0);
     return scoreA - scoreB;
   })[0];
 
   if (recommended) {
     recommended.recommendationLabel =
-      recommended.safetyLevel === 'assured' ? 'Consigliato · Sicuro' : 'Consigliato';
+      recommended.safetyLevel === 'assured' ? 'Consigliato' : 'Consigliato';
   }
 
   return {
@@ -295,7 +299,7 @@ export function computeAvailableModes(
   options: readonly TripOption[],
 ): Array<{ id: TripModeFilter; label: string; count: number }> {
   const tabs: Array<{ id: TripModeFilter; label: string; count: number }> = [
-    { id: 'all', label: `Tutte (${options.length})`, count: options.length },
+    { id: 'all', label: 'Tutti', count: options.length },
   ];
   const transitCount = options.filter(
     (o) => o.modeSummary === 'transit' || o.modeSummary === 'train' || o.modeSummary === 'multimodal',
@@ -341,7 +345,30 @@ export function rankAndFilterTripOptions(
       ? 1
       : 0;
 
-  return [...filtered].sort((a, b) => {
+  const classifyIntercityCategory = (opt: TripOption): 'hs_rail' | 'regional_rail' | 'coach' | 'other' => {
+    const tLegs = opt.legs.filter((l) => l.mode === 'transit');
+    if (
+      tLegs.some(
+        (l) =>
+          l.source === 'italia-italo' ||
+          /^(?:FR|FA|FB|AV|ITALO|FRECCIA|TGV)\b/i.test((l.line || '').trim()),
+      )
+    ) {
+      return 'hs_rail';
+    }
+    if (tLegs.some((l) => l.vehicleType === 'train')) return 'regional_rail';
+    if (
+      tLegs.some(
+        (l) =>
+          /flixbus|itabus|marino|baltour|blablacar/i.test(`${l.source || ''} ${l.operator || ''}`),
+      )
+    ) {
+      return 'coach';
+    }
+    return 'other';
+  };
+
+  const baseSorted = [...filtered].sort((a, b) => {
     const tierDiff = bikeTier(a) - bikeTier(b);
     if (tierDiff !== 0) return tierDiff;
 
@@ -389,6 +416,35 @@ export function rankAndFilterTripOptions(
       a.totalDurationSec - b.totalDurationSec
     );
   });
+
+  // On intercity routes in default 'recommended' view, promote at least 1 Regionale/IC
+  // and 1 Coach (FlixBus/Itabus) into the top 4 scheduled cards so users see real choice
+  // instead of only Frecciarossa / Italo.
+  const isIntercity = baseSorted.some((o) => o.totalDistanceMeters >= 25_000);
+  if (sort === 'recommended' && mode === 'all' && isIntercity) {
+    const scheduled = baseSorted.filter((o) => o.modeBucket === 'scheduled');
+    const rest = baseSorted.filter((o) => o.modeBucket !== 'scheduled');
+    if (scheduled.length >= 3) {
+      const picked: TripOption[] = [scheduled[0]];
+      const pickedIds = new Set<string>([scheduled[0].id]);
+      for (const wanted of ['regional_rail', 'coach', 'hs_rail'] as const) {
+        if (picked.some((o) => classifyIntercityCategory(o) === wanted)) continue;
+        const match = scheduled.find(
+          (o) => !pickedIds.has(o.id) && classifyIntercityCategory(o) === wanted,
+        );
+        if (match) {
+          picked.push(match);
+          pickedIds.add(match.id);
+        }
+      }
+      for (const o of scheduled) {
+        if (!pickedIds.has(o.id)) picked.push(o);
+      }
+      return [...picked, ...rest];
+    }
+  }
+
+  return baseSorted;
 }
 
 export class TripPlannerService {
