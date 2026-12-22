@@ -112,7 +112,10 @@ describe('ClientGateway WebSocket Delta Updates', () => {
 
     const firstSnap = await waitForMatch(
       deltaMsgs,
-      (m) => m.type === 'snapshot' && (m.vehicles as VehicleRecord[]).length === 4,
+      (m) =>
+        m.type === 'snapshot' &&
+        m.subscribed === true &&
+        (m.vehicles as VehicleRecord[]).length === 4,
     );
     expect(firstSnap.type).toBe('snapshot');
     deltaMsgs.length = 0;

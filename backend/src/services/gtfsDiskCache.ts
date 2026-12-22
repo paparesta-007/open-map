@@ -47,6 +47,7 @@ export interface GtfsDiskCacheOptions {
   enabled?: boolean;
   ttlMs?: number;
   maxDiskMb?: number;
+  ramBucketCacheEnabled?: boolean;
 }
 
 const DEFAULT_TTL_MS = Math.max(
@@ -88,6 +89,7 @@ export class GtfsDiskCache {
   readonly enabled: boolean;
   readonly ttlMs: number;
   readonly maxDiskBytes: number;
+  private readonly ramBucketCacheEnabled: boolean;
 
   private readonly metaCache = new Map<string, FeedDiskMeta>();
   private readonly inFlightIndex = new Map<string, Promise<boolean>>();
@@ -108,6 +110,7 @@ export class GtfsDiskCache {
     this.ttlMs = options?.ttlMs ?? DEFAULT_TTL_MS;
     const maxMb = options?.maxDiskMb ?? DEFAULT_MAX_DISK_MB;
     this.maxDiskBytes = maxMb > 0 ? maxMb * 1024 * 1024 : 0;
+    this.ramBucketCacheEnabled = options?.ramBucketCacheEnabled ?? true;
   }
 
   private feedMapPath(): string {
@@ -190,6 +193,7 @@ export class GtfsDiskCache {
   }
 
   private setBucketInRam(cacheKey: string, text: string): void {
+    if (!this.ramBucketCacheEnabled) return;
     const bytes = text.length * 2;
     if (bytes > MAX_BUCKET_RAM_BYTES / 2) return;
     const existing = this.bucketRamCache.get(cacheKey);
@@ -283,6 +287,25 @@ export class GtfsDiskCache {
           await fsp.rm(feedRoot, { recursive: true, force: true }).catch(() => undefined);
           removed++;
           continue;
+        }
+        // Remove redundant legacy artifacts when SQLite store is active and gtfs.sqlite exists
+        if (
+          process.env.GTFS_SQLITE_ENABLED !== 'false' &&
+          fs.existsSync(path.join(feedRoot, 'gtfs.sqlite'))
+        ) {
+          const legacyCompiled = path.join(feedRoot, 'index.v8.gz');
+          if (fs.existsSync(legacyCompiled)) {
+            await fsp.rm(legacyCompiled, { force: true }).catch(() => undefined);
+            removed++;
+          }
+          for (const legacyDirName of ['static', 'trips', 'stops']) {
+            const legacyDir = path.join(feedRoot, legacyDirName);
+            if (fs.existsSync(legacyDir)) {
+              await fsp.rm(legacyDir, { recursive: true, force: true }).catch(() => undefined);
+              removed++;
+            }
+          }
+          this.invalidateBucketRamForStorage(e.name);
         }
         // Remove raw static/*.txt if compiled index.v8.gz exists
         const rawStaticDir = path.join(feedRoot, 'static');

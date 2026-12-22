@@ -268,6 +268,7 @@ export interface MapStopPin {
   desc?: string;
   feedId: string;
   vehicleType: VehicleType;
+  vehicleTypes?: VehicleType[];
   lat: number;
   lon: number;
   twinCount?: number;

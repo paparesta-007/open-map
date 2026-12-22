@@ -16,6 +16,7 @@ const MAX_SPEED_BY_TYPE: Record<VehicleType, number> = {
 };
 
 const CONCURRENCY = Math.max(2, Number(process.env.TRANSIT_POLL_CONCURRENCY || 3));
+const MAX_FEED_STOPS_CACHE = Math.max(2, Number(process.env.TRANSIT_STOPS_CACHE_MAX || 8));
 
 export class TransitWorker {
   private readonly store: InMemorySpatialStore;
@@ -172,7 +173,11 @@ export class TransitWorker {
     if (!feedCfg.staticGtfsUrl) return new Map();
     const key = feedCfg.staticGtfsUrl;
     const cached = this.feedStopsCache.get(key);
-    if (cached) return cached;
+    if (cached) {
+      this.feedStopsCache.delete(key);
+      this.feedStopsCache.set(key, cached);
+      return cached;
+    }
 
     const inflight = this.loadingStops.get(key);
     if (inflight) return inflight;
@@ -198,7 +203,14 @@ export class TransitWorker {
             map.set(id, { lat, lon });
           }
         });
-        if (map.size > 0) this.feedStopsCache.set(key, map);
+        if (map.size > 0) {
+          while (this.feedStopsCache.size >= MAX_FEED_STOPS_CACHE) {
+            const oldestKey = this.feedStopsCache.keys().next().value;
+            if (oldestKey === undefined) break;
+            this.feedStopsCache.delete(oldestKey);
+          }
+          this.feedStopsCache.set(key, map);
+        }
         return map;
       } catch {
         return new Map<string, { lat: number; lon: number }>();

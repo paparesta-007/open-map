@@ -68,10 +68,10 @@ type SearchScopeTab = 'all' | 'lines' | 'stops';
 
 function cleanTimetableStopName(rawName: string): string {
   const trimmed = rawName.trim();
-  const m = trimmed.match(/^fermata\s+\d+\s*[-–:]\s*(.+)$/i);
-  if (m?.[1]) return `Fermata ${m[1].trim()}`;
+  const m = trimmed.match(/^fermata\s+(?:\d+\s*[-–:]\s*)?(.+)$/i);
+  if (m?.[1]) return m[1].trim();
   const bare = trimmed.match(/^\d{2,6}\s*[-–:]\s*(.+)$/);
-  if (bare?.[1]) return `Fermata ${bare[1].trim()}`;
+  if (bare?.[1]) return bare[1].trim();
   return trimmed;
 }
 

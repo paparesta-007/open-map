@@ -1040,7 +1040,12 @@ export class TripPlannerService {
     };
   }
 
-  async getNearbyHub(lat: number, lon: number, radiusMeters = 850): Promise<NearbyHubResponse> {
+  async getNearbyHub(
+    lat: number,
+    lon: number,
+    radiusMeters = 850,
+    fuelType = 'Benzina',
+  ): Promise<NearbyHubResponse> {
     const clampedRadius = Math.min(3_500, Math.max(150, radiusMeters));
     const degLat = clampedRadius / 111_000;
     const degLon = clampedRadius / 75_000;
@@ -1093,6 +1098,9 @@ export class TripPlannerService {
     );
 
     // Cheapest fuel station within radius * 2.5
+    const normalizedFuel = fuelType.trim().toLowerCase() === 'diesel' ? 'Gasolio' : fuelType.trim() || 'Benzina';
+    const fuelNeedle = normalizedFuel.toLowerCase();
+    const isSelfDefault = fuelNeedle === 'benzina' || fuelNeedle === 'gasolio';
     const fuelBox = this.fuelPriceService.getStationsInBounds(
       {
         minLat: lat - degLat * 2.5,
@@ -1100,14 +1108,13 @@ export class TripPlannerService {
         minLon: lon - degLon * 2.5,
         maxLon: lon + degLon * 2.5,
       },
-      { maxStations: 60, selfOnly: true, fuelType: 'Benzina' },
+      { maxStations: 60, selfOnly: isSelfDefault, fuelType: normalizedFuel },
     );
     let cheapestFuel: NearbyHubResponse['cheapestFuel'];
     for (const st of fuelBox.stations) {
       const priceEntry =
-        st.prices.find((p) => p.fuel.toLowerCase().includes('benzina') && p.isSelf) ??
-        st.prices.find((p) => p.fuel.toLowerCase().includes('benzina')) ??
-        st.prices[0];
+        st.prices.find((p) => p.fuel.toLowerCase().includes(fuelNeedle) && p.isSelf) ??
+        st.prices.find((p) => p.fuel.toLowerCase().includes(fuelNeedle));
       if (!priceEntry) continue;
       if (!cheapestFuel || priceEntry.price < cheapestFuel.bestPrice) {
         cheapestFuel = {

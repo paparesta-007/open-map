@@ -72,6 +72,8 @@ export function evaluateVehicleZoomVisibility(params: {
       visible = false;
     } else if (!isUrban && !isLongRangeSurface && altitude > 3_800_000 && hash > 60) {
       visible = false;
+    } else if (altitude > 850 && hash >= 75) {
+      visible = false;
     }
   }
 

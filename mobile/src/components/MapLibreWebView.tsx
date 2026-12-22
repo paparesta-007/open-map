@@ -116,78 +116,276 @@ function buildMapLibreHtml(
   var coneCache = {};
   var stopIconCache = {};
 
-  function ensureStopIcon(vType) {
+  function stopBgForType(t) {
+    return t === 'metro' ? '#E11D48' : t === 'train' ? '#B91C1C' : t === 'tram' ? '#B85D43' : '#4A6FA5';
+  }
+
+  function rRect(ctx, x, y, w, h, r) {
+    var rr = Math.min(r, w / 2, h / 2);
+    ctx.beginPath();
+    ctx.moveTo(x + rr, y);
+    ctx.lineTo(x + w - rr, y);
+    ctx.quadraticCurveTo(x + w, y, x + w, y + rr);
+    ctx.lineTo(x + w, y + h - rr);
+    ctx.quadraticCurveTo(x + w, y + h, x + w - rr, y + h);
+    ctx.lineTo(x + rr, y + h);
+    ctx.quadraticCurveTo(x, y + h, x, y + h - rr);
+    ctx.lineTo(x, y + rr);
+    ctx.quadraticCurveTo(x, y, x + rr, y);
+    ctx.closePath();
+  }
+
+  function drawMiniModeGlyph64(ctx, t, bg, cx, cy) {
+    ctx.fillStyle = '#FFFFFF';
+    if (t === 'metro') {
+      ctx.font = '900 18px -apple-system, Roboto, sans-serif';
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillText('M', cx, cy + 1);
+      return;
+    }
+    if (t === 'tram') {
+      ctx.fillRect(cx - 4.5, cy - 11, 9, 2);
+      ctx.fillRect(cx - 1, cy - 9, 2, 2.5);
+    }
+    rRect(ctx, cx - 7.5, cy - 6.5, 15, 16, 3);
+    ctx.fill();
+    ctx.fillStyle = bg;
+    rRect(ctx, cx - 5.2, cy - 4.2, 10.4, 6, 1.4);
+    ctx.fill();
+    ctx.beginPath();
+    ctx.arc(cx - 3.4, cy + 5.2, 1.5, 0, Math.PI * 2);
+    ctx.arc(cx + 3.4, cy + 5.2, 1.5, 0, Math.PI * 2);
+    ctx.fill();
+  }
+
+  function makeStopCanvas64(draw64) {
+    var dpr = Math.max(2, Math.min(3, window.devicePixelRatio || 3));
+    var size = 32 * dpr;
+    var c = document.createElement('canvas');
+    c.width = size;
+    c.height = size;
+    var ctx = c.getContext('2d');
+    ctx.scale(dpr / 2, dpr / 2); // 64x64 SVG viewBox -> 32x32 CSS px at pixelRatio dpr
+    draw64(ctx);
+    return { dpr: dpr, size: size, data: ctx.getImageData(0, 0, size, size).data };
+  }
+
+  function ensureStopIcon(vType, vTypes) {
+    var multi = [];
+    if (Array.isArray(vTypes)) {
+      for (var i = 0; i < vTypes.length; i++) {
+        var mt = (vTypes[i] === 'metro' || vTypes[i] === 'train' || vTypes[i] === 'tram') ? vTypes[i] : 'bus';
+        if (multi.indexOf(mt) === -1) multi.push(mt);
+      }
+    }
+    if (multi.length >= 2) {
+      var t1 = multi[0], t2 = multi[1];
+      var mKey = 'stop_icon_multi_' + t1 + '_' + t2;
+      if (stopIconCache[mKey]) return mKey;
+      if (map.hasImage(mKey)) { stopIconCache[mKey] = true; return mKey; }
+
+      var isTramBus = (t1 === 'tram' && t2 === 'bus') || (t1 === 'bus' && t2 === 'tram');
+      var mImg = makeStopCanvas64(function(ctx) {
+        if (isTramBus) {
+          ctx.save();
+          ctx.beginPath();
+          ctx.arc(32, 32, 29, 0, Math.PI * 2);
+          ctx.clip();
+          ctx.fillStyle = '#4A6FA5';
+          ctx.fillRect(0, 0, 32, 64);
+          ctx.fillStyle = '#B85D43';
+          ctx.fillRect(32, 0, 32, 64);
+          ctx.restore();
+
+          ctx.strokeStyle = '#FFFFFF';
+          ctx.lineWidth = 3;
+          ctx.beginPath();
+          ctx.arc(32, 32, 29, 0, Math.PI * 2);
+          ctx.stroke();
+
+          ctx.strokeStyle = '#FFFFFF';
+          ctx.lineWidth = 2.4;
+          ctx.lineCap = 'round';
+          ctx.lineJoin = 'round';
+          ctx.beginPath();
+          ctx.moveTo(25, 11);
+          ctx.lineTo(39, 11);
+          ctx.moveTo(28, 11);
+          ctx.lineTo(32, 17.5);
+          ctx.lineTo(36, 11);
+          ctx.stroke();
+
+          ctx.fillStyle = '#FFFFFF';
+          rRect(ctx, 15.5, 24.5, 2.5, 6, 1.25);
+          ctx.fill();
+          rRect(ctx, 19, 18, 26, 25, 5);
+          ctx.fill();
+
+          ctx.save();
+          rRect(ctx, 22, 22.5, 20, 11, 2);
+          ctx.clip();
+          ctx.fillStyle = '#4A6FA5';
+          ctx.fillRect(22, 22.5, 10, 11);
+          ctx.fillStyle = '#B85D43';
+          ctx.fillRect(32, 22.5, 10, 11);
+          ctx.restore();
+
+          ctx.fillStyle = '#4A6FA5';
+          ctx.beginPath();
+          ctx.arc(25, 38, 2.1, 0, Math.PI * 2);
+          ctx.fill();
+          ctx.fillStyle = '#B85D43';
+          ctx.beginPath();
+          ctx.arc(39, 38, 2.1, 0, Math.PI * 2);
+          ctx.fill();
+
+          ctx.fillStyle = '#FFFFFF';
+          rRect(ctx, 21, 42.5, 5, 5, 1.5);
+          ctx.fill();
+
+          ctx.strokeStyle = '#FFFFFF';
+          ctx.lineWidth = 2.2;
+          ctx.lineCap = 'round';
+          ctx.beginPath();
+          ctx.moveTo(36, 44.5);
+          ctx.lineTo(38, 49.5);
+          ctx.moveTo(41, 44.5);
+          ctx.lineTo(44.5, 49.5);
+          ctx.moveTo(35.5, 47.5);
+          ctx.lineTo(43.5, 47.5);
+          ctx.stroke();
+        } else {
+          var bg1 = stopBgForType(t1), bg2 = stopBgForType(t2);
+          ctx.save();
+          ctx.beginPath();
+          ctx.arc(32, 32, 29, 0, Math.PI * 2);
+          ctx.clip();
+          ctx.fillStyle = bg1;
+          ctx.fillRect(0, 0, 32, 64);
+          ctx.fillStyle = bg2;
+          ctx.fillRect(32, 0, 32, 64);
+          ctx.fillStyle = '#FFFFFF';
+          ctx.fillRect(31.2, 3, 1.6, 58);
+          ctx.restore();
+
+          ctx.strokeStyle = '#FFFFFF';
+          ctx.lineWidth = 3;
+          ctx.beginPath();
+          ctx.arc(32, 32, 29, 0, Math.PI * 2);
+          ctx.stroke();
+
+          drawMiniModeGlyph64(ctx, t1, bg1, 21, 32);
+          drawMiniModeGlyph64(ctx, t2, bg2, 43, 32);
+        }
+      });
+
+      map.addImage(mKey, { width: mImg.size, height: mImg.size, data: mImg.data }, { pixelRatio: mImg.dpr });
+      stopIconCache[mKey] = true;
+      return mKey;
+    }
+
     var t = (vType === 'metro' || vType === 'train' || vType === 'tram') ? vType : 'bus';
     var key = 'stop_icon_' + t;
     if (stopIconCache[key]) return key;
     if (map.hasImage(key)) { stopIconCache[key] = true; return key; }
 
-    var dpr = Math.min(2, window.devicePixelRatio || 2);
-    var size = 24 * dpr;
-    var c = document.createElement('canvas');
-    c.width = size;
-    c.height = size;
-    var ctx = c.getContext('2d');
-    var pad = 2 * dpr;
-    var w = size - pad * 2;
-    var r = 6 * dpr;
-
-    var bg = t === 'metro' ? '#E11D48' : t === 'train' ? '#B91C1C' : t === 'tram' ? '#16A34A' : '#2563EB';
-
-    // Rounded square badge with white ring
-    ctx.beginPath();
-    ctx.moveTo(pad + r, pad);
-    ctx.lineTo(pad + w - r, pad);
-    ctx.quadraticCurveTo(pad + w, pad, pad + w, pad + r);
-    ctx.lineTo(pad + w, pad + w - r);
-    ctx.quadraticCurveTo(pad + w, pad + w, pad + w - r, pad + w);
-    ctx.lineTo(pad + r, pad + w);
-    ctx.quadraticCurveTo(pad, pad + w, pad, pad + w - r);
-    ctx.lineTo(pad, pad + r);
-    ctx.quadraticCurveTo(pad, pad, pad + r, pad);
-    ctx.closePath();
-    ctx.fillStyle = bg;
-    ctx.fill();
-    ctx.lineWidth = 2 * dpr;
-    ctx.strokeStyle = '#FFFFFF';
-    ctx.stroke();
-
-    ctx.fillStyle = '#FFFFFF';
-    if (t === 'metro') {
-      ctx.font = '900 ' + (12.5 * dpr) + 'px -apple-system, Roboto, sans-serif';
-      ctx.textAlign = 'center';
-      ctx.textBaseline = 'middle';
-      ctx.fillText('M', size / 2, size / 2 + 0.6 * dpr);
-    } else if (t === 'train') {
-      // Crisp train front glyph
-      var tx = 7 * dpr, ty = 6 * dpr, tw = 10 * dpr, th = 10 * dpr;
-      ctx.fillRect(tx, ty, tw, th);
+    var img = makeStopCanvas64(function(ctx) {
+      var bg = stopBgForType(t);
       ctx.fillStyle = bg;
-      ctx.fillRect(tx + 1.5 * dpr, ty + 1.5 * dpr, tw - 3 * dpr, 4 * dpr);
-      ctx.fillStyle = '#FFFFFF';
-      ctx.fillRect(tx + 1.5 * dpr, ty + th + 1 * dpr, 2 * dpr, 1.5 * dpr);
-      ctx.fillRect(tx + tw - 3.5 * dpr, ty + th + 1 * dpr, 2 * dpr, 1.5 * dpr);
-    } else if (t === 'tram') {
-      // Crisp tram glyph with pantograph bar on top
-      var mx = 7.5 * dpr, my = 7.5 * dpr, mw = 9 * dpr, mh = 9 * dpr;
-      ctx.fillRect(9.5 * dpr, 5 * dpr, 5 * dpr, 1.3 * dpr);
-      ctx.fillRect(11.4 * dpr, 6 * dpr, 1.2 * dpr, 1.8 * dpr);
-      ctx.fillRect(mx, my, mw, mh);
-      ctx.fillStyle = bg;
-      ctx.fillRect(mx + 1.4 * dpr, my + 1.4 * dpr, mw - 2.8 * dpr, 3.6 * dpr);
-    } else {
-      // Crisp bus glyph
-      var bx = 6.5 * dpr, by = 6.5 * dpr, bw = 11 * dpr, bh = 9.5 * dpr;
-      ctx.fillRect(bx, by, bw, bh);
-      ctx.fillStyle = bg;
-      ctx.fillRect(bx + 1.5 * dpr, by + 1.5 * dpr, bw - 3 * dpr, 4 * dpr);
-      ctx.fillStyle = '#FFFFFF';
-      ctx.fillRect(bx + 1.5 * dpr, by + bh + 0.8 * dpr, 2.2 * dpr, 1.6 * dpr);
-      ctx.fillRect(bx + bw - 3.7 * dpr, by + bh + 0.8 * dpr, 2.2 * dpr, 1.6 * dpr);
-    }
+      ctx.strokeStyle = '#FFFFFF';
+      ctx.lineWidth = 3;
+      ctx.beginPath();
+      ctx.arc(32, 32, 29, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.stroke();
 
-    var imgData = ctx.getImageData(0, 0, size, size);
-    map.addImage(key, { width: size, height: size, data: imgData.data }, { pixelRatio: dpr });
+      if (t === 'bus') {
+        ctx.fillStyle = '#FFFFFF';
+        rRect(ctx, 14.5, 24, 2.5, 6.5, 1.25);
+        ctx.fill();
+        rRect(ctx, 47, 24, 2.5, 6.5, 1.25);
+        ctx.fill();
+        rRect(ctx, 18, 16, 28, 28, 5);
+        ctx.fill();
+
+        ctx.fillStyle = '#4A6FA5';
+        rRect(ctx, 25, 19, 14, 2.4, 1.2);
+        ctx.fill();
+        rRect(ctx, 21, 23.5, 22, 11, 2);
+        ctx.fill();
+        ctx.beginPath();
+        ctx.arc(23.5, 39, 2.2, 0, Math.PI * 2);
+        ctx.arc(40.5, 39, 2.2, 0, Math.PI * 2);
+        ctx.fill();
+        rRect(ctx, 28, 38.2, 8, 1.6, 0.8);
+        ctx.fill();
+
+        ctx.fillStyle = '#FFFFFF';
+        rRect(ctx, 20, 43.5, 5, 5, 1.5);
+        ctx.fill();
+        rRect(ctx, 39, 43.5, 5, 5, 1.5);
+        ctx.fill();
+      } else if (t === 'tram') {
+        ctx.strokeStyle = '#FFFFFF';
+        ctx.lineWidth = 2.4;
+        ctx.lineCap = 'round';
+        ctx.lineJoin = 'round';
+        ctx.beginPath();
+        ctx.moveTo(24, 11);
+        ctx.lineTo(40, 11);
+        ctx.moveTo(27, 11);
+        ctx.lineTo(32, 17.5);
+        ctx.lineTo(37, 11);
+        ctx.stroke();
+
+        ctx.fillStyle = '#FFFFFF';
+        rRect(ctx, 20, 18, 24, 25, 5);
+        ctx.fill();
+
+        ctx.fillStyle = '#B85D43';
+        rRect(ctx, 23, 22, 18, 11.5, 2);
+        ctx.fill();
+        ctx.beginPath();
+        ctx.arc(32, 38, 2.5, 0, Math.PI * 2);
+        ctx.fill();
+
+        ctx.strokeStyle = '#FFFFFF';
+        ctx.lineWidth = 2.4;
+        ctx.lineCap = 'round';
+        ctx.beginPath();
+        ctx.moveTo(24.5, 44.5);
+        ctx.lineTo(20, 50.5);
+        ctx.moveTo(39.5, 44.5);
+        ctx.lineTo(44, 50.5);
+        ctx.moveTo(22.5, 48);
+        ctx.lineTo(41.5, 48);
+        ctx.stroke();
+      } else if (t === 'metro') {
+        ctx.strokeStyle = '#FFFFFF';
+        ctx.lineWidth = 3.2;
+        ctx.beginPath();
+        ctx.moveTo(23.5, 42);
+        ctx.lineTo(23.5, 22);
+        ctx.lineTo(32, 32.5);
+        ctx.lineTo(40.5, 22);
+        ctx.lineTo(40.5, 42);
+        ctx.stroke();
+      } else {
+        ctx.fillStyle = '#FFFFFF';
+        rRect(ctx, 22, 19, 20, 23, 4);
+        ctx.fill();
+        ctx.fillStyle = bg;
+        rRect(ctx, 24.5, 22, 15, 7.5, 1.5);
+        ctx.fill();
+        ctx.beginPath();
+        ctx.arc(27, 36, 1.8, 0, Math.PI * 2);
+        ctx.arc(37, 36, 1.8, 0, Math.PI * 2);
+        ctx.fill();
+      }
+    });
+
+    map.addImage(key, { width: img.size, height: img.size, data: img.data }, { pixelRatio: img.dpr });
     stopIconCache[key] = true;
     return key;
   }
@@ -327,33 +525,20 @@ function buildMapLibreHtml(
 
     if (!map.getSource('stops-src')) {
       map.addSource('stops-src', { type: 'geojson', data: { type: 'FeatureCollection', features: [] } });
-      map.addLayer({
-        id: 'stops-layer',
-        type: 'symbol',
-        source: 'stops-src',
-        minzoom: 12.2,
-        layout: {
-          'icon-image': ['get', 'stopIcon'],
-          'icon-size': ['interpolate', ['linear'], ['zoom'], 12.2, 0.72, 15.5, 0.96],
-          'icon-allow-overlap': false,
-          'icon-ignore-placement': false,
-          'icon-padding': 2,
-          'symbol-sort-key': ['get', 'sortKey']
-        }
-      });
+      // Add labels BEFORE icons so stop icons always sit above labels and are never hidden by text collision.
       map.addLayer({
         id: 'stops-labels-layer',
         type: 'symbol',
         source: 'stops-src',
-        minzoom: 13.8,
+        minzoom: 13.2,
         layout: {
-          'text-field': ['get', 'stopName'],
+          'text-field': ['get', 'stopLabel'],
           'text-font': ['Noto Sans Bold'],
-          'text-size': ['interpolate', ['linear'], ['zoom'], 13.8, 9.8, 16.5, 11.5],
-          'text-offset': [0, 1.35],
+          'text-size': ['interpolate', ['linear'], ['zoom'], 13.2, 10.0, 16.5, 11.6],
+          'text-offset': [0, 1.45],
           'text-anchor': 'top',
-          'text-max-width': 7.5,
-          'text-padding': 16,
+          'text-max-width': 9.5,
+          'text-padding': 4,
           'text-optional': true,
           'text-allow-overlap': false,
           'symbol-sort-key': ['get', 'sortKey']
@@ -362,6 +547,21 @@ function buildMapLibreHtml(
           'text-color': '#171717',
           'text-halo-color': 'rgba(255,255,255,0.95)',
           'text-halo-width': 2.0
+        }
+      });
+      map.addLayer({
+        id: 'stops-layer',
+        type: 'symbol',
+        source: 'stops-src',
+        minzoom: 12.2,
+        layout: {
+          'icon-image': ['get', 'stopIcon'],
+          'icon-anchor': 'center',
+          'icon-size': ['interpolate', ['linear'], ['zoom'], 12.2, 0.625, 14.0, 0.6875, 15.5, 0.75],
+          'icon-allow-overlap': true,
+          'icon-ignore-placement': true,
+          'icon-padding': 2,
+          'symbol-sort-key': ['get', 'sortKey']
         }
       });
     }
@@ -465,6 +665,12 @@ function buildMapLibreHtml(
     map.getSource('routes-src').setData({ type: 'FeatureCollection', features: rFeatures });
   }
 
+  function formatStopLabel(rawName) {
+    var s = String(rawName || '').trim();
+    s = s.replace(/^fermata\s+(?:\\d+\\s*[-–:]\\s*)?/i, '').replace(/^\\d{2,6}\\s*[-–:]\\s*/, '').trim();
+    return s;
+  }
+
   function setStops(stops) {
     if (!mapReady) { pendingQueue.stops = stops; return; }
     ensureSourcesAndLayers();
@@ -476,10 +682,11 @@ function buildMapLibreHtml(
         properties: {
           stopId: s.stopId,
           stopName: s.stopName,
+          stopLabel: formatStopLabel(s.stopName),
           stopCode: s.stopCode || '',
           feedId: s.feedId || '',
           vehicleType: vt,
-          stopIcon: ensureStopIcon(vt),
+          stopIcon: ensureStopIcon(vt, s.vehicleTypes),
           sortKey: sortKey,
           lat: s.lat,
           lon: s.lon

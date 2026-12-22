@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import type { GeoJSONSource, Map as MapLibreMap } from 'maplibre-gl';
+import type { GeoJSONSource, LayerSpecification, Map as MapLibreMap } from 'maplibre-gl';
 import type { BoundingBox, MapStopPin } from '../types';
 import {
   ensureOverlayAnchors,
@@ -7,27 +7,28 @@ import {
   safeRemoveLayer,
   safeRemoveSource,
 } from '../utils/mapStyles';
-import { ensureStaticMapSprites } from '../utils/vehicleIcons';
+import { ensureMultiModeStopSprite, ensureStaticMapSprites } from '../utils/vehicleIcons';
 
 import { API_HTTP_BASE as HTTP_BASE } from '../hooks/useStopArrivals';
 import { zoomToAltitudeMeters } from '../utils/cameraBounds';
 
-const STOP_LAYER_MAX_ALTITUDE_M = 7_000;
-const RAIL_STATION_MAX_ALTITUDE_M = 55_000;
-const STOP_LABEL_MAX_ALTITUDE_M = 1_750;
+const STOP_LAYER_MAX_ALTITUDE_M = 4_500;
+const RAIL_STATION_MAX_ALTITUDE_M = 28_000;
+const STOP_LABEL_MAX_ALTITUDE_M = 1_150;
 const RAIL_LABEL_MAX_ALTITUDE_M = 8_500;
-const STOP_UNIFORM_ALTITUDE_M = 1_200;
-const STOP_CROWD_CELL_PX = 52;
+const STOP_UNIFORM_ALTITUDE_M = 750;
+const STOP_CROWD_CELL_PX = 72;
+const STOP_ICONS_MIN_ZOOM = 10.2;
 
 function formatStopMapLabel(rawName: string): string {
   const trimmed = rawName.trim();
-  const fermataWithId = trimmed.match(/^fermata\s+\d+\s*[-–:]\s*(.+)$/i);
-  if (fermataWithId?.[1]) {
-    return `Fermata ${fermataWithId[1].trim()}`;
+  const fermataPrefix = trimmed.match(/^fermata\s+(?:\d+\s*[-–:]\s*)?(.+)$/i);
+  if (fermataPrefix?.[1]) {
+    return fermataPrefix[1].trim();
   }
   const bareIdPrefix = trimmed.match(/^\d{2,6}\s*[-–:]\s*(.+)$/);
   if (bareIdPrefix?.[1]) {
-    return `Fermata ${bareIdPrefix[1].trim()}`;
+    return bareIdPrefix[1].trim();
   }
   return trimmed;
 }
@@ -51,6 +52,62 @@ function getStopHierarchyScore(stop: MapStopPin, isSelected: boolean): number {
 const STOPS_SOURCE_ID = 'stops-source';
 const STOPS_ICONS_LAYER_ID = 'stops-icons-layer';
 const STOPS_LABELS_LAYER_ID = 'stops-labels-layer';
+
+export function buildStopIconLayerSpec(): LayerSpecification {
+  return {
+    id: STOPS_ICONS_LAYER_ID,
+    type: 'symbol',
+    source: STOPS_SOURCE_ID,
+    minzoom: STOP_ICONS_MIN_ZOOM,
+    layout: {
+      'icon-image': ['get', 'iconId'],
+      'icon-anchor': 'center',
+      'icon-size': [
+        'interpolate',
+        ['linear'],
+        ['zoom'],
+        10.5,
+        ['*', 0.625, ['get', 'iconScale']],
+        13.5,
+        ['*', 0.6875, ['get', 'iconScale']],
+        15.5,
+        ['*', 0.75, ['get', 'iconScale']],
+      ],
+      'icon-allow-overlap': true,
+      'icon-ignore-placement': true,
+      'icon-padding': 2,
+      'symbol-sort-key': ['get', 'sortKey'],
+    },
+  };
+}
+
+export function buildStopLabelLayerSpec(): LayerSpecification {
+  return {
+    id: STOPS_LABELS_LAYER_ID,
+    type: 'symbol',
+    source: STOPS_SOURCE_ID,
+    minzoom: 12.2,
+    filter: ['!=', ['get', 'label'], ''],
+    layout: {
+      'text-field': ['get', 'label'],
+      'text-font': ['Noto Sans Bold'],
+      'text-size': 10.5,
+      'text-offset': [0, 1.45],
+      'text-anchor': 'top',
+      'text-max-width': 9.5,
+      'text-optional': true,
+      'text-allow-overlap': false,
+      'text-padding': 4,
+      'symbol-sort-key': ['get', 'sortKey'],
+    },
+    paint: {
+      'text-color': '#171717',
+      'text-halo-color': 'rgba(255,255,255,0.95)',
+      'text-halo-width': 2.0,
+      'text-halo-blur': 0.3,
+    },
+  };
+}
 
 interface StopLayerProps {
   map: MapLibreMap;
@@ -279,62 +336,13 @@ export function StopLayer({ map, bbox, altitude, selectedStopId, visible = true 
         });
       }
 
-      if (!map.getLayer(STOPS_ICONS_LAYER_ID)) {
-        map.addLayer(
-          {
-            id: STOPS_ICONS_LAYER_ID,
-            type: 'symbol',
-            source: STOPS_SOURCE_ID,
-            layout: {
-              'icon-image': ['get', 'iconId'],
-              'icon-size': [
-                'interpolate',
-                ['linear'],
-                ['zoom'],
-                11.8,
-                ['*', 0.52, ['get', 'iconScale']],
-                13.8,
-                ['*', 0.92, ['get', 'iconScale']],
-                15.0,
-                ['get', 'iconScale'],
-              ],
-              'icon-allow-overlap': false,
-              'icon-ignore-placement': false,
-              'icon-padding': 2,
-              'symbol-sort-key': ['get', 'sortKey'],
-            },
-          },
-          OVERLAY_ANCHORS.STOPS,
-        );
+      // Add labels BEFORE icons so stop icons always sit above labels and can never be hidden by text collision.
+      if (!map.getLayer(STOPS_LABELS_LAYER_ID)) {
+        map.addLayer(buildStopLabelLayerSpec(), OVERLAY_ANCHORS.STOPS);
       }
 
-      if (!map.getLayer(STOPS_LABELS_LAYER_ID)) {
-        map.addLayer(
-          {
-            id: STOPS_LABELS_LAYER_ID,
-            type: 'symbol',
-            source: STOPS_SOURCE_ID,
-            minzoom: 12.2,
-            filter: ['!=', ['get', 'label'], ''],
-            layout: {
-              'text-field': ['get', 'label'],
-              'text-font': ['Noto Sans Bold'],
-              'text-size': 10.2,
-              'text-offset': [0, 1.35],
-              'text-anchor': 'top',
-              'text-optional': true,
-              'text-allow-overlap': false,
-              'text-padding': 8,
-            },
-            paint: {
-              'text-color': '#171717',
-              'text-halo-color': 'rgba(255,255,255,0.95)',
-              'text-halo-width': 2.0,
-              'text-halo-blur': 0.3,
-            },
-          },
-          OVERLAY_ANCHORS.STOPS,
-        );
+      if (!map.getLayer(STOPS_ICONS_LAYER_ID)) {
+        map.addLayer(buildStopIconLayerSpec(), OVERLAY_ANCHORS.STOPS);
       }
     } catch {
       // Style may still be initializing; style.load listener below will retry
@@ -401,9 +409,6 @@ export function StopLayer({ map, bbox, altitude, selectedStopId, visible = true 
       }
     }
 
-    const altScale =
-      altitude <= STOP_UNIFORM_ALTITUDE_M ? 1 : Math.max(0.84, 1 - 0.16 * crowdWeight);
-
     const features: GeoJSON.Feature[] = [];
     for (let i = 0; i < indexed.length; i++) {
       const item = indexed[i];
@@ -416,19 +421,14 @@ export function StopLayer({ map, bbox, altitude, selectedStopId, visible = true 
         if (cell && cell.length > 1) {
           cellRank = cell.indexOf(item);
         }
+        // Deterministically thin crowded stop clusters at wider zoom so icons stay crisp and readable
+        if (cellRank > 0) continue;
       }
-      const densityMult = isSelected ? 1 : altScale;
 
-      const maxStreetLabels =
-        typeof window !== 'undefined' && Boolean(window.matchMedia?.('(pointer: coarse)').matches)
-          ? 12
-          : 20;
       const pickId = `stop::${encodeURIComponent(s.stopId)}::${encodeURIComponent(s.stopName)}::${encodeURIComponent(s.stopCode || '')}::${encodeURIComponent(s.feedId)}::${s.lat}::${s.lon}`;
       const wantsLabel =
         isSelected ||
-        (cellRank === 0 &&
-          ((showStreetLabels && i < maxStreetLabels) ||
-            (s.vehicleType === 'train' && showRailLabels && i < 16)));
+        (cellRank === 0 && (showStreetLabels || (s.vehicleType === 'train' && showRailLabels)));
       const cleanName = formatStopMapLabel(s.stopName);
       const label = wantsLabel
         ? cleanName.length > 28
@@ -440,17 +440,17 @@ export function StopLayer({ map, bbox, altitude, selectedStopId, visible = true 
       const isItalianMetro =
         s.vehicleType === 'metro' &&
         (s.lat >= 36.4 && s.lat <= 47.2 && s.lon >= 6.5 && s.lon <= 18.8);
-      const iconId = isItalianMetro
-        ? 'stop:metro_it'
-        : `stop:${isValidType ? s.vehicleType : 'bus'}`;
+      const validMultiTypes = (s.vehicleTypes ?? []).filter(
+        (t) => t in { aircraft: 1, train: 1, tram: 1, metro: 1, bus: 1, ship: 1 },
+      );
+      const iconId =
+        validMultiTypes.length >= 2
+          ? ensureMultiModeStopSprite(map, validMultiTypes)
+          : isItalianMetro
+            ? 'stop:metro_it'
+            : `stop:${isValidType ? s.vehicleType : 'bus'}`;
 
-      const baseScale = isSelected
-        ? 0.72
-        : isItalianMetro
-          ? 0.58
-          : s.vehicleType === 'train'
-            ? 0.56
-            : 0.52;
+      const baseScale = isSelected ? 1.12 : 1.0;
 
       features.push({
         type: 'Feature',
@@ -461,7 +461,7 @@ export function StopLayer({ map, bbox, altitude, selectedStopId, visible = true 
         properties: {
           pickId,
           iconId,
-          iconScale: Number((baseScale * densityMult).toFixed(3)),
+          iconScale: baseScale,
           label,
           isSelected: isSelected ? 1 : 0,
           sortKey: isSelected ? -10_000 : -item.score,

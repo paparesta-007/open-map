@@ -60,6 +60,7 @@ function openSqliteDatabase(filePath: string, readonly = false): SqliteDb {
 
 interface OpenDbEntry {
   db: SqliteDb;
+  readonly: boolean;
   hasRtree: boolean;
   hasFts: boolean;
   stmts: Map<string, SqliteStmt>;
@@ -69,6 +70,7 @@ export interface SqliteStopRow {
   stopId: string;
   meta: GtfsStopMeta;
   isMetro: boolean;
+  routeTypes?: number[];
 }
 
 export interface SqliteTripContext {
@@ -150,25 +152,28 @@ export class GtfsSqliteStore {
     return false;
   }
 
-  private getEntry(feedId: string, url?: string): OpenDbEntry | null {
+  private getEntry(feedId: string, url?: string, needWrite = false): OpenDbEntry | null {
     if (!this.enabled) return null;
     const key = this.getStorageKey(feedId, url);
     const existing = this.openDbs.get(key);
     if (existing) {
+      if (!needWrite || !existing.readonly) {
+        this.openDbs.delete(key);
+        this.openDbs.set(key, existing);
+        return existing;
+      }
       this.openDbs.delete(key);
-      this.openDbs.set(key, existing);
-      return existing;
+      try {
+        existing.db.close();
+      } catch {
+        // ignore close error
+      }
     }
 
     const filePath = this.dbPath(key);
     if (!fs.existsSync(filePath)) return null;
 
-    try {
-      const db = openSqliteDatabase(filePath, false);
-      db.exec(
-        'PRAGMA journal_mode = WAL; PRAGMA synchronous = NORMAL; PRAGMA cache_size = -2048; PRAGMA temp_store = MEMORY; PRAGMA mmap_size = 0;',
-      );
-
+    const inspectFlags = (db: SqliteDb) => {
       let hasRtree = false;
       try {
         const r = db
@@ -178,46 +183,172 @@ export class GtfsSqliteStore {
       } catch {
         hasRtree = false;
       }
-
-      let hasFts = false;
+      let hasFtsTbl = false;
+      let hasNameIdx = false;
+      let hasStopModesTbl = false;
       try {
-        const hasFtsTbl = db
-          .prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='stops_fts'")
-          .get();
-        const hasNameIdx = db
-          .prepare("SELECT 1 FROM sqlite_master WHERE type='index' AND name='idx_stops_name_lower'")
-          .get();
-        hasFts = hasFtsTbl && hasNameIdx ? true : this.ensureSearchIndexes(db);
+        hasFtsTbl = Boolean(
+          db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='stops_fts'").get(),
+        );
+        hasNameIdx = Boolean(
+          db.prepare("SELECT 1 FROM sqlite_master WHERE type='index' AND name='idx_stops_name_lower'").get(),
+        );
+        hasStopModesTbl = Boolean(
+          db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='stop_modes'").get(),
+        );
       } catch {
-        hasFts = false;
+        // ignore inspection errors
+      }
+      let stopTimesReady = false;
+      let stopModesReady = false;
+      try {
+        const stRow = db
+          .prepare("SELECT value FROM meta WHERE key = 'stopTimesReady'")
+          .get() as { value?: string } | undefined;
+        stopTimesReady = stRow?.value === '1';
+        const modesRow = db
+          .prepare("SELECT value FROM meta WHERE key = 'stopModesReady'")
+          .get() as { value?: string } | undefined;
+        stopModesReady = modesRow?.value === '1';
+      } catch {
+        // ignore meta inspection errors
+      }
+      return {
+        hasRtree,
+        hasFts: hasFtsTbl && hasNameIdx,
+        hasStopModesTbl,
+        stopTimesReady,
+        stopModesReady,
+      };
+    };
+
+    const evictIfNeeded = () => {
+      if (this.openDbs.size < this.maxOpenDbs) return;
+      let victimKey: string | undefined;
+      for (const candKey of this.openDbs.keys()) {
+        if (
+          !this.inFlightStopTimes.has(`${candKey}:normal`) &&
+          !this.inFlightStopTimes.has(`${candKey}:force`)
+        ) {
+          victimKey = candKey;
+          break;
+        }
+      }
+      if (victimKey) {
+        const oldEntry = this.openDbs.get(victimKey);
+        this.openDbs.delete(victimKey);
+        try {
+          oldEntry?.db.close();
+        } catch {
+          // ignore close error
+        }
+      }
+    };
+
+    try {
+      if (!needWrite) {
+        let roDb = openSqliteDatabase(filePath, true);
+        roDb.exec(
+          'PRAGMA cache_size = -2048; PRAGMA temp_store = MEMORY; PRAGMA mmap_size = 0; PRAGMA query_only = ON;',
+        );
+        let flags = inspectFlags(roDb);
+        const needsSchemaUpgrade =
+          !flags.hasFts ||
+          !flags.hasStopModesTbl ||
+          (flags.stopTimesReady && !flags.stopModesReady);
+
+        if (needsSchemaUpgrade) {
+          try {
+            roDb.close();
+          } catch {
+            // ignore
+          }
+          const rwDb = openSqliteDatabase(filePath, false);
+          try {
+            rwDb.exec(
+              'PRAGMA journal_mode = WAL; PRAGMA synchronous = NORMAL; PRAGMA cache_size = -2048; PRAGMA temp_store = MEMORY; PRAGMA mmap_size = 0;',
+            );
+            this.ensureSearchIndexes(rwDb);
+            this.ensureStopModes(rwDb);
+            try {
+              rwDb.exec('PRAGMA wal_checkpoint(TRUNCATE);');
+            } catch {
+              // Non-fatal
+            }
+          } finally {
+            try {
+              rwDb.close();
+            } catch {
+              // ignore
+            }
+          }
+          roDb = openSqliteDatabase(filePath, true);
+          roDb.exec(
+            'PRAGMA cache_size = -2048; PRAGMA temp_store = MEMORY; PRAGMA mmap_size = 0; PRAGMA query_only = ON;',
+          );
+          flags = inspectFlags(roDb);
+        }
+
+        evictIfNeeded();
+        const entry: OpenDbEntry = {
+          db: roDb,
+          readonly: true,
+          hasRtree: flags.hasRtree,
+          hasFts: flags.hasFts,
+          stmts: new Map(),
+        };
+        this.openDbs.set(key, entry);
+        return entry;
       }
 
-      if (this.openDbs.size >= this.maxOpenDbs) {
-        let victimKey: string | undefined;
-        for (const candKey of this.openDbs.keys()) {
-          if (
-            !this.inFlightStopTimes.has(`${candKey}:normal`) &&
-            !this.inFlightStopTimes.has(`${candKey}:force`)
-          ) {
-            victimKey = candKey;
-            break;
-          }
-        }
-        if (victimKey) {
-          const oldEntry = this.openDbs.get(victimKey);
-          this.openDbs.delete(victimKey);
-          try {
-            oldEntry?.db.close();
-          } catch {
-            // ignore close error
-          }
-        }
-      }
-      const entry: OpenDbEntry = { db, hasRtree, hasFts, stmts: new Map() };
+      const db = openSqliteDatabase(filePath, false);
+      db.exec(
+        'PRAGMA journal_mode = WAL; PRAGMA synchronous = NORMAL; PRAGMA cache_size = -2048; PRAGMA temp_store = MEMORY; PRAGMA mmap_size = 0;',
+      );
+      const flags = inspectFlags(db);
+      const hasFts = flags.hasFts ? true : this.ensureSearchIndexes(db);
+      evictIfNeeded();
+      const entry: OpenDbEntry = {
+        db,
+        readonly: false,
+        hasRtree: flags.hasRtree,
+        hasFts,
+        stmts: new Map(),
+      };
+      this.ensureStopModes(db);
       this.openDbs.set(key, entry);
       return entry;
     } catch {
       return null;
+    }
+  }
+
+  private ensureStopModes(db: SqliteDb): void {
+    try {
+      db.exec('CREATE TABLE IF NOT EXISTS stop_modes (stop_id TEXT PRIMARY KEY, route_types TEXT NOT NULL);');
+      const modesRow = db
+        .prepare("SELECT value FROM meta WHERE key = 'stopModesReady'")
+        .get() as { value?: string } | undefined;
+      if (modesRow?.value === '1') return;
+      const stRow = db
+        .prepare("SELECT value FROM meta WHERE key = 'stopTimesReady'")
+        .get() as { value?: string } | undefined;
+      if (stRow?.value !== '1') return;
+
+      db.transaction(() => {
+        db.exec(`
+          INSERT OR REPLACE INTO stop_modes (stop_id, route_types)
+          SELECT st.stop_id, GROUP_CONCAT(DISTINCT r.route_type)
+          FROM stop_times st
+          JOIN trips t ON t.trip_id = st.trip_id
+          JOIN routes r ON r.route_id = t.route_id
+          WHERE r.route_type IS NOT NULL
+          GROUP BY st.stop_id;
+        `);
+        db.prepare("INSERT OR REPLACE INTO meta (key, value) VALUES ('stopModesReady', '1')").run();
+      })();
+    } catch {
+      // Non-fatal: stops still render with feed defaultType / is_metro
     }
   }
 
@@ -323,7 +454,7 @@ export class GtfsSqliteStore {
 
     const db = openSqliteDatabase(tmpPath, false);
     try {
-      db.exec('PRAGMA journal_mode = OFF; PRAGMA synchronous = OFF; PRAGMA temp_store = MEMORY;');
+      db.exec('PRAGMA auto_vacuum = INCREMENTAL; PRAGMA journal_mode = OFF; PRAGMA synchronous = OFF; PRAGMA temp_store = MEMORY;');
 
       db.exec(`
         CREATE TABLE meta (key TEXT PRIMARY KEY, value TEXT);
@@ -518,7 +649,7 @@ export class GtfsSqliteStore {
         }
       }
 
-      db.exec('PRAGMA optimize; PRAGMA journal_mode = WAL;');
+      db.exec('PRAGMA optimize; PRAGMA journal_mode = WAL; PRAGMA wal_checkpoint(TRUNCATE);');
       db.close();
 
       await fsp.rm(`${finalPath}-wal`, { force: true }).catch(() => undefined);
@@ -553,7 +684,7 @@ export class GtfsSqliteStore {
     if (existing) return existing;
 
     const task = (async () => {
-      const entry = this.getEntry(feedId, url);
+      const entry = this.getEntry(feedId, url, true);
       if (!entry) return false;
       const { db } = entry;
 
@@ -650,11 +781,18 @@ export class GtfsSqliteStore {
             ALTER TABLE stop_times_staging RENAME TO stop_times;
           `);
           db.prepare("INSERT OR REPLACE INTO meta (key, value) VALUES ('stopTimesReady', '1')").run();
+          db.prepare("INSERT OR REPLACE INTO meta (key, value) VALUES ('stopModesReady', '0')").run();
         })();
         // Invalidate cached prepared statements referencing the old stop_times table
         entry.stmts.delete('st_by_trip');
         entry.stmts.delete('st_by_stop');
-        db.exec('PRAGMA optimize;');
+        this.ensureStopModes(db);
+        try {
+          db.exec('PRAGMA incremental_vacuum; PRAGMA optimize; PRAGMA wal_checkpoint(TRUNCATE);');
+        } catch {
+          // Non-fatal
+        }
+        this.closeDbByKey(key);
         return true;
       } catch {
         try {
@@ -712,35 +850,49 @@ export class GtfsSqliteStore {
         location_type: number | null;
         parent_station: string | null;
         is_metro: number;
+        route_types: string | null;
       };
       const rows = entry.hasRtree
         ? (this.getStmt(
             entry,
             'stops_bbox_rtree',
-            `SELECT s.stop_id, s.code, s.name, s.desc_text, s.lat, s.lon, s.location_type, s.parent_station, s.is_metro
+            `SELECT s.stop_id, s.code, s.name, s.desc_text, s.lat, s.lon, s.location_type, s.parent_station, s.is_metro, m.route_types
              FROM stops_rtree r
              JOIN stops s ON s.rowid = r.id
+             LEFT JOIN stop_modes m ON m.stop_id = s.stop_id
              WHERE r.max_lat >= ? AND r.min_lat <= ? AND r.max_lon >= ? AND r.min_lon <= ?`,
           ).all(minLat, maxLat, minLon, maxLon) as RawStop[])
         : (this.getStmt(
             entry,
             'stops_bbox_btree',
-            'SELECT stop_id, code, name, desc_text, lat, lon, location_type, parent_station, is_metro FROM stops WHERE lat BETWEEN ? AND ? AND lon BETWEEN ? AND ?',
+            `SELECT s.stop_id, s.code, s.name, s.desc_text, s.lat, s.lon, s.location_type, s.parent_station, s.is_metro, m.route_types
+             FROM stops s
+             LEFT JOIN stop_modes m ON m.stop_id = s.stop_id
+             WHERE s.lat BETWEEN ? AND ? AND s.lon BETWEEN ? AND ?`,
           ).all(minLat, maxLat, minLon, maxLon) as RawStop[]);
 
-      return rows.map((r) => ({
-        stopId: r.stop_id,
-        isMetro: r.is_metro === 1,
-        meta: {
-          name: r.name,
-          code: r.code ?? undefined,
-          desc: r.desc_text ?? undefined,
-          lat: r.lat,
-          lon: r.lon,
-          locationType: r.location_type ?? undefined,
-          parentStation: r.parent_station ?? undefined,
-        },
-      }));
+      return rows.map((r) => {
+        const routeTypes = r.route_types
+          ? r.route_types
+              .split(',')
+              .map((v) => Number.parseInt(v, 10))
+              .filter((n) => Number.isFinite(n))
+          : undefined;
+        return {
+          stopId: r.stop_id,
+          isMetro: r.is_metro === 1,
+          routeTypes: routeTypes && routeTypes.length > 0 ? routeTypes : undefined,
+          meta: {
+            name: r.name,
+            code: r.code ?? undefined,
+            desc: r.desc_text ?? undefined,
+            lat: r.lat,
+            lon: r.lon,
+            locationType: r.location_type ?? undefined,
+            parentStation: r.parent_station ?? undefined,
+          },
+        };
+      });
     } catch {
       return null;
     }
@@ -748,7 +900,8 @@ export class GtfsSqliteStore {
 
   updateMetroStops(feedId: string, metroStopIds: Set<string>): void {
     if (!this.enabled || metroStopIds.size === 0) return;
-    const entry = this.getEntry(feedId);
+    const key = this.getStorageKey(feedId);
+    const entry = this.getEntry(feedId, undefined, true);
     if (!entry) return;
     try {
       const stmt = this.getStmt(
@@ -761,6 +914,17 @@ export class GtfsSqliteStore {
           stmt.run(sid);
         }
       })();
+      try {
+        entry.db.exec('PRAGMA wal_checkpoint(TRUNCATE);');
+      } catch {
+        // Non-fatal
+      }
+      if (
+        !this.inFlightStopTimes.has(`${key}:normal`) &&
+        !this.inFlightStopTimes.has(`${key}:force`)
+      ) {
+        this.closeDbByKey(key);
+      }
     } catch {
       // Non-fatal: in-memory overrides still apply
     }

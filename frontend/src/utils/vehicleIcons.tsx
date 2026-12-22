@@ -23,7 +23,7 @@ export type IconVariant =
   | 'bus'
   | 'ship';
 
-const ICON_SIZE = 128;
+const ICON_SIZE = 256;
 
 function createHiDpiCanvas(draw: (ctx: CanvasRenderingContext2D) => void): HTMLCanvasElement {
   const canvas = document.createElement('canvas');
@@ -34,7 +34,7 @@ function createHiDpiCanvas(draw: (ctx: CanvasRenderingContext2D) => void): HTMLC
     ctx.clearRect(0, 0, ICON_SIZE, ICON_SIZE);
     ctx.imageSmoothingEnabled = true;
     ctx.imageSmoothingQuality = 'high';
-    ctx.scale(2, 2); // 2x supersampling over 64x64 space (128x128 @ pixelRatio 3 = razor sharp HiDPI)
+    ctx.scale(4, 4); // 4x supersampling over 64x64 space (256x256 @ pixelRatio 6/8 = razor sharp HiDPI)
     ctx.lineJoin = 'round';
     ctx.lineCap = 'round';
     draw(ctx);
@@ -260,6 +260,8 @@ function drawCleanCircleBadge(
   const { hex: defaultHex, strokeHex } = CATEGORY_THEMES[type];
   const hex = customHex || defaultHex;
   const fgHex = customFgHex || '#ffffff';
+  const cleanText = text.trim().slice(0, 5) || (type === 'metro' ? 'M' : type === 'tram' ? 'T' : 'B');
+
   return createHiDpiCanvas((ctx) => {
     const cx = 32;
     const cy = 32;
@@ -278,7 +280,6 @@ function drawCleanCircleBadge(
     ctx.strokeStyle = customHex ? 'rgba(0, 0, 0, 0.25)' : strokeHex;
     ctx.stroke();
 
-    const cleanText = text.trim().slice(0, 5) || (type === 'metro' ? 'M' : type === 'tram' ? 'T' : 'B');
     const fontSize =
       cleanText.length <= 2 ? 17.5 : cleanText.length === 3 ? 14 : cleanText.length === 4 ? 11.5 : 9.8;
 
@@ -740,7 +741,7 @@ function registerCanvasSprite(
   map: MapLibreMap,
   spriteId: string,
   canvas: HTMLCanvasElement,
-  pixelRatio = 3,
+  pixelRatio = 6,
 ): void {
   try {
     if (map.hasImage(spriteId)) return;
@@ -796,14 +797,14 @@ export function ensureHeadingConeSprite(
 ): string {
   if (!colorHex || /^#(fff|ffffff|f8fafc)$/i.test(colorHex.trim())) {
     if (!map.hasImage(`cone:${type}`)) {
-      registerCanvasSprite(map, `cone:${type}`, buildHeadingConeCanvas(type), 3);
+      registerCanvasSprite(map, `cone:${type}`, buildHeadingConeCanvas(type), 6);
     }
     return `cone:${type}`;
   }
   const cleanHex = colorHex.replace('#', '').toLowerCase();
   const spriteId = `cone:${type}:${cleanHex}`;
   if (!map.hasImage(spriteId)) {
-    registerCanvasSprite(map, spriteId, buildHeadingConeCanvas(type, colorHex), 3);
+    registerCanvasSprite(map, spriteId, buildHeadingConeCanvas(type, colorHex), 6);
   }
   return spriteId;
 }
@@ -951,7 +952,7 @@ const FUEL_BRAND_PNG_PATHS: Partial<Record<FuelBrandKey, string>> = {
   tamoil: '/fuel-brands/tamoil.png',
 };
 
-const FUEL_BRAND_SPRITE_PIXEL_RATIO = 3;
+const FUEL_BRAND_SPRITE_PIXEL_RATIO = 6;
 
 const FUEL_BRAND_STYLES: Record<
   FuelBrandKey,
@@ -1112,7 +1113,7 @@ function registerFuelBrandSprite(map: MapLibreMap, key: FuelBrandKey): string {
 
   if (!map.hasImage(spriteId)) {
     fallbackSet.add(spriteId);
-    registerCanvasSprite(map, spriteId, buildFuelBrandCanvas(key), 3);
+    registerCanvasSprite(map, spriteId, buildFuelBrandCanvas(key), 6);
     if (!map.hasImage(spriteId)) {
       fallbackSet.delete(spriteId);
     }
@@ -1368,7 +1369,7 @@ export function ensureMicromobilitySprite(
   if (map.isStyleLoaded() && !map.hasImage(spriteId)) {
     const normCategory: MicromobilityVehicleCategory =
       category === 'ebike' ? 'bike' : category;
-    registerCanvasSprite(map, spriteId, buildMicromobilityPinCanvas(brandKey, normCategory), 3);
+    registerCanvasSprite(map, spriteId, buildMicromobilityPinCanvas(brandKey, normCategory), 6);
   }
   return spriteId;
 }
@@ -1508,52 +1509,326 @@ export function ensureEverydayPoiSprite(
 ): EverydaySpriteKey {
   const spriteId = resolveEverydaySpriteId(category, status);
   if (map.isStyleLoaded() && !map.hasImage(spriteId)) {
-    registerCanvasSprite(map, spriteId, buildEverydayPoiPinCanvas(spriteId), 3);
+    registerCanvasSprite(map, spriteId, buildEverydayPoiPinCanvas(spriteId), 6);
   }
   return spriteId;
 }
 
 function buildStopPinCanvas(t: VehicleType): HTMLCanvasElement {
-  const { hex, strokeHex } = CATEGORY_THEMES[t];
+  if (t === 'bus') {
+    const busHex = CATEGORY_THEMES.bus.hex;
+    return createHiDpiCanvas((ctx) => {
+      // Circular badge (soft steel-indigo, r=29, white stroke 3)
+      ctx.fillStyle = busHex;
+      ctx.strokeStyle = '#FFFFFF';
+      ctx.lineWidth = 3;
+      ctx.beginPath();
+      ctx.arc(32, 32, 29, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.stroke();
+
+      // Side mirrors
+      ctx.fillStyle = '#FFFFFF';
+      ctx.beginPath();
+      ctx.roundRect(14.5, 24, 2.5, 6.5, 1.25);
+      ctx.roundRect(47, 24, 2.5, 6.5, 1.25);
+      ctx.fill();
+
+      // Bus body
+      ctx.beginPath();
+      ctx.roundRect(18, 16, 28, 28, 5);
+      ctx.fill();
+
+      // Destination display, windshield, headlights & grille
+      ctx.fillStyle = busHex;
+      ctx.beginPath();
+      ctx.roundRect(25, 19, 14, 2.4, 1.2);
+      ctx.roundRect(21, 23.5, 22, 11, 2);
+      ctx.roundRect(28, 38.2, 8, 1.6, 0.8);
+      ctx.fill();
+      ctx.beginPath();
+      ctx.arc(23.5, 39, 2.2, 0, Math.PI * 2);
+      ctx.arc(40.5, 39, 2.2, 0, Math.PI * 2);
+      ctx.fill();
+
+      // Wheels
+      ctx.fillStyle = '#FFFFFF';
+      ctx.beginPath();
+      ctx.roundRect(20, 43.5, 5, 5, 1.5);
+      ctx.roundRect(39, 43.5, 5, 5, 1.5);
+      ctx.fill();
+    });
+  }
+
+  if (t === 'tram') {
+    const tramHex = CATEGORY_THEMES.tram.hex;
+    return createHiDpiCanvas((ctx) => {
+      // Circular badge (soft terracotta, r=29, white stroke 3)
+      ctx.fillStyle = tramHex;
+      ctx.strokeStyle = '#FFFFFF';
+      ctx.lineWidth = 3;
+      ctx.beginPath();
+      ctx.arc(32, 32, 29, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.stroke();
+
+      // Pantograph
+      ctx.strokeStyle = '#FFFFFF';
+      ctx.lineWidth = 2.4;
+      ctx.lineCap = 'round';
+      ctx.lineJoin = 'round';
+      ctx.beginPath();
+      ctx.moveTo(24, 11);
+      ctx.lineTo(40, 11);
+      ctx.moveTo(27, 11);
+      ctx.lineTo(32, 17.5);
+      ctx.lineTo(37, 11);
+      ctx.stroke();
+
+      // Tram body
+      ctx.fillStyle = '#FFFFFF';
+      ctx.beginPath();
+      ctx.roundRect(20, 18, 24, 25, 5);
+      ctx.fill();
+
+      // Windshield & single center headlight
+      ctx.fillStyle = tramHex;
+      ctx.beginPath();
+      ctx.roundRect(23, 22, 18, 11.5, 2);
+      ctx.fill();
+      ctx.beginPath();
+      ctx.arc(32, 38, 2.5, 0, Math.PI * 2);
+      ctx.fill();
+
+      // Rails
+      ctx.strokeStyle = '#FFFFFF';
+      ctx.lineWidth = 2.4;
+      ctx.lineCap = 'round';
+      ctx.beginPath();
+      ctx.moveTo(24.5, 44.5);
+      ctx.lineTo(20, 50.5);
+      ctx.moveTo(39.5, 44.5);
+      ctx.lineTo(44, 50.5);
+      ctx.moveTo(22.5, 48);
+      ctx.lineTo(41.5, 48);
+      ctx.stroke();
+    });
+  }
+
+  const { hex } = CATEGORY_THEMES[t];
   return createHiDpiCanvas((ctx) => {
-    ctx.fillStyle = '#ffffff';
-    ctx.strokeStyle = strokeHex;
-    ctx.lineWidth = 2.4;
+    ctx.fillStyle = hex;
+    ctx.strokeStyle = '#FFFFFF';
+    ctx.lineWidth = 3;
     ctx.beginPath();
-    ctx.roundRect(14, 14, 36, 36, 10);
+    ctx.arc(32, 32, 29, 0, Math.PI * 2);
     ctx.fill();
     ctx.stroke();
-
-    ctx.fillStyle = hex;
-    ctx.beginPath();
-    ctx.roundRect(18, 18, 28, 28, 7);
-    ctx.fill();
 
     ctx.fillStyle = '#ffffff';
     if (t === 'metro') {
       ctx.strokeStyle = '#ffffff';
-      ctx.lineWidth = 2.8;
+      ctx.lineWidth = 3.2;
       ctx.beginPath();
-      ctx.moveTo(25.5, 39);
-      ctx.lineTo(25.5, 25.5);
-      ctx.lineTo(32, 33);
-      ctx.lineTo(38.5, 25.5);
-      ctx.lineTo(38.5, 39);
+      ctx.moveTo(23.5, 42);
+      ctx.lineTo(23.5, 22);
+      ctx.lineTo(32, 32.5);
+      ctx.lineTo(40.5, 22);
+      ctx.lineTo(40.5, 42);
       ctx.stroke();
     } else {
       ctx.beginPath();
-      ctx.roundRect(24.5, 23.5, 15, 16, 2.5);
+      ctx.roundRect(22, 19, 20, 23, 4);
       ctx.fill();
       ctx.fillStyle = hex;
       ctx.beginPath();
-      ctx.roundRect(26.5, 25.5, 11, 5.5, 1);
+      ctx.roundRect(24.5, 22, 15, 7.5, 1.5);
       ctx.fill();
       ctx.beginPath();
-      ctx.arc(28, 35.5, 1.3, 0, Math.PI * 2);
-      ctx.arc(36, 35.5, 1.3, 0, Math.PI * 2);
+      ctx.arc(27, 36, 1.8, 0, Math.PI * 2);
+      ctx.arc(37, 36, 1.8, 0, Math.PI * 2);
       ctx.fill();
     }
   });
+}
+
+function drawMiniStopGlyph(
+  ctx: CanvasRenderingContext2D,
+  t: VehicleType,
+  bgHex: string,
+  cx: number,
+  cy: number,
+): void {
+  ctx.fillStyle = '#ffffff';
+  if (t === 'metro') {
+    ctx.strokeStyle = '#ffffff';
+    ctx.lineWidth = 2.1;
+    ctx.beginPath();
+    ctx.moveTo(cx - 4.5, cy + 5);
+    ctx.lineTo(cx - 4.5, cy - 5);
+    ctx.lineTo(cx, cy + 0.5);
+    ctx.lineTo(cx + 4.5, cy - 5);
+    ctx.lineTo(cx + 4.5, cy + 5);
+    ctx.stroke();
+    return;
+  }
+  if (t === 'tram') {
+    // Mini pantograph + tram front
+    ctx.fillRect(cx - 2.6, cy - 7.4, 5.2, 1.3);
+    ctx.fillRect(cx - 0.6, cy - 6.3, 1.2, 1.6);
+    ctx.beginPath();
+    ctx.roundRect(cx - 4.6, cy - 4.7, 9.2, 10.2, 1.8);
+    ctx.fill();
+    ctx.fillStyle = bgHex;
+    ctx.beginPath();
+    ctx.roundRect(cx - 3.2, cy - 3.3, 6.4, 3.6, 0.8);
+    ctx.fill();
+    ctx.beginPath();
+    ctx.arc(cx - 2.1, cy + 3.0, 0.9, 0, Math.PI * 2);
+    ctx.arc(cx + 2.1, cy + 3.0, 0.9, 0, Math.PI * 2);
+    ctx.fill();
+    return;
+  }
+  // Bus / Train / Ship compact front glyph
+  ctx.beginPath();
+  ctx.roundRect(cx - 5, cy - 5.2, 10, 10.6, 1.9);
+  ctx.fill();
+  ctx.fillStyle = bgHex;
+  ctx.beginPath();
+  ctx.roundRect(cx - 3.5, cy - 3.7, 7, 3.6, 0.8);
+  ctx.fill();
+  ctx.beginPath();
+  ctx.arc(cx - 2.3, cy + 2.8, 0.95, 0, Math.PI * 2);
+  ctx.arc(cx + 2.3, cy + 2.8, 0.95, 0, Math.PI * 2);
+  ctx.fill();
+}
+
+function buildMultiModeStopCanvas(t1: VehicleType, t2: VehicleType): HTMLCanvasElement {
+  const isTramBus =
+    (t1 === 'tram' && t2 === 'bus') || (t1 === 'bus' && t2 === 'tram');
+  if (isTramBus) {
+    const busHex = CATEGORY_THEMES.bus.hex;
+    const tramHex = CATEGORY_THEMES.tram.hex;
+    return createHiDpiCanvas((ctx) => {
+      // Split circle (left Bus, right Tram), white stroke 3
+      ctx.save();
+      ctx.beginPath();
+      ctx.arc(32, 32, 29, 0, Math.PI * 2);
+      ctx.clip();
+      ctx.fillStyle = busHex;
+      ctx.fillRect(0, 0, 32, 64);
+      ctx.fillStyle = tramHex;
+      ctx.fillRect(32, 0, 32, 64);
+      ctx.restore();
+
+      ctx.strokeStyle = '#FFFFFF';
+      ctx.lineWidth = 3;
+      ctx.beginPath();
+      ctx.arc(32, 32, 29, 0, Math.PI * 2);
+      ctx.stroke();
+
+      // Pantograph
+      ctx.strokeStyle = '#FFFFFF';
+      ctx.lineWidth = 2.4;
+      ctx.lineCap = 'round';
+      ctx.lineJoin = 'round';
+      ctx.beginPath();
+      ctx.moveTo(25, 11);
+      ctx.lineTo(39, 11);
+      ctx.moveTo(28, 11);
+      ctx.lineTo(32, 17.5);
+      ctx.lineTo(36, 11);
+      ctx.stroke();
+
+      // Left mirror + shared body
+      ctx.fillStyle = '#FFFFFF';
+      ctx.beginPath();
+      ctx.roundRect(15.5, 24.5, 2.5, 6, 1.25);
+      ctx.roundRect(19, 18, 26, 25, 5);
+      ctx.fill();
+
+      // Clipped split windshield
+      ctx.save();
+      ctx.beginPath();
+      ctx.roundRect(22, 22.5, 20, 11, 2);
+      ctx.clip();
+      ctx.fillStyle = busHex;
+      ctx.fillRect(22, 22.5, 10, 11);
+      ctx.fillStyle = tramHex;
+      ctx.fillRect(32, 22.5, 10, 11);
+      ctx.restore();
+
+      // Headlights
+      ctx.fillStyle = busHex;
+      ctx.beginPath();
+      ctx.arc(25, 38, 2.1, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.fillStyle = tramHex;
+      ctx.beginPath();
+      ctx.arc(39, 38, 2.1, 0, Math.PI * 2);
+      ctx.fill();
+
+      // Left bus wheel
+      ctx.fillStyle = '#FFFFFF';
+      ctx.beginPath();
+      ctx.roundRect(21, 42.5, 5, 5, 1.5);
+      ctx.fill();
+
+      // Right tram rails
+      ctx.strokeStyle = '#FFFFFF';
+      ctx.lineWidth = 2.2;
+      ctx.lineCap = 'round';
+      ctx.beginPath();
+      ctx.moveTo(36, 44.5);
+      ctx.lineTo(38, 49.5);
+      ctx.moveTo(41, 44.5);
+      ctx.lineTo(44.5, 49.5);
+      ctx.moveTo(35.5, 47.5);
+      ctx.lineTo(43.5, 47.5);
+      ctx.stroke();
+    });
+  }
+
+  const c1 = CATEGORY_THEMES[t1];
+  const c2 = CATEGORY_THEMES[t2];
+  return createHiDpiCanvas((ctx) => {
+    ctx.save();
+    ctx.beginPath();
+    ctx.arc(32, 32, 29, 0, Math.PI * 2);
+    ctx.clip();
+    ctx.fillStyle = c1.hex;
+    ctx.fillRect(0, 0, 32, 64);
+    ctx.fillStyle = c2.hex;
+    ctx.fillRect(32, 0, 32, 64);
+    ctx.fillStyle = '#ffffff';
+    ctx.fillRect(31.2, 3, 1.6, 58);
+    ctx.restore();
+
+    ctx.strokeStyle = '#ffffff';
+    ctx.lineWidth = 3;
+    ctx.beginPath();
+    ctx.arc(32, 32, 29, 0, Math.PI * 2);
+    ctx.stroke();
+
+    drawMiniStopGlyph(ctx, t1, c1.hex, 21, 32);
+    drawMiniStopGlyph(ctx, t2, c2.hex, 43, 32);
+  });
+}
+
+export function ensureMultiModeStopSprite(
+  map: MapLibreMap,
+  types: VehicleType[],
+): string {
+  const unique = Array.from(new Set(types));
+  if (unique.length < 2) {
+    return `stop:${unique[0] ?? 'bus'}`;
+  }
+  const [t1, t2] = unique;
+  const spriteId = `stop:multi:${t1}+${t2}`;
+  if (!map.hasImage(spriteId)) {
+    registerCanvasSprite(map, spriteId, buildMultiModeStopCanvas(t1, t2), 8);
+  }
+  return spriteId;
 }
 
 /**
@@ -1589,9 +1864,9 @@ export function ensureStaticMapSprites(map: MapLibreMap): void {
     registerCanvasSprite(map, `cone:${t}`, buildHeadingConeCanvas(t));
   }
   for (const t of STOP_TYPES) {
-    registerCanvasSprite(map, `stop:${t}`, buildStopPinCanvas(t));
+    registerCanvasSprite(map, `stop:${t}`, buildStopPinCanvas(t), 8);
   }
-  registerCanvasSprite(map, 'stop:metro_it', buildItalianMetroStopCanvas());
+  registerCanvasSprite(map, 'stop:metro_it', buildItalianMetroStopCanvas(), 8);
   registerCanvasSprite(map, 'airport:pin', buildAirportPinCanvas());
   registerCanvasSprite(map, 'fuel:pin', buildFuelPinCanvas());
   for (const key of Object.keys(FUEL_BRAND_STYLES) as FuelBrandKey[]) {
@@ -1609,7 +1884,7 @@ export function ensureStaticMapSprites(map: MapLibreMap): void {
       registerCanvasSprite(map, `micro:${brand}:station`, buildMicromobilityPinCanvas(brand, 'station'));
     }
     for (const poiKey of Object.keys(EVERYDAY_SPRITE_STYLES) as EverydaySpriteKey[]) {
-      registerCanvasSprite(map, poiKey, buildEverydayPoiPinCanvas(poiKey), 3);
+      registerCanvasSprite(map, poiKey, buildEverydayPoiPinCanvas(poiKey), 6);
     }
   } finally {
     activeEnsureSpritesMaps.delete(map);
@@ -1664,7 +1939,7 @@ export function ensureNumberedCircleSprite(
     map,
     spriteId,
     drawCleanCircleBadge(type, cleanLabel, customHex, customFgHex),
-    3,
+    8,
   );
   return spriteId;
 }
@@ -1679,7 +1954,7 @@ export function ensureCustom2dSprite(
   const spriteId = `veh2d:${type}:${cleanHex}`;
   if (!map.hasImage(spriteId)) {
     const canvas = type === 'bus' ? draw2dBusSprite(colorHex) : draw2dTrainSprite(colorHex);
-    registerCanvasSprite(map, spriteId, canvas, 3);
+    registerCanvasSprite(map, spriteId, canvas, 6);
   }
   return spriteId;
 }
@@ -1693,7 +1968,7 @@ export function ensureCustom2dTrainCarSprite(
   const cleanHex = colorHex.replace('#', '').toLowerCase();
   const spriteId = `veh2d:train_${part}:${cleanHex}`;
   if (!map.hasImage(spriteId)) {
-    registerCanvasSprite(map, spriteId, draw2dTrainCarSprite(part, colorHex), 3);
+    registerCanvasSprite(map, spriteId, draw2dTrainCarSprite(part, colorHex), 6);
   }
   return spriteId;
 }
@@ -1744,7 +2019,7 @@ export function ensureMetroIconSprite(map: MapLibreMap): string {
     });
 
   if (!map.hasImage(spriteId)) {
-    registerCanvasSprite(map, spriteId, drawMetroCanvas(cachedMetroImg ?? undefined), 3);
+    registerCanvasSprite(map, spriteId, drawMetroCanvas(cachedMetroImg ?? undefined), 6);
   }
   if (cachedMetroImg) return spriteId;
 
@@ -1763,7 +2038,7 @@ export function ensureMetroIconSprite(map: MapLibreMap): string {
       for (const m of metroImgListeners) {
         try {
           if (m.hasImage(spriteId)) m.updateImage(spriteId, imgData);
-          else m.addImage(spriteId, imgData, { pixelRatio: 3 });
+          else m.addImage(spriteId, imgData, { pixelRatio: 6 });
           m.triggerRepaint();
         } catch {
           // Ignore map unmount
@@ -1838,7 +2113,7 @@ export function ensureOperatorSprite(map: MapLibreMap, key: OperatorLogoKey): st
   const cachedImg = loadedOperatorImages.get(key);
 
   if (!map.hasImage(spriteId)) {
-    registerCanvasSprite(map, spriteId, drawOperatorMedallionCanvas(key, cachedImg), 3);
+    registerCanvasSprite(map, spriteId, drawOperatorMedallionCanvas(key, cachedImg), 6);
   }
 
   if (cachedImg) return spriteId;
@@ -1869,7 +2144,7 @@ export function ensureOperatorSprite(map: MapLibreMap, key: OperatorLogoKey): st
           if (m.hasImage(spriteId)) {
             m.updateImage(spriteId, imgData);
           } else {
-            m.addImage(spriteId, imgData, { pixelRatio: 3 });
+            m.addImage(spriteId, imgData, { pixelRatio: 6 });
           }
           m.triggerRepaint();
         } catch {

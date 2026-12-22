@@ -2,6 +2,7 @@ import GtfsRealtimeBindings from 'gtfs-realtime-bindings';
 import {
   ALL_FEED_DEFINITIONS,
   FEED_COVERAGE_BOXES,
+  mapGtfsRouteTypeToVehicleType,
   type TransitFeedConfig,
 } from '../config/transitFeeds.js';
 import type { InMemorySpatialStore } from '../store/spatialStore.js';
@@ -47,7 +48,7 @@ import {
   streamZipEntryLines,
 } from '../utils/zipSelectiveExtractor.js';
 import { FlightEnrichmentService } from './flightEnrichmentService.js';
-import { GtfsDiskCache } from './gtfsDiskCache.js';
+import { GtfsDiskCache, storageKeyForGtfsUrl } from './gtfsDiskCache.js';
 import { GtfsSqliteStore } from './gtfsSqliteStore.js';
 import { RouteGeometryService } from './routeGeometryService.js';
 import { ShipEnrichmentService } from './shipEnrichmentService.js';
@@ -899,16 +900,22 @@ export class RouteService {
     },
   ) {
     this.store = store;
+    const rawMaxStatic =
+      process.env.GTFS_MAX_STATIC_FEEDS !== undefined
+        ? Number(process.env.GTFS_MAX_STATIC_FEEDS)
+        : 20;
     this.maxStaticFeeds =
       options?.maxStaticFeeds ??
-      Math.max(4, Number(process.env.GTFS_MAX_STATIC_FEEDS || 20));
+      (Number.isFinite(rawMaxStatic) ? Math.max(1, rawMaxStatic) : 20);
     this.flightEnrichment = options?.flightEnrichment ?? new FlightEnrichmentService();
     this.shipEnrichment = options?.shipEnrichment ?? new ShipEnrichmentService();
     this.routeGeometry = options?.routeGeometry ?? new RouteGeometryService();
     this.viaggiatreno = options?.viaggiatreno ?? new ViaggiatrenoService();
-    this.diskCache = options?.diskCache ?? new GtfsDiskCache();
+    const sqliteEnabled = process.env.GTFS_SQLITE_ENABLED !== 'false' && !process.env.VITEST;
+    this.diskCache =
+      options?.diskCache ?? new GtfsDiskCache({ ramBucketCacheEnabled: !sqliteEnabled });
     this.sqliteStore = new GtfsSqliteStore({
-      enabled: this.diskCache.enabled && process.env.GTFS_SQLITE_ENABLED !== 'false' && !process.env.VITEST,
+      enabled: this.diskCache.enabled && sqliteEnabled,
     });
     this.allowViaggiatreno = Boolean(options?.viaggiatreno) || !process.env.VITEST;
     this.allowNetworkGeometry = Boolean(options?.routeGeometry) || !process.env.VITEST;
@@ -998,6 +1005,7 @@ export class RouteService {
             }
             if (built && built.stops.size > 0 && built.trips.size > 0) {
               await this.sqliteStore.saveCompactIndex(cfg.id, cfg.staticGtfsUrl!, built);
+              void this.diskCache.enforceDiskBudget(storageKeyForGtfsUrl(cfg.staticGtfsUrl!));
             }
           }
           if (this.sqliteStore.hasDatabase(cfg.id, cfg.staticGtfsUrl)) {
@@ -1006,6 +1014,7 @@ export class RouteService {
               cfg.staticGtfsUrl!,
               cfg.headers ?? {},
             );
+            void this.diskCache.enforceDiskBudget(storageKeyForGtfsUrl(cfg.staticGtfsUrl!));
           }
           return;
         }
@@ -1138,6 +1147,7 @@ export class RouteService {
                 cfg.headers ?? {},
                 true,
               );
+              void this.diskCache.enforceDiskBudget(storageKeyForGtfsUrl(cfg.staticGtfsUrl!));
             } else {
               await this.diskCache.saveCompiledIndex(
                 cfg.id,
@@ -2054,7 +2064,7 @@ export class RouteService {
             bbox.maxLon,
           );
           if (rows) {
-            for (const { stopId, meta, isMetro } of rows) {
+            for (const { stopId, meta, isMetro, routeTypes } of rows) {
               if (/:(platform:|p:)/i.test(stopId)) continue;
               const baseId = RouteService.canonicalStationBaseId(stopId);
               if (
@@ -2066,8 +2076,29 @@ export class RouteService {
               }
               const overrides = this.stopTypeOverrides.get(feedId);
               const override = overrides?.get(stopId) ?? overrides?.get(baseId);
+              const modePriority: Record<VehicleType, number> = {
+                train: 0,
+                metro: 1,
+                tram: 2,
+                bus: 3,
+                ship: 4,
+                aircraft: 5,
+              };
+              const modeSet = new Set<VehicleType>();
+              if (override) modeSet.add(override);
+              if (isMetro) modeSet.add('metro');
+              if (routeTypes && routeTypes.length > 0) {
+                for (const rt of routeTypes) {
+                  const mapped = mapGtfsRouteTypeToVehicleType(rt);
+                  if (mapped) modeSet.add(mapped);
+                }
+              }
+              const vehicleTypes = Array.from(modeSet).sort(
+                (a, b) => (modePriority[a] ?? 9) - (modePriority[b] ?? 9),
+              );
               const vehicleType: VehicleType =
                 override ??
+                vehicleTypes[0] ??
                 (isMetro ? 'metro' : cfg.defaultType);
               rawStops.push({
                 stopId,
@@ -2076,6 +2107,7 @@ export class RouteService {
                 desc: meta.desc,
                 feedId,
                 vehicleType,
+                ...(vehicleTypes.length > 1 ? { vehicleTypes } : {}),
                 lat: meta.lat,
                 lon: meta.lon,
               });
@@ -2162,8 +2194,8 @@ export class RouteService {
               ? (prev.feedId === cand.feedId &&
                   RouteService.canonicalStationBaseId(prev.stopId) === candBase &&
                   dist <= 350) ||
-                (sameName && dist <= 280) ||
-                (prev.feedId !== cand.feedId && dist <= 130)
+                (sameName && dist <= 320) ||
+                (prev.feedId !== cand.feedId && dist <= 240)
               : (prev.feedId === cand.feedId && RouteService.canonicalStationBaseId(prev.stopId) === candBase && dist <= 220) ||
                 ((sameName || sameMetroName) && dist <= 135);
           if (isDuplicateStation) {
@@ -2340,7 +2372,9 @@ export class RouteService {
         if (s.vehicleType === options.preferType) {
           score -= 420;
         } else if (options.preferType === 'train') {
-          score += 260;
+          score += s.vehicleType === 'metro' ? 360 : 260;
+        } else if (options.preferType === 'metro' && s.vehicleType === 'train') {
+          score += 360;
         }
       }
 
@@ -6376,19 +6410,20 @@ export class RouteService {
         : undefined;
     const isMetroStop = primaryStopType === 'metro';
     const isTrainStation =
-      primaryStopType === 'train' ||
-      primaryFeedCfg?.defaultType === 'train' ||
-      /:(station|platform:|p:)/i.test(stopId) ||
-      resolvedFeedId === 'italia-trenitalia' ||
-      resolvedFeedId === 'italia-italo' ||
-      resolvedFeedId === 'fr-sncf' ||
-      resolvedFeedId === 'fr-trenitalia' ||
-      resolvedFeedId === 'de-db-fv' ||
-      resolvedFeedId === 'es-renfe' ||
-      resolvedFeedId === 'be-sncb' ||
-      resolvedFeedId === 'eu-eurostar' ||
-      /train|rail|ferrovie|stazione|rfi/i.test(resolvedFeedId ?? '') ||
-      /^(?:STAZIONE\s+|STAZ\.\s+|TORINO\s+PORTA|MILANO\s+CENTRALE|ROMA\s+TERMINI|FIRENZE\s+S\.M)/i.test(resolvedName.trim());
+      !isMetroStop &&
+      (primaryStopType === 'train' ||
+        primaryFeedCfg?.defaultType === 'train' ||
+        /:(station|platform:|p:)/i.test(stopId) ||
+        resolvedFeedId === 'italia-trenitalia' ||
+        resolvedFeedId === 'italia-italo' ||
+        resolvedFeedId === 'fr-sncf' ||
+        resolvedFeedId === 'fr-trenitalia' ||
+        resolvedFeedId === 'de-db-fv' ||
+        resolvedFeedId === 'es-renfe' ||
+        resolvedFeedId === 'be-sncb' ||
+        resolvedFeedId === 'eu-eurostar' ||
+        /train|rail|ferrovie|stazione|rfi/i.test(resolvedFeedId ?? '') ||
+        /^(?:STAZIONE\s+|STAZ\.\s+|TORINO\s+PORTA|MILANO\s+CENTRALE|ROMA\s+TERMINI|FIRENZE\s+S\.M)/i.test(resolvedName.trim()));
 
     // Discover twin / opposite-direction stops with strict mode isolation:
     // surface bus/tram stops never absorb nearby metro/train platforms (~50-80m away).
@@ -8806,6 +8841,9 @@ export class RouteService {
                 feedCfg.headers ?? {},
               ),
             )
+            .then(() => {
+              void this.diskCache.enforceDiskBudget(storageKeyForGtfsUrl(feedCfg.staticGtfsUrl!));
+            })
             .catch(() => undefined);
         } else {
           void this.ensureDiskStopTimes(feedCfg);

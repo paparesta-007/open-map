@@ -331,7 +331,7 @@ export function useLiveStream({
 
   // Fetch stops in bounds at medium/high zoom (instant on first load, 100ms debounce on pan)
   useEffect(() => {
-    if (zoom < 12.6) {
+    if (zoom < 12.2) {
       setStops([]);
       return;
     }

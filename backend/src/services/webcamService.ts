@@ -26,7 +26,9 @@ const CELL_CACHE_TTL_MS = 5 * 60_000;
 const TORINOMETEO_CACHE_TTL_MS = 10 * 60_000;
 const OPENDATAHUB_CACHE_TTL_MS = 60 * 60_000;
 const PREVIEW_CACHE_TTL_MS = 45_000;
-const MAX_PREVIEW_CACHE_ENTRIES = 120;
+const MAX_PREVIEW_CACHE_ENTRIES = Math.max(10, Number(process.env.WEBCAM_PREVIEW_CACHE_MAX || 40));
+const MAX_CELL_CACHE_ENTRIES = 250;
+const MAX_BY_ID_ENTRIES = 2500;
 
 /**
  * Curated Italian public/scenic/weather live webcams with verified snapshot URLs
@@ -431,6 +433,7 @@ export class WebcamService {
   private readonly windyKey?: string;
   private readonly cellCache = new Map<string, { fetchedAt: number; items: WebcamRecord[] }>();
   private readonly byId = new Map<string, WebcamRecord>();
+  private readonly baselineIds = new Set<string>();
   private readonly previewCache = new Map<
     string,
     { fetchedAt: number; buffer: Buffer; contentType: string }
@@ -444,7 +447,19 @@ export class WebcamService {
     this.windyKey = options?.windyApiKey ?? process.env.WINDY_API_KEY;
     const now = Date.now();
     for (const c of BASELINE_ITALY_WEBCAMS) {
+      this.baselineIds.add(c.id);
       this.byId.set(c.id, { ...c, updatedAt: now });
+    }
+  }
+
+  private setById(rec: WebcamRecord): void {
+    this.byId.delete(rec.id);
+    this.byId.set(rec.id, rec);
+    if (this.byId.size <= MAX_BY_ID_ENTRIES) return;
+    for (const key of this.byId.keys()) {
+      if (this.byId.size <= MAX_BY_ID_ENTRIES) break;
+      if (this.baselineIds.has(key)) continue;
+      this.byId.delete(key);
     }
   }
 
@@ -468,7 +483,7 @@ export class WebcamService {
       source: 'windy',
       updatedAt: now,
     };
-    this.byId.set(rec.id, rec);
+    this.setById(rec);
     return rec;
   }
 
@@ -521,7 +536,7 @@ export class WebcamService {
           updatedAt: now,
         };
         items.push(rec);
-        this.byId.set(rec.id, rec);
+        this.setById(rec);
       }
       if (items.length > 0) {
         this.torinoMeteoItems = items;
@@ -572,7 +587,7 @@ export class WebcamService {
           updatedAt: now,
         };
         items.push(rec);
-        this.byId.set(rec.id, rec);
+        this.setById(rec);
       }
       if (items.length > 0) {
         this.openDataHubItems = items;
@@ -590,6 +605,8 @@ export class WebcamService {
     const now = Date.now();
     const cached = this.cellCache.get(cellKey);
     if (cached && now - cached.fetchedAt < CELL_CACHE_TTL_MS) {
+      this.cellCache.delete(cellKey);
+      this.cellCache.set(cellKey, cached);
       return cached.items;
     }
 
@@ -612,6 +629,11 @@ export class WebcamService {
       const mapped = (json.webcams ?? [])
         .map((w) => this.mapWindyWebcam(w, now))
         .filter((w): w is WebcamRecord => w !== null);
+      while (this.cellCache.size >= MAX_CELL_CACHE_ENTRIES) {
+        const oldestKey = this.cellCache.keys().next().value;
+        if (oldestKey === undefined) break;
+        this.cellCache.delete(oldestKey);
+      }
       this.cellCache.set(cellKey, { fetchedAt: now, items: mapped });
       return mapped;
     } catch {

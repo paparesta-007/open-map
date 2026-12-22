@@ -1,7 +1,7 @@
 import type { Server as HttpServer } from 'node:http';
 import { WebSocket, WebSocketServer } from 'ws';
 import type { InMemorySpatialStore } from '../store/spatialStore.js';
-import type { BoundingBox, ClientSubscribeMessage, VehicleType } from '../types.js';
+import type { BoundingBox, ClientSubscribeMessage, StoreStats, VehicleType } from '../types.js';
 import type { HubPoint } from '../workers/flightWorker.js';
 
 interface ClientSession {
@@ -54,7 +54,23 @@ export class ClientGateway {
     this.wss = new WebSocketServer({
       server,
       path: '/ws',
-      perMessageDeflate: IS_BUN ? false : { threshold: 1024 },
+      perMessageDeflate:
+        IS_BUN || process.env.WS_PER_MESSAGE_DEFLATE === 'false'
+          ? false
+          : {
+              serverNoContextTakeover: true,
+              clientNoContextTakeover: true,
+              threshold: 1024,
+              concurrencyLimit: 10,
+              zlibDeflateOptions: {
+                chunkSize: 4 * 1024,
+                memLevel: 4,
+                level: 4,
+              },
+              zlibInflateOptions: {
+                chunkSize: 4 * 1024,
+              },
+            },
     });
     this.setupListeners();
   }
@@ -138,9 +154,10 @@ export class ClientGateway {
   start(): void {
     if (this.timer) return;
     this.timer = setInterval(() => {
+      const tickStats = this.clients.size > 0 ? this.store.getStats() : undefined;
       for (const session of this.clients.values()) {
         if (session.ws.readyState === WebSocket.OPEN) {
-          this.sendSnapshot(session);
+          this.sendSnapshot(session, tickStats);
         }
       }
     }, this.broadcastIntervalMs);
@@ -195,7 +212,7 @@ export class ClientGateway {
     return points;
   }
 
-  private sendSnapshot(session: ClientSession): void {
+  private sendSnapshot(session: ClientSession, cachedStats?: StoreStats): void {
     if (session.ws.readyState !== WebSocket.OPEN) return;
 
     const maxResults =
@@ -307,7 +324,7 @@ export class ClientGateway {
             type: 'snapshot',
             timestamp: now,
             subscribed: session.hasSubscribed,
-            stats: this.store.getStats(),
+            stats: cachedStats ?? this.store.getStats(),
             vehicles,
           }),
         );
@@ -340,7 +357,7 @@ export class ClientGateway {
             type: 'snapshot',
             timestamp: now,
             subscribed: session.hasSubscribed,
-            stats: this.store.getStats(),
+            stats: cachedStats ?? this.store.getStats(),
             vehicles,
           }),
         );
@@ -351,7 +368,7 @@ export class ClientGateway {
         JSON.stringify({
           type: 'delta',
           timestamp: now,
-          stats: this.store.getStats(),
+          stats: cachedStats ?? this.store.getStats(),
           upserted,
           removed,
         }),
@@ -380,7 +397,7 @@ export class ClientGateway {
         type: 'snapshot',
         timestamp: now,
         subscribed: session.hasSubscribed,
-        stats: this.store.getStats(),
+        stats: cachedStats ?? this.store.getStats(),
         vehicles,
       }),
     );

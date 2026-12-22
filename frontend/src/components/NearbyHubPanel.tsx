@@ -50,16 +50,17 @@ export function NearbyHubPanel({
   const [sourceMode, setSourceMode] = useState<'map' | 'gps'>('map');
   const [gpsCoords, setGpsCoords] = useState<{ lat: number; lon: number } | null>(null);
   const [radiusMeters, setRadiusMeters] = useState<number>(850);
+  const [fuelType, setFuelType] = useState<'Benzina' | 'Gasolio' | 'GPL' | 'Metano'>('Benzina');
   const [data, setData] = useState<NearbyHubResponse | null>(null);
   const [loading, setLoading] = useState(false);
 
   const activeCoords = sourceMode === 'gps' && gpsCoords ? gpsCoords : center;
 
-  const fetchNearby = async (coords: { lat: number; lon: number }, rad: number) => {
+  const fetchNearby = async (coords: { lat: number; lon: number }, rad: number, fuel: string) => {
     setLoading(true);
     try {
       const res = await fetch(
-        `${API_HTTP_BASE}/api/nearby?lat=${coords.lat}&lon=${coords.lon}&radius=${rad}`,
+        `${API_HTTP_BASE}/api/nearby?lat=${coords.lat}&lon=${coords.lon}&radius=${rad}&fuelType=${encodeURIComponent(fuel)}`,
       );
       if (res.ok) {
         const json = (await res.json()) as NearbyHubResponse;
@@ -73,9 +74,9 @@ export function NearbyHubPanel({
   };
 
   useEffect(() => {
-    void fetchNearby(activeCoords, radiusMeters);
+    void fetchNearby(activeCoords, radiusMeters, fuelType);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [Math.round(activeCoords.lat * 250), Math.round(activeCoords.lon * 250), radiusMeters, sourceMode]);
+  }, [Math.round(activeCoords.lat * 250), Math.round(activeCoords.lon * 250), radiusMeters, sourceMode, fuelType]);
 
   const handleUseGps = () => {
     if (typeof navigator === 'undefined' || !navigator.geolocation) return;
@@ -159,7 +160,7 @@ export function NearbyHubPanel({
             ))}
             <button
               type="button"
-              onClick={() => void fetchNearby(activeCoords, radiusMeters)}
+              onClick={() => void fetchNearby(activeCoords, radiusMeters, fuelType)}
               title="Aggiorna"
               className="flex h-7 w-7 items-center justify-center rounded-full text-[#6E6E73] hover:bg-black/[0.06] cursor-pointer"
             >
@@ -179,52 +180,81 @@ export function NearbyHubPanel({
           <>
             {/* Quick Highlight Cards */}
             <div className="grid grid-cols-1 gap-2.5">
-              {data.cheapestFuel && (
-                <div className="rounded-2xl border border-amber-200/90 bg-amber-50/70 p-3.5">
-                  <div className="flex items-center justify-between gap-2">
-                    <div className="flex items-center gap-1.5 text-[12px] font-semibold text-amber-900">
-                      <Fuel className="h-3.5 w-3.5 text-amber-700" />
-                      Benzina più economica
-                    </div>
-                    <span className="tabular-nums text-[14px] font-bold text-amber-950">
-                      {data.cheapestFuel.bestPrice.toFixed(3)} €/L
-                    </span>
+              <div className="rounded-2xl border border-amber-200/90 bg-amber-50/70 p-3.5">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="flex items-center gap-1.5 text-[12px] font-semibold text-amber-900">
+                    <Fuel className="h-3.5 w-3.5 text-amber-700" />
+                    {fuelType === 'Gasolio' ? 'Diesel' : fuelType} più conveniente
                   </div>
-                  <div className="mt-1.5 flex items-center justify-between gap-2">
-                    <div className="min-w-0">
-                      <div className="truncate text-[13.5px] font-semibold text-[#1D1D1F]">
-                        {data.cheapestFuel.station.brand} · {data.cheapestFuel.station.name}
-                      </div>
-                      <div className="mt-0.5 text-[12px] text-[#6E6E73]">
-                        A {data.cheapestFuel.distanceMeters} m · {data.cheapestFuel.station.city}
-                      </div>
-                    </div>
-                    <div className="flex shrink-0 items-center gap-1.5">
+                  <div className="flex items-center gap-1">
+                    {(
+                      [
+                        { id: 'Benzina', label: 'Benzina' },
+                        { id: 'Gasolio', label: 'Diesel' },
+                        { id: 'GPL', label: 'GPL' },
+                        { id: 'Metano', label: 'Metano' },
+                      ] as const
+                    ).map((ft) => (
                       <button
+                        key={ft.id}
                         type="button"
-                        onClick={() => onSelectFuel(data.cheapestFuel!.station)}
-                        className="rounded-xl border border-neutral-200 bg-white px-2.5 py-1.5 text-[12px] font-medium text-[#1D1D1F] hover:bg-neutral-50 cursor-pointer"
+                        onClick={() => setFuelType(ft.id)}
+                        className={`rounded-lg px-2 py-0.5 text-[11px] font-semibold transition cursor-pointer ${
+                          fuelType === ft.id
+                            ? 'bg-amber-800 text-white'
+                            : 'bg-white/80 text-amber-900 hover:bg-white'
+                        }`}
                       >
-                        Prezzi
+                        {ft.label}
                       </button>
-                      <button
-                        type="button"
-                        onClick={() =>
-                          onPlanTo({
-                            lat: data.cheapestFuel!.station.lat,
-                            lon: data.cheapestFuel!.station.lon,
-                            name: `${data.cheapestFuel!.station.brand} ${data.cheapestFuel!.station.name}`,
-                          })
-                        }
-                        className="flex h-8 w-8 items-center justify-center rounded-xl bg-[#007AFF] text-white hover:bg-[#0066D6] cursor-pointer"
-                        title="Portami qui"
-                      >
-                        <Navigation className="h-3.5 w-3.5" />
-                      </button>
-                    </div>
+                    ))}
                   </div>
                 </div>
-              )}
+                {data.cheapestFuel ? (
+                  <>
+                    <div className="mt-2 flex items-center justify-between gap-2">
+                      <div className="min-w-0">
+                        <div className="truncate text-[13.5px] font-semibold text-[#1D1D1F]">
+                          {data.cheapestFuel.station.brand} · {data.cheapestFuel.station.name}
+                        </div>
+                        <div className="mt-0.5 text-[12px] text-[#6E6E73]">
+                          A {data.cheapestFuel.distanceMeters} m · {data.cheapestFuel.station.city}
+                        </div>
+                      </div>
+                      <div className="flex shrink-0 items-center gap-2">
+                        <span className="tabular-nums text-[14px] font-bold text-amber-950">
+                          {data.cheapestFuel.bestPrice.toFixed(3)} {fuelType === 'Metano' ? '€/kg' : '€/L'}
+                        </span>
+                        <button
+                          type="button"
+                          onClick={() => onSelectFuel(data.cheapestFuel!.station)}
+                          className="rounded-xl border border-neutral-200 bg-white px-2.5 py-1.5 text-[12px] font-medium text-[#1D1D1F] hover:bg-neutral-50 cursor-pointer"
+                        >
+                          Prezzi
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() =>
+                            onPlanTo({
+                              lat: data.cheapestFuel!.station.lat,
+                              lon: data.cheapestFuel!.station.lon,
+                              name: `${data.cheapestFuel!.station.brand} ${data.cheapestFuel!.station.name}`,
+                            })
+                          }
+                          className="flex h-8 w-8 items-center justify-center rounded-xl bg-[#007AFF] text-white hover:bg-[#0066D6] cursor-pointer"
+                          title="Portami qui"
+                        >
+                          <Navigation className="h-3.5 w-3.5" />
+                        </button>
+                      </div>
+                    </div>
+                  </>
+                ) : (
+                  <div className="mt-2 text-[12px] text-amber-900/80">
+                    Nessun distributore con {fuelType === 'Gasolio' ? 'Diesel' : fuelType} trovato nel raggio selezionato.
+                  </div>
+                )}
+              </div>
 
               {data.bestParking && (
                 <div className="rounded-2xl border border-sky-200/90 bg-sky-50/70 p-3.5">

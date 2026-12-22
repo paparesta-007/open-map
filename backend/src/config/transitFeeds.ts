@@ -89,7 +89,7 @@ const BUSONE_HEADERS: Record<string, string> = {
   'X-BusOne-Use': 'non-commercial',
 };
 
-function mapGtfsRouteTypeToVehicleType(gtfsRouteType?: number): VehicleType | undefined {
+export function mapGtfsRouteTypeToVehicleType(gtfsRouteType?: number): VehicleType | undefined {
   if (typeof gtfsRouteType !== 'number' || !Number.isFinite(gtfsRouteType)) return undefined;
   if (gtfsRouteType === 1 || (gtfsRouteType >= 400 && gtfsRouteType < 500)) return 'metro';
   if (gtfsRouteType === 0 || (gtfsRouteType >= 900 && gtfsRouteType < 1000)) return 'tram';
@@ -220,7 +220,8 @@ export function loadAllFeedDefinitions(options?: { includeDisabled?: boolean }):
   const dir = resolveFeedsDirectory();
   if (!dir) return [];
 
-  const includeDisabled = options?.includeDisabled ?? false;
+  const includeDisabled =
+    options?.includeDisabled ?? process.env.GTFS_ENABLE_ALL_FEEDS === 'true';
   const files = fs
     .readdirSync(dir)
     .filter((f) => f.endsWith('.json'))

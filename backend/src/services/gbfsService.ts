@@ -310,6 +310,7 @@ const CACHE_TTL_MS = 60_000;
 const STALE_FALLBACK_MAX_MS = 10 * 60_000;
 const FETCH_TIMEOUT_MS = 12_000;
 const MAX_ITEMS_PER_SYSTEM_CACHE = 12_000;
+const MAX_ITEM_BY_ID = 25_000;
 
 function parseTimestampToIso(val: unknown): string | undefined {
   if (typeof val === 'number' && Number.isFinite(val) && val > 0) {
@@ -672,9 +673,26 @@ export class GbfsService {
         const combined = [...stationItems, ...freeItems];
         // Refresh cache and lookup index only if upstream returned usable structure
         if (freeRes || (stInfoRes && stStatusRes)) {
+          const nextIds = new Set<string>();
+          for (const rec of combined) {
+            nextIds.add(rec.id);
+          }
+          if (cached) {
+            for (const prev of cached.items) {
+              if (!nextIds.has(prev.id)) {
+                this.itemById.delete(prev.id);
+              }
+            }
+          }
           this.cache.set(system.id, { items: combined, fetchedAtMs: Date.now() });
           for (const rec of combined) {
+            this.itemById.delete(rec.id);
             this.itemById.set(rec.id, rec);
+          }
+          while (this.itemById.size > MAX_ITEM_BY_ID) {
+            const oldestKey = this.itemById.keys().next().value;
+            if (oldestKey === undefined) break;
+            this.itemById.delete(oldestKey);
           }
           return combined;
         }
@@ -694,9 +712,24 @@ export class GbfsService {
    * Pre-seed items in unit tests without hitting live network feeds.
    */
   seedForTest(systemId: string, items: MicromobilityRecord[]): void {
+    const prev = this.cache.get(systemId);
+    if (prev) {
+      const nextIds = new Set(items.map((item) => item.id));
+      for (const oldItem of prev.items) {
+        if (!nextIds.has(oldItem.id)) {
+          this.itemById.delete(oldItem.id);
+        }
+      }
+    }
     this.cache.set(systemId, { items, fetchedAtMs: Date.now() });
     for (const item of items) {
+      this.itemById.delete(item.id);
       this.itemById.set(item.id, item);
+    }
+    while (this.itemById.size > MAX_ITEM_BY_ID) {
+      const oldestKey = this.itemById.keys().next().value;
+      if (oldestKey === undefined) break;
+      this.itemById.delete(oldestKey);
     }
   }
 

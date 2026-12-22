@@ -32,6 +32,7 @@ import {
 } from '../utils/mapStyles';
 import {
   ensureHeadingConeSprite,
+  ensureNumberedCircleSprite,
   ensureOperatorSprite,
   ensureStaticMapSprites,
   extractVehicleBadgeLabel,
@@ -1060,6 +1061,7 @@ export function VehicleLayer({
         }
 
         // Select operator logo or default directional icon (in 2D, surface transit uses circles + heading cones)
+        const badgeColor = resolveAgencyBadgeColor(rec, metroVisual?.hex);
         let spriteId = item.spriteId;
         if (mode === 'circle' && opBadge && !map.hasImage(spriteId)) {
           spriteId = ensureOperatorSprite(map, opBadge.key);
@@ -1140,8 +1142,15 @@ export function VehicleLayer({
                   : 6.5;
           const badgeRadius = Math.max(5.0, Math.min(11.6, 11.4 * baseScale));
           const badgeTextSize = Math.max(5.5, Math.min(9.6, baseFontSize * (baseScale / 0.92)));
-          const badgeColor = resolveAgencyBadgeColor(rec, metroVisual?.hex);
           const badgeFgColor = metroVisual?.fgHex || getContrastTextColor(badgeColor);
+
+          let mapLabel = item.badgeLabel;
+          if (wants3dBox && rec.type === 'train') {
+            const numMatch = (rec.callsign || '').match(/\b(\d{2,5})\b/);
+            if (numMatch && !item.badgeLabel.includes(numMatch[1])) {
+              mapLabel = `${item.badgeLabel} ${numMatch[1]}`.trim();
+            }
+          }
 
           pushedCircleFeature = {
             type: 'Feature',
@@ -1165,7 +1174,7 @@ export function VehicleLayer({
               color: badgeColor,
               hasShadow: isAirborneAircraft && mode === 'dir' ? 1 : 0,
               shadowRadius: isSelected ? 6.5 : 4.6,
-              label: wantsLabel && mode !== 'badge' ? item.badgeLabel : '',
+              label: wantsLabel && mode !== 'badge' ? mapLabel : '',
               priority: getCirclePriority(rec.type, isSelected, isHovered),
             },
           };

@@ -270,9 +270,10 @@ export function createLiveTrackingClient(getBaseUrl: () => string) {
       lon: number,
       radius = 850,
       signal?: AbortSignal,
+      fuelType?: string,
     ): Promise<NearbyHubResponse> =>
       fetchJson<NearbyHubResponse>(
-        `${base()}/api/nearby?lat=${lat}&lon=${lon}&radius=${radius}`,
+        `${base()}/api/nearby?lat=${lat}&lon=${lon}&radius=${radius}${fuelType ? `&fuelType=${encodeURIComponent(fuelType)}` : ''}`,
         signal,
       ),
 

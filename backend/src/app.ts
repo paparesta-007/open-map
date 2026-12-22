@@ -87,6 +87,8 @@ export async function createServerApp(options?: {
       }
     }
 
+    if (process.env.DISABLE_APP_COMPRESSION === 'true') return payload;
+
     const acceptEncoding = String(request.headers['accept-encoding'] || '');
     const wantsBrotli = acceptEncoding.includes('br');
     const wantsGzip = acceptEncoding.includes('gzip');
@@ -825,11 +827,12 @@ export async function createServerApp(options?: {
   });
 
   fastify.get<{
-    Querystring: { lat?: string; lon?: string; radius?: string };
+    Querystring: { lat?: string; lon?: string; radius?: string; fuelType?: string };
   }>('/api/nearby', async (req, reply) => {
     const lat = Number(req.query.lat);
     const lon = Number(req.query.lon);
     const radius = req.query.radius !== undefined ? Number(req.query.radius) : 850;
+    const fuelType = req.query.fuelType?.trim() || 'Benzina';
     if (!Number.isFinite(lat) || !Number.isFinite(lon)) {
       return reply.code(400).send({ error: 'Coordinate non valide' });
     }
@@ -837,6 +840,7 @@ export async function createServerApp(options?: {
       lat,
       lon,
       Number.isFinite(radius) ? radius : 850,
+      fuelType,
     );
   });
 

@@ -1,14 +1,9 @@
-import path from 'node:path';
-import { fileURLToPath } from 'node:url';
-import dotenv from 'dotenv';
+import './loadEnv.js';
 import { createServerApp } from './app.js';
 import { FlightWorker } from './workers/flightWorker.js';
 import { ScheduleWorker } from './workers/scheduleWorker.js';
 import { ShipWorker } from './workers/shipWorker.js';
 import { TransitWorker } from './workers/transitWorker.js';
-
-const __dirname = path.dirname(fileURLToPath(import.meta.url));
-dotenv.config({ path: path.resolve(__dirname, '../.env') });
 
 const PORT = Number(process.env.PORT || 4000);
 const VEHICLE_TTL_MS = Number(process.env.VEHICLE_TTL_MS || 120_000);
