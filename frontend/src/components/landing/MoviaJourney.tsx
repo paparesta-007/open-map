@@ -1,5 +1,5 @@
-import { useLayoutEffect, useRef, useState } from 'react';
-import { ArrowRight, TrainFront, MapPin, Clock3, ChevronDown } from 'lucide-react';
+import { useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { ArrowRight, Check, TrainFront, MapPin, Clock3, ChevronDown } from 'lucide-react';
 import gsap from 'gsap';
 import { ScrollTrigger } from 'gsap/ScrollTrigger';
 
@@ -112,9 +112,30 @@ const journeys = [
 
 export default function MoviaJourney() {
   const [index, choose] = useState(0);
+  const [selectOpen, setSelectOpen] = useState(false);
+  const selectWrapRef = useRef<HTMLDivElement>(null);
   const { stops, duration } = journeys[index];
   const route = useRef<HTMLDivElement>(null);
   const [current, setCurrent] = useState(0);
+
+  useEffect(() => {
+    if (!selectOpen) return;
+    const onPointerDown = (e: MouseEvent) => {
+      if (selectWrapRef.current && !selectWrapRef.current.contains(e.target as Node)) {
+        setSelectOpen(false);
+      }
+    };
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setSelectOpen(false);
+    };
+    document.addEventListener('mousedown', onPointerDown);
+    document.addEventListener('keydown', onKeyDown);
+    return () => {
+      document.removeEventListener('mousedown', onPointerDown);
+      document.removeEventListener('keydown', onKeyDown);
+    };
+  }, [selectOpen]);
+
   useLayoutEffect(() => {
     const list = route.current!;
     list.style.setProperty('--progress', '0');
@@ -143,23 +164,69 @@ export default function MoviaJourney() {
             <small>Partenza</small>Torino Lingotto
           </div>
           <ArrowRight aria-hidden="true" />
-          <label>
-            <small>Destinazione</small>
-            <select
-              value={index}
-              onChange={(e) => {
-                choose(+e.target.value);
-                setCurrent(0);
-              }}
+          <div ref={selectWrapRef} className="relative">
+            <button
+              type="button"
+              aria-haspopup="listbox"
+              aria-expanded={selectOpen}
+              onClick={() => setSelectOpen((o) => !o)}
+              className="flex min-w-[215px] items-center justify-between gap-4 rounded-2xl bg-[#eff5ff] px-5 py-3 text-left text-[#1959ee] transition hover:bg-[#e3eeff] cursor-pointer"
             >
-              {journeys.map(({ to }, i) => (
-                <option key={to} value={i}>
-                  {to}
-                </option>
-              ))}
-            </select>
-            <ChevronDown aria-hidden="true" />
-          </label>
+              <span>
+                <small className="!m-0 !mb-0.5 block text-[13px] font-medium text-[#56585e]">
+                  Destinazione
+                </small>
+                <span className="block text-[clamp(20px,2vw,30px)] font-bold tracking-[-0.04em] leading-tight">
+                  {journeys[index].to}
+                </span>
+              </span>
+              <ChevronDown
+                size={22}
+                className={`shrink-0 transition-transform duration-200 ${selectOpen ? 'rotate-180' : ''}`}
+              />
+            </button>
+
+            {selectOpen && (
+              <div
+                role="listbox"
+                aria-label="Scegli destinazione"
+                className="absolute left-0 top-[calc(100%+10px)] z-40 min-w-[260px] overflow-hidden rounded-2xl border border-white/80 bg-white/92 p-1.5 shadow-[0_18px_42px_rgba(15,23,42,0.16)] backdrop-blur-2xl"
+              >
+                {journeys.map((j, i) => {
+                  const active = i === index;
+                  const changes = j.stops.length === 3 ? '1 cambio' : '2 cambi';
+                  return (
+                    <button
+                      key={j.to}
+                      type="button"
+                      role="option"
+                      aria-selected={active}
+                      onClick={() => {
+                        choose(i);
+                        setCurrent(0);
+                        setSelectOpen(false);
+                      }}
+                      className={`flex w-full items-center justify-between gap-3 rounded-xl px-3.5 py-2.5 text-left transition cursor-pointer ${
+                        active
+                          ? 'bg-[#eff5ff] text-[#1959ee]'
+                          : 'text-[#111] hover:bg-black/[0.04]'
+                      }`}
+                    >
+                      <span>
+                        <span className="block text-[15px] font-semibold leading-tight">
+                          {j.to}
+                        </span>
+                        <span className="mt-0.5 block text-[12px] font-medium text-[#56585e]">
+                          {j.duration} · {changes}
+                        </span>
+                      </span>
+                      {active && <Check size={16} className="shrink-0 text-[#1959ee]" />}
+                    </button>
+                  );
+                })}
+              </div>
+            )}
+          </div>
         </div>
         <div className="trip-summary" aria-live="polite">
           <Clock3 size={17} />
