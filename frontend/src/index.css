@@ -30,6 +30,17 @@ body,
   -webkit-font-smoothing: antialiased;
 }
 
+.movia-ride {
+  animation: movia-drive 0.55s cubic-bezier(0.2, 0.75, 0.22, 1);
+}
+
+@keyframes movia-drive {
+  from {
+    transform: translateX(28%);
+    opacity: 0;
+  }
+}
+
 .tnum {
   font-variant-numeric: tabular-nums;
 }

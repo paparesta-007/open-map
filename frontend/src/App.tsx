@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from 'react';
-import { LandingPage } from './components/LandingPage';
+import { MoviaLanding } from './components/landing/MoviaLanding';
 import MapApp from './MapApp';
 import { resolveRouteView } from './utils/urlRouting';
 
@@ -52,7 +52,7 @@ export default function App() {
   }, []);
 
   if (resolved.view === 'landing') {
-    return <LandingPage onNavigate={(to) => navigate(to)} />;
+    return <MoviaLanding onNavigate={(to) => navigate(to)} />;
   }
 
   return <MapApp onNavigateHome={() => navigate('/')} />;
