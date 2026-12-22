@@ -1110,6 +1110,8 @@ export class GtfsSqliteStore {
         }
 
         db.exec(`
+          DELETE FROM st_patterns_stage WHERE pattern_id NOT IN (SELECT DISTINCT pattern_id FROM st_trip_patterns_stage);
+          DELETE FROM st_pattern_stops_stage WHERE pattern_id NOT IN (SELECT DISTINCT pattern_id FROM st_trip_patterns_stage);
           CREATE INDEX idx_stps_pat ON st_trip_patterns_stage(pattern_id);
           CREATE INDEX idx_stps_window ON st_trip_patterns_stage(start_sec, end_sec);
         `);
@@ -1131,7 +1133,16 @@ export class GtfsSqliteStore {
         entry.stopTimesVersion = 2;
         this.ensureStopModes(db);
         try {
-          db.exec('PRAGMA incremental_vacuum; PRAGMA optimize; PRAGMA wal_checkpoint(TRUNCATE);');
+          const avRow = db.prepare('PRAGMA auto_vacuum').get() as { auto_vacuum?: number } | undefined;
+          const flRow = db.prepare('PRAGMA freelist_count').get() as { freelist_count?: number } | undefined;
+          const freePages = Number(flRow?.freelist_count ?? 0);
+          if (Number(avRow?.auto_vacuum ?? 0) !== 2 && freePages > 512) {
+            // One-time compaction for legacy v1 DBs created with auto_vacuum = NONE
+            db.exec('PRAGMA auto_vacuum = INCREMENTAL; VACUUM;');
+          } else {
+            db.exec('PRAGMA incremental_vacuum;');
+          }
+          db.exec('PRAGMA optimize; PRAGMA wal_checkpoint(TRUNCATE);');
         } catch {
           // Non-fatal
         }
