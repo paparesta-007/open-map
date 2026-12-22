@@ -170,6 +170,27 @@ export async function createServerApp(options?: {
     };
   });
 
+  fastify.get<{
+    Querystring: { minLat?: string; maxLat?: string; minLon?: string; maxLon?: string; limit?: string };
+  }>('/api/vehicles/bbox', async (req, reply) => {
+    const minLat = Number(req.query.minLat);
+    const maxLat = Number(req.query.maxLat);
+    const minLon = Number(req.query.minLon);
+    const maxLon = Number(req.query.maxLon);
+    if (![minLat, maxLat, minLon, maxLon].every(Number.isFinite)) {
+      return reply.code(400).send({ error: 'Bounding box non valido' });
+    }
+    const rawLimit = Number(req.query.limit ?? 180);
+    const limit = Number.isFinite(rawLimit) ? Math.min(300, Math.max(1, Math.round(rawLimit))) : 180;
+    const vehicles = store.queryBBox(
+      { minLat, maxLat, minLon, maxLon },
+      ['train', 'metro', 'tram', 'bus', 'ship'],
+      limit,
+    );
+    reply.header('Cache-Control', 'public, max-age=3');
+    return { vehicles };
+  });
+
   fastify.get<{ Params: { id: string } }>('/api/vehicles/:id', async (req, reply) => {
     const decodedId = decodeURIComponent(req.params.id);
     if (decodedId.startsWith('trip:')) {

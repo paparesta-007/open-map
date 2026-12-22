@@ -307,11 +307,8 @@ export function TripJourneyView({
     let raf = 0;
     const update = () => {
       raf = 0;
-      const sRect = scroller.getBoundingClientRect();
-      const lRect = listEl.getBoundingClientRect();
-      const anchorY = sRect.top + Math.min(sRect.height * 0.58, 380);
-      const raw = (anchorY - lRect.top) / Math.max(1, lRect.height);
-      const clamped = Math.max(0, Math.min(1, raw));
+      const maxScroll = Math.max(0, scroller.scrollHeight - scroller.clientHeight);
+      const clamped = maxScroll > 0 ? Math.max(0, Math.min(1, scroller.scrollTop / maxScroll)) : 0;
       setProgress(clamped);
       const nextIdx = Math.round(clamped * (steps.length - 1));
       setCurrentIdx((prev) => (prev === nextIdx ? prev : nextIdx));
@@ -391,20 +388,45 @@ export function TripJourneyView({
         </div>
       </div>
 
-      {/* Pure White Vehicle Scene (ZERO skyline/background, static on mobile, sticky on desktop) */}
+      {/* Vehicle Scene with Matching 2D Perspective Background (metro / rail / highway) */}
+      {(() => {
+        const bgSrc =
+          activeStep?.isTransit && activeStep.leg.vehicleType === 'metro'
+            ? '/vehicles/bg_metro.jpg'
+            : activeStep?.isTransit && activeStep.leg.vehicleType === 'train'
+              ? '/vehicles/bg_rail.jpg'
+              : activeStep?.isTransit && activeStep.leg.vehicleType === 'bus'
+                ? '/vehicles/bg_highway.jpg'
+                : null;
+        return (
       <div className="border-b border-black/[0.06] bg-white md:sticky md:top-[47px] md:z-10">
-        <div className="flex h-[144px] sm:h-[164px] w-full flex-col items-center justify-center overflow-hidden px-4 py-2">
+        <div className="relative flex h-[156px] sm:h-[172px] w-full flex-col items-center justify-center overflow-hidden px-4 py-2">
+          {bgSrc && (
+            <>
+              <img
+                key={bgSrc}
+                src={bgSrc}
+                alt=""
+                aria-hidden="true"
+                className="pointer-events-none absolute inset-0 h-full w-full object-cover object-bottom opacity-60 transition-opacity duration-500"
+              />
+              <div
+                aria-hidden="true"
+                className="pointer-events-none absolute inset-0 bg-gradient-to-b from-white/30 via-transparent to-white/85"
+              />
+            </>
+          )}
           {shownArt ? (
             <img
               key={shownArt.src}
               src={shownArt.src}
               alt={shownArt.label}
-              className={`movia-ride max-h-[96px] sm:max-h-[112px] w-[78%] object-contain ${
+              className={`movia-ride relative z-[1] max-h-[100px] sm:max-h-[116px] w-[78%] object-contain ${
                 shownArt.isJpgWhiteBg ? 'mix-blend-multiply' : ''
               }`}
             />
           ) : (
-            <div className="mb-2 flex h-14 w-14 items-center justify-center rounded-2xl bg-[#1959EE]/10 text-[#1959EE]">
+            <div className="relative z-[1] mb-2 flex h-14 w-14 items-center justify-center rounded-2xl bg-[#1959EE]/10 text-[#1959EE]">
               {activeStep?.leg.mode === 'car' ? (
                 <Car className="h-7 w-7" />
               ) : (
@@ -414,7 +436,7 @@ export function TripJourneyView({
           )}
 
           {/* Crisp Single-Row Caption: Logo + Service Number + Station + Platform */}
-          <div className="mt-1.5 flex max-w-full items-center gap-2 text-[12.5px]">
+          <div className="relative z-[2] mt-1.5 flex max-w-full items-center gap-2 rounded-full bg-white/88 px-2.5 py-0.5 text-[12.5px] shadow-2xs">
             {activeOpLogo?.iconUrl && <OperatorBadge info={activeOpLogo} size="xs" />}
             <span
               className="shrink-0 rounded-md px-2 py-0.5 text-[12px] font-bold text-white leading-tight whitespace-nowrap"
@@ -444,6 +466,8 @@ export function TripJourneyView({
           </div>
         </div>
       </div>
+        );
+      })()}
 
       {/* Flat Editorial Timeline with Prominent Train/Bus Numbers & Operator Logos */}
       <div

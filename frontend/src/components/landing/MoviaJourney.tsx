@@ -243,14 +243,31 @@ export default function MoviaJourney() {
             </div>
           </div>
 
-          <div className="relative flex w-full flex-1 flex-col items-center justify-end min-h-[240px]">
+          <div className="relative flex w-full flex-1 flex-col items-center justify-end min-h-[260px] overflow-hidden rounded-3xl border border-[#e8e8e8] pb-4">
+            <img
+              key={`bg-${stop.image}`}
+              src={
+                stop.image === 'metro'
+                  ? '/vehicles/bg_metro.jpg'
+                  : stop.image === 'frecciarossa'
+                    ? '/vehicles/bg_rail.jpg'
+                    : '/vehicles/bg_highway.jpg'
+              }
+              alt=""
+              aria-hidden="true"
+              className="pointer-events-none absolute inset-0 h-full w-full object-cover object-bottom opacity-65"
+            />
+            <div
+              aria-hidden="true"
+              className="pointer-events-none absolute inset-0 bg-gradient-to-b from-white/25 via-transparent to-white/85"
+            />
             <img
               key={stop.line}
-              className="ride"
+              className="ride relative z-[1]"
               src={`/${stop.image}.webp`}
               alt={stop.line}
             />
-            <div className="destination relative z-[2]">
+            <div className="destination relative z-[2] rounded-full bg-white/90 px-3 py-1 shadow-sm">
               <b>{stop.line}</b>
               <span key={stop.name}>{stop.name}</span>
             </div>
