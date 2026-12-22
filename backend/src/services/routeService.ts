@@ -3125,7 +3125,11 @@ export class RouteService {
     // never crowd out national rail or metro connections during A->B planning.
     if (options?.includeNationalRail || limit >= 10) {
       let railAdded = 0;
-      const railQuota = options?.includeNationalRail ? Math.min(8, Math.ceil(limit / 2)) : 2;
+      const railQuota = options?.includeNationalRail
+        ? maxRadiusMeters < 6_000
+          ? 2
+          : Math.min(8, Math.ceil(limit / 2))
+        : 2;
       for (const item of rawList) {
         if (item.vehicleType !== 'train') continue;
         if (dedupPush(picked, item)) {
@@ -3341,6 +3345,17 @@ export class RouteService {
       isPlatformConfirmed?: boolean;
     }
 
+    const isLongDistanceRailLine = (
+      feedId: string,
+      line: string,
+      vehicleType: VehicleType,
+    ): boolean =>
+      vehicleType === 'train' &&
+      (feedId === 'italia-italo' ||
+        /^(?:FR|FA|FB|AV|IC|ICN|EC|EN|ITA|NTV|ITALO|TGV|FRECCIA)\b/i.test(line.trim()));
+
+    const filterUrbanLongDistance = straightDistM < 18_000 && !options?.railOnly;
+
     const applyRailLiveHint = (hit: SchedStopHit): boolean => {
       if (!isLiveQueryWindow || hit.vehicleType !== 'train') return true;
       // Do not apply live board hints to trips scheduled > 8h past the requested departure window (e.g. tomorrow morning)
@@ -3483,6 +3498,9 @@ export class RouteService {
                   shapeId: tMeta?.shapeId,
                   platformLabel: row.platformLabel,
                 };
+                if (filterUrbanLongDistance && isLongDistanceRailLine(candidate.feedId, candidate.line, candidate.vehicleType)) {
+                  continue;
+                }
                 if (applyRailLiveHint(candidate)) hits.push(candidate);
               }
             }
@@ -3593,6 +3611,9 @@ export class RouteService {
                   vehicleId: liveV?.id,
                   shapeId: tMeta?.shapeId,
                 };
+                if (filterUrbanLongDistance && isLongDistanceRailLine(candidate.feedId, candidate.line, candidate.vehicleType)) {
+                  continue;
+                }
                 if (!applyLive || applyRailLiveHint(candidate)) hits.push(candidate);
               }
             }
@@ -8884,6 +8905,35 @@ export class RouteService {
     if (inflightWait.length > 0) await Promise.all(inflightWait);
     if (missing.size === 0) return result;
 
+    if (this.sqliteStore.enabled && this.sqliteStore.hasDatabase(feedCfg.id, feedCfg.staticGtfsUrl)) {
+      let sqlMap = this.sqliteStore.getBatchTripStopTimes(feedCfg.id, missing);
+      if (!sqlMap) {
+        const indexedInTime = await raceWithTimeout(
+          this.sqliteStore.ensureStopTimesIndexed(
+            feedCfg.id,
+            feedCfg.staticGtfsUrl!,
+            feedCfg.headers ?? {},
+          ),
+          3_500,
+          false,
+        );
+        if (indexedInTime) {
+          sqlMap = this.sqliteStore.getBatchTripStopTimes(feedCfg.id, missing);
+        } else {
+          return result;
+        }
+      }
+      if (sqlMap) {
+        for (const [tid, rows] of sqlMap) {
+          if (rows.length > 0) {
+            setBoundedLru(this.tripStopTimesCache, `${feedCfg.id}:${tid}`, rows, 5000);
+            result.set(tid, rows);
+          }
+        }
+        return result;
+      }
+    }
+
     if (this.diskCache.enabled) {
       let diskMap = await this.diskCache.lookupBatchTripStops(feedCfg.id, missing);
       if (!diskMap) {
@@ -9305,6 +9355,23 @@ export class RouteService {
         if (metroTripIds.size === 0) return;
 
         const metroStops = new Set<string>();
+        if (this.sqliteStore.enabled && this.sqliteStore.hasDatabase(feedCfg.id, feedCfg.staticGtfsUrl)) {
+          const sqlMap = this.sqliteStore.getBatchTripStopTimes(feedCfg.id, metroTripIds);
+          if (sqlMap) {
+            for (const rows of sqlMap.values()) {
+              for (const row of rows) {
+                metroStops.add(row.stopId);
+                const parent = index.stops.get(row.stopId)?.parentStation;
+                if (parent && index.stops.get(parent)?.locationType === 1) metroStops.add(parent);
+              }
+            }
+            if (metroStops.size > 0) {
+              index.metroStopIds = metroStops;
+              this.sqliteStore.updateMetroStops(feedCfg.id, metroStops);
+            }
+            return;
+          }
+        }
         if (this.diskCache.enabled) {
           const diskMap = await this.diskCache.lookupBatchTripStops(feedCfg.id, metroTripIds);
           if (diskMap) {

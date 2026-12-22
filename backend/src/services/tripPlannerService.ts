@@ -796,6 +796,9 @@ export class TripPlannerService {
         const searchMin = Math.max(1, Math.round(parkingSearchSec / 60));
         const finalWalkSec = walkFromP >= 25 ? Math.max(30, Math.round(walkFromP / 1.32)) : 0;
         const totalParkDur = parkDrive.durationSec + parkingSearchSec + finalWalkSec;
+        const parkDriveKm = parkDrive.distanceMeters / 1000;
+        const parkEstTollEur = parkDriveKm > 25 ? Number(((parkDriveKm - 20) * 0.075).toFixed(2)) : 0;
+        const parkTotalCostEur = Number((fuelCostEur + parkEstTollEur).toFixed(2));
         const parkLegs: TripLeg[] = [
           {
             mode: 'car',
@@ -836,14 +839,14 @@ export class TripPlannerService {
           id: `car-park-${bestP.id}`,
           modeSummary: 'car_park',
           title: `Auto + Parcheggio ${bestP.name}`,
-          subtitle: `${freeSpots} posti liberi · +${searchMin} min ricerca posto${walkFromP >= 25 ? ` · ${walkFromP}m a piedi` : ''}`,
+          subtitle: `${freeSpots} posti liberi · +${searchMin} min ricerca posto${walkFromP >= 25 ? ` · ${walkFromP}m a piedi` : ''}${parkEstTollEur >= 1 ? ` · Pedaggio ~${parkEstTollEur.toFixed(2)} €` : ''}`,
           totalDurationSec: totalParkDur,
           totalDistanceMeters: parkDrive.distanceMeters + walkFromP,
           walkingDistanceMeters: walkFromP,
           transfers: 1,
           departureMs,
           arrivalMs: departureMs + totalParkDur * 1000,
-          estimatedCostEur: fuelCostEur,
+          estimatedCostEur: parkTotalCostEur,
           co2Grams: Math.round((parkDrive.distanceMeters / 1000) * 138),
           hasLiveData: true,
           tags: ['live'],

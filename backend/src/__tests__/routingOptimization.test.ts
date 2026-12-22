@@ -86,6 +86,11 @@ describe('Routing optimization (Q1 2-transfer SQLite, S5 dedup, M1 Park&Ride, M2
     expect(Array.from(lazy!.trips.values()).map((t) => t.routeId)).toEqual(['M1', 'M1']);
     expect(lazy!.metroStopIds).toBeInstanceOf(Set);
     expect(lazy!.hasMetroRoutes).toBe(false);
+
+    const batch = store.getBatchTripStopTimes('torino-q1', new Set(['M1_T1', 'M1_T2']));
+    expect(batch).not.toBeNull();
+    expect(batch!.get('M1_T1')).toHaveLength(4);
+    expect(batch!.get('M1_T2')).toHaveLength(4);
     store.closeAll();
   });
 
@@ -212,5 +217,115 @@ describe('Routing optimization (Q1 2-transfer SQLite, S5 dedup, M1 Park&Ride, M2
     expect(p1.options.some((o) => o.id.startsWith('sharing-transit-'))).toBe(true);
     expect(p1.options.some((o) => o.id.startsWith('park-ride-'))).toBe(true);
     expect(p2.appliedSort).toBe('cheapest');
+  });
+
+  it('flags truncated legacy v2 SQLite DBs as not ready until complete', async () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'gtfs-heal-'));
+    tmpDirs.push(dir);
+    const store = new GtfsSqliteStore({ cacheDir: dir, enabled: true });
+
+    const trips = new Map<string, CompactGtfsIndex['trips'] extends Map<string, infer V> ? V : never>();
+    for (let i = 0; i < 500; i++) {
+      trips.set(`T${i}`, { routeId: 'R1', headsign: 'Center', shapeId: '', directionId: 0, serviceId: 'SVC' });
+    }
+    const idx: CompactGtfsIndex = {
+      routes: new Map([['R1', { shortName: '1', longName: 'Linea 1', routeType: 3 }]]),
+      stops: new Map([
+        ['S1', { name: 'Stop 1', lat: 45.06, lon: 7.67 }],
+        ['S2', { name: 'Stop 2', lat: 45.07, lon: 7.68 }],
+      ]),
+      trips,
+      routeFallbackTrips: new Map(),
+      shapes: new Map(),
+      agencyTimezone: 'Europe/Rome',
+      calendar: new Map([
+        ['SVC', { days: [true, true, true, true, true, true, true], startDate: '20260101', endDate: '20261231' }],
+      ]),
+      createdAt: Date.now(),
+    };
+    const url = 'https://example.com/heal.zip';
+    await store.saveCompactIndex('heal-feed', url, idx);
+
+    const Database = (await import('better-sqlite3')).default;
+    const keyDir = fs.readdirSync(dir).find((d) => d.startsWith('url_'))!;
+    const dbPath = path.join(dir, keyDir, 'gtfs.sqlite');
+    const raw = new Database(dbPath);
+    raw.exec(`
+      CREATE TABLE stop_times (trip_id TEXT NOT NULL, stop_id TEXT NOT NULL, seq INTEGER NOT NULL, arrival_sec INTEGER);
+    `);
+    const ins = raw.prepare('INSERT INTO stop_times VALUES (?, ?, ?, ?)');
+    raw.transaction(() => {
+      for (let i = 0; i < 100; i++) {
+        ins.run(`T${i}`, 'S1', 1, 32400 + i * 60);
+        ins.run(`T${i}`, 'S2', 2, 32700 + i * 60);
+      }
+    })();
+    raw.close();
+
+    store.compactV1FileToV2(dbPath);
+
+    // Strip stopTimesComplete to simulate a legacy truncated v2 DB (100/500 trips = 20%)
+    const raw2 = new Database(dbPath);
+    raw2.exec("DELETE FROM meta WHERE key = 'stopTimesComplete';");
+    raw2.close();
+    store.closeAll();
+
+    expect(store.getMeta('heal-feed')?.stopTimesReady).toBe(false);
+    expect(store.getStopsArrivals('heal-feed', new Set(['S1']))).toBeNull();
+
+    // Once marked complete (as fixed ensureStopTimesIndexed & compactV1FileToV2 do), it serves rows
+    const raw3 = new Database(dbPath);
+    raw3.exec("INSERT OR REPLACE INTO meta (key, value) VALUES ('stopTimesComplete', '1');");
+    raw3.close();
+    store.closeAll();
+
+    expect(store.getMeta('heal-feed')?.stopTimesReady).toBe(true);
+    const arrivals = store.getStopsArrivals('heal-feed', new Set(['S1']));
+    expect(arrivals?.get('S1')?.size).toBe(100);
+    store.closeAll();
+  });
+
+  it('includes highway toll estimate on car_park matching car-direct (>25 km)', async () => {
+    const planner = new TripPlannerService({
+      store: new InMemorySpatialStore(),
+      routeService: { queryTransitItineraries: async () => [] } as any,
+      airportService: {} as any,
+      fuelPriceService: { findNearestStation: () => undefined } as any,
+      gbfsService: { getMicromobilityInBounds: async () => ({ total: 0, systems: [], items: [] }) } as any,
+      parkingService: {
+        getParkingsInBounds: () => ({
+          total: 1,
+          sources: {},
+          parkings: [
+            {
+              id: 'pk-bo',
+              source: 'bologna-open',
+              name: 'Parcheggio Autostazione',
+              city: 'Bologna',
+              lat: 44.5055,
+              lon: 11.3455,
+              freeSpots: 120,
+              occupiedSpots: 80,
+              totalSpots: 200,
+              occupancyPct: 40,
+              availability: 'ok',
+            },
+          ],
+        }),
+      } as any,
+      allowRemoteOsrm: false,
+    });
+
+    // Milano Centrale -> Bologna Centrale (~180 km straight, >200 km road)
+    const plan = await planner.planTrip(
+      { lat: 45.4859, lon: 9.2043, name: 'Milano Centrale' },
+      { lat: 44.5059, lon: 11.3417, name: 'Bologna Centrale' },
+    );
+    const car = plan.options.find((o) => o.id === 'car-direct');
+    const carPark = plan.options.find((o) => o.modeSummary === 'car_park');
+    expect(car).toBeDefined();
+    expect(carPark).toBeDefined();
+    expect(carPark!.estimatedCostEur).toBe(car!.estimatedCostEur);
+    expect(carPark!.subtitle).toContain('Pedaggio ~');
   });
 });
