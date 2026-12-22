@@ -125,7 +125,12 @@ export function resolveLegVehicleArt(leg: TripLeg): VehicleArt | null {
   }
 
   if (vType === 'tram') {
-    return { src: '/tram.webp', label: serviceCode, accent: '#B85D43' };
+    return {
+      src: '/vehicles/tram_clean.jpg',
+      label: serviceCode,
+      accent: '#B85D43',
+      isJpgWhiteBg: true,
+    };
   }
 
   if (vType === 'bus') {
@@ -164,6 +169,7 @@ interface JourneyStopStep {
   title: string;
   timeMs?: number;
   actionLabel: string;
+  waitMinutes?: number;
   description: string;
   badgeText: string;
   accent: string;
@@ -182,7 +188,6 @@ function buildJourneySteps(option: TripOption): JourneyStopStep[] {
     const isFirst = i === 0;
     const isLast = i === legs.length - 1;
     const prevLeg = i > 0 ? legs[i - 1] : null;
-    const isTransfer = Boolean(prevLeg && prevLeg.mode === 'transit' && leg.mode === 'transit');
     const durStr = formatDurationCompact(leg.durationSec);
 
     if (leg.mode === 'walk') {
@@ -230,6 +235,7 @@ function buildJourneySteps(option: TripOption): JourneyStopStep[] {
         prevLeg && prevLeg.arrivalMs && leg.departureMs
           ? Math.max(0, Math.round((leg.departureMs - prevLeg.arrivalMs) / 60_000))
           : null;
+      const showWait = waitMin !== null && waitMin >= 1 ? waitMin : undefined;
       const stopsCount = leg.intermediateStops?.length ?? 0;
       const desc = [
         leg.headsign ? `Direzione ${leg.headsign}.` : '',
@@ -243,11 +249,8 @@ function buildJourneySteps(option: TripOption): JourneyStopStep[] {
         id: `leg-${i}`,
         title: leg.fromName || serviceCode,
         timeMs: leg.departureMs,
-        actionLabel: isFirst
-          ? durStr
-          : isTransfer && waitMin && waitMin > 0
-            ? `Cambio · ${waitMin} min`
-            : durStr,
+        actionLabel: showWait ? `Attesa ${showWait} min` : durStr,
+        waitMinutes: showWait,
         description: desc,
         badgeText: serviceCode,
         accent: art?.accent || '#1959EE',
@@ -428,12 +431,14 @@ export function TripJourneyView({
                 ? '/vehicles/bg_metro.jpg'
                 : activeStep?.isTransit && activeStep.leg.vehicleType === 'train'
                   ? '/vehicles/bg_rail.jpg'
-                  : activeStep?.isTransit && activeStep.leg.vehicleType === 'bus'
-                    ? '/vehicles/bg_highway.jpg'
-                    : null;
+                  : activeStep?.isTransit && activeStep.leg.vehicleType === 'tram'
+                    ? '/vehicles/bg_rail.jpg'
+                    : activeStep?.isTransit && activeStep.leg.vehicleType === 'bus'
+                      ? '/vehicles/bg_highway.jpg'
+                      : null;
         return (
-      <div className="border-b border-black/[0.06] bg-white md:sticky md:top-[47px] md:z-10">
-        <div className="relative flex h-[160px] sm:h-[176px] w-full flex-col items-center justify-end overflow-hidden px-4 pb-2">
+      <div className="border-b border-black/[0.06] bg-white sticky top-[47px] z-10">
+        <div className="relative flex h-[138px] sm:h-[172px] w-full flex-col items-center justify-end overflow-hidden px-4 py-2">
           {bgSrc && (
             <>
               <img
@@ -445,7 +450,7 @@ export function TripJourneyView({
               />
               <div
                 aria-hidden="true"
-                className="pointer-events-none absolute inset-0 bg-gradient-to-b from-white/25 via-transparent to-white/60"
+                className="pointer-events-none absolute inset-0 bg-gradient-to-b from-white/25 via-transparent to-white/65"
               />
             </>
           )}
@@ -454,7 +459,7 @@ export function TripJourneyView({
               key={shownArt.src}
               src={shownArt.src}
               alt={shownArt.label}
-              className={`movia-ride relative z-[1] mb-[-4px] max-h-[108px] sm:max-h-[124px] w-[78%] object-contain object-bottom ${
+              className={`movia-ride relative z-[1] max-h-[86px] sm:max-h-[116px] w-[76%] object-contain object-bottom ${
                 shownArt.isJpgWhiteBg ? 'mix-blend-multiply' : ''
               }`}
             />
@@ -582,6 +587,12 @@ export function TripJourneyView({
                       >
                         {step.badgeText}
                       </span>
+                    </span>
+                  )}
+
+                  {step.isTransit && !step.isArrival && step.waitMinutes !== undefined && (
+                    <span className="tnum rounded-full bg-amber-50 border border-amber-200/80 px-2 py-0.5 text-[11px] font-semibold text-amber-800 whitespace-nowrap">
+                      Attesa {step.waitMinutes} min
                     </span>
                   )}
 
