@@ -2961,7 +2961,11 @@ export class RouteService {
     lon: number,
     maxRadiusMeters = 900,
     limit = 16,
-    options?: { includeNationalRail?: boolean; urbanRadiusMeters?: number },
+    options?: {
+      includeNationalRail?: boolean;
+      urbanRadiusMeters?: number;
+      keepAllDirections?: boolean;
+    },
   ): Promise<Array<MapStopPin & { distanceMeters: number }>> {
     const degLat = Math.max(0.02, maxRadiusMeters / 111_000);
     const degLon = Math.max(0.03, maxRadiusMeters / 75_000);
@@ -3108,13 +3112,15 @@ export class RouteService {
       target: Array<MapStopPin & { distanceMeters: number }>,
       item: MapStopPin & { distanceMeters: number },
     ): boolean => {
-      const dup = target.some(
-        (p) =>
-          p.feedId === item.feedId &&
-          p.vehicleType === item.vehicleType &&
-          normalizeStopName(p.stopName) === normalizeStopName(item.stopName) &&
-          haversineDistanceMeters(p.lat, p.lon, item.lat, item.lon) < 70,
-      );
+      const dup = options?.keepAllDirections
+        ? target.some((p) => p.feedId === item.feedId && p.stopId === item.stopId)
+        : target.some(
+            (p) =>
+              p.feedId === item.feedId &&
+              p.vehicleType === item.vehicleType &&
+              normalizeStopName(p.stopName) === normalizeStopName(item.stopName) &&
+              haversineDistanceMeters(p.lat, p.lon, item.lat, item.lon) < 70,
+          );
       if (dup) return false;
       target.push(item);
       return true;
@@ -3138,7 +3144,9 @@ export class RouteService {
         }
       }
       let metroAdded = 0;
-      const metroQuota = Math.min(3, Math.ceil(limit / 4));
+      const metroQuota = options?.keepAllDirections
+        ? Math.min(8, Math.ceil(limit / 4))
+        : Math.min(3, Math.ceil(limit / 4));
       for (const item of rawList) {
         if (item.vehicleType !== 'metro') continue;
         if (dedupPush(picked, item)) {
@@ -3198,13 +3206,15 @@ export class RouteService {
         : departureMs;
 
     const [nearOriginRaw, nearDestRaw] = await Promise.all([
-      this.findStopsNear(from.lat, from.lon, originRadius, 22, {
+      this.findStopsNear(from.lat, from.lon, originRadius, 36, {
         includeNationalRail: includeRail,
         urbanRadiusMeters: urbanCap,
+        keepAllDirections: true,
       }),
-      this.findStopsNear(to.lat, to.lon, destRadius, 22, {
+      this.findStopsNear(to.lat, to.lon, destRadius, 36, {
         includeNationalRail: includeRail,
         urbanRadiusMeters: urbanCap,
+        keepAllDirections: true,
       }),
     ]);
 
@@ -4193,8 +4203,8 @@ export class RouteService {
 
       const longDistanceCap = isIntercity ? 450 : 200;
       const regionalCap = isIntercity ? 350 : 180;
-      const metroCap = isLongTrip ? 48 : 20;
-      const surfaceCap = isLongTrip ? 72 : 44;
+      const metroCap = isLongTrip ? 56 : 32;
+      const surfaceCap = isLongTrip ? 96 : 68;
 
       for (const h of sorted) {
         if (h.vehicleType === 'train') {
@@ -4950,8 +4960,8 @@ export class RouteService {
       // 2c. General 2-transfer RAPTOR bridge via A2 SQLite pattern intersection (Q1: Bus -> Metro -> Tram / 3-leg urban & regional)
       if (
         this.sqliteStore.enabled &&
-        bestDirectByLine.size < 3 &&
-        transferPlans.length < 6 &&
+        bestDirectByLine.size < 4 &&
+        transferPlans.length < 10 &&
         outByStopId.size > 0 &&
         pickedIn.length > 0
       ) {
@@ -5027,28 +5037,76 @@ export class RouteService {
             const maxSec = Math.min(108_000, Math.ceil((Math.max(...inCandidates.map((n) => n.boardMs)) - dayInfoQ1.midnightEpochMs) / 1000) - 60);
             if (maxSec <= minSec) continue;
 
+            // Expand hub stops within ~260m via SQLite R-Tree so Metro/Tram/Bus bays at the same hub connect cleanly
+            const outExpanded = new Map<string, { node: OutReachNode; walkSec: number }>();
+            for (const o of topOut) {
+              if (!outExpanded.has(o.stopId)) outExpanded.set(o.stopId, { node: o, walkSec: 30 });
+              const nearby = this.sqliteStore.queryStopsInBBox(
+                feedId,
+                o.lat - 0.0024,
+                o.lat + 0.0024,
+                o.lon - 0.003,
+                o.lon + 0.003,
+              );
+              if (!nearby) continue;
+              for (const nr of nearby) {
+                if (outExpanded.size >= 44) break;
+                const dM = haversineDistanceMeters(o.lat, o.lon, nr.meta.lat, nr.meta.lon);
+                if (dM > 260) continue;
+                const wSec = Math.round(dM / 1.25) + 30;
+                const prev = outExpanded.get(nr.stopId);
+                if (!prev || o.arrMs + wSec * 1000 < prev.node.arrMs + prev.walkSec * 1000) {
+                  outExpanded.set(nr.stopId, { node: o, walkSec: wSec });
+                }
+              }
+            }
+
+            type InCand = (typeof inCandidates)[number];
+            const inExpanded = new Map<string, { node: InCand; walkSec: number }>();
+            for (const ic of inCandidates) {
+              if (!inExpanded.has(ic.stopId)) inExpanded.set(ic.stopId, { node: ic, walkSec: 30 });
+              const nearby = this.sqliteStore.queryStopsInBBox(
+                feedId,
+                ic.lat - 0.0024,
+                ic.lat + 0.0024,
+                ic.lon - 0.003,
+                ic.lon + 0.003,
+              );
+              if (!nearby) continue;
+              for (const nr of nearby) {
+                if (inExpanded.size >= 44) break;
+                const dM = haversineDistanceMeters(ic.lat, ic.lon, nr.meta.lat, nr.meta.lon);
+                if (dM > 260) continue;
+                const wSec = Math.round(dM / 1.25) + 30;
+                const prev = inExpanded.get(nr.stopId);
+                if (!prev || ic.boardMs - wSec * 1000 > prev.node.boardMs - prev.walkSec * 1000) {
+                  inExpanded.set(nr.stopId, { node: ic, walkSec: wSec });
+                }
+              }
+            }
+
             const midTrips = this.sqliteStore.findConnectingPatternTrips(
               feedId,
-              topOut.map((o) => o.stopId),
-              inCandidates.map((n) => n.stopId),
+              Array.from(outExpanded.keys()),
+              Array.from(inExpanded.keys()),
               minSec,
               maxSec,
               activeSvcs,
-              6,
+              8,
             );
 
-            const outMap = new Map(topOut.map((o) => [o.stopId, o]));
-            const inMap = new Map(inCandidates.map((n) => [n.stopId, n]));
             for (const mt of midTrips) {
-              const fNode = outMap.get(mt.boardStopId);
-              const eNode = inMap.get(mt.alightStopId);
-              if (!fNode || !eNode) continue;
+              const fExp = outExpanded.get(mt.boardStopId);
+              const eExp = inExpanded.get(mt.alightStopId);
+              if (!fExp || !eExp) continue;
+              const fNode = fExp.node;
+              const eNode = eExp.node;
               if (mt.tripId === fNode.oHit.tripId || mt.tripId === eNode.dHit.tripId) continue;
 
               const midBoardMs = dayInfoQ1.midnightEpochMs + mt.boardSec * 1000;
               const midAlightMs = dayInfoQ1.midnightEpochMs + mt.alightSec * 1000;
-              const m1Sec = Math.round((midBoardMs - fNode.arrMs) / 1000) - 45;
-              const m2Sec = Math.round((eNode.boardMs - midAlightMs) / 1000) - 45;
+              const m1Sec = Math.round((midBoardMs - fNode.arrMs) / 1000) - fExp.walkSec;
+              const m2Sec = Math.round((eNode.boardMs - midAlightMs) / 1000) - eExp.walkSec;
               if (m1Sec < 60 || m2Sec < 60 || m1Sec > 35 * 60 || m2Sec > 35 * 60) continue;
 
               const classifiedMid = cfg.classify
@@ -9243,8 +9301,14 @@ export class RouteService {
               lazyView.metroStopIds = metroIds;
             }
             setBoundedLru(this.staticCache, feedCfg.id, lazyView, this.maxStaticFeeds);
-            if (!this.sqliteStore.getMeta(feedCfg.id)?.stopTimesReady) {
-              void this.ensureDiskStopTimes(feedCfg);
+            const meta = this.sqliteStore.getMeta(feedCfg.id);
+            if (!meta?.stopTimesReady || meta.needsHeal) {
+              void this.sqliteStore.ensureStopTimesIndexed(
+                feedCfg.id,
+                feedCfg.staticGtfsUrl!,
+                feedCfg.headers ?? {},
+                Boolean(meta?.needsHeal),
+              );
             }
             return lazyView;
           }

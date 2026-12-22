@@ -11,8 +11,8 @@ import type {
   GtfsStopMeta,
   GtfsTripMeta,
 } from '../utils/gtfsParser.js';
-import { parseCsvLine } from '../utils/gtfsParser.js';
-import { streamZipEntryLines } from '../utils/zipSelectiveExtractor.js';
+import { buildCompactGtfsIndex, parseCsvLine } from '../utils/gtfsParser.js';
+import { fetchSelectiveZipEntries, streamZipEntryLines } from '../utils/zipSelectiveExtractor.js';
 
 const require = createRequire(import.meta.url);
 const IS_BUN = typeof (globalThis as { Bun?: unknown }).Bun !== 'undefined';
@@ -67,6 +67,7 @@ interface OpenDbEntry {
   hasRtree: boolean;
   hasFts: boolean;
   stopTimesReady: boolean;
+  needsStopTimesHeal: boolean;
   stopTimesVersion: 1 | 2;
   stmts: Map<string, SqliteStmt>;
 }
@@ -244,6 +245,7 @@ export class GtfsSqliteStore {
         // ignore inspection errors
       }
       let stopTimesReady = false;
+      let needsStopTimesHeal = false;
       let stopModesReady = false;
       let stopTimesVersion: 1 | 2 = 1;
       try {
@@ -264,8 +266,17 @@ export class GtfsSqliteStore {
           );
           if (hasV2Tbl) {
             stopTimesVersion = 2;
-            if (stopTimesReady && !this.checkV2Integrity(db)) {
-              stopTimesReady = false;
+            if (stopTimesReady) {
+              const tpCount = Number(
+                (db.prepare('SELECT COUNT(*) AS c FROM st_trip_patterns').get() as { c?: number } | undefined)?.c ?? 0,
+              );
+              if (tpCount === 0) {
+                stopTimesReady = false;
+                needsStopTimesHeal = true;
+              } else if (!this.checkV2Integrity(db)) {
+                // Keep serving existing rows so feeds never go dark; heal asynchronously!
+                needsStopTimesHeal = true;
+              }
             }
           }
         }
@@ -277,6 +288,7 @@ export class GtfsSqliteStore {
         hasFts: hasFtsTbl && hasNameIdx,
         hasStopModesTbl,
         stopTimesReady,
+        needsStopTimesHeal,
         stopModesReady,
         stopTimesVersion,
       };
@@ -356,6 +368,7 @@ export class GtfsSqliteStore {
           hasRtree: flags.hasRtree,
           hasFts: flags.hasFts,
           stopTimesReady: flags.stopTimesReady,
+          needsStopTimesHeal: flags.needsStopTimesHeal,
           stopTimesVersion: flags.stopTimesVersion,
           stmts: new Map(),
         };
@@ -365,7 +378,7 @@ export class GtfsSqliteStore {
 
       const db = openSqliteDatabase(filePath, false);
       db.exec(
-        'PRAGMA journal_mode = WAL; PRAGMA synchronous = NORMAL; PRAGMA cache_size = -2048; PRAGMA temp_store = MEMORY; PRAGMA mmap_size = 0;',
+        'PRAGMA busy_timeout = 5000; PRAGMA journal_mode = WAL; PRAGMA synchronous = NORMAL; PRAGMA cache_size = -2048; PRAGMA temp_store = MEMORY; PRAGMA mmap_size = 0;',
       );
       const flags = inspectFlags(db);
       const hasFts = flags.hasFts ? true : this.ensureSearchIndexes(db);
@@ -376,6 +389,7 @@ export class GtfsSqliteStore {
         hasRtree: flags.hasRtree,
         hasFts,
         stopTimesReady: flags.stopTimesReady,
+        needsStopTimesHeal: flags.needsStopTimesHeal,
         stopTimesVersion: flags.stopTimesVersion,
         stmts: new Map(),
       };
@@ -890,13 +904,16 @@ export class GtfsSqliteStore {
 
       if (!forceRefresh) {
         try {
-          if (entry.stopTimesReady && entry.stopTimesVersion === 2) return true;
+          if (entry.stopTimesReady && entry.stopTimesVersion === 2 && !entry.needsStopTimesHeal) {
+            return true;
+          }
         } catch {
           return false;
         }
       }
 
-      try {
+      let didRefreshMeta = false;
+      const runPass = async (): Promise<'ok' | 'stale_mismatch' | 'failed'> => {
         const stopIdToRid = new Map<string, number>();
         for (const r of db.prepare('SELECT rowid, stop_id FROM stops').all() as Array<{
           rowid: number;
@@ -911,7 +928,7 @@ export class GtfsSqliteStore {
         }>) {
           tripIdToRid.set(r.trip_id, r.rowid);
         }
-        if (stopIdToRid.size === 0 || tripIdToRid.size === 0) return false;
+        if (stopIdToRid.size === 0 || tripIdToRid.size === 0) return 'failed';
 
         // Use disk-backed temp sorting so large unsorted feeds (e.g. Roma 6.5M rows, Torino GTT)
         // stay <20 MB RAM on 1 GiB VMs and never lose interleaved rows or create orphan patterns.
@@ -994,7 +1011,7 @@ export class GtfsSqliteStore {
         // CRITICAL: Never commit partial/truncated stop_times or stamp stopTimesReady = '1'!
         if (!completed || totalRawRows === 0) {
           db.exec('DROP TABLE IF EXISTS temp.raw_st;');
-          return false;
+          return 'failed';
         }
 
         const totalTripsInDb = tripIdToRid.size;
@@ -1039,8 +1056,6 @@ export class GtfsSqliteStore {
         let totalRows = 0;
         let matchedTrips = 0;
 
-        // Build an index on temp.raw_st and read bounded trip_rid windows via .all()
-        // so writes never overlap an open SQLite cursor (required by better-sqlite3).
         db.exec('CREATE INDEX temp.idx_raw_st_trip ON raw_st(trip_rid, seq);');
         const rangeRow = db.prepare('SELECT MIN(trip_rid) AS mn, MAX(trip_rid) AS mx FROM raw_st').get() as
           | { mn: number | null; mx: number | null }
@@ -1131,18 +1146,24 @@ export class GtfsSqliteStore {
 
         db.exec('DROP TABLE IF EXISTS temp.raw_st;');
 
-        if (totalRows === 0 || (totalTripsInDb > 200 && matchedTrips < totalTripsInDb * 0.7)) {
-          if (totalRows > 0) {
-            console.warn(
-              `[GtfsSqliteStore] Stale trips mismatch (${feedId}): ${matchedTrips}/${totalTripsInDb}`,
-            );
-          }
+        if (totalRows === 0) {
           db.exec(`
             DROP TABLE IF EXISTS st_patterns_stage;
             DROP TABLE IF EXISTS st_pattern_stops_stage;
             DROP TABLE IF EXISTS st_trip_patterns_stage;
           `);
-          return false;
+          return 'failed';
+        }
+        if (totalTripsInDb > 200 && matchedTrips < totalTripsInDb * 0.7) {
+          console.warn(
+            `[GtfsSqliteStore] Stale trips mismatch (${feedId}): ${matchedTrips}/${totalTripsInDb}`,
+          );
+          db.exec(`
+            DROP TABLE IF EXISTS st_patterns_stage;
+            DROP TABLE IF EXISTS st_pattern_stops_stage;
+            DROP TABLE IF EXISTS st_trip_patterns_stage;
+          `);
+          return 'stale_mismatch';
         }
 
         db.transaction(() => {
@@ -1168,6 +1189,7 @@ export class GtfsSqliteStore {
         })();
         entry.stmts.clear();
         entry.stopTimesReady = true;
+        entry.needsStopTimesHeal = false;
         entry.stopTimesVersion = 2;
         this.ensureStopModes(db);
         try {
@@ -1185,7 +1207,19 @@ export class GtfsSqliteStore {
           // Non-fatal
         }
         this.closeDbByKey(key);
-        return true;
+        return 'ok';
+      };
+
+      try {
+        let outcome = await runPass();
+        if (outcome === 'stale_mismatch' && !didRefreshMeta) {
+          didRefreshMeta = true;
+          const refreshed = await this.refreshMetadataInPlace(db, url, headers);
+          if (refreshed) {
+            outcome = await runPass();
+          }
+        }
+        return outcome === 'ok';
       } catch (err) {
         const msg = err instanceof Error ? err.message : String(err);
         console.warn(`[GtfsSqliteStore] ensureStopTimesIndexed failed (${feedId}): ${msg}`);
@@ -1396,7 +1430,148 @@ export class GtfsSqliteStore {
     }
   }
 
-  getMeta(feedId: string): { url?: string; savedAt: number; agencyTimezone: string; stopTimesReady: boolean } | null {
+  private async refreshMetadataInPlace(
+    db: SqliteDb,
+    url: string,
+    headers: Record<string, string>,
+  ): Promise<boolean> {
+    try {
+      const files = await fetchSelectiveZipEntries(
+        url,
+        [
+          'agency.txt',
+          'stops.txt',
+          'routes.txt',
+          'trips.txt',
+          'shapes.txt',
+          'calendar.txt',
+          'calendar_dates.txt',
+        ],
+        headers,
+        60_000,
+      );
+      if (files.size === 0) return false;
+      const idx = buildCompactGtfsIndex(files);
+      if (idx.stops.size === 0 || idx.trips.size === 0) return false;
+
+      db.transaction(() => {
+        db.exec(`
+          DELETE FROM stops;
+          DELETE FROM routes;
+          DELETE FROM trips;
+          DELETE FROM shapes;
+          DELETE FROM services;
+          DELETE FROM service_exceptions;
+        `);
+        const insertMeta = db.prepare('INSERT OR REPLACE INTO meta (key, value) VALUES (?, ?)');
+        const insertStop = db.prepare(
+          'INSERT OR REPLACE INTO stops (stop_id, code, name, desc_text, lat, lon, location_type, parent_station, is_metro) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)',
+        );
+        const insertRoute = db.prepare(
+          'INSERT OR REPLACE INTO routes (route_id, short_name, short_upper, long_name, route_type) VALUES (?, ?, ?, ?, ?)',
+        );
+        const insertTrip = db.prepare(
+          'INSERT OR REPLACE INTO trips (trip_id, route_id, service_id, headsign, direction_id, shape_id) VALUES (?, ?, ?, ?, ?, ?)',
+        );
+        const insertShape = db.prepare('INSERT OR REPLACE INTO shapes (shape_id, coords) VALUES (?, ?)');
+        const insertSvc = db.prepare(
+          'INSERT OR REPLACE INTO services (service_id, mon, tue, wed, thu, fri, sat, sun, start_date, end_date) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
+        );
+        const insertExc = db.prepare(
+          'INSERT INTO service_exceptions (service_id, date, exception_type) VALUES (?, ?, ?)',
+        );
+
+        insertMeta.run('savedAt', String(Date.now()));
+        insertMeta.run('agencyTimezone', idx.agencyTimezone || 'Europe/Rome');
+        insertMeta.run('hasMetroRoutes', idx.hasMetroRoutes ? '1' : '0');
+
+        for (const [stopId, s] of idx.stops) {
+          insertStop.run(
+            stopId,
+            s.code ?? null,
+            s.name,
+            s.desc ?? null,
+            s.lat,
+            s.lon,
+            s.locationType ?? null,
+            s.parentStation ?? null,
+            idx.metroStopIds?.has(stopId) ? 1 : 0,
+          );
+        }
+        for (const [routeId, r] of idx.routes) {
+          insertRoute.run(
+            routeId,
+            r.shortName,
+            r.shortName.trim().toUpperCase(),
+            r.longName,
+            r.routeType ?? null,
+          );
+        }
+        for (const [tripId, t] of idx.trips) {
+          insertTrip.run(tripId, t.routeId, t.serviceId ?? null, t.headsign, t.directionId, t.shapeId);
+        }
+        for (const [shapeId, coords] of idx.shapes) {
+          insertShape.run(
+            shapeId,
+            Buffer.from(coords.buffer, coords.byteOffset, coords.byteLength),
+          );
+        }
+        if (idx.calendar) {
+          for (const [serviceId, c] of idx.calendar) {
+            insertSvc.run(
+              serviceId,
+              c.days[0] ? 1 : 0,
+              c.days[1] ? 1 : 0,
+              c.days[2] ? 1 : 0,
+              c.days[3] ? 1 : 0,
+              c.days[4] ? 1 : 0,
+              c.days[5] ? 1 : 0,
+              c.days[6] ? 1 : 0,
+              c.startDate,
+              c.endDate,
+            );
+          }
+        }
+        if (idx.calendarDates) {
+          for (const [serviceId, list] of idx.calendarDates) {
+            for (const exc of list) {
+              insertExc.run(serviceId, exc.date, exc.exceptionType);
+            }
+          }
+        }
+
+        const hasRtree = Boolean(
+          db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='stops_rtree'").get(),
+        );
+        if (hasRtree) {
+          db.exec(`
+            DELETE FROM stops_rtree;
+            INSERT INTO stops_rtree (id, min_lat, max_lat, min_lon, max_lon)
+            SELECT rowid, lat, lat, lon, lon FROM stops;
+          `);
+        }
+        const hasFts = Boolean(
+          db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='stops_fts'").get(),
+        );
+        if (hasFts) {
+          db.exec("INSERT INTO stops_fts(stops_fts) VALUES('rebuild');");
+        }
+      })();
+      return true;
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err);
+      console.warn(`[GtfsSqliteStore] refreshMetadataInPlace failed: ${msg}`);
+      return false;
+    }
+  }
+
+  getMeta(feedId: string): {
+    url?: string;
+    savedAt: number;
+    agencyTimezone: string;
+    stopTimesReady: boolean;
+    needsHeal: boolean;
+  } | null {
     const entry = this.getEntry(feedId);
     if (!entry) return null;
     try {
@@ -1410,6 +1585,7 @@ export class GtfsSqliteStore {
         savedAt: Number(map.get('savedAt') || 0),
         agencyTimezone: map.get('agencyTimezone') || 'Europe/Rome',
         stopTimesReady: entry.stopTimesReady,
+        needsHeal: entry.needsStopTimesHeal,
       };
     } catch {
       return null;
@@ -2348,8 +2524,8 @@ export class GtfsSqliteStore {
       return [];
     }
     try {
-      const fSlice = fromStopIds.slice(0, 18);
-      const tSlice = toStopIds.slice(0, 18);
+      const fSlice = fromStopIds.slice(0, 48);
+      const tSlice = toStopIds.slice(0, 48);
       const stopRidStmt = this.getStmt(entry, 'stop_rid_by_id', 'SELECT rowid FROM stops WHERE stop_id = ?');
       const fromMap = new Map<number, string>();
       for (const sid of fSlice) {
@@ -2376,7 +2552,7 @@ export class GtfsSqliteStore {
            JOIN st_pattern_stops b ON b.pattern_id = a.pattern_id AND b.stop_idx > a.stop_idx
            WHERE a.stop_rid IN (${fPh}) AND b.stop_rid IN (${tPh})
              AND a.delta_sec IS NOT NULL AND b.delta_sec IS NOT NULL
-           LIMIT 120`,
+           LIMIT 240`,
         )
         .all(...fromRids, ...toRids) as Array<{
         pattern_id: number;
@@ -2410,7 +2586,7 @@ export class GtfsSqliteStore {
            LEFT JOIN routes r ON r.route_id = t.route_id
            WHERE tp.pattern_id IN (${patPh}) AND tp.end_sec >= ? AND tp.start_sec <= ?
            ORDER BY tp.start_sec ASC
-           LIMIT 240`,
+           LIMIT 360`,
         )
         .all(...patIds, Math.floor(minSec), Math.ceil(maxSec)) as Array<{
         pattern_id: number;

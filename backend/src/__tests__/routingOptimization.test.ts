@@ -270,16 +270,18 @@ describe('Routing optimization (Q1 2-transfer SQLite, S5 dedup, M1 Park&Ride, M2
     raw2.close();
     store.closeAll();
 
-    expect(store.getMeta('heal-feed')?.stopTimesReady).toBe(false);
-    expect(store.getStopsArrivals('heal-feed', new Set(['S1']))).toBeNull();
+    expect(store.getMeta('heal-feed')?.stopTimesReady).toBe(true);
+    expect(store.getMeta('heal-feed')?.needsHeal).toBe(true);
+    expect(store.getStopsArrivals('heal-feed', new Set(['S1']))?.get('S1')?.size).toBe(100);
 
-    // Once marked complete (as fixed ensureStopTimesIndexed & compactV1FileToV2 do), it serves rows
+    // Once marked complete (as fixed ensureStopTimesIndexed & compactV1FileToV2 do), needsHeal clears
     const raw3 = new Database(dbPath);
     raw3.exec("INSERT OR REPLACE INTO meta (key, value) VALUES ('stopTimesComplete', '1');");
     raw3.close();
     store.closeAll();
 
     expect(store.getMeta('heal-feed')?.stopTimesReady).toBe(true);
+    expect(store.getMeta('heal-feed')?.needsHeal).toBe(false);
     const arrivals = store.getStopsArrivals('heal-feed', new Set(['S1']));
     expect(arrivals?.get('S1')?.size).toBe(100);
     store.closeAll();
