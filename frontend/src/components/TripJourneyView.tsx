@@ -9,7 +9,9 @@ import {
   Radio,
 } from 'lucide-react';
 import type { DepartureReminder, TripLeg, TripOption } from '../types';
+import { OperatorBadge, resolveOperatorLogo } from '../utils/operatorLogos';
 import { formatClockTime, formatDelayBadge } from '../utils/routeFormatting';
+import { PlatformBadge } from './PlatformBadge';
 
 function formatDurationCompact(sec?: number): string {
   if (!sec || !Number.isFinite(sec) || sec <= 0) return '1 min';
@@ -19,8 +21,34 @@ function formatDurationCompact(sec?: number): string {
   const m = totalMin % 60;
   return m === 0 ? `${h} h` : `${h} h ${m} min`;
 }
-import { VehicleGlyph } from '../utils/vehicleIcons';
-import { PlatformBadge } from './PlatformBadge';
+
+function countTransfers(option: TripOption): number {
+  const transitLegs = option.legs.filter((l) => l.mode === 'transit').length;
+  return Math.max(0, transitLegs - 1);
+}
+
+/**
+ * Ensures Italo / Frecciarossa / regional train numbers are always shown prominently
+ * even if leg.line only holds the brand name (e.g. "Italo").
+ */
+function resolveProminentServiceCode(leg: TripLeg): string {
+  const rawLine = (leg.line || '').trim();
+  const hasDigits = /\d/.test(rawLine);
+  if (rawLine && hasDigits) return rawLine;
+
+  const tripId = (leg.tripId || '').trim();
+  if (tripId) {
+    // Extract trailing/embedded 3–5 digit train number (e.g. "...9912..." or "IT9912")
+    const m = tripId.match(/\b(?:IT|FR|FA|FB|IC|EC|RV|REG)?\s*(\d{3,5})\b/i);
+    if (m?.[1]) {
+      const opUpper = `${leg.operator || ''} ${leg.source || ''} ${rawLine}`.toUpperCase();
+      if (opUpper.includes('ITALO') || opUpper.includes('NTV')) return `Italo ${m[1]}`;
+      if (rawLine) return `${rawLine} ${m[1]}`;
+      return m[1];
+    }
+  }
+  return rawLine || (leg.vehicleType === 'train' ? 'Treno' : leg.operator || 'Mezzo');
+}
 
 interface VehicleArt {
   src: string;
@@ -30,19 +58,26 @@ interface VehicleArt {
 }
 
 /**
- * Maps any real TripLeg to a copyright-free editorial vehicle illustration
- * (matching the Movia landing page Journey style — colors only, zero brand text).
+ * Maps any real TripLeg to a copyright-free vehicle illustration (pure white bg, zero skyline).
  */
 export function resolveLegVehicleArt(leg: TripLeg): VehicleArt | null {
-  if (leg.mode === 'walk' || leg.mode === 'bike' || leg.mode === 'car' || leg.mode === 'micromobility') {
+  if (leg.mode === 'walk') {
+    return {
+      src: '/vehicles/walking.jpg',
+      label: 'A piedi',
+      accent: '#475569',
+      isJpgWhiteBg: true,
+    };
+  }
+  if (leg.mode === 'bike' || leg.mode === 'car' || leg.mode === 'micromobility') {
     return null;
   }
 
-  const lineUpper = `${leg.line || ''} ${leg.headsign || ''}`.toUpperCase();
+  const lineUpper = `${leg.line || ''} ${leg.headsign || ''} ${leg.tripId || ''}`.toUpperCase();
   const opUpper = `${leg.operator || ''} ${leg.source || ''}`.toUpperCase();
   const vType = leg.vehicleType;
+  const serviceCode = resolveProminentServiceCode(leg);
 
-  // High-speed & intercity trains
   if (vType === 'train') {
     if (
       opUpper.includes('ITALO') ||
@@ -52,7 +87,7 @@ export function resolveLegVehicleArt(leg: TripLeg): VehicleArt | null {
     ) {
       return {
         src: '/vehicles/italo.jpg',
-        label: leg.line || 'Alta velocità',
+        label: serviceCode,
         accent: '#A60F2D',
         isJpgWhiteBg: true,
       };
@@ -65,32 +100,24 @@ export function resolveLegVehicleArt(leg: TripLeg): VehicleArt | null {
     ) {
       return {
         src: '/frecciarossa.webp',
-        label: leg.line || 'Alta velocità',
+        label: serviceCode,
         accent: '#DC2626',
       };
     }
     return {
       src: '/vehicles/regional.jpg',
-      label: leg.line || 'Treno',
+      label: serviceCode,
       accent: '#1E3A8A',
       isJpgWhiteBg: true,
     };
   }
 
   if (vType === 'metro') {
-    return {
-      src: '/metro.webp',
-      label: leg.line || 'Metro',
-      accent: '#DB2777',
-    };
+    return { src: '/metro.webp', label: serviceCode, accent: '#DB2777' };
   }
 
   if (vType === 'tram') {
-    return {
-      src: '/tram.webp',
-      label: leg.line || 'Tram',
-      accent: '#B85D43',
-    };
+    return { src: '/tram.webp', label: serviceCode, accent: '#B85D43' };
   }
 
   if (vType === 'bus') {
@@ -102,7 +129,7 @@ export function resolveLegVehicleArt(leg: TripLeg): VehicleArt | null {
     ) {
       return {
         src: '/vehicles/flixbus.jpg',
-        label: leg.line || 'Pullman',
+        label: serviceCode,
         accent: '#5FB800',
         isJpgWhiteBg: true,
       };
@@ -114,25 +141,14 @@ export function resolveLegVehicleArt(leg: TripLeg): VehicleArt | null {
       opUpper.includes('SITA') ||
       opUpper.includes('COTRAL') ||
       opUpper.includes('AUTOGUIDOVIE');
-    if (isCoach) {
-      return {
-        src: '/coach.webp',
-        label: leg.line || 'Pullman',
-        accent: '#1959EE',
-      };
-    }
     return {
-      src: '/bus.webp',
-      label: leg.line || 'Bus',
+      src: isCoach ? '/coach.webp' : '/bus.webp',
+      label: serviceCode,
       accent: '#1959EE',
     };
   }
 
-  return {
-    src: '/coach.webp',
-    label: leg.line || 'Mezzo',
-    accent: '#1959EE',
-  };
+  return { src: '/coach.webp', label: serviceCode, accent: '#1959EE' };
 }
 
 interface JourneyStopStep {
@@ -147,7 +163,6 @@ interface JourneyStopStep {
   leg: TripLeg;
   isTransit: boolean;
   isArrival?: boolean;
-  isTransfer?: boolean;
 }
 
 function buildJourneySteps(option: TripOption): JourneyStopStep[] {
@@ -167,14 +182,11 @@ function buildJourneySteps(option: TripOption): JourneyStopStep[] {
         id: `leg-${i}`,
         title: leg.fromName || (isFirst ? 'Partenza' : 'Cambio'),
         timeMs: leg.departureMs,
-        actionLabel: isFirst ? 'Partenza' : `${durStr} a piedi`,
-        description: `Cammina fino a ${leg.toName || 'la prossima fermata'} (${Math.max(1, Math.round((leg.durationSec ?? 60) / 60))} min).`,
+        actionLabel: `${durStr} a piedi`,
+        description: `Raggiungi ${leg.toName || 'la prossima fermata'}.`,
         badgeText: 'A piedi',
-        accent: '#56585E',
-        art:
-          i + 1 < legs.length && legs[i + 1].mode === 'transit'
-            ? resolveLegVehicleArt(legs[i + 1])
-            : null,
+        accent: '#475569',
+        art, // Dedicated walking illustration — never borrows next bus/train art
         leg,
         isTransit: false,
       });
@@ -184,7 +196,7 @@ function buildJourneySteps(option: TripOption): JourneyStopStep[] {
         title: leg.fromName || 'Partenza in auto',
         timeMs: leg.departureMs,
         actionLabel: `Auto · ${durStr}`,
-        description: `Guida verso ${leg.toName || 'destinazione'}${leg.distanceMeters ? ` (${(leg.distanceMeters / 1000).toFixed(1)} km)` : ''}.`,
+        description: `Verso ${leg.toName || 'destinazione'}${leg.distanceMeters ? ` (${(leg.distanceMeters / 1000).toFixed(1)} km)` : ''}.`,
         badgeText: 'Auto',
         accent: '#0F172A',
         art: null,
@@ -196,8 +208,8 @@ function buildJourneySteps(option: TripOption): JourneyStopStep[] {
         id: `leg-${i}`,
         title: leg.fromName || 'Partenza',
         timeMs: leg.departureMs,
-        actionLabel: `${durStr}`,
-        description: `Prosegui verso ${leg.toName || 'destinazione'}.`,
+        actionLabel: durStr,
+        description: `Verso ${leg.toName || 'destinazione'}.`,
         badgeText: leg.mode === 'bike' ? 'Bici' : 'Sharing',
         accent: '#15803D',
         art: null,
@@ -205,33 +217,35 @@ function buildJourneySteps(option: TripOption): JourneyStopStep[] {
         isTransit: false,
       });
     } else {
+      const serviceCode = resolveProminentServiceCode(leg);
       const waitMin =
         prevLeg && prevLeg.arrivalMs && leg.departureMs
           ? Math.max(0, Math.round((leg.departureMs - prevLeg.arrivalMs) / 60_000))
           : null;
-      const lineTitle = leg.line || (leg.vehicleType === 'train' ? 'Treno' : 'Mezzo');
       const stopsCount = leg.intermediateStops?.length ?? 0;
-      const copyParts = [
-        `Prendi ${lineTitle}${leg.headsign ? ` verso ${leg.headsign}` : ''}.`,
+      const desc = [
+        leg.headsign ? `Direzione ${leg.headsign}.` : '',
         `Arrivo a ${leg.toName}${leg.arrivalMs ? ` alle ${formatClockTime(leg.arrivalMs)}` : ''}`,
-        stopsCount > 0 ? `(${stopsCount} fermate intermedie).` : '.',
-      ];
+        stopsCount > 0 ? `(${stopsCount} fermate).` : '.',
+      ]
+        .filter(Boolean)
+        .join(' ');
+
       steps.push({
         id: `leg-${i}`,
-        title: leg.fromName || lineTitle,
+        title: leg.fromName || serviceCode,
         timeMs: leg.departureMs,
         actionLabel: isFirst
-          ? 'Partenza'
+          ? durStr
           : isTransfer && waitMin && waitMin > 0
-            ? `${waitMin} min per il cambio`
+            ? `Cambio · ${waitMin} min`
             : durStr,
-        description: copyParts.join(' '),
-        badgeText: art?.label || lineTitle,
+        description: desc,
+        badgeText: serviceCode,
         accent: art?.accent || '#1959EE',
         art,
         leg,
         isTransit: true,
-        isTransfer,
       });
     }
 
@@ -241,7 +255,7 @@ function buildJourneySteps(option: TripOption): JourneyStopStep[] {
         title: leg.toName || 'Arrivo',
         timeMs: leg.arrivalMs,
         actionLabel: 'Arrivo',
-        description: `Sei arrivato a ${leg.toName || 'destinazione'}.`,
+        description: `Destinazione raggiunta.`,
         badgeText: art?.label || (leg.mode === 'car' ? 'Auto' : 'Arrivo'),
         accent: art?.accent || '#1959EE',
         art,
@@ -295,7 +309,7 @@ export function TripJourneyView({
       raf = 0;
       const sRect = scroller.getBoundingClientRect();
       const lRect = listEl.getBoundingClientRect();
-      const anchorY = sRect.top + Math.min(sRect.height * 0.62, 420);
+      const anchorY = sRect.top + Math.min(sRect.height * 0.58, 380);
       const raw = (anchorY - lRect.top) / Math.max(1, lRect.height);
       const clamped = Math.max(0, Math.min(1, raw));
       setProgress(clamped);
@@ -318,12 +332,17 @@ export function TripJourneyView({
   }, [scrollContainerRef, steps.length, option.id]);
 
   const activeStep = steps[currentIdx] ?? steps[0];
-  const fallbackArt = useMemo(
-    () => steps.find((s) => s.art !== null)?.art ?? null,
-    [steps],
-  );
-  const shownArt = activeStep?.art ?? fallbackArt;
-  const activeAccent = shownArt?.accent ?? activeStep?.accent ?? '#1959EE';
+  const shownArt = activeStep?.art ?? null;
+  const activeAccent = activeStep?.accent ?? '#1959EE';
+  const activeOpLogo =
+    activeStep?.isTransit && activeStep.leg.vehicleType
+      ? resolveOperatorLogo({
+          vehicleType: activeStep.leg.vehicleType,
+          operator: activeStep.leg.operator,
+          line: activeStep.leg.line,
+          feedId: activeStep.leg.source,
+        })
+      : null;
 
   const scrollToStep = (idx: number) => {
     const scroller = scrollContainerRef.current;
@@ -331,7 +350,7 @@ export function TripJourneyView({
     if (!scroller || !listEl) return;
     const targetNode = listEl.querySelector<HTMLElement>(`[data-step-idx="${idx}"]`);
     if (!targetNode) return;
-    const targetTop = targetNode.offsetTop + listEl.offsetTop - 250;
+    const targetTop = targetNode.offsetTop + listEl.offsetTop - 220;
     scroller.scrollTo({ top: Math.max(0, targetTop), behavior: 'smooth' });
     setCurrentIdx(idx);
     setProgress(steps.length > 1 ? idx / (steps.length - 1) : 0);
@@ -339,12 +358,12 @@ export function TripJourneyView({
 
   return (
     <div className="pb-12 bg-white">
-      {/* Clean flat top switcher strip (no stacked floating pills) */}
+      {/* Top Switcher Strip with (n) transfer count next to duration */}
       <div className="sticky top-0 z-20 flex items-center gap-1.5 border-b border-black/[0.06] bg-white px-3 py-2">
         <button
           type="button"
           onClick={onBack}
-          className="inline-flex min-h-[30px] shrink-0 items-center gap-1 rounded-full bg-black/[0.05] px-2.5 py-1 text-xs font-semibold text-[#1D1D1F] hover:bg-black/[0.1] cursor-pointer"
+          className="inline-flex min-h-[30px] shrink-0 items-center gap-1 rounded-full bg-black/[0.06] px-2.5 py-1 text-xs font-semibold text-[#1D1D1F] hover:bg-black/[0.1] cursor-pointer"
         >
           <ArrowLeft className="h-3.5 w-3.5" />
           Opzioni
@@ -352,51 +371,40 @@ export function TripJourneyView({
         <div className="flex flex-1 items-center gap-1 overflow-x-auto no-scrollbar">
           {allOptions.slice(0, 6).map((opt) => {
             const active = opt.id === option.id;
+            const nTransfers = countTransfers(opt);
             return (
               <button
                 key={`sw-${opt.id}`}
                 type="button"
                 onClick={() => onSelectOption(opt)}
-                className={`tnum min-h-[30px] shrink-0 rounded-full px-2.5 py-1 text-xs font-semibold transition cursor-pointer ${
+                title={nTransfers === 0 ? 'Diretto' : `${nTransfers} cambi`}
+                className={`tnum min-h-[30px] shrink-0 rounded-full px-2.5 py-1 text-xs font-semibold transition cursor-pointer whitespace-nowrap ${
                   active
                     ? 'bg-[#1959EE] text-white'
                     : 'text-[#56585E] hover:bg-black/[0.05] hover:text-[#1D1D1F]'
                 }`}
               >
-                {formatDurationCompact(opt.totalDurationSec)}
+                {formatDurationCompact(opt.totalDurationSec)} ({nTransfers})
               </button>
             );
           })}
         </div>
       </div>
 
-      {/* Flat edge-to-edge sticky vehicle window scene (zero floating boxes/pills over art) */}
-      <div className="sticky top-[47px] z-10 border-b border-black/[0.06] bg-white">
-        <div className="relative flex h-[156px] sm:h-[172px] w-full flex-col items-center justify-end overflow-hidden pb-2.5">
-          {/* Horizontally Parallaxing Skyline */}
-          <div
-            aria-hidden="true"
-            className="pointer-events-none absolute inset-x-[-12%] top-0 bottom-7 opacity-35 transition-[background-position] duration-700 ease-out"
-            style={{
-              backgroundImage: 'url("/panorama.webp")',
-              backgroundRepeat: 'no-repeat',
-              backgroundSize: 'auto 100%',
-              backgroundPosition: `${steps.length > 1 ? (currentIdx * 100) / (steps.length - 1) : 50}% center`,
-              WebkitMaskImage: 'linear-gradient(90deg, transparent, black 14%, black 86%, transparent)',
-              maskImage: 'linear-gradient(90deg, transparent, black 14%, black 86%, transparent)',
-            }}
-          />
-
-          {/* Clean Transparent Vehicle Illustration */}
+      {/* Pure White Vehicle Scene (ZERO skyline/background, static on mobile, sticky on desktop) */}
+      <div className="border-b border-black/[0.06] bg-white md:sticky md:top-[47px] md:z-10">
+        <div className="flex h-[144px] sm:h-[164px] w-full flex-col items-center justify-center overflow-hidden px-4 py-2">
           {shownArt ? (
             <img
               key={shownArt.src}
               src={shownArt.src}
               alt={shownArt.label}
-              className="movia-ride relative z-[1] max-h-[104px] sm:max-h-[118px] w-[80%] object-contain object-bottom mix-blend-multiply"
+              className={`movia-ride max-h-[96px] sm:max-h-[112px] w-[78%] object-contain ${
+                shownArt.isJpgWhiteBg ? 'mix-blend-multiply' : ''
+              }`}
             />
           ) : (
-            <div className="relative z-[1] mb-3 flex h-14 w-14 items-center justify-center rounded-2xl bg-[#1959EE]/10 text-[#1959EE]">
+            <div className="mb-2 flex h-14 w-14 items-center justify-center rounded-2xl bg-[#1959EE]/10 text-[#1959EE]">
               {activeStep?.leg.mode === 'car' ? (
                 <Car className="h-7 w-7" />
               ) : (
@@ -405,13 +413,14 @@ export function TripJourneyView({
             </div>
           )}
 
-          {/* Single Flat Inline Caption (line badge + stop + time) */}
-          <div className="relative z-[2] mt-1 flex max-w-[94%] items-center gap-2 text-[12.5px]">
+          {/* Crisp Single-Row Caption: Logo + Service Number + Station + Platform */}
+          <div className="mt-1.5 flex max-w-full items-center gap-2 text-[12.5px]">
+            {activeOpLogo?.iconUrl && <OperatorBadge info={activeOpLogo} size="xs" />}
             <span
-              className="shrink-0 rounded-md px-2 py-0.5 text-[11px] font-bold text-white leading-tight"
+              className="shrink-0 rounded-md px-2 py-0.5 text-[12px] font-bold text-white leading-tight whitespace-nowrap"
               style={{ backgroundColor: activeAccent }}
             >
-              {activeStep?.badgeText || shownArt?.label || 'Percorso'}
+              {activeStep?.badgeText}
             </span>
             <span
               key={activeStep?.id}
@@ -419,22 +428,32 @@ export function TripJourneyView({
             >
               {activeStep?.title}
             </span>
-            <span className="shrink-0 tnum text-[11.5px] text-[#6E6E73]">
-              · {formatClockTime(option.departureMs)}–{formatClockTime(option.arrivalMs)}
-            </span>
+            {activeStep?.isTransit &&
+              !activeStep.isArrival &&
+              (activeStep.leg.platformLabel ||
+                activeStep.leg.confirmedPlatform ||
+                activeStep.leg.scheduledPlatform) && (
+                <PlatformBadge
+                  platformLabel={activeStep.leg.platformLabel}
+                  scheduledPlatform={activeStep.leg.scheduledPlatform}
+                  confirmedPlatform={activeStep.leg.confirmedPlatform}
+                  isPlatformConfirmed={activeStep.leg.isPlatformConfirmed}
+                  compact
+                />
+              )}
           </div>
         </div>
       </div>
 
-      {/* Flat Editorial Scroll-Synced Rail (no heavy card boxes around every stop) */}
+      {/* Flat Editorial Timeline with Prominent Train/Bus Numbers & Operator Logos */}
       <div
         ref={listRef}
-        className="relative mx-4 mt-5 pl-9"
+        className="relative mx-4 mt-4 pl-8"
         style={{ ['--progress' as string]: String(progress) }}
       >
         <div
           aria-hidden="true"
-          className="absolute left-[11px] top-3 bottom-3 w-[4px] -translate-x-1/2 rounded-full bg-[#D9E5FF]"
+          className="absolute left-[10px] top-3 bottom-3 w-[3px] -translate-x-1/2 rounded-full bg-[#D9E5FF]"
         >
           <span
             className="block w-full rounded-full transition-[height] duration-150"
@@ -444,12 +463,10 @@ export function TripJourneyView({
             }}
           />
           <i
-            className="absolute left-1/2 flex h-6 w-6 -translate-x-1/2 -translate-y-1/2 items-center justify-center rounded-full border-2 border-[#1D1D1F] bg-white text-[#1D1D1F] shadow-sm transition-[top] duration-150"
-            style={{
-              top: `${Math.round(progress * 100)}%`,
-            }}
+            className="absolute left-1/2 flex h-5 w-5 -translate-x-1/2 -translate-y-1/2 items-center justify-center rounded-full border-2 border-[#1D1D1F] bg-white text-[#1D1D1F] shadow-sm transition-[top] duration-150"
+            style={{ top: `${Math.round(progress * 100)}%` }}
           >
-            <MapPin className="h-3 w-3" />
+            <MapPin className="h-2.5 w-2.5" />
           </i>
         </div>
 
@@ -459,6 +476,15 @@ export function TripJourneyView({
             const delayInfo =
               step.isTransit && !step.isArrival
                 ? formatDelayBadge(step.leg.boardingDeltaSec ?? step.leg.delaySec)
+                : null;
+            const opLogo =
+              step.isTransit && step.leg.vehicleType
+                ? resolveOperatorLogo({
+                    vehicleType: step.leg.vehicleType,
+                    operator: step.leg.operator,
+                    line: step.leg.line,
+                    feedId: step.leg.source,
+                  })
                 : null;
             const canInspect = Boolean(
               step.isTransit &&
@@ -472,35 +498,59 @@ export function TripJourneyView({
                 key={step.id}
                 data-step-idx={i}
                 onClick={() => scrollToStep(i)}
-                className={`relative py-4 transition-opacity duration-200 cursor-pointer ${
-                  isCurrent ? 'opacity-100' : 'opacity-65 hover:opacity-100'
+                className={`relative py-3.5 transition-opacity duration-200 cursor-pointer ${
+                  isCurrent ? 'opacity-100' : 'opacity-70 hover:opacity-100'
                 }`}
               >
-                {/* Node dot on rail */}
                 <span
                   aria-hidden="true"
-                  className="absolute -left-[25px] top-5 h-3 w-3 -translate-x-1/2 rounded-full border-[2.5px] bg-white"
+                  className="absolute -left-[22px] top-5 h-2.5 w-2.5 -translate-x-1/2 rounded-full border-2 bg-white"
                   style={{ borderColor: isCurrent ? step.accent : '#1959EE' }}
                 />
 
-                <div className="flex flex-wrap items-center gap-2 text-[12px] font-semibold">
+                {/* Row 1: Clock + Operator Logo + Prominent Train/Bus Number + Platform + Delay */}
+                <div className="flex flex-wrap items-center gap-2">
                   {step.timeMs && (
-                    <time
-                      className="tnum rounded-lg px-2 py-0.5 text-[13px] font-bold transition-colors"
-                      style={{
-                        backgroundColor: isCurrent ? step.accent : '#EDF3FF',
-                        color: isCurrent ? '#FFFFFF' : '#1959EE',
-                      }}
-                    >
+                    <time className="tnum text-[15px] font-bold text-[#1D1D1F]">
                       {formatClockTime(step.timeMs)}
                     </time>
                   )}
-                  <span style={{ color: isCurrent ? step.accent : '#56585E' }}>
-                    {step.actionLabel}
-                  </span>
+
+                  {step.isTransit && !step.isArrival && (
+                    <span className="inline-flex items-center gap-1.5">
+                      {opLogo?.iconUrl && <OperatorBadge info={opLogo} size="xs" />}
+                      <span
+                        className="rounded-md px-2 py-0.5 text-[12px] font-extrabold text-white leading-tight whitespace-nowrap"
+                        style={{ backgroundColor: step.accent }}
+                      >
+                        {step.badgeText}
+                      </span>
+                    </span>
+                  )}
+
+                  {!step.isTransit && (
+                    <span className="text-[12px] font-semibold text-[#56585E]">
+                      {step.actionLabel}
+                    </span>
+                  )}
+
+                  {step.isTransit &&
+                    !step.isArrival &&
+                    (step.leg.platformLabel ||
+                      step.leg.confirmedPlatform ||
+                      step.leg.scheduledPlatform) && (
+                      <PlatformBadge
+                        platformLabel={step.leg.platformLabel}
+                        scheduledPlatform={step.leg.scheduledPlatform}
+                        confirmedPlatform={step.leg.confirmedPlatform}
+                        isPlatformConfirmed={step.leg.isPlatformConfirmed}
+                        compact
+                      />
+                    )}
+
                   {delayInfo && (
                     <span
-                      className={`text-[11px] font-semibold ${
+                      className={`text-[11.5px] font-semibold ${
                         delayInfo.tone === 'late' || delayInfo.tone === 'cancelled'
                           ? 'text-[#DC2626]'
                           : delayInfo.tone === 'early'
@@ -511,32 +561,21 @@ export function TripJourneyView({
                       {delayInfo.label}
                     </span>
                   )}
-                  {step.isTransit &&
-                    !step.isArrival &&
-                    (step.leg.platformLabel || step.leg.confirmedPlatform || step.leg.scheduledPlatform) && (
-                      <PlatformBadge
-                        platformLabel={step.leg.platformLabel}
-                        scheduledPlatform={step.leg.scheduledPlatform}
-                        confirmedPlatform={step.leg.confirmedPlatform}
-                        isPlatformConfirmed={step.leg.isPlatformConfirmed}
-                        compact
-                      />
-                    )}
                 </div>
 
-                <h3
-                  className="mt-1.5 text-[18px] font-bold tracking-tight leading-snug transition-colors"
-                  style={{ color: isCurrent ? step.accent : '#111111' }}
-                >
+                {/* Row 2: Station Name */}
+                <h3 className="mt-1 text-[16.5px] font-bold tracking-tight text-[#1D1D1F] leading-snug">
                   {step.title}
                 </h3>
 
-                <p className="mt-1 text-[13px] leading-relaxed text-[#56585E]">
-                  <b className="text-[#111111]">{step.badgeText}.</b> {step.description}
+                {/* Row 3: Concise Copy */}
+                <p className="mt-0.5 text-[12.5px] leading-snug text-[#56585E]">
+                  {step.description}
                 </p>
 
+                {/* Row 4: Quiet Actions */}
                 {step.isTransit && !step.isArrival && (canInspect || onAddReminder) && (
-                  <div className="mt-3 flex flex-wrap items-center gap-2">
+                  <div className="mt-2.5 flex items-center gap-2">
                     {canInspect && (
                       <button
                         type="button"
@@ -544,47 +583,41 @@ export function TripJourneyView({
                           e.stopPropagation();
                           onInspectLegVehicle?.(step.leg);
                         }}
-                        className="inline-flex items-center gap-1.5 rounded-full bg-[#1959EE] px-3 py-1.5 text-[11.5px] font-semibold text-white hover:bg-[#0F45C7] transition cursor-pointer"
+                        className="inline-flex items-center gap-1.5 rounded-full bg-[#1959EE] px-3 py-1 text-[11.5px] font-semibold text-white hover:bg-[#0F45C7] transition cursor-pointer"
                       >
                         {step.leg.vehicleId ? (
-                          <Radio className="h-3.5 w-3.5 animate-pulse" />
+                          <Radio className="h-3 w-3 animate-pulse" />
                         ) : (
-                          <Navigation className="h-3.5 w-3.5" />
+                          <Navigation className="h-3 w-3" />
                         )}
-                        {step.leg.vehicleId ? 'Segui mezzo live' : 'Vedi corsa'}
+                        {step.leg.vehicleId ? 'Segui live' : 'Vedi corsa'}
                       </button>
                     )}
-                    {onAddReminder && (() => {
-                      const depMs = step.leg.departureMs;
-                      if (typeof depMs !== 'number' || depMs <= Date.now() + 60_000) return null;
-                      return (
-                        <button
-                          type="button"
-                          onClick={(e) => {
-                            e.stopPropagation();
-                            onAddReminder({
-                              id: `trip-${option.id}-${i}`,
-                              line: step.leg.line || step.badgeText,
-                              destination: step.leg.headsign || step.leg.toName,
-                              stopName: step.leg.fromName,
-                              targetMs: depMs,
-                              notifyBeforeMin: 5,
-                            });
-                          }}
-                          className="inline-flex items-center gap-1.5 rounded-full border border-black/[0.08] bg-white px-3 py-1.5 text-[11.5px] font-semibold text-[#1D1D1F] hover:bg-black/[0.04] transition cursor-pointer"
-                        >
-                          <Bell className="h-3.5 w-3.5 text-amber-600" />
-                          Avvisa
-                        </button>
-                      );
-                    })()}
-                  </div>
-                )}
-
-                {step.isTransit && !step.isArrival && step.leg.vehicleType && (
-                  <div className="mt-2 flex items-center gap-1.5 text-[11px] font-medium text-[#8E8E93]">
-                    <VehicleGlyph type={step.leg.vehicleType} className="h-3.5 w-3.5" />
-                    <span>{step.leg.operator || step.leg.vehicleType}</span>
+                    {onAddReminder &&
+                      (() => {
+                        const depMs = step.leg.departureMs;
+                        if (typeof depMs !== 'number' || depMs <= Date.now() + 60_000) return null;
+                        return (
+                          <button
+                            type="button"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              onAddReminder({
+                                id: `trip-${option.id}-${i}`,
+                                line: step.leg.line || step.badgeText,
+                                destination: step.leg.headsign || step.leg.toName,
+                                stopName: step.leg.fromName,
+                                targetMs: depMs,
+                                notifyBeforeMin: 5,
+                              });
+                            }}
+                            className="inline-flex items-center gap-1 rounded-full border border-black/[0.08] bg-white px-2.5 py-1 text-[11.5px] font-medium text-[#1D1D1F] hover:bg-black/[0.04] transition cursor-pointer"
+                          >
+                            <Bell className="h-3 w-3 text-amber-600" />
+                            Avvisa
+                          </button>
+                        );
+                      })()}
                   </div>
                 )}
               </li>

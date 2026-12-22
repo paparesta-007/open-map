@@ -15,6 +15,7 @@ import {
 import gsap from 'gsap';
 import { ScrollTrigger } from 'gsap/ScrollTrigger';
 import MoviaJourney, { Network } from './MoviaJourney';
+import { MoviaMiniMap } from './MoviaMiniMap';
 import MoviaOperators from './MoviaOperators';
 import { Arrivals, Doors } from './MoviaScrollScenes';
 import { API_HTTP_BASE } from '../../hooks/useStopArrivals';
@@ -397,6 +398,7 @@ export function MoviaLanding({ onNavigate }: { onNavigate: (to: string) => void 
       </section>
 
       <MoviaJourney />
+      <MoviaMiniMap />
       <Planner />
       <Network />
       <MoviaOperators />

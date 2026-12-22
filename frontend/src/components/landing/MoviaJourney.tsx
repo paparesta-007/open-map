@@ -244,13 +244,9 @@ export default function MoviaJourney() {
           </div>
 
           <div className="relative flex w-full flex-1 flex-col items-center justify-end min-h-[240px]">
-            <div
-              className="skyline"
-              style={{ backgroundPosition: `${(current * 100) / (stops.length - 1)}% center` }}
-            />
             <img
               key={stop.line}
-              className="ride mix-blend-multiply"
+              className="ride"
               src={`/${stop.image}.webp`}
               alt={stop.line}
             />

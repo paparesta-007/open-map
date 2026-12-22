@@ -1061,7 +1061,9 @@ export function TripPlannerPanel({
           )}
         </div>
 
-        {/* Unified Controls Row: Timing on left, Sort on right */}
+        {/* Unified Controls Row: hidden while inspecting a route itinerary for extra vertical space */}
+        {!detailOption && (
+        <>
         <div className="mt-2 flex items-center justify-between gap-2 text-xs">
           <select
             value={timingMode}
@@ -1149,6 +1151,8 @@ export function TripPlannerPanel({
             </div>
           );
         })()}
+        </>
+        )}
 
       </div>
 

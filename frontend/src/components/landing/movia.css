@@ -1119,11 +1119,12 @@ article:last-child .sample {
     margin-top: 20px;
   }
   .window-scene {
-    top: 0;
-    height: var(--scene-height);
-    z-index: 3;
+    position: static;
+    height: auto;
+    z-index: 1;
     background: white;
-    box-shadow: 0 18px 20px white;
+    box-shadow: none;
+    margin-bottom: 24px;
   }
   .skyline {
     inset: 0 -6% 9%;
