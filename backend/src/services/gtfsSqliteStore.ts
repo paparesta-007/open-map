@@ -2272,6 +2272,178 @@ export class GtfsSqliteStore {
   }
 
   /**
+   * Fast A2 SQLite 2-transfer bridge: finds trips in a feed that connect any stop in
+   * `fromStopIds` to any stop in `toStopIds` (board before alight) inside `[minSec, maxSec]`.
+   * Runs purely on `st_pattern_stops` + `st_trip_patterns` (<15 ms, zero heap bloat).
+   */
+  findConnectingPatternTrips(
+    feedId: string,
+    fromStopIds: string[],
+    toStopIds: string[],
+    minSec: number,
+    maxSec: number,
+    activeServiceIds?: Set<string> | null,
+    maxResults = 8,
+  ): Array<{
+    tripId: string;
+    routeId: string;
+    shortName: string;
+    longName: string;
+    routeType?: number;
+    headsign: string;
+    shapeId: string;
+    boardStopId: string;
+    boardSeq: number;
+    boardSec: number;
+    alightStopId: string;
+    alightSeq: number;
+    alightSec: number;
+  }> {
+    const entry = this.getEntry(feedId);
+    if (!entry || entry.stopTimesVersion !== 2 || fromStopIds.length === 0 || toStopIds.length === 0) {
+      return [];
+    }
+    try {
+      const fSlice = fromStopIds.slice(0, 18);
+      const tSlice = toStopIds.slice(0, 18);
+      const stopRidStmt = this.getStmt(entry, 'stop_rid_by_id', 'SELECT rowid FROM stops WHERE stop_id = ?');
+      const fromMap = new Map<number, string>();
+      for (const sid of fSlice) {
+        const r = stopRidStmt.get(sid) as { rowid: number } | undefined;
+        if (r) fromMap.set(r.rowid, sid);
+      }
+      const toMap = new Map<number, string>();
+      for (const sid of tSlice) {
+        const r = stopRidStmt.get(sid) as { rowid: number } | undefined;
+        if (r) toMap.set(r.rowid, sid);
+      }
+      if (fromMap.size === 0 || toMap.size === 0) return [];
+
+      const fromRids = Array.from(fromMap.keys());
+      const toRids = Array.from(toMap.keys());
+      const fPh = fromRids.map(() => '?').join(',');
+      const tPh = toRids.map(() => '?').join(',');
+
+      const matchedPats = entry.db
+        .prepare(
+          `SELECT a.pattern_id, a.stop_rid AS from_rid, a.seq AS from_seq, a.delta_sec AS from_delta,
+                  b.stop_rid AS to_rid, b.seq AS to_seq, b.delta_sec AS to_delta
+           FROM st_pattern_stops a
+           JOIN st_pattern_stops b ON b.pattern_id = a.pattern_id AND b.stop_idx > a.stop_idx
+           WHERE a.stop_rid IN (${fPh}) AND b.stop_rid IN (${tPh})
+             AND a.delta_sec IS NOT NULL AND b.delta_sec IS NOT NULL
+           LIMIT 120`,
+        )
+        .all(...fromRids, ...toRids) as Array<{
+        pattern_id: number;
+        from_rid: number;
+        from_seq: number;
+        from_delta: number;
+        to_rid: number;
+        to_seq: number;
+        to_delta: number;
+      }>;
+      if (matchedPats.length === 0) return [];
+
+      const patIds = Array.from(new Set(matchedPats.map((p) => p.pattern_id)));
+      const patPh = patIds.map(() => '?').join(',');
+      const patToPairs = new Map<number, typeof matchedPats>();
+      for (const p of matchedPats) {
+        let list = patToPairs.get(p.pattern_id);
+        if (!list) {
+          list = [];
+          patToPairs.set(p.pattern_id, list);
+        }
+        list.push(p);
+      }
+
+      const tripRows = entry.db
+        .prepare(
+          `SELECT tp.pattern_id, tp.start_sec, t.trip_id, t.route_id, t.service_id, t.headsign, t.shape_id,
+                  r.short_name, r.long_name, r.route_type
+           FROM st_trip_patterns tp
+           JOIN trips t ON t.rowid = tp.trip_rid
+           LEFT JOIN routes r ON r.route_id = t.route_id
+           WHERE tp.pattern_id IN (${patPh}) AND tp.end_sec >= ? AND tp.start_sec <= ?
+           ORDER BY tp.start_sec ASC
+           LIMIT 240`,
+        )
+        .all(...patIds, Math.floor(minSec), Math.ceil(maxSec)) as Array<{
+        pattern_id: number;
+        start_sec: number;
+        trip_id: string;
+        route_id: string;
+        service_id: string | null;
+        headsign: string;
+        shape_id: string;
+        short_name: string | null;
+        long_name: string | null;
+        route_type: number | null;
+      }>;
+
+      const bestByPairRoute = new Map<
+        string,
+        {
+          tripId: string;
+          routeId: string;
+          shortName: string;
+          longName: string;
+          routeType?: number;
+          headsign: string;
+          shapeId: string;
+          boardStopId: string;
+          boardSeq: number;
+          boardSec: number;
+          alightStopId: string;
+          alightSeq: number;
+          alightSec: number;
+        }
+      >();
+
+      for (const tr of tripRows) {
+        if (activeServiceIds && activeServiceIds.size > 0 && tr.service_id && !activeServiceIds.has(tr.service_id)) {
+          continue;
+        }
+        const pairs = patToPairs.get(tr.pattern_id);
+        if (!pairs) continue;
+        for (const p of pairs) {
+          const boardSec = tr.start_sec + p.from_delta;
+          const alightSec = tr.start_sec + p.to_delta;
+          if (boardSec < minSec || boardSec > maxSec || alightSec <= boardSec + 45) continue;
+          const boardStopId = fromMap.get(p.from_rid);
+          const alightStopId = toMap.get(p.to_rid);
+          if (!boardStopId || !alightStopId || boardStopId === alightStopId) continue;
+          const comboKey = `${boardStopId}|${alightStopId}|${tr.route_id}`;
+          const prev = bestByPairRoute.get(comboKey);
+          if (!prev || alightSec < prev.alightSec) {
+            bestByPairRoute.set(comboKey, {
+              tripId: tr.trip_id,
+              routeId: tr.route_id,
+              shortName: tr.short_name || tr.route_id,
+              longName: tr.long_name || '',
+              routeType: tr.route_type ?? undefined,
+              headsign: tr.headsign,
+              shapeId: tr.shape_id,
+              boardStopId,
+              boardSeq: p.from_seq,
+              boardSec,
+              alightStopId,
+              alightSeq: p.to_seq,
+              alightSec,
+            });
+          }
+        }
+      }
+
+      return Array.from(bestByPairRoute.values())
+        .sort((a, b) => a.alightSec - b.alightSec)
+        .slice(0, maxResults);
+    } catch {
+      return [];
+    }
+  }
+
+  /**
    * Returns a zero-bloat (~50 KB) CompactGtfsIndex-compatible view backed directly by SQLite
    * cached prepared statements + R-Tree spatial queries, allowing `computeStopArrivals` to run
    * 100% off disk without loading 100+ MB feeds into `staticCache` V8 heap.

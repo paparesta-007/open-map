@@ -1,0 +1,201 @@
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { GtfsSqliteStore } from '../services/gtfsSqliteStore.js';
+import { TripPlannerService } from '../services/tripPlannerService.js';
+import { InMemorySpatialStore } from '../store/spatialStore.js';
+import type { TripOption } from '../types.js';
+import type { CompactGtfsIndex } from '../utils/gtfsParser.js';
+
+describe('Routing optimization (Q1 2-transfer SQLite, S5 dedup, M1 Park&Ride, M2 Sharing+Transit, tolls)', () => {
+  const tmpDirs: string[] = [];
+
+  afterEach(() => {
+    while (tmpDirs.length > 0) {
+      fs.rmSync(tmpDirs.pop()!, { recursive: true, force: true });
+    }
+  });
+
+  it('finds connecting middle trips across A2 SQLite patterns (Q1)', async () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'gtfs-q1-'));
+    tmpDirs.push(dir);
+    const store = new GtfsSqliteStore({ cacheDir: dir, enabled: true });
+
+    const idx: CompactGtfsIndex = {
+      routes: new Map([['M1', { shortName: 'M1', longName: 'Fermi - Bengasi', routeType: 1 }]]),
+      stops: new Map([
+        ['A', { name: 'Fermi', lat: 45.076, lon: 7.581 }],
+        ['B', { name: 'Porta Susa', lat: 45.072, lon: 7.665 }],
+        ['C', { name: 'Porta Nuova', lat: 45.062, lon: 7.678 }],
+        ['D', { name: 'Lingotto', lat: 45.032, lon: 7.663 }],
+      ]),
+      trips: new Map([
+        ['M1_T1', { routeId: 'M1', headsign: 'Bengasi', shapeId: '', directionId: 0, serviceId: 'SVC' }],
+        ['M1_T2', { routeId: 'M1', headsign: 'Bengasi', shapeId: '', directionId: 0, serviceId: 'SVC' }],
+      ]),
+      routeFallbackTrips: new Map(),
+      shapes: new Map(),
+      agencyTimezone: 'Europe/Rome',
+      calendar: new Map([
+        ['SVC', { days: [true, true, true, true, true, true, true], startDate: '20260101', endDate: '20261231' }],
+      ]),
+      createdAt: Date.now(),
+    };
+    const url = 'https://example.com/q1.zip';
+    await store.saveCompactIndex('torino-q1', url, idx);
+
+    const Database = (await import('better-sqlite3')).default;
+    const keyDir = fs.readdirSync(dir).find((d) => d.startsWith('url_'))!;
+    const dbPath = path.join(dir, keyDir, 'gtfs.sqlite');
+    const raw = new Database(dbPath);
+    raw.exec(`
+      CREATE TABLE stop_times (trip_id TEXT NOT NULL, stop_id TEXT NOT NULL, seq INTEGER NOT NULL, arrival_sec INTEGER);
+      INSERT INTO stop_times VALUES
+        ('M1_T1', 'A', 1, 32400), ('M1_T1', 'B', 2, 32880), ('M1_T1', 'C', 3, 33120), ('M1_T1', 'D', 4, 33480),
+        ('M1_T2', 'A', 1, 33000), ('M1_T2', 'B', 2, 33480), ('M1_T2', 'C', 3, 33720), ('M1_T2', 'D', 4, 34080);
+      UPDATE meta SET value = '1' WHERE key = 'stopTimesReady';
+      UPDATE meta SET value = '1' WHERE key = 'stopTimesSchemaVersion';
+    `);
+    raw.close();
+
+    store.compactV1FileToV2(dbPath);
+    const hits = store.findConnectingPatternTrips('torino-q1', ['B'], ['D'], 32700, 34000, new Set(['SVC']), 5);
+    expect(hits.length).toBeGreaterThanOrEqual(1);
+    expect(hits[0].tripId).toBe('M1_T1');
+    expect(hits[0].boardStopId).toBe('B');
+    expect(hits[0].alightStopId).toBe('D');
+    expect(hits[0].boardSec).toBe(32880);
+    expect(hits[0].alightSec).toBe(33480);
+
+    // Reverse direction (D -> B) must return empty because stop_idx must increase
+    const rev = store.findConnectingPatternTrips('torino-q1', ['D'], ['B'], 32700, 34500, new Set(['SVC']), 5);
+    expect(rev).toEqual([]);
+    store.closeAll();
+  });
+
+  it('coalesces concurrent planTrip calls (S5) and synthesizes Sharing+Transit (M2) and Park&Ride (M1)', async () => {
+    const now = Date.now();
+    const transitOpt: TripOption = {
+      id: 'transit-0-M1',
+      modeSummary: 'transit',
+      title: 'M1 (Diretto)',
+      subtitle: 'Porta Nuova → Lingotto',
+      totalDurationSec: 1800,
+      totalDistanceMeters: 5200,
+      walkingDistanceMeters: 1500,
+      transfers: 0,
+      departureMs: now,
+      arrivalMs: now + 1800 * 1000,
+      estimatedCostEur: 1.9,
+      co2Grams: 180,
+      hasLiveData: true,
+      tags: ['direct', 'live'],
+      legs: [
+        {
+          mode: 'walk',
+          fromName: 'Origine',
+          toName: 'Porta Nuova',
+          fromLat: 45.075,
+          fromLon: 7.678,
+          toLat: 45.062,
+          toLon: 7.678,
+          distanceMeters: 1450,
+          durationSec: 1098,
+          departureMs: now,
+          arrivalMs: now + 1098 * 1000,
+          shape: [[45.075, 7.678], [45.062, 7.678]],
+        },
+        {
+          mode: 'transit',
+          vehicleType: 'metro',
+          line: 'M1',
+          operator: 'GTT',
+          source: 'torino-gtt',
+          fromName: 'Porta Nuova',
+          toName: 'Lingotto',
+          fromLat: 45.062,
+          fromLon: 7.678,
+          toLat: 45.032,
+          toLon: 7.663,
+          distanceMeters: 3750,
+          durationSec: 702,
+          departureMs: now + 1098 * 1000,
+          arrivalMs: now + 1800 * 1000,
+          shape: [[45.062, 7.678], [45.032, 7.663]],
+        },
+      ],
+    };
+
+    const queryTransitItineraries = vi.fn(async () => {
+      await new Promise((r) => setTimeout(r, 25));
+      return [transitOpt];
+    });
+
+    const planner = new TripPlannerService({
+      store: new InMemorySpatialStore(),
+      routeService: { queryTransitItineraries } as any,
+      airportService: {} as any,
+      fuelPriceService: { findNearestStation: () => undefined } as any,
+      gbfsService: {
+        getMicromobilityInBounds: async () => ({
+          total: 1,
+          systems: [],
+          items: [
+            {
+              id: 'lime:s1',
+              systemId: 'lime-to',
+              operator: 'Lime',
+              brandKey: 'lime',
+              city: 'Torino',
+              category: 'scooter',
+              name: 'Lime #1',
+              lat: 45.0745,
+              lon: 7.6782,
+              batteryPct: 82,
+              rangeMeters: 20000,
+              freeBikes: null,
+              freeDocks: null,
+              capacity: null,
+            },
+          ],
+        }),
+      } as any,
+      parkingService: {
+        getParkingsInBounds: () => ({
+          total: 1,
+          sources: {},
+          parkings: [
+            {
+              id: 'pk-pn',
+              source: 'torino-5t',
+              name: 'Parcheggio Porta Nuova',
+              city: 'Torino',
+              lat: 45.0628,
+              lon: 7.6775,
+              freeSpots: 54,
+              occupiedSpots: 146,
+              totalSpots: 200,
+              occupancyPct: 73,
+              availability: 'ok',
+            },
+          ],
+        }),
+      } as any,
+      allowRemoteOsrm: false,
+    });
+
+    const from = { lat: 45.075, lon: 7.678, name: 'Origine' };
+    const to = { lat: 45.032, lon: 7.663, name: 'Lingotto' };
+    const [p1, p2] = await Promise.all([
+      planner.planTrip(from, to, { departureMs: now }),
+      planner.planTrip(from, to, { departureMs: now, sort: 'cheapest' }),
+    ]);
+
+    // In-flight deduplication coalesced both concurrent calls into 1 transit search
+    expect(queryTransitItineraries).toHaveBeenCalledTimes(1);
+    expect(p1.options.some((o) => o.id.startsWith('sharing-transit-'))).toBe(true);
+    expect(p1.options.some((o) => o.id.startsWith('park-ride-'))).toBe(true);
+    expect(p2.appliedSort).toBe('cheapest');
+  });
+});

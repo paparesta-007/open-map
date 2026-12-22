@@ -3182,12 +3182,30 @@ export class RouteService {
 
     if (nearOrigin.length === 0 || nearDest.length === 0) return [];
 
-    // Fetch live Viaggiatreno station hints (delays, binary, cancellations) ONLY when planning near/before now (never for future dates > 5h ahead)
+    // Per-query cache combining in-RAM staticCache + lazy SQLite views so evicted feeds on 1 GB VMs never drop transfers (S4)
+    const lazyIdxCache = new Map<string, CompactGtfsIndex | null>();
+    const getIndexForFeed = (feedId: string, cfg?: TransitFeedConfig): CompactGtfsIndex | undefined => {
+      const mem = this.staticCache.get(feedId);
+      if (mem) return mem;
+      if (lazyIdxCache.has(feedId)) return lazyIdxCache.get(feedId) ?? undefined;
+      if (this.sqliteStore.enabled) {
+        const effCfg = cfg ?? this.feedsById.get(feedId);
+        const view = this.sqliteStore.createLazyIndexView(feedId, effCfg?.staticGtfsUrl);
+        lazyIdxCache.set(feedId, view);
+        return view ?? undefined;
+      }
+      lazyIdxCache.set(feedId, null);
+      return undefined;
+    };
+
+    // Fetch live Viaggiatreno station hints with strict 750ms cap & max 2 stations/side (S2)
     const isLiveQueryWindow = effectiveDepMs <= Date.now() + 5 * 3600_000;
     const railHintsByStopName = new Map<string, Map<string, ViaggiatrenoTrainHint>>();
+    const hasOriginRail = nearOrigin.some((s) => s.vehicleType === 'train');
     if (
       isLiveQueryWindow &&
       this.allowViaggiatreno &&
+      (hasOriginRail || straightDistM >= 4_500) &&
       from.lat >= 35 &&
       from.lat <= 48 &&
       from.lon >= 6 &&
@@ -3195,23 +3213,29 @@ export class RouteService {
     ) {
       const originRailNames = new Set<string>();
       for (const st of nearOrigin) {
-        if (st.vehicleType === 'train' && originRailNames.size < 4) {
+        if (st.vehicleType === 'train' && originRailNames.size < 2) {
           originRailNames.add(st.stopName);
         }
       }
       const destRailNames = new Set<string>();
       for (const st of nearDest) {
-        if (st.vehicleType === 'train' && destRailNames.size < 4) {
+        if (st.vehicleType === 'train' && destRailNames.size < 2) {
           destRailNames.add(st.stopName);
         }
       }
       const railNames = new Set<string>([...originRailNames, ...destRailNames]);
-      await Promise.all(
-        Array.from(railNames).map(async (stName) => {
-          const hints = await this.viaggiatreno.getStationTrainHints(stName).catch(() => new Map());
-          if (hints.size > 0) railHintsByStopName.set(stName, hints);
-        }),
-      );
+      if (railNames.size > 0) {
+        await raceWithTimeout(
+          Promise.all(
+            Array.from(railNames).map(async (stName) => {
+              const hints = await this.viaggiatreno.getStationTrainHints(stName).catch(() => new Map());
+              if (hints.size > 0) railHintsByStopName.set(stName, hints);
+            }),
+          ),
+          750,
+          [],
+        );
+      }
     }
 
     let windowEndMs =
@@ -3298,6 +3322,23 @@ export class RouteService {
       return true;
     };
 
+    // Build live vehicles index ONCE per query instead of scanning all vehicles per feed (S4)
+    const vehiclesByFeedAndTrip = new Map<string, Map<string, VehicleRecord>>();
+    for (const v of this.store.queryBBox(
+      { minLat: -90, maxLat: 90, minLon: -180, maxLon: 180 },
+      ['train', 'metro', 'tram', 'bus', 'ship'],
+      60_000,
+    )) {
+      if (!v.meta?.tripId) continue;
+      const vFeed = v.meta.source || v.id.split(':')[0];
+      let map = vehiclesByFeedAndTrip.get(vFeed);
+      if (!map) {
+        map = new Map<string, VehicleRecord>();
+        vehiclesByFeedAndTrip.set(vFeed, map);
+      }
+      map.set(v.meta.tripId, v);
+    }
+
     const collectWindowHits = async (
       stops: Array<MapStopPin & { distanceMeters: number }>,
       minMs: number,
@@ -3372,16 +3413,7 @@ export class RouteService {
           }
         }
 
-        const vehiclesByTrip = new Map<string, VehicleRecord>();
-        for (const v of this.store.queryBBox(
-          { minLat: -90, maxLat: 90, minLon: -180, maxLon: 180 },
-          ['train', 'metro', 'tram', 'bus', 'ship'],
-          60_000,
-        )) {
-          if (v.meta?.tripId && (v.meta.source || v.id.split(':')[0]) === feedId) {
-            vehiclesByTrip.set(v.meta.tripId, v);
-          }
-        }
+        const vehiclesByTrip = vehiclesByFeedAndTrip.get(feedId) ?? new Map<string, VehicleRecord>();
 
         // Static stop_times + RT overlay (spanning today and tomorrow when overnight windows cross midnight)
         const stopSet = new Set(
@@ -3633,8 +3665,9 @@ export class RouteService {
       alightScheduledMs?: number,
       alightDelaySec?: number,
       boardLiveNote?: string,
+      allowNetworkSnap = true,
     ): Promise<TripLeg> => {
-      const idx = this.staticCache.get(board.feedId);
+      const idx = getIndexForFeed(board.feedId, board.cfg);
       const batchMap = await this.loadBatchTripStopTimes(board.cfg, new Set([board.tripId]));
       const stopRows = batchMap.get(board.tripId) ?? [];
 
@@ -3692,21 +3725,35 @@ export class RouteService {
                 { lat: alightLat, lon: alightLon },
               ];
         const snapKey = `plan:${board.feedId}:${board.vehicleType}:${board.line}:${board.stop.stopId}:${alightLat.toFixed(4)},${alightLon.toFixed(4)}`;
-        const snapTimeoutMs = isRail ? 2600 : 1200;
-        const snapped = await Promise.race([
-          this.routeGeometry
+        const cachedShape = this.routeGeometry.getCachedShape(snapKey);
+        if (cachedShape && cachedShape.length >= 2) {
+          shape = cachedShape;
+        } else if (allowNetworkSnap) {
+          const snapTimeoutMs = isRail ? 950 : 650;
+          const snapped = await Promise.race([
+            this.routeGeometry
+              .snapStopsToNetwork(snapKey, board.vehicleType, waypoints, {
+                allowSegmentedFallback: isRail,
+                maxWaypoints: isRail ? 10 : 12,
+                timeoutMs: snapTimeoutMs,
+              })
+              .catch(() => [] as Array<[number, number]>),
+            new Promise<Array<[number, number]>>((resolve) =>
+              setTimeout(() => resolve([]), snapTimeoutMs + 120),
+            ),
+          ]);
+          if (snapped.length >= 2) {
+            shape = snapped;
+          }
+        } else {
+          // Non-blocking warm-up so subsequent views get snapped geometry in 0ms (S1)
+          void this.routeGeometry
             .snapStopsToNetwork(snapKey, board.vehicleType, waypoints, {
-              allowSegmentedFallback: isRail,
-              maxWaypoints: isRail ? 12 : 14,
-              timeoutMs: snapTimeoutMs,
+              allowSegmentedFallback: false,
+              maxWaypoints: 10,
+              timeoutMs: 900,
             })
-            .catch(() => [] as Array<[number, number]>),
-          new Promise<Array<[number, number]>>((resolve) =>
-            setTimeout(() => resolve([]), snapTimeoutMs + 150),
-          ),
-        ]);
-        if (snapped.length >= 2) {
-          shape = snapped;
+            .catch(() => undefined);
         }
       }
       if (shape.length < 2 && intermediateStops.length >= 2) {
@@ -3865,7 +3912,7 @@ export class RouteService {
     for (const o of originHits) {
       const walkStart = estimateWalkMetrics(from.lat, from.lon, o.stop.lat, o.stop.lon);
       const walkStartAcc = estimateStationEndpointAccess({
-        index: this.staticCache.get(o.feedId),
+        index: getIndexForFeed(o.feedId, o.cfg),
         stopId: o.stop.stopId,
         stopName: o.stop.stopName,
         vehicleType: o.vehicleType,
@@ -3896,7 +3943,7 @@ export class RouteService {
         if (o.seq !== undefined && d.seq !== undefined && d.seq <= o.seq) continue;
         const walkEnd = estimateWalkMetrics(d.stop.lat, d.stop.lon, to.lat, to.lon);
         const walkEndAcc = estimateStationEndpointAccess({
-          index: this.staticCache.get(d.feedId),
+          index: getIndexForFeed(d.feedId, d.cfg),
           stopId: d.stop.stopId,
           stopName: d.stop.stopName,
           vehicleType: d.vehicleType,
@@ -4145,7 +4192,7 @@ export class RouteService {
       const outByStopId = new Map<string, OutReachNode[]>();
 
       for (const oHit of pickedOut) {
-        const idx = this.staticCache.get(oHit.feedId);
+        const idx = getIndexForFeed(oHit.feedId, oHit.cfg);
         const rows = this.tripStopTimesCache.get(`${oHit.feedId}:${oHit.tripId}`);
         if (!idx || !rows || rows.length < 2) continue;
         let boardIdx =
@@ -4210,7 +4257,7 @@ export class RouteService {
       >();
 
       for (const dHit of pickedIn) {
-        const idx = this.staticCache.get(dHit.feedId);
+        const idx = getIndexForFeed(dHit.feedId, dHit.cfg);
         const rows = this.tripStopTimesCache.get(`${dHit.feedId}:${dHit.tripId}`);
         if (!idx || !rows || rows.length < 2) continue;
         let alightIdx =
@@ -4269,8 +4316,8 @@ export class RouteService {
             if (transferDistM > (isRailConn ? 780 : 420)) continue;
 
             const transferAcc = estimateTransferPlatformAccess({
-              fromIndex: this.staticCache.get(outNode.oHit.feedId),
-              toIndex: this.staticCache.get(dHit.feedId),
+              fromIndex: getIndexForFeed(outNode.oHit.feedId, outNode.oHit.cfg),
+              toIndex: getIndexForFeed(dHit.feedId, dHit.cfg),
               fromStopId: outNode.stopId,
               toStopId: row.stopId,
               fromName: outNode.name,
@@ -4313,7 +4360,7 @@ export class RouteService {
 
             const majorHub =
               isRailConn &&
-              (isMajorRailStation(outNode.name, this.staticCache.get(outNode.oHit.feedId), outNode.stopId) ||
+              (isMajorRailStation(outNode.name, getIndexForFeed(outNode.oHit.feedId, outNode.oHit.cfg), outNode.stopId) ||
                 isMajorRailStation(sm.name, idx, row.stopId));
             // Allow tight transfers down to 1 min (60s) at the same station/nearby platforms and flag them with a warning banner;
             // only require >= 60s post-walk margin when a real street walk (>150m) separates the stops.
@@ -4360,7 +4407,7 @@ export class RouteService {
 
             const walkEnd = estimateWalkMetrics(dHit.stop.lat, dHit.stop.lon, to.lat, to.lon);
             const walkEndAcc = estimateStationEndpointAccess({
-              index: this.staticCache.get(dHit.feedId),
+              index: getIndexForFeed(dHit.feedId, dHit.cfg),
               stopId: dHit.stop.stopId,
               stopName: dHit.stop.stopName,
               vehicleType: dHit.vehicleType,
@@ -4372,7 +4419,7 @@ export class RouteService {
             const totalArrMs = dHit.timeMs + walkEndSec * 1000;
             if (arriveByMs !== undefined && totalArrMs > arriveByMs + 60_000) continue;
             const walkStartAcc = estimateStationEndpointAccess({
-              index: this.staticCache.get(outNode.oHit.feedId),
+              index: getIndexForFeed(outNode.oHit.feedId, outNode.oHit.cfg),
               stopId: outNode.oHit.stop.stopId,
               stopName: outNode.oHit.stop.stopName,
               vehicleType: outNode.oHit.vehicleType,
@@ -4541,7 +4588,7 @@ export class RouteService {
         const inGridBuckets = new Map<string, InReachNode[]>();
         for (const dHit of pickedIn) {
           if (dHit.vehicleType === 'train') continue;
-          const idxIn = this.staticCache.get(dHit.feedId);
+          const idxIn = getIndexForFeed(dHit.feedId, dHit.cfg);
           const rowsIn = this.tripStopTimesCache.get(`${dHit.feedId}:${dHit.tripId}`);
           if (!idxIn || !rowsIn || rowsIn.length < 2) continue;
           const alightIdxIn = rowsIn.findIndex((r) => r.stopId === dHit.stop.stopId);
@@ -4648,8 +4695,8 @@ export class RouteService {
 
           const w1Dist = haversineDistanceMeters(bestF.lat, bestF.lon, trainO.stop.lat, trainO.stop.lon);
           const railEntryAcc = estimateTransferPlatformAccess({
-            fromIndex: this.staticCache.get(bestF.oHit.feedId),
-            toIndex: this.staticCache.get(trainO.feedId),
+            fromIndex: getIndexForFeed(bestF.oHit.feedId, bestF.oHit.cfg),
+            toIndex: getIndexForFeed(trainO.feedId, trainO.cfg),
             fromStopId: bestF.stopId,
             toStopId: trainO.stop.stopId,
             fromName: bestF.name,
@@ -4670,8 +4717,8 @@ export class RouteService {
 
           const w2Dist = haversineDistanceMeters(trainD.stop.lat, trainD.stop.lon, bestE.lat, bestE.lon);
           const railExitAcc = estimateTransferPlatformAccess({
-            fromIndex: this.staticCache.get(trainD.feedId),
-            toIndex: this.staticCache.get(bestE.dHit.feedId),
+            fromIndex: getIndexForFeed(trainD.feedId, trainD.cfg),
+            toIndex: getIndexForFeed(bestE.dHit.feedId, bestE.dHit.cfg),
             fromStopId: trainD.stop.stopId,
             toStopId: bestE.stopId,
             fromName: trainD.stop.stopName,
@@ -4700,7 +4747,7 @@ export class RouteService {
                   : 'safe';
 
           const endWalkAcc = estimateStationEndpointAccess({
-            index: this.staticCache.get(bestE.dHit.feedId),
+            index: getIndexForFeed(bestE.dHit.feedId, bestE.dHit.cfg),
             stopId: bestE.dHit.stop.stopId,
             stopName: bestE.dHit.stop.stopName,
             vehicleType: bestE.dHit.vehicleType,
@@ -4709,7 +4756,7 @@ export class RouteService {
             direction: 'exit',
           });
           const startWalkAcc = estimateStationEndpointAccess({
-            index: this.staticCache.get(bestF.oHit.feedId),
+            index: getIndexForFeed(bestF.oHit.feedId, bestF.oHit.cfg),
             stopId: bestF.oHit.stop.stopId,
             stopName: bestF.oHit.stop.stopName,
             vehicleType: bestF.oHit.vehicleType,
@@ -4800,6 +4847,227 @@ export class RouteService {
             },
           });
           railBridgeAdded++;
+        }
+      }
+
+      // 2c. General 2-transfer RAPTOR bridge via A2 SQLite pattern intersection (Q1: Bus -> Metro -> Tram / 3-leg urban & regional)
+      if (
+        this.sqliteStore.enabled &&
+        bestDirectByLine.size < 3 &&
+        transferPlans.length < 6 &&
+        outByStopId.size > 0 &&
+        pickedIn.length > 0
+      ) {
+        try {
+          const outFeeds = new Map<string, OutReachNode[]>();
+          for (const nodes of outByStopId.values()) {
+            const best = nodes.reduce((a, b) => (a.arrMs < b.arrMs ? a : b));
+            let list = outFeeds.get(best.oHit.feedId);
+            if (!list) {
+              list = [];
+              outFeeds.set(best.oHit.feedId, list);
+            }
+            list.push(best);
+          }
+
+          const inBestByFeedStop = new Map<string, { dHit: SchedStopHit; stopId: string; name: string; lat: number; lon: number; boardMs: number; schedBoardMs: number; seq?: number }>();
+          for (const dHit of pickedIn) {
+            const idxIn = getIndexForFeed(dHit.feedId, dHit.cfg);
+            const rowsIn = this.tripStopTimesCache.get(`${dHit.feedId}:${dHit.tripId}`);
+            if (!idxIn || !rowsIn || rowsIn.length < 2) continue;
+            const alightIdxIn = rowsIn.findIndex((r) => r.stopId === dHit.stop.stopId);
+            if (alightIdxIn <= 0) continue;
+            const alightSecIn = rowsIn[alightIdxIn].arrivalSec;
+            for (let j = 0; j < alightIdxIn; j++) {
+              const r = rowsIn[j];
+              const smIn = idxIn.stops.get(r.stopId);
+              if (!smIn) continue;
+              const dSec =
+                alightSecIn !== undefined && r.arrivalSec !== undefined
+                  ? Math.max(60, alightSecIn - r.arrivalSec)
+                  : (alightIdxIn - j) * 90;
+              const sBoardMs = dHit.scheduledMs - dSec * 1000;
+              if (sBoardMs <= effectiveDepMs + 180_000) continue;
+              const k = `${dHit.feedId}|${r.stopId}`;
+              const prev = inBestByFeedStop.get(k);
+              if (!prev || sBoardMs > prev.schedBoardMs) {
+                inBestByFeedStop.set(k, {
+                  dHit,
+                  stopId: r.stopId,
+                  name: smIn.name,
+                  lat: smIn.lat,
+                  lon: smIn.lon,
+                  boardMs: sBoardMs + (dHit.delaySec ?? 0) * 1000,
+                  schedBoardMs: sBoardMs,
+                  seq: r.sequence,
+                });
+              }
+            }
+          }
+
+          const seenQ1 = new Set<string>();
+          for (const [feedId, outCandidates] of outFeeds) {
+            if (transferPlans.length >= 10) break;
+            const cfg = this.feedsById.get(feedId);
+            if (!cfg || !this.sqliteStore.hasDatabase(feedId, cfg.staticGtfsUrl)) continue;
+            const idxFeed = getIndexForFeed(feedId, cfg);
+            const inCandidates = Array.from(inBestByFeedStop.values())
+              .filter((n) => n.dHit.feedId === feedId)
+              .sort((a, b) => b.boardMs - a.boardMs)
+              .slice(0, 16);
+            if (inCandidates.length === 0) continue;
+
+            const topOut = outCandidates
+              .sort((a, b) => a.arrMs - b.arrMs)
+              .slice(0, 16);
+            const dayInfoQ1 = getZonedDayInfo(idxFeed?.agencyTimezone, effectiveDepMs);
+            const activeSvcs = this.sqliteStore.getActiveServiceIdsWithWeekdayFallback(
+              feedId,
+              dayInfoQ1.today,
+              dayInfoQ1.weekdayIdx,
+            );
+            const minSec = Math.max(0, Math.floor((Math.min(...topOut.map((o) => o.arrMs)) - dayInfoQ1.midnightEpochMs) / 1000) + 60);
+            const maxSec = Math.min(108_000, Math.ceil((Math.max(...inCandidates.map((n) => n.boardMs)) - dayInfoQ1.midnightEpochMs) / 1000) - 60);
+            if (maxSec <= minSec) continue;
+
+            const midTrips = this.sqliteStore.findConnectingPatternTrips(
+              feedId,
+              topOut.map((o) => o.stopId),
+              inCandidates.map((n) => n.stopId),
+              minSec,
+              maxSec,
+              activeSvcs,
+              6,
+            );
+
+            const outMap = new Map(topOut.map((o) => [o.stopId, o]));
+            const inMap = new Map(inCandidates.map((n) => [n.stopId, n]));
+            for (const mt of midTrips) {
+              const fNode = outMap.get(mt.boardStopId);
+              const eNode = inMap.get(mt.alightStopId);
+              if (!fNode || !eNode) continue;
+              if (mt.tripId === fNode.oHit.tripId || mt.tripId === eNode.dHit.tripId) continue;
+
+              const midBoardMs = dayInfoQ1.midnightEpochMs + mt.boardSec * 1000;
+              const midAlightMs = dayInfoQ1.midnightEpochMs + mt.alightSec * 1000;
+              const m1Sec = Math.round((midBoardMs - fNode.arrMs) / 1000) - 45;
+              const m2Sec = Math.round((eNode.boardMs - midAlightMs) / 1000) - 45;
+              if (m1Sec < 60 || m2Sec < 60 || m1Sec > 35 * 60 || m2Sec > 35 * 60) continue;
+
+              const classifiedMid = cfg.classify
+                ? cfg.classify(mt.shortName, mt.longName, mt.routeType)
+                : undefined;
+              const midLine = classifiedMid?.cleanRoute || mt.shortName;
+              const midType = classifiedMid?.type ?? cfg.defaultType;
+              const q1Key = `x2|${fNode.oHit.line}->${midLine}->${eNode.dHit.line}`;
+              if (seenQ1.has(q1Key)) continue;
+              seenQ1.add(q1Key);
+
+              const midBoardMeta = idxFeed?.stops.get(mt.boardStopId);
+              const midAlightMeta = idxFeed?.stops.get(mt.alightStopId);
+              if (!midBoardMeta || !midAlightMeta) continue;
+
+              const endWalkSec = estimateWalkMetrics(eNode.dHit.stop.lat, eNode.dHit.stop.lon, to.lat, to.lon).durationSec;
+              const startWalkSec = estimateWalkMetrics(from.lat, from.lon, fNode.oHit.stop.lat, fNode.oHit.stop.lon).durationSec;
+              const totArrMs = eNode.dHit.timeMs + endWalkSec * 1000;
+              if (arriveByMs !== undefined && totArrMs > arriveByMs + 60_000) continue;
+
+              const minM = Math.min(m1Sec, m2Sec);
+              const q1Status: TransferSyncStatus = minM < 180 ? 'at_risk' : minM < 300 ? 'tight' : 'safe';
+              transferPlans.push({
+                key: q1Key,
+                totalArrMs: totArrMs,
+                walkSecTotal: startWalkSec + 90 + endWalkSec,
+                transfers: 2,
+                isDirect: false,
+                oHit: fNode.oHit,
+                dHit: eNode.dHit,
+                coincidenceSummary: {
+                  status: q1Status,
+                  headline: `${fNode.oHit.line} → ${midLine} → ${eNode.dHit.line} (${Math.round(m1Sec / 60)}m / ${Math.round(m2Sec / 60)}m cambio)`,
+                  transfers: [
+                    {
+                      fromLine: fNode.oHit.line,
+                      toLine: midLine,
+                      stopName: fNode.name,
+                      scheduledMarginSec: m1Sec,
+                      liveMarginSec: m1Sec,
+                      walkSec: 45,
+                      status: m1Sec < 180 ? 'at_risk' : m1Sec < 300 ? 'tight' : 'safe',
+                    },
+                    {
+                      fromLine: midLine,
+                      toLine: eNode.dHit.line,
+                      stopName: eNode.name,
+                      scheduledMarginSec: m2Sec,
+                      liveMarginSec: m2Sec,
+                      walkSec: 45,
+                      status: m2Sec < 180 ? 'at_risk' : m2Sec < 300 ? 'tight' : 'safe',
+                    },
+                  ],
+                },
+                midBridge: {
+                  firstAlightLat: fNode.lat,
+                  firstAlightLon: fNode.lon,
+                  firstAlightName: fNode.name,
+                  firstAlightStopId: fNode.stopId,
+                  firstAlightMs: fNode.arrMs,
+                  firstAlightScheduledMs: fNode.schedArrMs,
+                  firstAlightDelaySec: fNode.delaySec,
+                  secondBoardHit: {
+                    ...eNode.dHit,
+                    stop: {
+                      stopId: eNode.stopId,
+                      stopName: eNode.name,
+                      feedId,
+                      vehicleType: eNode.dHit.vehicleType,
+                      lat: eNode.lat,
+                      lon: eNode.lon,
+                      distanceMeters: 0,
+                    },
+                    timeMs: eNode.boardMs,
+                    scheduledMs: eNode.schedBoardMs,
+                    seq: eNode.seq,
+                  },
+                  thirdRailBridge: {
+                    railBoardHit: {
+                      stop: {
+                        stopId: mt.boardStopId,
+                        stopName: midBoardMeta.name,
+                        stopCode: midBoardMeta.code,
+                        feedId,
+                        vehicleType: midType,
+                        lat: midBoardMeta.lat,
+                        lon: midBoardMeta.lon,
+                        distanceMeters: 0,
+                      },
+                      feedId,
+                      cfg,
+                      tripId: mt.tripId,
+                      routeId: mt.routeId,
+                      line: midLine,
+                      operator: cfg.operator,
+                      vehicleType: midType,
+                      headsign: mt.headsign,
+                      timeMs: midBoardMs,
+                      scheduledMs: midBoardMs,
+                      seq: mt.boardSeq,
+                      isLive: false,
+                      shapeId: mt.shapeId,
+                    },
+                    railAlightLat: midAlightMeta.lat,
+                    railAlightLon: midAlightMeta.lon,
+                    railAlightName: midAlightMeta.name,
+                    railAlightStopId: mt.alightStopId,
+                    railAlightMs: midAlightMs,
+                    railAlightScheduledMs: midAlightMs,
+                  },
+                },
+              });
+            }
+          }
+        } catch {
+          // Non-fatal: 0/1-transfer results remain intact
         }
       }
     }
@@ -4971,9 +5239,9 @@ export class RouteService {
       })
       .slice(0, options?.maxOptions ?? 16);
 
-    const results: TripOption[] = [];
-    for (let i = 0; i < chosen.length; i++) {
-      const c = chosen[i];
+    // Build all chosen options in PARALLEL; only top 3 perform blocking network snapping (S1)
+    const builtRaw = await Promise.all(chosen.map(async (c, i): Promise<TripOption | null> => {
+      const snapThis = i < 3;
       const legs: TripLeg[] = [];
       const firstWalk = makeWalkLeg(
         from.lat,
@@ -5002,21 +5270,49 @@ export class RouteService {
           c.dHit.scheduledMs,
           c.dHit.delaySec,
           c.boardingNote,
+          snapThis,
         );
         legs.push(transitLeg);
       } else if (c.midBridge?.thirdRailBridge) {
         const rb = c.midBridge.thirdRailBridge;
-        const leg1 = await buildTransitLeg(
-          c.oHit,
-          c.midBridge.firstAlightLat,
-          c.midBridge.firstAlightLon,
-          c.midBridge.firstAlightName,
-          c.midBridge.firstAlightStopId,
-          c.midBridge.firstAlightMs,
-          c.midBridge.firstAlightScheduledMs,
-          c.midBridge.firstAlightDelaySec,
-          c.boardingNote,
-        );
+        const [leg1, railLeg, leg3] = await Promise.all([
+          buildTransitLeg(
+            c.oHit,
+            c.midBridge.firstAlightLat,
+            c.midBridge.firstAlightLon,
+            c.midBridge.firstAlightName,
+            c.midBridge.firstAlightStopId,
+            c.midBridge.firstAlightMs,
+            c.midBridge.firstAlightScheduledMs,
+            c.midBridge.firstAlightDelaySec,
+            c.boardingNote,
+            snapThis,
+          ),
+          buildTransitLeg(
+            rb.railBoardHit,
+            rb.railAlightLat,
+            rb.railAlightLon,
+            rb.railAlightName,
+            rb.railAlightStopId,
+            rb.railAlightMs,
+            rb.railAlightScheduledMs,
+            rb.railAlightDelaySec,
+            undefined,
+            snapThis,
+          ),
+          buildTransitLeg(
+            c.midBridge.secondBoardHit,
+            c.dHit.stop.lat,
+            c.dHit.stop.lon,
+            c.dHit.stop.stopName,
+            c.dHit.stop.stopId,
+            c.dHit.timeMs,
+            c.dHit.scheduledMs,
+            c.dHit.delaySec,
+            undefined,
+            snapThis,
+          ),
+        ]);
         legs.push(leg1);
 
         const walkToRail = makeWalkLeg(
@@ -5033,17 +5329,6 @@ export class RouteService {
           walkToRail.arrivalMs = c.midBridge.firstAlightMs + walkToRail.durationSec * 1000;
           legs.push(walkToRail);
         }
-
-        const railLeg = await buildTransitLeg(
-          rb.railBoardHit,
-          rb.railAlightLat,
-          rb.railAlightLon,
-          rb.railAlightName,
-          rb.railAlightStopId,
-          rb.railAlightMs,
-          rb.railAlightScheduledMs,
-          rb.railAlightDelaySec,
-        );
         legs.push(railLeg);
 
         const walkFromRail = makeWalkLeg(
@@ -5060,30 +5345,34 @@ export class RouteService {
           walkFromRail.arrivalMs = rb.railAlightMs + walkFromRail.durationSec * 1000;
           legs.push(walkFromRail);
         }
-
-        const leg3 = await buildTransitLeg(
-          c.midBridge.secondBoardHit,
-          c.dHit.stop.lat,
-          c.dHit.stop.lon,
-          c.dHit.stop.stopName,
-          c.dHit.stop.stopId,
-          c.dHit.timeMs,
-          c.dHit.scheduledMs,
-          c.dHit.delaySec,
-        );
         legs.push(leg3);
       } else if (c.midBridge) {
-        const leg1 = await buildTransitLeg(
-          c.oHit,
-          c.midBridge.firstAlightLat,
-          c.midBridge.firstAlightLon,
-          c.midBridge.firstAlightName,
-          c.midBridge.firstAlightStopId,
-          c.midBridge.firstAlightMs,
-          c.midBridge.firstAlightScheduledMs,
-          c.midBridge.firstAlightDelaySec,
-          c.boardingNote,
-        );
+        const [leg1, leg2] = await Promise.all([
+          buildTransitLeg(
+            c.oHit,
+            c.midBridge.firstAlightLat,
+            c.midBridge.firstAlightLon,
+            c.midBridge.firstAlightName,
+            c.midBridge.firstAlightStopId,
+            c.midBridge.firstAlightMs,
+            c.midBridge.firstAlightScheduledMs,
+            c.midBridge.firstAlightDelaySec,
+            c.boardingNote,
+            snapThis,
+          ),
+          buildTransitLeg(
+            c.midBridge.secondBoardHit,
+            c.dHit.stop.lat,
+            c.dHit.stop.lon,
+            c.dHit.stop.stopName,
+            c.dHit.stop.stopId,
+            c.dHit.timeMs,
+            c.dHit.scheduledMs,
+            c.dHit.delaySec,
+            undefined,
+            snapThis,
+          ),
+        ]);
         legs.push(leg1);
 
         const midWalk = makeWalkLeg(
@@ -5100,17 +5389,6 @@ export class RouteService {
           midWalk.arrivalMs = c.midBridge.firstAlightMs + midWalk.durationSec * 1000;
           legs.push(midWalk);
         }
-
-        const leg2 = await buildTransitLeg(
-          c.midBridge.secondBoardHit,
-          c.dHit.stop.lat,
-          c.dHit.stop.lon,
-          c.dHit.stop.stopName,
-          c.dHit.stop.stopId,
-          c.dHit.timeMs,
-          c.dHit.scheduledMs,
-          c.dHit.delaySec,
-        );
         legs.push(leg2);
       }
 
@@ -5139,7 +5417,7 @@ export class RouteService {
           l.arrivalMs <= l.departureMs + 25_000,
       );
       if (hasCorruptLeg || arrActualMs <= depActualMs + 30_000) {
-        continue;
+        return null;
       }
       const totalDistM = legs.reduce((acc, l) => acc + l.distanceMeters, 0);
       const walkingDistM = legs
@@ -5151,12 +5429,41 @@ export class RouteService {
       const lineSummary = transitLegs
         .map((l) => `${l.line || l.vehicleType || 'Mezzo'}`)
         .join(' → ');
-      const railDistKm = totalDistM / 1000;
-      const estEur = hasRail
-        ? Number(Math.max(2.5, Math.min(89, railDistKm * 0.14)).toFixed(2))
-        : 2.0;
 
-      results.push({
+      // Realistic Italian urban & rail fare estimate (Q3)
+      const URBAN_FARES: Record<string, number> = {
+        'torino-gtt': 1.9,
+        'milano-atm': 2.2,
+        'roma-atac': 1.5,
+        'napoli-anm': 1.3,
+        'bologna-tper': 1.5,
+        'firenze-toscana': 1.7,
+        'venezia-actv': 1.5,
+      };
+      const seenUrbanFeeds = new Set<string>();
+      let estEur = 0;
+      for (const leg of transitLegs) {
+        const km = Math.max(0.5, leg.distanceMeters / 1000);
+        if (leg.vehicleType === 'train') {
+          const lineUpper = (leg.line || '').toUpperCase();
+          if (/^(FR|FA|FB|ITALO|FRECCIA)/i.test(lineUpper)) {
+            estEur += Math.min(95, Math.max(9.9, km * 0.17));
+          } else if (/^(IC|ICN|EC|EN)/i.test(lineUpper)) {
+            estEur += Math.min(60, Math.max(6.5, km * 0.12));
+          } else {
+            estEur += Math.min(45, Math.max(1.8, km * 0.092));
+          }
+        } else {
+          const feedKey = leg.source || '';
+          if (!seenUrbanFeeds.has(feedKey)) {
+            seenUrbanFeeds.add(feedKey);
+            estEur += URBAN_FARES[feedKey] ?? 1.8;
+          }
+        }
+      }
+      estEur = Number(Math.max(1.3, estEur).toFixed(2));
+
+      return {
         id: `transit-${i}-${transitLegs.map((l) => l.line).join('-')}`,
         modeSummary: hasRail && c.transfers > 0 ? 'multimodal' : hasRail ? 'train' : 'transit',
         title: c.isDirect
@@ -5185,8 +5492,9 @@ export class RouteService {
             c.coincidenceSummary.status === 'rescued')
             ? c.coincidenceSummary.headline
             : undefined,
-      });
-    }
+      };
+    }));
+    const results: TripOption[] = builtRaw.filter((o): o is TripOption => o !== null);
 
     const dedupedResults: TripOption[] = [];
     const seenSigs = new Set<string>();
