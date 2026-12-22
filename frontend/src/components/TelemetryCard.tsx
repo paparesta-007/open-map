@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import {
   ArrowRight,
   CalendarClock,
@@ -35,7 +35,11 @@ import {
 import { MetroLineBadge, resolveMetroLineVisual } from '../utils/metroIcons';
 import { VehicleGlyph } from '../utils/vehicleIcons';
 import { PlatformBadge } from './PlatformBadge';
-import { CardActionBar } from './CardActionBar';
+import {
+  FloatingGlassToolbar,
+  FloatingUtilityButtons,
+  useScrollCompact,
+} from './FloatingGlassToolbar';
 import { ResponsiveSheet, useMobileSheet } from './ResponsiveSheet';
 
 function BackActionButton({
@@ -295,6 +299,8 @@ export function TelemetryCard({
   onClose,
 }: TelemetryCardProps) {
   const feedId = vehicle.meta?.source || vehicle.id.split(':')[0] || undefined;
+  const scrollBodyRef = useRef<HTMLDivElement | null>(null);
+  const compactActions = useScrollCompact(scrollBodyRef);
 
   const handleStopClick = (stop: RouteStopInfo) => {
     onSelectStop?.({
@@ -414,7 +420,7 @@ export function TelemetryCard({
       {/* Pinned Drawer Header */}
       <div
         data-sheet-header
-        className="shrink-0 border-b border-black/[0.07] px-3.5 pt-2 pb-2 sm:px-5 sm:pt-3.5 sm:pb-3.5 cursor-grab active:cursor-grabbing md:cursor-default"
+        className="shrink-0 border-b border-black/[0.07] px-3.5 pt-1.5 pb-2 sm:px-5 sm:py-3 cursor-grab active:cursor-grabbing md:cursor-default"
       >
         {(onBackToTrip || onBackToStop) && (
           <div className="hidden md:block">
@@ -542,8 +548,12 @@ export function TelemetryCard({
         )}
       </div>
 
-      {/* Scrollable Body — Unified Uniform Surface */}
-      <div className="flex-1 overflow-y-auto drawer-scroll px-3.5 py-2.5 sm:px-5 sm:py-4 space-y-2.5 sm:space-y-4">
+      {/* Scrollable Body — Stops glide smoothly under floating Liquid Glass actions */}
+      <div className="relative flex flex-1 min-h-0 flex-col">
+        <div
+          ref={scrollBodyRef}
+          className="flex-1 overflow-y-auto drawer-scroll px-3.5 pt-2.5 pb-20 sm:px-5 sm:pt-3.5 sm:pb-20 space-y-2.5 sm:space-y-4"
+        >
         {/* Transit Route, Destination, Previous Stops (ETA/RTA) & Upcoming Stops (ETA/RTA) */}
         {isSurfaceTransit && (
           <div className="space-y-3.5">
@@ -1111,45 +1121,56 @@ export function TelemetryCard({
             )}
           </div>
         )}
-      </div>
-
-      {/* Pinned Bottom Action Bar */}
-      <div className="shrink-0 border-t border-black/[0.07] px-4 py-2.5 sm:px-5 sm:py-3 flex items-center gap-2">
-        {canFitRoute && (
-          <button
-            type="button"
-            onClick={onFitRoute}
-            className="flex min-h-[40px] flex-1 items-center justify-center gap-1.5 rounded-full border border-black/[0.09] bg-white/75 px-3.5 py-2 text-[13px] font-medium text-[#1D1D1F] transition hover:bg-white active:scale-[0.98] cursor-pointer md:min-h-[36px] md:text-xs"
-          >
-            <Maximize2 className="h-3.5 w-3.5 text-[#636366]" />
-            Inquadra linea
-          </button>
-        )}
-
-        <div className="ml-auto flex shrink-0 items-center gap-1.5">
-          <button
-            type="button"
-            onClick={onToggleFollow}
-            aria-pressed={followSelected}
-            aria-label={followSelected ? 'Smetti di seguire mezzo' : 'Segui mezzo'}
-            title={followSelected ? 'Seguendo mezzo (clicca per disattivare)' : 'Segui mezzo'}
-            className={`inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-full border transition active:scale-[0.97] cursor-pointer ${
-              followSelected
-                ? 'border-[#007AFF] bg-[#007AFF] text-white shadow-xs'
-                : 'border-black/[0.08] bg-white/90 text-neutral-700 shadow-2xs hover:bg-white hover:text-neutral-900'
-            }`}
-          >
-            <Crosshair className="h-3.5 w-3.5" />
-          </button>
-
-          <CardActionBar
-            className="mt-0"
-            isFavorite={isFavorite}
-            onToggleFavorite={onToggleFavorite}
-            onShare={onShare}
-            coords={{ lat: vehicle.lat, lon: vehicle.lon }}
-          />
         </div>
+
+        {/* Apple iOS 26 Floating Liquid Glass Action Bar */}
+        <FloatingGlassToolbar
+          compact={compactActions}
+          leading={
+            canFitRoute ? (
+              <button
+                type="button"
+                onClick={onFitRoute}
+                title="Inquadra linea"
+                aria-label="Inquadra linea"
+                className="liquid-glass-floating inline-flex h-11 items-center gap-2 rounded-full px-3.5 text-[13px] font-semibold text-[#1D1D1F] transition hover:bg-white active:scale-95 cursor-pointer md:h-10 md:text-[12.5px]"
+              >
+                <Maximize2 className="h-4 w-4 shrink-0 text-[#007AFF]" />
+                <span
+                  className={`overflow-hidden whitespace-nowrap transition-[max-width,opacity] duration-200 ease-[cubic-bezier(0.22,1,0.36,1)] ${
+                    compactActions ? 'max-w-0 opacity-0 -ml-1.5' : 'max-w-[120px] opacity-100'
+                  }`}
+                >
+                  Inquadra
+                </span>
+              </button>
+            ) : undefined
+          }
+          trailing={
+            <>
+              <button
+                type="button"
+                onClick={onToggleFollow}
+                aria-pressed={followSelected}
+                aria-label={followSelected ? 'Smetti di seguire mezzo' : 'Segui mezzo'}
+                title={followSelected ? 'Seguendo mezzo (clicca per disattivare)' : 'Segui mezzo'}
+                className={`flex h-9 w-9 shrink-0 items-center justify-center rounded-full transition active:scale-95 cursor-pointer ${
+                  followSelected
+                    ? 'bg-[#007AFF] text-white shadow-xs'
+                    : 'text-[#3A3A3C] hover:bg-black/[0.06] hover:text-[#1D1D1F]'
+                }`}
+              >
+                <Crosshair className="h-4 w-4" />
+              </button>
+              <FloatingUtilityButtons
+                isFavorite={isFavorite}
+                onToggleFavorite={onToggleFavorite}
+                onShare={onShare}
+                coords={{ lat: vehicle.lat, lon: vehicle.lon }}
+              />
+            </>
+          }
+        />
       </div>
     </ResponsiveSheet>
   );

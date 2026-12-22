@@ -784,7 +784,7 @@ export function TripPlannerPanel({
       {/* Apple Liquid Glass Header */}
       <div
         data-sheet-header
-        className="shrink-0 border-b border-black/[0.07] px-3.5 pt-2 pb-2 sm:px-4 sm:pt-3 sm:pb-2.5 cursor-grab active:cursor-grabbing md:cursor-default"
+        className="shrink-0 border-b border-black/[0.07] px-3 pt-1.5 pb-2 sm:px-4 sm:pt-3 sm:pb-2.5 cursor-grab active:cursor-grabbing md:cursor-default"
       >
         <div className="flex items-center justify-between gap-2">
           <div className="flex items-center gap-2.5">
@@ -1013,8 +1013,8 @@ export function TripPlannerPanel({
           )}
         </div>
 
-        {/* Timing (Mode + Date + Time) Compact Row */}
-        <div className="mt-2 flex flex-wrap items-center gap-1.5 text-xs">
+        {/* Timing (Mode + Date + Time) Single-Row Compact Strip */}
+        <div className="mt-2 flex flex-nowrap items-center gap-1.5 overflow-x-auto no-scrollbar text-xs">
           <select
             value={timingMode}
             onChange={(e) => {
@@ -1093,14 +1093,14 @@ export function TripPlannerPanel({
       <div className="flex-1 min-h-0 overflow-y-auto drawer-scroll">
         {/* Mode Filter & Sort Strip (scrolls with content for better mobile space) */}
         {planData && planData.options.length > 0 && (
-          <div className="flex items-center justify-between gap-2 border-b border-black/[0.06] px-4 py-2">
-            <div className="flex items-center gap-1 overflow-x-auto no-scrollbar">
+          <div className="flex items-center justify-between gap-1.5 border-b border-black/[0.06] px-3.5 py-2 sm:px-4">
+            <div className="flex min-w-0 flex-1 items-center gap-1 overflow-x-auto no-scrollbar">
               {availableModes.map((m) => (
                 <button
                   key={m.id}
                   type="button"
                   onClick={() => handleChangeModeFilter(m.id)}
-                  className={`shrink-0 whitespace-nowrap rounded-full px-3 py-1 text-xs font-medium cursor-pointer transition ${
+                  className={`shrink-0 whitespace-nowrap rounded-full px-2.5 py-1 text-xs font-medium cursor-pointer transition ${
                     modeFilter === m.id
                       ? 'bg-[#1D1D1F] text-white shadow-2xs'
                       : 'border border-black/[0.06] bg-white/60 text-neutral-700 hover:bg-white hover:text-[#1D1D1F]'
@@ -1115,7 +1115,7 @@ export function TripPlannerPanel({
               value={sortBy}
               onChange={(e) => handleChangeSort(e.target.value as SortBy)}
               aria-label="Ordina opzioni"
-              className="shrink-0 rounded-full border border-black/[0.08] bg-white/80 px-2.5 py-1 text-xs font-medium text-[#1D1D1F] outline-none hover:bg-white cursor-pointer transition"
+              className="shrink-0 max-w-[116px] truncate rounded-full border border-black/[0.08] bg-white/80 px-2 py-1 text-xs font-medium text-[#1D1D1F] outline-none hover:bg-white cursor-pointer transition"
             >
               {sortTabs.map((t) => (
                 <option key={t.id} value={t.id}>
@@ -1174,17 +1174,17 @@ export function TripPlannerPanel({
           </div>
         ) : detailOption ? (
           <div className="pb-6">
-            {/* Sticky Comparison Bar + Back */}
-            <div className="sticky top-0 z-10 flex items-center gap-2 border-b border-black/[0.07] bg-white/85 backdrop-blur-xl px-4 py-2.5">
+            {/* Floating Liquid Glass Comparison Bar + Back */}
+            <div className="sticky top-2 z-10 mx-3 flex items-center gap-1.5 rounded-full liquid-glass-floating p-1.5">
               <button
                 type="button"
                 onClick={() => setDetailOptionId(null)}
-                className="inline-flex min-h-[34px] shrink-0 items-center gap-1.5 rounded-full border border-black/[0.08] bg-white/80 px-3 py-1.5 text-xs font-semibold text-[#1D1D1F] hover:bg-white cursor-pointer"
+                className="inline-flex min-h-[32px] shrink-0 items-center gap-1 rounded-full bg-black/[0.06] px-2.5 py-1 text-xs font-semibold text-[#1D1D1F] hover:bg-black/[0.1] cursor-pointer"
               >
                 <ArrowLeft className="h-3.5 w-3.5" />
                 Opzioni
               </button>
-              <div className="flex flex-1 items-center gap-1.5 overflow-x-auto no-scrollbar">
+              <div className="flex flex-1 items-center gap-1 overflow-x-auto no-scrollbar">
                 {filteredAndSortedOptions.slice(0, 6).map((opt) => {
                   const active = opt.id === detailOption.id;
                   return (
@@ -1196,10 +1196,10 @@ export function TripPlannerPanel({
                         setDetailOptionId(opt.id);
                         setExpandedStopLeg(null);
                       }}
-                      className={`tnum min-h-[34px] shrink-0 rounded-full px-3 py-1.5 text-xs font-semibold transition cursor-pointer ${
+                      className={`tnum min-h-[32px] shrink-0 rounded-full px-2.5 py-1 text-xs font-semibold transition cursor-pointer ${
                         active
                           ? 'bg-[#007AFF] text-white shadow-xs'
-                          : 'border border-black/[0.08] bg-white/75 text-[#636366] hover:text-[#1D1D1F]'
+                          : 'bg-white/70 text-[#636366] hover:bg-white hover:text-[#1D1D1F]'
                       }`}
                     >
                       {formatDurationCompact(opt.totalDurationSec)}

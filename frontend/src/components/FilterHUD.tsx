@@ -605,14 +605,14 @@ export function FilterHUD({
               onClick={onNavigateHome}
               title="Torna alla home"
               aria-label="Torna alla home"
-              className="pointer-events-auto liquid-glass-pill flex h-11 w-11 shrink-0 items-center justify-center rounded-full text-[#636366] transition hover:text-[#1D1D1F] md:h-9 md:w-9 cursor-pointer"
+              className="pointer-events-auto liquid-glass-pill flex h-10 w-10 shrink-0 items-center justify-center rounded-full text-[#636366] transition hover:text-[#1D1D1F] md:h-9 md:w-9 cursor-pointer"
             >
               <Home className="h-4 w-4 md:h-3.5 md:w-3.5" />
             </button>
           )}
           {/* Search Bar + Floating Dropdown */}
           <div ref={searchBoxContainerRef} className="pointer-events-auto relative flex-1 md:flex-none">
-            <div className="liquid-glass-pill relative z-40 flex h-11 w-full items-center rounded-full transition focus-within:ring-2 focus-within:ring-[#007AFF]/45 md:h-9 md:w-[272px]">
+            <div className="liquid-glass-pill relative z-40 flex h-10 w-full items-center rounded-full transition focus-within:ring-2 focus-within:ring-[#007AFF]/45 md:h-9 md:w-[272px]">
               <Search className="ml-3.5 h-4 w-4 shrink-0 text-[#636366] md:ml-3 md:h-3.5 md:w-3.5" />
               <input
                 ref={inputRef}
@@ -678,8 +678,8 @@ export function FilterHUD({
                     inputRef.current?.blur();
                   }
                 }}
-                placeholder="Cerca posti, fermate, linee..."
-                className="w-full bg-transparent py-2 pr-2 pl-2 text-[16px] text-[#14171C] placeholder-[#9CA3AF] outline-none md:text-xs"
+                placeholder="Cerca fermate, linee..."
+                className="w-full bg-transparent py-2 pr-2 pl-2 text-[15px] text-[#14171C] placeholder-[#8E96A4] outline-none md:text-xs"
               />
               {search ? (
                 <button
@@ -1274,7 +1274,7 @@ export function FilterHUD({
             aria-haspopup="dialog"
             aria-label="Filtra mezzi e livelli sulla mappa"
             title="Mezzi e livelli"
-            className={`liquid-glass-pill pointer-events-auto inline-flex h-11 shrink-0 items-center gap-1.5 rounded-full px-3.5 text-[13px] font-medium transition active:scale-95 cursor-pointer md:h-9 md:px-3 md:text-[12px] ${
+            className={`liquid-glass-pill pointer-events-auto inline-flex h-10 shrink-0 items-center gap-1.5 rounded-full px-3 text-[13px] font-medium transition active:scale-95 cursor-pointer md:h-9 md:px-3 md:text-[12px] ${
               filtersModalOpen
                 ? '!bg-[#007AFF] !text-white !border-[#007AFF]'
                 : 'text-[#1D1D1F] hover:bg-white/90'
@@ -1292,23 +1292,6 @@ export function FilterHUD({
               {totalActiveLayers}
             </span>
           </button>
-
-          {/* Mobile Quick GPS Locate Button */}
-          {onLocateMe && (
-            <button
-              type="button"
-              onClick={onLocateMe}
-              title="Centra sulla mia posizione"
-              aria-label="Centra sulla mia posizione"
-              className={`liquid-glass-pill pointer-events-auto flex h-11 w-11 shrink-0 items-center justify-center rounded-full transition cursor-pointer md:hidden ${
-                locatingUser
-                  ? '!border-[#007AFF]/50 !bg-[#007AFF]/15 text-[#007AFF] animate-pulse'
-                  : 'text-[#1D1D1F] active:scale-95'
-              }`}
-            >
-              <LocateFixed className="h-4.5 w-4.5" />
-            </button>
-          )}
 
           {/* Primary Action Segmented Control (Desktop) — Smooth Sliding Pill */}
           {primaryTabs.length > 0 && (
@@ -1369,7 +1352,9 @@ export function FilterHUD({
               <div
                 role="group"
                 aria-label="Modalità tracciamento mezzi"
-                className="liquid-glass-pill pointer-events-auto inline-flex h-9 shrink-0 items-center gap-0.5 rounded-full p-0.5"
+                className={`liquid-glass-pill pointer-events-auto hidden h-9 shrink-0 items-center gap-0.5 rounded-full p-0.5 ${
+                  hasRightDrawer ? '2xl:inline-flex' : 'xl:inline-flex'
+                }`}
               >
                 <button
                   type="button"
@@ -1708,6 +1693,59 @@ export function FilterHUD({
             </div>
 
             <div className="space-y-1 text-[12.5px] text-[#1D1D1F]">
+              {(onChangeTrackingMode || onToggleLiveSim) && (() => {
+                const activeMode: VehicleTrackingMode =
+                  trackingMode ?? (liveSimEnabled ? 'livesim' : 'normal');
+                const selectMode = (mode: VehicleTrackingMode) => {
+                  if (mode === 'livesim' && activeMode !== 'livesim') {
+                    setLiveSimInfoOpen(true);
+                    return;
+                  }
+                  if (onChangeTrackingMode) {
+                    onChangeTrackingMode(mode);
+                  } else if (onToggleLiveSim && activeMode === 'livesim') {
+                    onToggleLiveSim();
+                  }
+                };
+                return (
+                  <div className="mb-2">
+                    <div className="mb-1 px-1 text-[11px] font-medium text-[#636366]">
+                      Fluidità mezzi
+                    </div>
+                    <div
+                      className="liquid-glass-well grid grid-cols-3 gap-0.5 rounded-xl p-0.5"
+                      role="group"
+                      aria-label="Fluidità mezzi"
+                    >
+                      {(
+                        [
+                          { id: 'fast', label: 'Fast' },
+                          { id: 'normal', label: 'Normal' },
+                          { id: 'livesim', label: 'LiveSim' },
+                        ] as Array<{ id: VehicleTrackingMode; label: string }>
+                      ).map((m) => {
+                        const isActive = activeMode === m.id;
+                        return (
+                          <button
+                            key={m.id}
+                            type="button"
+                            aria-pressed={isActive}
+                            onClick={() => selectMode(m.id)}
+                            className={`rounded-lg py-1 text-[11.5px] transition cursor-pointer ${
+                              isActive
+                                ? 'bg-white font-semibold text-[#1D1D1F] shadow-xs'
+                                : 'font-medium text-[#636366] hover:text-[#1D1D1F]'
+                            }`}
+                          >
+                            {m.label}
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+                );
+              })()}
+
               {onToggle3dModels && (
                 <button
                   type="button"
@@ -2026,45 +2064,63 @@ export function FilterHUD({
             </div>
           )}
 
-          {/* Compact Ergonomic Liquid Glass Mobile Dock — Smooth Sliding Pill */}
-          <nav
-            aria-label="Azioni rapide mappa"
-            className="liquid-glass-pill pointer-events-auto relative grid items-center rounded-[22px] p-0.5"
-            style={{
-              gridTemplateColumns: `repeat(${mobileDockTabs.length}, minmax(0, 1fr))`,
-            }}
-          >
-            <span
-              aria-hidden="true"
-              className={`liquid-glass-active-seg pointer-events-none absolute top-0.5 bottom-0.5 left-0.5 rounded-[18px] transition-[transform,opacity] duration-150 ease-[cubic-bezier(0.22,1,0.36,1)] ${
-                activeMobileDockIndex >= 0 ? 'opacity-100 scale-100' : 'opacity-0 scale-95'
-              }`}
+          {/* Apple iOS 26 Floating Liquid Glass Capsule Dock + Separated GPS Island */}
+          <div className="flex items-center gap-2">
+            <nav
+              aria-label="Azioni rapide mappa"
+              className="liquid-glass-floating pointer-events-auto relative grid flex-1 items-center rounded-full p-1"
               style={{
-                width: `calc((100% - 0.25rem) / ${mobileDockTabs.length})`,
-                transform: `translateX(${Math.max(0, activeMobileDockIndex) * 100}%)`,
+                gridTemplateColumns: `repeat(${mobileDockTabs.length}, minmax(0, 1fr))`,
               }}
-            />
-            {mobileDockTabs.map((tab) => {
-              const Icon = tab.icon;
-              return (
-                <button
-                  key={tab.id}
-                  type="button"
-                  onClick={tab.onClick}
-                  aria-pressed={tab.active}
-                  aria-expanded={tab.id === 'map-options' ? optionsOpen : undefined}
-                  className={`relative z-10 flex min-h-[46px] flex-col items-center justify-center gap-0.5 rounded-[18px] px-1 py-1.5 text-[11px] leading-tight transition-colors duration-150 active:scale-95 focus:outline-none cursor-pointer ${
-                    tab.active
-                      ? 'font-semibold text-[#1D1D1F]'
-                      : 'font-medium text-[#636366]'
-                  }`}
-                >
-                  <Icon className="h-4 w-4" />
-                  <span>{tab.label}</span>
-                </button>
-              );
-            })}
-          </nav>
+            >
+              <span
+                aria-hidden="true"
+                className={`liquid-glass-active-seg pointer-events-none absolute top-1 bottom-1 left-1 rounded-full transition-[transform,opacity] duration-150 ease-[cubic-bezier(0.22,1,0.36,1)] ${
+                  activeMobileDockIndex >= 0 ? 'opacity-100 scale-100' : 'opacity-0 scale-95'
+                }`}
+                style={{
+                  width: `calc((100% - 0.5rem) / ${mobileDockTabs.length})`,
+                  transform: `translateX(${Math.max(0, activeMobileDockIndex) * 100}%)`,
+                }}
+              />
+              {mobileDockTabs.map((tab) => {
+                const Icon = tab.icon;
+                return (
+                  <button
+                    key={tab.id}
+                    type="button"
+                    onClick={tab.onClick}
+                    aria-pressed={tab.active}
+                    aria-expanded={tab.id === 'map-options' ? optionsOpen : undefined}
+                    className={`relative z-10 flex min-h-[42px] flex-col items-center justify-center gap-0.5 rounded-full px-1 py-1 text-[10.5px] leading-tight transition-colors duration-150 active:scale-95 focus:outline-none cursor-pointer ${
+                      tab.active
+                        ? 'font-semibold text-[#1D1D1F]'
+                        : 'font-medium text-[#636366]'
+                    }`}
+                  >
+                    <Icon className="h-4 w-4" />
+                    <span>{tab.label}</span>
+                  </button>
+                );
+              })}
+            </nav>
+
+            {onLocateMe && (
+              <button
+                type="button"
+                onClick={onLocateMe}
+                title="Centra sulla mia posizione"
+                aria-label="Centra sulla mia posizione"
+                className={`liquid-glass-floating pointer-events-auto flex h-[50px] w-[50px] shrink-0 items-center justify-center rounded-full transition active:scale-95 cursor-pointer ${
+                  locatingUser
+                    ? '!bg-[#007AFF] !text-white animate-pulse'
+                    : 'text-[#1D1D1F]'
+                }`}
+              >
+                <LocateFixed className="h-5 w-5" />
+              </button>
+            )}
+          </div>
         </div>
       )}
 

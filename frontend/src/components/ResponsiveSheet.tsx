@@ -15,7 +15,7 @@ export function getSnapHeights(viewportH: number): Record<SheetSnap, number> {
   const safeH = Math.max(420, viewportH || 780);
   return {
     peek: Math.min(116, Math.max(88, Math.round(safeH * 0.14))),
-    half: Math.round(safeH * 0.43),
+    half: Math.round(safeH * 0.46),
     full: Math.round(safeH * 0.92),
   };
 }

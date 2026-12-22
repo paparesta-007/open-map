@@ -1,5 +1,5 @@
-import { useEffect, useMemo, useState } from 'react';
-import { Bell, CalendarClock, ChevronDown, ChevronUp, Maximize2, X } from 'lucide-react';
+import { useEffect, useMemo, useRef, useState } from 'react';
+import { Bell, CalendarClock, ChevronDown, ChevronUp, Maximize2, Navigation, X } from 'lucide-react';
 import { CATEGORY_THEMES } from '../config/theme';
 import type { StopArrivalsResponse, StopSelection } from '../types';
 import { formatClockTime, formatCompactMinutes, formatDelayStatus } from '../utils/routeFormatting';
@@ -11,7 +11,11 @@ import {
 import { OperatorBadge, resolveOperatorLogo, resolveRoadmapColor } from '../utils/operatorLogos';
 import { VehicleGlyph } from '../utils/vehicleIcons';
 import type { TripSelectionFallback } from '../App';
-import { CardActionBar } from './CardActionBar';
+import {
+  FloatingGlassToolbar,
+  FloatingUtilityButtons,
+  useScrollCompact,
+} from './FloatingGlassToolbar';
 import { PlatformBadge } from './PlatformBadge';
 import { ResponsiveSheet, useMobileSheet } from './ResponsiveSheet';
 
@@ -73,6 +77,8 @@ export function StopArrivalsCard({
   const [passedShownCount, setPassedShownCount] = useState(0);
   const [upcomingLimit, setUpcomingLimit] = useState(STOP_ARRIVALS_CHUNK);
   const [ledToggle, setLedToggle] = useState(false);
+  const scrollRef = useRef<HTMLDivElement | null>(null);
+  const compactActions = useScrollCompact(scrollRef);
 
   useEffect(() => {
     const timer = window.setInterval(() => {
@@ -318,51 +324,36 @@ export function StopArrivalsCard({
           </button>
         </div>
 
-        <div className="mt-1.5 flex flex-wrap items-center justify-between gap-1.5">
-          <CardActionBar
-            className="mt-0"
-            isFavorite={isFavorite}
-            onToggleFavorite={onToggleFavorite}
-            onPlanFrom={onPlanFrom}
-            onPlanTo={onPlanTo}
-            onShare={onShare}
-            coords={
-              stop.lat !== undefined && stop.lon !== undefined
-                ? { lat: stop.lat, lon: stop.lon }
-                : undefined
-            }
-          />
-          {!isTrainStop && onSelectStop && visibleSiblings.length > 0 && (
-            <div className="flex min-w-0 items-center gap-1 overflow-x-auto no-scrollbar">
-              {visibleSiblings.map((sib) => {
-                const sibCode = (sib.stopCode || sib.stopId).replace(/:platform:.*$/i, '');
-                const label = sib.directionLabel
-                  ? sib.directionLabel.replace(/^Dir\.\s*/i, '')
-                  : `#${sibCode}`;
-                return (
-                  <button
-                    key={`${sib.feedId}:${sib.stopId}`}
-                    type="button"
-                    onClick={() =>
-                      onSelectStop({
-                        stopId: sib.stopId,
-                        stopName: sib.stopName,
-                        stopCode: sib.stopCode,
-                        feedId: sib.feedId,
-                        lat: sib.lat,
-                        lon: sib.lon,
-                      })
-                    }
-                    title={`${sib.stopName}${sib.lines.length ? ` (${sib.lines.slice(0, 4).join(', ')})` : ''}`}
-                    className="shrink-0 rounded-full border border-black/[0.08] bg-white/80 px-2.5 py-1 text-[11.5px] font-medium text-neutral-700 transition hover:bg-white hover:text-neutral-900 cursor-pointer"
-                  >
-                    {label}
-                  </button>
-                );
-              })}
-            </div>
-          )}
-        </div>
+        {!isTrainStop && onSelectStop && visibleSiblings.length > 0 && (
+          <div className="mt-1.5 flex min-w-0 items-center gap-1 overflow-x-auto no-scrollbar">
+            {visibleSiblings.map((sib) => {
+              const sibCode = (sib.stopCode || sib.stopId).replace(/:platform:.*$/i, '');
+              const label = sib.directionLabel
+                ? sib.directionLabel.replace(/^Dir\.\s*/i, '')
+                : `#${sibCode}`;
+              return (
+                <button
+                  key={`${sib.feedId}:${sib.stopId}`}
+                  type="button"
+                  onClick={() =>
+                    onSelectStop({
+                      stopId: sib.stopId,
+                      stopName: sib.stopName,
+                      stopCode: sib.stopCode,
+                      feedId: sib.feedId,
+                      lat: sib.lat,
+                      lon: sib.lon,
+                    })
+                  }
+                  title={`${sib.stopName}${sib.lines.length ? ` (${sib.lines.slice(0, 4).join(', ')})` : ''}`}
+                  className="shrink-0 rounded-full border border-black/[0.08] bg-white/80 px-2.5 py-1 text-[11.5px] font-medium text-neutral-700 transition hover:bg-white hover:text-neutral-900 cursor-pointer"
+                >
+                  {label}
+                </button>
+              );
+            })}
+          </div>
+        )}
 
         {/* Departures / Arrivals Switcher (shown on stations/capolinea with terminating arrivals) */}
         {hasMovementTabs && (
@@ -394,8 +385,12 @@ export function StopArrivalsCard({
 
       </div>
 
-      {/* Arrivals list */}
-      <div className="flex-1 overflow-y-auto divide-y divide-black/[0.06]">
+      {/* Arrivals list with floating Liquid Glass controls */}
+      <div className="relative flex flex-1 min-h-0 flex-col">
+        <div
+          ref={scrollRef}
+          className="flex-1 overflow-y-auto pb-20 divide-y divide-black/[0.06]"
+        >
         {/* Line Filter Chips (scrolls with arrivals for better mobile space) */}
         {lines.length > 0 && (
           <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar px-4 py-2">
@@ -842,6 +837,43 @@ export function StopArrivalsCard({
             <MobileStopExpandButton totalCount={arrivals.length} />
           </>
         )}
+        </div>
+
+        <FloatingGlassToolbar
+          compact={compactActions}
+          leading={
+            onPlanTo ? (
+              <button
+                type="button"
+                onClick={onPlanTo}
+                title="Calcola percorso fino a questa fermata"
+                aria-label="Vai a questa fermata"
+                className="inline-flex h-11 items-center gap-2 rounded-full bg-[#007AFF] px-4 text-[13.5px] font-semibold text-white shadow-[0_10px_24px_rgba(0,122,255,0.34)] transition hover:bg-[#0066D6] active:scale-95 cursor-pointer md:h-10 md:text-[13px]"
+              >
+                <Navigation className="h-4 w-4 shrink-0" />
+                <span
+                  className={`overflow-hidden whitespace-nowrap transition-[max-width,opacity] duration-200 ease-[cubic-bezier(0.22,1,0.36,1)] ${
+                    compactActions ? 'max-w-0 opacity-0 -ml-1.5' : 'max-w-[100px] opacity-100'
+                  }`}
+                >
+                  Vai
+                </span>
+              </button>
+            ) : undefined
+          }
+          trailing={
+            <FloatingUtilityButtons
+              isFavorite={isFavorite}
+              onToggleFavorite={onToggleFavorite}
+              onShare={onShare}
+              coords={
+                stop.lat !== undefined && stop.lon !== undefined
+                  ? { lat: stop.lat, lon: stop.lon }
+                  : undefined
+              }
+            />
+          }
+        />
       </div>
     </ResponsiveSheet>
   );
