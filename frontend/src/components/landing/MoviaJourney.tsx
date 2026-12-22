@@ -243,7 +243,7 @@ export default function MoviaJourney() {
             </div>
           </div>
 
-          <div className="relative flex w-full flex-1 flex-col items-center justify-end min-h-[260px] overflow-hidden rounded-3xl border border-[#e8e8e8] pb-4">
+          <div className="relative flex w-full flex-1 flex-col items-center justify-end min-h-[260px] overflow-hidden rounded-3xl border border-[#e8e8e8] pb-3">
             <img
               key={`bg-${stop.image}`}
               src={
@@ -255,19 +255,19 @@ export default function MoviaJourney() {
               }
               alt=""
               aria-hidden="true"
-              className="pointer-events-none absolute inset-0 h-full w-full object-cover object-bottom opacity-65"
+              className="pointer-events-none absolute inset-0 h-full w-full -scale-x-100 object-cover object-bottom opacity-70"
             />
             <div
               aria-hidden="true"
-              className="pointer-events-none absolute inset-0 bg-gradient-to-b from-white/25 via-transparent to-white/85"
+              className="pointer-events-none absolute inset-0 bg-gradient-to-b from-white/25 via-transparent to-white/60"
             />
             <img
               key={stop.line}
-              className="ride relative z-[1]"
+              className="ride relative z-[1] mb-[-4px]"
               src={`/${stop.image}.webp`}
               alt={stop.line}
             />
-            <div className="destination relative z-[2] rounded-full bg-white/90 px-3 py-1 shadow-sm">
+            <div className="destination relative z-[2] rounded-full bg-white/92 px-3 py-1 shadow-sm">
               <b>{stop.line}</b>
               <span key={stop.name}>{stop.name}</span>
             </div>

@@ -333,7 +333,8 @@ export function TripJourneyView({
       const items = listEl.querySelectorAll<HTMLElement>('[data-step-idx]');
       let matched = 0;
       for (let i = 0; i < items.length; i++) {
-        if (items[i].offsetTop <= pinOffsetPx + 24) {
+        const dotCenter = items[i].offsetTop + 14;
+        if (pinOffsetPx >= dotCenter) {
           matched = i;
         } else {
           break;
@@ -432,7 +433,7 @@ export function TripJourneyView({
                     : null;
         return (
       <div className="border-b border-black/[0.06] bg-white md:sticky md:top-[47px] md:z-10">
-        <div className="relative flex h-[156px] sm:h-[172px] w-full flex-col items-center justify-center overflow-hidden px-4 py-2">
+        <div className="relative flex h-[160px] sm:h-[176px] w-full flex-col items-center justify-end overflow-hidden px-4 pb-2">
           {bgSrc && (
             <>
               <img
@@ -440,11 +441,11 @@ export function TripJourneyView({
                 src={bgSrc}
                 alt=""
                 aria-hidden="true"
-                className="pointer-events-none absolute inset-0 h-full w-full object-cover object-bottom opacity-60 transition-opacity duration-500"
+                className="pointer-events-none absolute inset-0 h-full w-full -scale-x-100 object-cover object-bottom opacity-70 transition-opacity duration-500"
               />
               <div
                 aria-hidden="true"
-                className="pointer-events-none absolute inset-0 bg-gradient-to-b from-white/30 via-transparent to-white/85"
+                className="pointer-events-none absolute inset-0 bg-gradient-to-b from-white/25 via-transparent to-white/60"
               />
             </>
           )}
@@ -453,12 +454,12 @@ export function TripJourneyView({
               key={shownArt.src}
               src={shownArt.src}
               alt={shownArt.label}
-              className={`movia-ride relative z-[1] max-h-[100px] sm:max-h-[116px] w-[78%] object-contain ${
+              className={`movia-ride relative z-[1] mb-[-4px] max-h-[108px] sm:max-h-[124px] w-[78%] object-contain object-bottom ${
                 shownArt.isJpgWhiteBg ? 'mix-blend-multiply' : ''
               }`}
             />
           ) : (
-            <div className="relative z-[1] mb-2 flex h-14 w-14 items-center justify-center rounded-2xl bg-[#1959EE]/10 text-[#1959EE]">
+            <div className="relative z-[1] mb-3 flex h-14 w-14 items-center justify-center rounded-2xl bg-[#1959EE]/10 text-[#1959EE]">
               {activeStep?.leg.mode === 'car' ? (
                 <Car className="h-7 w-7" />
               ) : (
@@ -468,7 +469,7 @@ export function TripJourneyView({
           )}
 
           {/* Crisp Single-Row Caption: Logo + Service Number + Station + Platform */}
-          <div className="relative z-[2] mt-1.5 flex max-w-full items-center gap-2 rounded-full bg-white/88 px-2.5 py-0.5 text-[12.5px] shadow-2xs">
+          <div className="relative z-[2] mt-1 flex max-w-full items-center gap-2 rounded-full bg-white/92 px-2.5 py-0.5 text-[12.5px] shadow-xs">
             {activeOpLogo?.iconUrl && <OperatorBadge info={activeOpLogo} size="xs" />}
             <span
               className="shrink-0 rounded-md px-2 py-0.5 text-[12px] font-bold text-white leading-tight whitespace-nowrap"
