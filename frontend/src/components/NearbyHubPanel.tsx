@@ -4,7 +4,6 @@ import {
   ChevronRight,
   Fuel,
   LocateFixed,
-  MapPin,
   Navigation,
   Plane,
   RefreshCw,
@@ -21,6 +20,7 @@ import type {
   NearbyHubResponse,
   ParkingRecord,
   TripPlannerPoint,
+  VehicleType,
 } from '../types';
 import { formatCompactMinutes } from '../utils/routeFormatting';
 import { VehicleGlyph } from '../utils/vehicleIcons';
@@ -46,6 +46,45 @@ const FUEL_OPTIONS: Array<{ id: FuelOption; label: string }> = [
   { id: 'GPL', label: 'GPL' },
   { id: 'Metano', label: 'Metano' },
 ];
+
+const MODE_SHORT_LABEL: Record<VehicleType, string> = {
+  metro: 'Metro',
+  tram: 'Tram',
+  train: 'Treno',
+  bus: 'Bus',
+  ship: 'Nave',
+  aircraft: 'Aereo',
+};
+
+const STOP_MODE_ORDER: VehicleType[] = ['metro', 'tram', 'train', 'bus', 'ship', 'aircraft'];
+
+function resolveStopModes(st: NearbyHubResponse['stops'][number]): VehicleType[] {
+  const seen = new Set<VehicleType>();
+  if (Array.isArray(st.vehicleTypes)) {
+    for (const t of st.vehicleTypes) {
+      if (t in CATEGORY_THEMES) seen.add(t);
+    }
+  }
+  if (st.vehicleType && st.vehicleType in CATEGORY_THEMES) {
+    seen.add(st.vehicleType);
+  }
+  if (Array.isArray(st.nextArrivals)) {
+    for (const arr of st.nextArrivals) {
+      if (arr.vehicleType && arr.vehicleType in CATEGORY_THEMES) {
+        seen.add(arr.vehicleType);
+      }
+    }
+  }
+  const ordered = STOP_MODE_ORDER.filter((m) => seen.has(m));
+  return ordered.length > 0 ? ordered : ['bus'];
+}
+
+function formatStopModesLabel(modes: VehicleType[]): string {
+  const labels = modes.map((m) => MODE_SHORT_LABEL[m] ?? m);
+  if (labels.length === 1) return labels[0];
+  if (labels.length === 2) return `${labels[0]} e ${labels[1]}`;
+  return `${labels.slice(0, -1).join(', ')} e ${labels[labels.length - 1]}`;
+}
 
 export function NearbyHubPanel({
   center,
@@ -235,6 +274,8 @@ export function NearbyHubPanel({
               {data.stops.map((st) => {
                 const walkMin = Math.max(1, Math.round(st.distanceMeters / 76));
                 const nextRows = st.nextArrivals ? st.nextArrivals.slice(0, 4) : [];
+                const stopModes = resolveStopModes(st);
+                const modesLabel = formatStopModesLabel(stopModes);
                 return (
                   <div
                     key={`${st.feedId}:${st.stopId}`}
@@ -247,14 +288,43 @@ export function NearbyHubPanel({
                         onClick={() => onSelectStop(st)}
                         className="flex min-w-0 flex-1 items-center gap-2.5 text-left cursor-pointer group"
                       >
-                        <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-xl bg-black/[0.045] text-[#1D1D1F] group-hover:bg-[#007AFF]/10 group-hover:text-[#007AFF] transition">
-                          <MapPin className="h-4 w-4" />
-                        </span>
+                        {stopModes.length === 1 ? (
+                          <span
+                            className="flex h-8 w-8 shrink-0 items-center justify-center rounded-xl shadow-2xs"
+                            style={{
+                              backgroundColor: CATEGORY_THEMES[stopModes[0]].hex,
+                              color: '#FFFFFF',
+                            }}
+                            title={modesLabel}
+                          >
+                            <VehicleGlyph type={stopModes[0]} inverted className="h-4 w-4" />
+                          </span>
+                        ) : (
+                          <span
+                            className="flex shrink-0 items-center gap-1"
+                            title={modesLabel}
+                          >
+                            {stopModes.slice(0, 2).map((mode) => (
+                              <span
+                                key={mode}
+                                className="flex h-7 w-7 items-center justify-center rounded-lg shadow-2xs"
+                                style={{
+                                  backgroundColor: CATEGORY_THEMES[mode].hex,
+                                  color: '#FFFFFF',
+                                }}
+                              >
+                                <VehicleGlyph type={mode} inverted className="h-3.5 w-3.5" />
+                              </span>
+                            ))}
+                          </span>
+                        )}
                         <div className="min-w-0">
                           <div className="truncate text-[14px] font-semibold text-[#1D1D1F] group-hover:text-[#007AFF] transition">
                             {st.stopName}
                           </div>
-                          <div className="mt-0.5 text-[12px] tabular-nums text-[#6E6E73]">
+                          <div className="mt-0.5 truncate text-[12px] tabular-nums text-[#6E6E73]">
+                            <span className="font-medium text-[#3A3A3C]">{modesLabel}</span>
+                            {' · '}
                             {walkMin} min a piedi · {st.distanceMeters} m
                           </div>
                         </div>
@@ -305,10 +375,15 @@ export function NearbyHubPanel({
                             >
                               <div className="flex min-w-0 items-center gap-2.5">
                                 <span
-                                  className={`inline-flex min-w-[42px] shrink-0 items-center justify-center gap-1 rounded-md px-1.5 py-0.5 text-[11px] font-bold leading-none ${theme.badgeClass}`}
+                                  className="inline-flex min-w-[44px] shrink-0 items-center justify-center gap-1 rounded-md border px-1.5 py-1 text-[11px] font-bold leading-none whitespace-nowrap"
+                                  style={{
+                                    backgroundColor: theme.hex,
+                                    color: '#FFFFFF',
+                                    borderColor: theme.strokeHex,
+                                  }}
                                 >
                                   <VehicleGlyph type={arr.vehicleType} inverted className="h-3 w-3 shrink-0" />
-                                  <span className="truncate max-w-[48px]">{arr.line}</span>
+                                  <span>{arr.line}</span>
                                 </span>
                                 <span className="truncate text-[12.5px] text-[#3A3A3C]">
                                   {arr.destination || 'In servizio'}

@@ -209,10 +209,10 @@ export function LineTimetablePanel({
     setAreaLoading(true);
 
     const params = new URLSearchParams({
-      minLat: String(viewportCenter.lat - 0.14),
-      maxLat: String(viewportCenter.lat + 0.14),
-      minLon: String(viewportCenter.lon - 0.2),
-      maxLon: String(viewportCenter.lon + 0.2),
+      minLat: String(viewportCenter.lat - 0.08),
+      maxLat: String(viewportCenter.lat + 0.08),
+      minLon: String(viewportCenter.lon - 0.1),
+      maxLon: String(viewportCenter.lon + 0.1),
       limit: '120',
     });
 
@@ -491,10 +491,29 @@ export function LineTimetablePanel({
   }, [availableModes, dirTypeFilter]);
 
   const sortedAreaLines = useMemo(() => {
-    return [...areaLines].sort((a, b) =>
-      a.line.localeCompare(b.line, 'it', { numeric: true, sensitivity: 'base' }),
-    );
-  }, [areaLines]);
+    const cLat = viewportCenter.lat;
+    const cLon = viewportCenter.lon;
+    const distSq = (item: LineSearchResult) => {
+      if (!item.center) return Number.POSITIVE_INFINITY;
+      const dLat = item.center.lat - cLat;
+      const dLon = (item.center.lon - cLon) * 0.72;
+      return dLat * dLat + dLon * dLon;
+    };
+    return [...areaLines].sort((a, b) => {
+      const aLive = a.liveCount > 0 ? 1 : 0;
+      const bLive = b.liveCount > 0 ? 1 : 0;
+      const aDist = distSq(a);
+      const bDist = distSq(b);
+      const aNear = aDist <= 0.004 ? 1 : 0;
+      const bNear = bDist <= 0.004 ? 1 : 0;
+      if (aNear !== bNear) return bNear - aNear;
+      if (aLive !== bLive) return bLive - aLive;
+      if (Math.abs(aDist - bDist) > 0.0005 && Number.isFinite(aDist) && Number.isFinite(bDist)) {
+        return aDist - bDist;
+      }
+      return b.liveCount - a.liveCount || a.line.localeCompare(b.line, 'it', { numeric: true, sensitivity: 'base' });
+    });
+  }, [areaLines, viewportCenter.lat, viewportCenter.lon]);
 
   const filteredDirectory = useMemo(() => {
     const q = dirSearch.trim().toLowerCase();

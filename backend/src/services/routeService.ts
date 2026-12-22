@@ -5894,12 +5894,19 @@ export class RouteService {
     );
 
     const liveCounts = new Map<string, { count: number; lat: number; lon: number }>();
+    const centerLat = (bbox.minLat + bbox.maxLat) / 2;
+    const centerLon = (bbox.minLon + bbox.maxLon) / 2;
+    const distSq = (lat: number, lon: number) => {
+      const dLat = lat - centerLat;
+      const dLon = (lon - centerLon) * 0.72;
+      return dLat * dLat + dLon * dLon;
+    };
     for (const v of this.store.queryBBox(
       {
-        minLat: bbox.minLat - 0.15,
-        maxLat: bbox.maxLat + 0.15,
-        minLon: bbox.minLon - 0.2,
-        maxLon: bbox.maxLon + 0.2,
+        minLat: bbox.minLat - 0.12,
+        maxLat: bbox.maxLat + 0.12,
+        minLon: bbox.minLon - 0.16,
+        maxLon: bbox.maxLon + 0.16,
       },
       ['train', 'metro', 'tram', 'bus', 'ship'],
       60_000,
@@ -5910,14 +5917,21 @@ export class RouteService {
       if (!src || !lk) continue;
       const k = `${src}|${lk}`;
       const cur = liveCounts.get(k);
-      if (cur) cur.count++;
-      else liveCounts.set(k, { count: 1, lat: v.lat, lon: v.lon });
+      if (cur) {
+        cur.count++;
+        if (distSq(v.lat, v.lon) < distSq(cur.lat, cur.lon)) {
+          cur.lat = v.lat;
+          cur.lon = v.lon;
+        }
+      } else {
+        liveCounts.set(k, { count: 1, lat: v.lat, lon: v.lon });
+      }
     }
 
     const items: LineSearchResult[] = [];
     const seen = new Set<string>();
-    const padLat = 0.08;
-    const padLon = 0.12;
+    const padLat = 0.04;
+    const padLon = 0.06;
 
     for (const feedId of feedIds) {
       const cfg = this.feedsById.get(feedId);
@@ -6008,7 +6022,18 @@ export class RouteService {
       });
     }
 
-    items.sort((a, b) => b.liveCount - a.liveCount || a.line.localeCompare(b.line, 'it', { numeric: true }));
+    items.sort((a, b) => {
+      const aDist = a.center ? distSq(a.center.lat, a.center.lon) : 1;
+      const bDist = b.center ? distSq(b.center.lat, b.center.lon) : 1;
+      const aLocal = aDist <= 0.008 ? 1 : 0;
+      const bLocal = bDist <= 0.008 ? 1 : 0;
+      if (aLocal !== bLocal) return bLocal - aLocal;
+      const aLive = a.liveCount > 0 ? 1 : 0;
+      const bLive = b.liveCount > 0 ? 1 : 0;
+      if (aLive !== bLive) return bLive - aLive;
+      if (Math.abs(aDist - bDist) > 0.0004) return aDist - bDist;
+      return b.liveCount - a.liveCount || a.line.localeCompare(b.line, 'it', { numeric: true });
+    });
     return items.slice(0, limit);
   }
 
