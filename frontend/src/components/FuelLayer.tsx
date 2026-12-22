@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import type { GeoJSONSource, Map as MapLibreMap, SymbolLayerSpecification } from 'maplibre-gl';
+import { snapBBoxToGrid } from '../utils/bboxSnap';
 import { API_HTTP_BASE } from '../hooks/useStopArrivals';
 import type { BoundingBox, FuelStationRecord, FuelStationsResponse } from '../types';
 import {
@@ -168,13 +169,14 @@ export function FuelLayer({
     const controller = new AbortController();
     const timer = window.setTimeout(async () => {
       try {
-        const snapDown = (v: number) => (Math.floor(v * 100) / 100).toFixed(2);
-        const snapUp = (v: number) => (Math.ceil(v * 100) / 100).toFixed(2);
+        const snapped = snapBBoxToGrid({
+          minLat: queryMinLat,
+          maxLat: queryMaxLat,
+          minLon: queryMinLon,
+          maxLon: queryMaxLon,
+        });
         const params = new URLSearchParams({
-          minLat: snapDown(queryMinLat),
-          maxLat: snapUp(queryMaxLat),
-          minLon: snapDown(queryMinLon),
-          maxLon: snapUp(queryMaxLon),
+          ...snapped.params,
           max: altitude <= 4_000 ? '300' : '180',
         });
         if (fuelType) params.set('fuelType', fuelType);

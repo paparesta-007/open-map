@@ -1,6 +1,7 @@
 export * from './types';
 export * from './config/theme';
 export * from './api/client';
+export * from './utils/bboxSnap';
 export * from './utils/cameraMath';
 export * from './utils/fuelFallback';
 export * from './utils/interpolation';

@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import type { GeoJSONSource, Map as MapLibreMap, SymbolLayerSpecification } from 'maplibre-gl';
+import { snapBBoxToGrid } from '../utils/bboxSnap';
 import { API_HTTP_BASE } from '../hooks/useStopArrivals';
 import type { BoundingBox, ParkingRecord, ParkingsResponse } from '../types';
 import {
@@ -144,13 +145,9 @@ export function ParkingLayer({
     const controller = new AbortController();
     const timer = window.setTimeout(async () => {
       try {
-        const snapDown = (v: number) => (Math.floor(v * 100) / 100).toFixed(2);
-        const snapUp = (v: number) => (Math.ceil(v * 100) / 100).toFixed(2);
+        const snapped = snapBBoxToGrid(bbox);
         const params = new URLSearchParams({
-          minLat: snapDown(bbox.minLat),
-          maxLat: snapUp(bbox.maxLat),
-          minLon: snapDown(bbox.minLon),
-          maxLon: snapUp(bbox.maxLon),
+          ...snapped.params,
           max: altitude <= 4_000 ? '250' : '90',
         });
 

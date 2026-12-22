@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import type { GeoJSONSource, LayerSpecification, Map as MapLibreMap } from 'maplibre-gl';
+import { snapBBoxToGrid } from '../utils/bboxSnap';
 import { API_HTTP_BASE } from '../hooks/useStopArrivals';
 import type {
   BoundingBox,
@@ -115,7 +116,9 @@ export function EverydayPoiLayer({
       return;
     }
 
-    if (lastQueryKeyRef.current === queryKey) return;
+    const snapped = snapBBoxToGrid(bbox);
+    const snappedQueryKey = `${snapped.key}|${layersKey}|${essentialsSubfilter}`;
+    if (lastQueryKeyRef.current === snappedQueryKey) return;
 
     const timer = window.setTimeout(() => {
       abortRef.current?.abort();
@@ -123,10 +126,7 @@ export function EverydayPoiLayer({
       abortRef.current = ac;
 
       const params = new URLSearchParams({
-        minLat: bbox.minLat.toFixed(4),
-        maxLat: bbox.maxLat.toFixed(4),
-        minLon: bbox.minLon.toFixed(4),
-        maxLon: bbox.maxLon.toFixed(4),
+        ...snapped.params,
         layers: layersKey,
         essentialsType: essentialsSubfilter,
         max: altitudeRef.current > 120_000 ? '180' : '300',
@@ -138,7 +138,7 @@ export function EverydayPoiLayer({
         .then((res) => (res.ok ? (res.json() as Promise<EverydayOverlayResponse>) : null))
         .then((data) => {
           if (!data || ac.signal.aborted) return;
-          lastQueryKeyRef.current = queryKey;
+          lastQueryKeyRef.current = snappedQueryKey;
           const loaded = Array.isArray(data.items) ? data.items : [];
           setItems(loaded);
           setZtlZones(Array.isArray(data.ztlZones) ? data.ztlZones : []);

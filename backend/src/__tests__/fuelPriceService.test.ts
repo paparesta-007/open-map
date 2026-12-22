@@ -1,3 +1,6 @@
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
 import { describe, expect, it } from 'vitest';
 import {
   FuelPriceService,
@@ -123,5 +126,68 @@ describe('MIMIT Open Data fuel CSV parsing and queries', () => {
     expect(service.getStationById('1')?.brand).toBe('Q8');
     expect(normalizeFuelCategory('Blue Diesel')).toBe('Blue Diesel');
     expect(normalizeFuelCategory('Benzina')).toBe('Benzina');
+  });
+
+  it('persists stations into SQLite R-Tree keeping 0 station objects in V8 heap (B3)', () => {
+    const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'fuel-sqlite-test-'));
+    const dbPath = path.join(tmpDir, 'fuel.sqlite');
+    let service: FuelPriceService | undefined;
+    try {
+      service = new FuelPriceService({ dbPath, useSqlite: true });
+      service.seedStations(
+        [
+          {
+            id: '10',
+            operator: 'Op X',
+            brand: 'Eni',
+            stationType: 'Stradale',
+            name: 'Eni Porta Nuova',
+            address: 'Corso Vittorio Emanuele II 10',
+            city: 'TORINO',
+            province: 'TO',
+            lat: 45.062,
+            lon: 7.678,
+            prices: [{ fuel: 'Benzina', price: 1.719, isSelf: true }],
+          },
+          {
+            id: '11',
+            operator: 'Op Y',
+            brand: 'Q8',
+            stationType: 'Stradale',
+            name: 'Q8 Roma Termini',
+            address: 'Via Marsala 12',
+            city: 'ROMA',
+            province: 'RM',
+            lat: 41.901,
+            lon: 12.502,
+            prices: [{ fuel: 'Gasolio', price: 1.659, isSelf: true }],
+          },
+        ],
+        '2026-12-22',
+      );
+
+      expect(fs.existsSync(dbPath)).toBe(true);
+      expect(service.getInMemoryStationCount()).toBe(0);
+      expect(service.getTotalStationsCount()).toBe(2);
+
+      const torino = service.getStationsInBounds(
+        { minLat: 45.0, maxLat: 45.1, minLon: 7.6, maxLon: 7.75 },
+        { fuelType: 'Benzina', selfOnly: true },
+      );
+      expect(torino.stations.map((s) => s.id)).toEqual(['10']);
+      expect(service.getStationById('11')?.city).toBe('ROMA');
+      expect(service.findNearestStation(45.0622, 7.6781, 100)?.id).toBe('10');
+      expect(service.searchStations('marsala').map((s) => s.id)).toEqual(['11']);
+
+      // Reopen read-only from disk without re-seeding
+      service.stop();
+      service = new FuelPriceService({ dbPath, useSqlite: true });
+      expect(service.getTotalStationsCount()).toBe(2);
+      expect(service.getInMemoryStationCount()).toBe(0);
+      expect(service.getStationById('10')?.brand).toBe('Eni');
+    } finally {
+      service?.stop();
+      fs.rmSync(tmpDir, { recursive: true, force: true });
+    }
   });
 });

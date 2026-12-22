@@ -130,4 +130,75 @@ describe('GtfsSqliteStore', () => {
 
     store.closeAll();
   });
+
+  it('compacts v1 stop_times into A2 pattern-deduplicated schema v2 with exact query parity and B4 window lookup', async () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'gtfs-sqlite-a2-'));
+    tmpDirs.push(dir);
+    const store = new GtfsSqliteStore({ cacheDir: dir, enabled: true });
+
+    const stops = new Map<string, { name: string; lat: number; lon: number }>([
+      ['S1', { name: 'Porta Nuova', lat: 45.062, lon: 7.678 }],
+      ['S2', { name: 'Re Umberto', lat: 45.064, lon: 7.670 }],
+      ['S3', { name: 'Vinzaglio', lat: 45.068, lon: 7.661 }],
+    ]);
+    const trips = new Map([
+      ['T1', { routeId: 'R1', headsign: 'Fermi', shapeId: '', directionId: 0, serviceId: 'SVC1' }],
+      ['T2', { routeId: 'R1', headsign: 'Fermi', shapeId: '', directionId: 0, serviceId: 'SVC1' }],
+      ['T3', { routeId: 'R1', headsign: 'Fermi', shapeId: '', directionId: 0, serviceId: 'SVC1' }],
+    ]);
+    const idx: CompactGtfsIndex = {
+      routes: new Map([['R1', { shortName: 'M1', longName: 'Lingotto - Fermi', routeType: 1 }]]),
+      stops,
+      trips,
+      routeFallbackTrips: new Map(),
+      shapes: new Map(),
+      agencyTimezone: 'Europe/Rome',
+      calendar: new Map([
+        ['SVC1', { days: [true, true, true, true, true, true, true], startDate: '20260101', endDate: '20261231' }],
+      ]),
+      createdAt: Date.now(),
+    };
+    const url = 'https://example.com/a2.zip';
+    await store.saveCompactIndex('a2-test', url, idx);
+
+    // Seed a legacy v1 stop_times table to verify compactV1FileToV2 migration + exact parity
+    const Database = (await import('better-sqlite3')).default;
+    const keyDir = fs.readdirSync(dir).find((d) => d.startsWith('url_'))!;
+    const dbPath = path.join(dir, keyDir, 'gtfs.sqlite');
+    const raw = new Database(dbPath);
+    raw.exec(`
+      CREATE TABLE stop_times (trip_id TEXT NOT NULL, stop_id TEXT NOT NULL, seq INTEGER NOT NULL, arrival_sec INTEGER);
+      INSERT INTO stop_times VALUES
+        ('T1', 'S1', 1, 28800), ('T1', 'S2', 2, 28920), ('T1', 'S3', 3, 29040),
+        ('T2', 'S1', 1, 29400), ('T2', 'S2', 2, 29520), ('T2', 'S3', 3, 29640),
+        ('T3', 'S1', 1, 36000), ('T3', 'S2', 2, 36120), ('T3', 'S3', 3, 36240);
+      UPDATE meta SET value = '1' WHERE key = 'stopTimesReady';
+      UPDATE meta SET value = '1' WHERE key = 'stopTimesSchemaVersion';
+    `);
+    raw.close();
+
+    const stats = store.compactV1FileToV2(dbPath);
+    expect(stats.trips).toBe(3);
+    expect(stats.rawRows).toBe(9);
+    // All 3 trips share identical (stop, seq, delta) pattern -> 1 unique pattern!
+    expect(stats.patterns).toBe(1);
+
+    const t2Rows = store.getTripStopTimes('a2-test', 'T2');
+    expect(t2Rows).toEqual([
+      { stopId: 'S1', sequence: 1, arrivalSec: 29400 },
+      { stopId: 'S2', sequence: 2, arrivalSec: 29520 },
+      { stopId: 'S3', sequence: 3, arrivalSec: 29640 },
+    ]);
+
+    const s2Arrivals = store.getStopsArrivals('a2-test', new Set(['S2']))?.get('S2');
+    expect(s2Arrivals?.get('T1')?.sec).toBe(28920);
+    expect(s2Arrivals?.get('T2')?.sec).toBe(29520);
+    expect(s2Arrivals?.get('T3')?.sec).toBe(36120);
+
+    // B4 window query: [28700, 29700] should return ONLY T1 & T2, excluding T3 (36000)
+    const winTrips = store.getScheduledTripsInWindow('a2-test', new Set(['SVC1']), [[28700, 29700]]);
+    expect(winTrips?.map((t) => t.tripId).sort()).toEqual(['T1', 'T2']);
+
+    store.closeAll();
+  });
 });

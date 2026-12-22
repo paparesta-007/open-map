@@ -4,6 +4,7 @@ import {
   TFL_FEED_CONFIGS,
   type TransitFeedConfig,
 } from '../config/transitFeeds.js';
+import type { GtfsSqliteStore } from '../services/gtfsSqliteStore.js';
 import type { RouteService } from '../services/routeService.js';
 import type { InMemorySpatialStore } from '../store/spatialStore.js';
 import type {
@@ -52,6 +53,24 @@ interface LoadedScheduleFeed {
   trips: CompactScheduledTrip[];
   tripsById: Map<string, CompactScheduledTrip>;
   stopArrivals: Map<string, Array<{ tripIdx: number; sec: number }>>;
+  rtUpdates: Map<string, ScheduledRtUpdate>;
+}
+
+const WINDOW_HALF_SEC = 20 * 60; // ±20 min active window (B4)
+const WINDOW_REFRESH_MS = 5 * 60_000;
+
+interface WindowedScheduleFeed {
+  cfg: TransitFeedConfig;
+  sqliteFeedId: string;
+  agencyTimezone: string;
+  routes: Map<string, { shortName: string; longName: string; routeType?: number }>;
+  allowedRouteIds?: Set<string>;
+  activeDateKey: string;
+  activeServices: Set<string>;
+  windowTrips: CompactScheduledTrip[];
+  windowTripsById: Map<string, CompactScheduledTrip>;
+  windowStops: Map<string, { code?: string; name: string; lat: number; lon: number }>;
+  lastWindowRefreshMs: number;
   rtUpdates: Map<string, ScheduledRtUpdate>;
 }
 
@@ -299,9 +318,10 @@ export class ScheduleWorker {
   private readonly tflConfigs: TransitFeedConfig[];
 
   private readonly scheduleFeeds: LoadedScheduleFeed[] = [];
+  private readonly windowedFeeds: WindowedScheduleFeed[] = [];
   private readonly scheduledTripsByVehicleId = new Map<
     string,
-    { feed: LoadedScheduleFeed; trip: CompactScheduledTrip }
+    { feed?: LoadedScheduleFeed; wFeed?: WindowedScheduleFeed; trip: CompactScheduledTrip }
   >();
 
   private readonly tflStations = new Map<string, TflStationMeta>();
@@ -637,19 +657,24 @@ export class ScheduleWorker {
   private async pollScheduledRtUpdates(): Promise<void> {
     if (this.stopped || this.isPollingRt) return;
     const rtFeeds = this.scheduleFeeds.filter((f) => Boolean(f.cfg.tripUpdatesUrl));
-    if (rtFeeds.length === 0) return;
+    const rtWindowed = this.windowedFeeds.filter((f) => Boolean(f.cfg.tripUpdatesUrl));
+    if (rtFeeds.length === 0 && rtWindowed.length === 0) return;
 
     this.isPollingRt = true;
     try {
-      await Promise.allSettled(
-        rtFeeds.map((feed) => this.refreshScheduleFeedRt(feed)),
-      );
+      await Promise.allSettled([
+        ...rtFeeds.map((feed) => this.refreshScheduleFeedRt(feed)),
+        ...rtWindowed.map((feed) => this.refreshScheduleFeedRt(feed)),
+      ]);
     } finally {
       this.isPollingRt = false;
     }
   }
 
-  private async refreshScheduleFeedRt(feed: LoadedScheduleFeed): Promise<void> {
+  private async refreshScheduleFeedRt(feed: {
+    cfg: TransitFeedConfig;
+    rtUpdates: Map<string, ScheduledRtUpdate>;
+  }): Promise<void> {
     if (!feed.cfg.tripUpdatesUrl || this.stopped) return;
     try {
       const res = await fetch(feed.cfg.tripUpdatesUrl, {
@@ -689,8 +714,220 @@ export class ScheduleWorker {
     }
   }
 
+  private async tryLoadWindowedScheduleFeed(
+    src: TransitFeedConfig,
+    sqliteStore: GtfsSqliteStore,
+  ): Promise<boolean> {
+    if (!sqliteStore.enabled || !src.staticGtfsUrl) return false;
+    const targetSeedFeedId = src.schedule?.overlayFeedId || src.id;
+    const sqliteFeedId = src.id;
+    if (src.schedule?.mode !== 'metro-only') {
+      this.routeService.registerFeeds([src]);
+    }
+
+    if (!sqliteStore.hasDatabase(sqliteFeedId, src.staticGtfsUrl)) {
+      const files = await fetchSelectiveZipEntries(
+        src.staticGtfsUrl,
+        [
+          'agency.txt',
+          'routes.txt',
+          'stops.txt',
+          'trips.txt',
+          'calendar.txt',
+          'calendar_dates.txt',
+          'shapes.txt',
+        ],
+        src.headers ?? {},
+        28_000,
+      );
+      if (this.stopped || files.size === 0) return false;
+      const idx = buildCompactGtfsIndex(files);
+      files.clear();
+      if (idx.stops.size === 0 || idx.trips.size === 0) return false;
+      await sqliteStore.saveCompactIndex(sqliteFeedId, src.staticGtfsUrl, idx);
+    }
+
+    const meta = sqliteStore.getMeta(sqliteFeedId);
+    if (!meta?.stopTimesReady) {
+      const ok = await sqliteStore.ensureStopTimesIndexed(
+        sqliteFeedId,
+        src.staticGtfsUrl,
+        src.headers ?? {},
+      );
+      if (!ok) return false;
+    }
+
+    const routes = sqliteStore.getFeedRoutes(sqliteFeedId);
+    if (!routes || routes.size === 0) return false;
+
+    const allowedRouteIds = new Set<string>();
+    for (const [rid, rMeta] of routes) {
+      const classified = resolveScheduledRouteType(
+        src,
+        rid,
+        (rMeta.shortName || rid).trim(),
+        rMeta.routeType !== undefined ? String(rMeta.routeType) : '',
+      );
+      if (classified) allowedRouteIds.add(rid);
+    }
+    if (allowedRouteIds.size === 0) return false;
+
+    const isMetroOnlyFeed = src.schedule?.mode === 'metro-only';
+    const overrides = sqliteStore.getStopTypeOverridesFromModes(
+      sqliteFeedId,
+      (rt) => resolveScheduledRouteType(src, '', '', String(rt))?.type,
+      isMetroOnlyFeed,
+    );
+    if (overrides && overrides.size > 0) {
+      this.routeService.registerStopTypeOverrides(targetSeedFeedId, overrides);
+    }
+
+    const wFeed: WindowedScheduleFeed = {
+      cfg: src,
+      sqliteFeedId,
+      agencyTimezone: meta?.agencyTimezone || 'Europe/Rome',
+      routes,
+      allowedRouteIds,
+      activeDateKey: '',
+      activeServices: new Set(),
+      windowTrips: [],
+      windowTripsById: new Map(),
+      windowStops: new Map(),
+      lastWindowRefreshMs: 0,
+      rtUpdates: new Map(),
+    };
+
+    const refreshed = this.refreshWindowedFeed(wFeed, sqliteStore, Date.now());
+    if (!refreshed) return false;
+
+    this.windowedFeeds.push(wFeed);
+    console.log(
+      `[ScheduleWorker] Caricato ${src.id} (SQLite windowed B4): ${wFeed.windowTrips.length} corse nella finestra ±20m`,
+    );
+    if (src.tripUpdatesUrl) {
+      void this.refreshScheduleFeedRt(wFeed);
+    }
+    this.emitActiveScheduledVehicles();
+    return true;
+  }
+
+  private refreshWindowedFeed(
+    wFeed: WindowedScheduleFeed,
+    sqliteStore: GtfsSqliteStore,
+    nowMs: number,
+  ): boolean {
+    const { yyyymmdd, weekdayIdx, secOfDay } = getZonedClock(wFeed.agencyTimezone, nowMs);
+    if (wFeed.activeDateKey !== yyyymmdd) {
+      const svcs = sqliteStore.getActiveServiceIdsWithWeekdayFallback(
+        wFeed.sqliteFeedId,
+        yyyymmdd,
+        weekdayIdx,
+      );
+      if (!svcs) return false;
+      wFeed.activeServices = svcs;
+      wFeed.activeDateKey = yyyymmdd;
+    }
+
+    const windows: Array<[number, number]> = [
+      [Math.max(0, secOfDay - WINDOW_HALF_SEC), secOfDay + WINDOW_HALF_SEC],
+    ];
+    if (secOfDay < 12_600) {
+      windows.push([secOfDay + 86_400 - WINDOW_HALF_SEC, secOfDay + 86_400 + WINDOW_HALF_SEC]);
+    }
+
+    const rawTrips = sqliteStore.getScheduledTripsInWindow(
+      wFeed.sqliteFeedId,
+      wFeed.activeServices,
+      windows,
+      wFeed.allowedRouteIds,
+      1_600,
+    );
+    if (!rawTrips) return false;
+
+    const modePriority: Record<VehicleType, number> = {
+      metro: 0,
+      tram: 1,
+      train: 2,
+      bus: 3,
+      ship: 4,
+      aircraft: 5,
+    };
+
+    const nextTrips: CompactScheduledTrip[] = [];
+    const nextById = new Map<string, CompactScheduledTrip>();
+    const nextStops = new Map<string, { code?: string; name: string; lat: number; lon: number }>();
+
+    const dummyStops = {
+      get: (sid: string) => nextStops.get(sid),
+    } as unknown as CompactGtfsIndex['stops'];
+    const dummyIdx = {
+      stops: dummyStops,
+      routes: wFeed.routes,
+    } as unknown as CompactGtfsIndex;
+
+    for (let i = 0; i < rawTrips.length; i++) {
+      const t = rawTrips[i];
+      for (let j = 0; j < t.stopIds.length; j++) {
+        const sm = t.stopsMeta[j];
+        if (sm && !nextStops.has(t.stopIds[j])) nextStops.set(t.stopIds[j], sm);
+      }
+      const rMeta = wFeed.routes.get(t.routeId);
+      const shortName = (rMeta?.shortName || t.routeId).trim();
+      const classified = resolveScheduledRouteType(
+        wFeed.cfg,
+        t.routeId,
+        shortName,
+        rMeta?.routeType !== undefined ? String(rMeta.routeType) : '',
+      );
+      if (!classified) continue;
+      const enriched = enrichScheduledTripIdentity({
+        feedId: wFeed.cfg.id,
+        routeId: t.routeId,
+        baseShortName: classified.cleanRoute.replace(/U$/i, ''),
+        baseType: classified.type,
+        headsign: t.headsign,
+        tripShortName: '',
+        stopIds: t.stopIds,
+        idx: dummyIdx,
+      });
+      const ct: CompactScheduledTrip = {
+        tripId: t.tripId,
+        routeId: t.routeId,
+        shortName: enriched.shortName,
+        vehicleType: enriched.vehicleType,
+        priorityRank: enriched.priorityRank,
+        callsign: enriched.callsign,
+        headsign: enriched.headsign,
+        shapeId: t.shapeId,
+        startSec: t.startSec,
+        endSec: t.endSec,
+        stopIds: t.stopIds,
+        stopSecs: t.stopSecs,
+      };
+      nextTrips.push(ct);
+      nextById.set(ct.tripId, ct);
+    }
+
+    nextTrips.sort(
+      (a, b) =>
+        modePriority[a.vehicleType] - modePriority[b.vehicleType] ||
+        a.priorityRank - b.priorityRank,
+    );
+
+    wFeed.windowTrips = nextTrips;
+    wFeed.windowTripsById = nextById;
+    wFeed.windowStops = nextStops;
+    wFeed.lastWindowRefreshMs = nowMs;
+    return true;
+  }
+
   private async loadSingleScheduleFeed(src: TransitFeedConfig): Promise<void> {
     try {
+      const sqliteStore = this.routeService.getSqliteStore();
+      if (sqliteStore.enabled && src.staticGtfsUrl) {
+        const loadedWindowed = await this.tryLoadWindowedScheduleFeed(src, sqliteStore);
+        if (loadedWindowed) return;
+      }
       const files = await fetchSelectiveZipEntries(
         src.staticGtfsUrl!,
         [
@@ -961,6 +1198,22 @@ export class ScheduleWorker {
   }
 
   private getScheduledTripStopTimes(sourceId: string, tripId: string) {
+    const wFeed = this.windowedFeeds.find((f) => f.cfg.id === sourceId);
+    if (wFeed) {
+      const wt = wFeed.windowTripsById.get(tripId);
+      if (wt) {
+        const rows: Array<{ stopId: string; sequence: number; arrivalSec?: number }> = [];
+        for (let i = 0; i < wt.stopIds.length; i++) {
+          rows.push({
+            stopId: wt.stopIds[i],
+            sequence: i + 1,
+            arrivalSec: wt.stopSecs[i],
+          });
+        }
+        return rows;
+      }
+      return this.routeService.getSqliteStore().getTripStopTimes(wFeed.sqliteFeedId, tripId);
+    }
     const feed = this.scheduleFeeds.find((f) => f.cfg.id === sourceId);
     const trip = feed?.tripsById.get(tripId);
     if (!trip) return null;
@@ -980,6 +1233,92 @@ export class ScheduleWorker {
     stopId: string,
     nowMs: number,
   ): StopArrivalInfo[] {
+    const wFeed = this.windowedFeeds.find((f) => f.cfg.id === scheduleFeedId);
+    if (wFeed) {
+      const sqliteStore = this.routeService.getSqliteStore();
+      const map = sqliteStore.getStopsArrivals(wFeed.sqliteFeedId, new Set([stopId]));
+      const byTrip = map?.get(stopId);
+      if (!byTrip || byTrip.size === 0) return [];
+      const { yyyymmdd, weekdayIdx, secOfDay } = getZonedClock(wFeed.agencyTimezone, nowMs);
+      if (wFeed.activeDateKey !== yyyymmdd) {
+        const svcs = sqliteStore.getActiveServiceIdsWithWeekdayFallback(
+          wFeed.sqliteFeedId,
+          yyyymmdd,
+          weekdayIdx,
+        );
+        if (svcs) {
+          wFeed.activeServices = svcs;
+          wFeed.activeDateKey = yyyymmdd;
+        }
+      }
+      const checkAfterMidnight = secOfDay < 12_600 ? secOfDay + 86_400 : secOfDay;
+      const results: Array<{ arrival: StopArrivalInfo; sortSec: number; isPassed: boolean }> = [];
+      for (const [tripId, arr] of byTrip) {
+        if (arr.sec < 0 || arr.sec > 108_000) continue;
+        const ctx = sqliteStore.getTripContext(wFeed.sqliteFeedId, tripId, '', '', 0, '');
+        if (!ctx?.tripMeta) continue;
+        if (
+          wFeed.activeServices.size > 0 &&
+          ctx.tripMeta.serviceId &&
+          !wFeed.activeServices.has(ctx.tripMeta.serviceId)
+        ) {
+          continue;
+        }
+        if (wFeed.allowedRouteIds && !wFeed.allowedRouteIds.has(ctx.tripMeta.routeId)) {
+          continue;
+        }
+        const rMeta = wFeed.routes.get(ctx.tripMeta.routeId) ?? ctx.routeMeta;
+        const classified = resolveScheduledRouteType(
+          wFeed.cfg,
+          ctx.tripMeta.routeId,
+          (rMeta?.shortName || ctx.tripMeta.routeId).trim(),
+          rMeta?.routeType !== undefined ? String(rMeta.routeType) : '',
+        );
+        if (!classified) continue;
+
+        const useYesterdayPostMidnight =
+          checkAfterMidnight !== secOfDay &&
+          arr.sec >= checkAfterMidnight - 1_800 &&
+          arr.sec >= 86_400;
+        const deltaSec = useYesterdayPostMidnight
+          ? arr.sec - (secOfDay + 86_400)
+          : arr.sec - secOfDay;
+        const schedMs = nowMs + deltaSec * 1000;
+        const rt = wFeed.rtUpdates.get(tripId);
+        const delaySec = typeof rt?.delaySec === 'number' ? rt.delaySec : 0;
+        const realMs = schedMs + delaySec * 1000;
+        const vid = `${wFeed.cfg.id}:${tripId}`;
+        const isActive = this.store.get(vid) !== undefined;
+        const isPassed = (realMs - nowMs) / 1000 < -60;
+
+        results.push({
+          sortSec: arr.sec + delaySec,
+          isPassed,
+          arrival: {
+            tripId,
+            vehicleId: isActive ? vid : undefined,
+            vehicleType: classified.type,
+            line: classified.cleanRoute || (classified.type === 'metro' ? 'M1' : 'Linea'),
+            operator: wFeed.cfg.operator,
+            source: wFeed.cfg.id,
+            destination: ctx.tripMeta.headsign || undefined,
+            stopId,
+            scheduledTimeMs: schedMs,
+            realTimeMs: realMs,
+            delaySec,
+            isCancelled: rt?.isCancelled || undefined,
+            isLive: isActive || Boolean(rt),
+            isPassed,
+          },
+        });
+      }
+      results.sort((a, b) => {
+        if (a.isPassed !== b.isPassed) return a.isPassed ? 1 : -1;
+        return a.sortSec - b.sortSec;
+      });
+      return results.slice(0, 500).map((r) => r.arrival);
+    }
+
     const feed = this.scheduleFeeds.find((f) => f.cfg.id === scheduleFeedId);
     if (!feed) return [];
     const entries = feed.stopArrivals.get(stopId);
@@ -1036,20 +1375,29 @@ export class ScheduleWorker {
   }
 
   private emitActiveScheduledVehicles(): void {
-    if (this.stopped || this.scheduleFeeds.length === 0) return;
+    if (this.stopped || (this.scheduleFeeds.length === 0 && this.windowedFeeds.length === 0)) return;
 
     const now = Date.now();
     const batch: VehicleRecord[] = [];
     const activeTripKeys = new Set<string>();
+    const sqliteStore = this.routeService.getSqliteStore();
 
-    for (const feed of this.scheduleFeeds) {
-      const { secOfDay } = getZonedClock(feed.idx.agencyTimezone, now);
+    const emitFromSource = (params: {
+      cfg: TransitFeedConfig;
+      agencyTimezone?: string;
+      trips: CompactScheduledTrip[];
+      getStop: (sid: string) => { lat: number; lon: number } | undefined;
+      rtUpdates: Map<string, ScheduledRtUpdate>;
+      feed?: LoadedScheduleFeed;
+      wFeed?: WindowedScheduleFeed;
+    }) => {
+      const { secOfDay } = getZonedClock(params.agencyTimezone, now);
       const afterMidnightSec = secOfDay < 12_600 ? secOfDay + 86_400 : secOfDay;
-      const maxSurface = feed.cfg.schedule?.maxSurfaceVehicles ?? 800;
+      const maxSurface = params.cfg.schedule?.maxSurfaceVehicles ?? 800;
       let nonMetroCount = 0;
 
-      for (const trip of feed.trips) {
-        const rt = feed.rtUpdates.get(trip.tripId);
+      for (const trip of params.trips) {
+        const rt = params.rtUpdates.get(trip.tripId);
         if (rt?.isCancelled) continue;
         const delayOffsetSec = typeof rt?.delaySec === 'number' ? rt.delaySec : 0;
         const shiftedNow = secOfDay - delayOffsetSec;
@@ -1078,8 +1426,8 @@ export class ScheduleWorker {
           segIdx++;
         }
         const nextIdx = Math.min(trip.stopIds.length - 1, segIdx + 1);
-        const sA = feed.idx.stops.get(trip.stopIds[segIdx]);
-        const sB = feed.idx.stops.get(trip.stopIds[nextIdx]);
+        const sA = params.getStop(trip.stopIds[segIdx]);
+        const sB = params.getStop(trip.stopIds[nextIdx]);
         if (!sA || !sB) continue;
 
         const tA = trip.stopSecs[segIdx];
@@ -1100,19 +1448,19 @@ export class ScheduleWorker {
               : trip.vehicleType === 'train'
                 ? 36
                 : 6.5;
-        const vid = `${feed.cfg.id}:${trip.tripId}`;
+        const vid = `${params.cfg.id}:${trip.tripId}`;
 
         activeTripKeys.add(vid);
-        this.scheduledTripsByVehicleId.set(vid, { feed, trip });
+        this.scheduledTripsByVehicleId.set(vid, { feed: params.feed, wFeed: params.wFeed, trip });
 
-        const firstStop = trip.vehicleType === 'bus' ? feed.idx.stops.get(trip.stopIds[0]) : undefined;
+        const firstStop = trip.vehicleType === 'bus' ? params.getStop(trip.stopIds[0]) : undefined;
         const midStop =
           trip.vehicleType === 'bus'
-            ? feed.idx.stops.get(trip.stopIds[Math.floor(trip.stopIds.length / 2)])
+            ? params.getStop(trip.stopIds[Math.floor(trip.stopIds.length / 2)])
             : undefined;
         const lastStop =
           trip.vehicleType === 'bus'
-            ? feed.idx.stops.get(trip.stopIds[trip.stopIds.length - 1])
+            ? params.getStop(trip.stopIds[trip.stopIds.length - 1])
             : undefined;
         const busSpanMeters = Math.max(
           firstStop && lastStop
@@ -1126,7 +1474,7 @@ export class ScheduleWorker {
           trip.vehicleType === 'bus' &&
           (busSpanMeters >= 25_000 ||
             /flixbus|itabus|marinobus|eurolines|blablabus|blablacar|regiojet|alsa|ouibus|megabus|sindbad|intercity/i.test(
-              `${feed.cfg.operator} ${feed.cfg.id} ${feed.cfg.city}`,
+              `${params.cfg.operator} ${params.cfg.id} ${params.cfg.city}`,
             ));
 
         batch.push({
@@ -1140,18 +1488,43 @@ export class ScheduleWorker {
           heading,
           updatedAt: now,
           meta: {
-            operator: feed.cfg.operator,
-            city: feed.cfg.city,
+            operator: params.cfg.operator,
+            city: params.cfg.city,
             routeId: trip.shortName,
             rawRouteId: trip.routeId,
             tripId: trip.tripId,
             stopId: trip.stopIds[nextIdx],
             isScheduled: !rt,
             ...(isLongDistanceBus ? { isLongDistance: true } : {}),
-            source: feed.cfg.id,
+            source: params.cfg.id,
           },
         });
       }
+    };
+
+    for (const feed of this.scheduleFeeds) {
+      emitFromSource({
+        cfg: feed.cfg,
+        agencyTimezone: feed.idx.agencyTimezone,
+        trips: feed.trips,
+        getStop: (sid) => feed.idx.stops.get(sid),
+        rtUpdates: feed.rtUpdates,
+        feed,
+      });
+    }
+
+    for (const wFeed of this.windowedFeeds) {
+      if (now - wFeed.lastWindowRefreshMs >= WINDOW_REFRESH_MS) {
+        this.refreshWindowedFeed(wFeed, sqliteStore, now);
+      }
+      emitFromSource({
+        cfg: wFeed.cfg,
+        agencyTimezone: wFeed.agencyTimezone,
+        trips: wFeed.windowTrips,
+        getStop: (sid) => wFeed.windowStops.get(sid),
+        rtUpdates: wFeed.rtUpdates,
+        wFeed,
+      });
     }
 
     for (const existingId of this.scheduledTripsByVehicleId.keys()) {
@@ -1172,10 +1545,12 @@ export class ScheduleWorker {
     const entry = this.scheduledTripsByVehicleId.get(vehicle.id);
     if (!entry) return null;
 
-    const { feed, trip } = entry;
+    const { feed, wFeed, trip } = entry;
+    const tz = feed?.idx.agencyTimezone ?? wFeed?.agencyTimezone;
+    const rtUpdates = feed?.rtUpdates ?? wFeed?.rtUpdates;
     const now = Date.now();
-    const dayInfo = getZonedClock(feed.idx.agencyTimezone, now);
-    const rt = feed.rtUpdates.get(trip.tripId);
+    const dayInfo = getZonedClock(tz, now);
+    const rt = rtUpdates?.get(trip.tripId);
     const realDelaySec = typeof rt?.delaySec === 'number' ? rt.delaySec : undefined;
     const delayOffsetSec = realDelaySec ?? 0;
     const effectiveSec = dayInfo.secOfDay - delayOffsetSec;
@@ -1185,7 +1560,7 @@ export class ScheduleWorker {
 
     const allStops: RouteStopInfo[] = [];
     for (let i = 0; i < trip.stopIds.length; i++) {
-      const st = feed.idx.stops.get(trip.stopIds[i]);
+      const st = feed ? feed.idx.stops.get(trip.stopIds[i]) : wFeed?.windowStops.get(trip.stopIds[i]);
       if (!st) continue;
       const stopSec = trip.stopSecs[i];
       const baseMidnight =
@@ -1212,23 +1587,34 @@ export class ScheduleWorker {
       });
     }
 
-    const shape: Array<[number, number]> = [];
-    if (trip.shapeId) {
+    let shape: Array<[number, number]> = [];
+    if (feed && trip.shapeId) {
       const flat = feed.idx.shapes.get(trip.shapeId);
       if (flat) {
         for (let i = 0; i < flat.length; i += 2) {
           shape.push([flat[i], flat[i + 1]]);
         }
       }
+    } else if (wFeed) {
+      const ctx = this.routeService
+        .getSqliteStore()
+        .getTripContext(wFeed.sqliteFeedId, trip.tripId, trip.routeId, trip.shortName, 0, trip.routeId);
+      if (ctx?.shape?.length) {
+        shape = ctx.shape;
+      }
     }
     if (shape.length === 0) {
       for (const st of allStops) shape.push([st.lat, st.lon]);
     }
 
+    const routeLongName = feed
+      ? feed.idx.routes.get(trip.routeId)?.longName || undefined
+      : wFeed?.routes.get(trip.routeId)?.longName || undefined;
+
     return {
       vehicleId: vehicle.id,
       routeShortName: trip.shortName,
-      routeLongName: feed.idx.routes.get(trip.routeId)?.longName || undefined,
+      routeLongName,
       destination:
         trip.headsign || (allStops.length > 0 ? allStops[allStops.length - 1].name : undefined),
       nextStop: allStops[nextIdx],

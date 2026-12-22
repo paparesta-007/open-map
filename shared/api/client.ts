@@ -23,6 +23,7 @@ import type {
   VehicleType,
   WebcamRecord,
 } from '../types';
+import { snapBBoxToGrid } from '../utils/bboxSnap';
 
 export const PRODUCTION_API_BASE = 'https://api.margined.it';
 
@@ -81,14 +82,8 @@ export function createLiveTrackingClient(getBaseUrl: () => string) {
       onlyTrainStations = false,
       signal?: AbortSignal,
     ): Promise<StopsBBoxResult> => {
-      const snapDown = (v: number) => Math.floor(v * 100) / 100;
-      const snapUp = (v: number) => Math.ceil(v * 100) / 100;
-      const params = new URLSearchParams({
-        minLat: snapDown(bbox.minLat).toFixed(2),
-        maxLat: snapUp(bbox.maxLat).toFixed(2),
-        minLon: snapDown(bbox.minLon).toFixed(2),
-        maxLon: snapUp(bbox.maxLon).toFixed(2),
-      });
+      const snapped = snapBBoxToGrid(bbox);
+      const params = new URLSearchParams(snapped.params);
       if (onlyTrainStations) params.set('onlyTrainStations', 'true');
       const data = await fetchJson<{ stops?: MapStopPin[]; partial?: boolean; truncated?: boolean }>(
         `${base()}/api/stops/bbox?${params.toString()}`,
@@ -281,12 +276,8 @@ export function createLiveTrackingClient(getBaseUrl: () => string) {
       bbox: BoundingBox,
       signal?: AbortSignal,
     ): Promise<AirportPin[]> => {
-      const params = new URLSearchParams({
-        minLat: String(bbox.minLat),
-        maxLat: String(bbox.maxLat),
-        minLon: String(bbox.minLon),
-        maxLon: String(bbox.maxLon),
-      });
+      const snapped = snapBBoxToGrid(bbox);
+      const params = new URLSearchParams(snapped.params);
       const res = await fetchJson<{ airports?: AirportPin[] }>(
         `${base()}/api/airports/bbox?${params.toString()}`,
         signal,
@@ -305,11 +296,9 @@ export function createLiveTrackingClient(getBaseUrl: () => string) {
       max = 220,
       signal?: AbortSignal,
     ): Promise<ParkingsResponse> => {
+      const snapped = snapBBoxToGrid(bbox);
       const params = new URLSearchParams({
-        minLat: bbox.minLat.toFixed(2),
-        maxLat: bbox.maxLat.toFixed(2),
-        minLon: bbox.minLon.toFixed(2),
-        maxLon: bbox.maxLon.toFixed(2),
+        ...snapped.params,
         max: String(max),
       });
       return fetchJson<ParkingsResponse>(
@@ -323,11 +312,9 @@ export function createLiveTrackingClient(getBaseUrl: () => string) {
       opts?: { fuelType?: string; selfOnly?: boolean; max?: number },
       signal?: AbortSignal,
     ): Promise<FuelStationsResponse> => {
+      const snapped = snapBBoxToGrid(bbox);
       const params = new URLSearchParams({
-        minLat: bbox.minLat.toFixed(2),
-        maxLat: bbox.maxLat.toFixed(2),
-        minLon: bbox.minLon.toFixed(2),
-        maxLon: bbox.maxLon.toFixed(2),
+        ...snapped.params,
         max: String(opts?.max ?? 240),
       });
       if (opts?.fuelType) params.set('fuel', opts.fuelType);
@@ -343,11 +330,9 @@ export function createLiveTrackingClient(getBaseUrl: () => string) {
       max = 260,
       signal?: AbortSignal,
     ): Promise<MicromobilityResponse> => {
+      const snapped = snapBBoxToGrid(bbox);
       const params = new URLSearchParams({
-        minLat: bbox.minLat.toFixed(2),
-        maxLat: bbox.maxLat.toFixed(2),
-        minLon: bbox.minLon.toFixed(2),
-        maxLon: bbox.maxLon.toFixed(2),
+        ...snapped.params,
         max: String(max),
       });
       return fetchJson<MicromobilityResponse>(
@@ -361,11 +346,9 @@ export function createLiveTrackingClient(getBaseUrl: () => string) {
       max = 90,
       signal?: AbortSignal,
     ): Promise<WebcamRecord[]> => {
+      const snapped = snapBBoxToGrid(bbox);
       const params = new URLSearchParams({
-        minLat: bbox.minLat.toFixed(2),
-        maxLat: bbox.maxLat.toFixed(2),
-        minLon: bbox.minLon.toFixed(2),
-        maxLon: bbox.maxLon.toFixed(2),
+        ...snapped.params,
         max: String(max),
       });
       const res = await fetchJson<{ webcams?: WebcamRecord[] }>(
@@ -382,11 +365,9 @@ export function createLiveTrackingClient(getBaseUrl: () => string) {
       max = 260,
       signal?: AbortSignal,
     ): Promise<EverydayOverlayResponse> => {
+      const snapped = snapBBoxToGrid(bbox);
       const params = new URLSearchParams({
-        minLat: bbox.minLat.toFixed(2),
-        maxLat: bbox.maxLat.toFixed(2),
-        minLon: bbox.minLon.toFixed(2),
-        maxLon: bbox.maxLon.toFixed(2),
+        ...snapped.params,
         layers: layers.join(','),
         essentialsType,
         max: String(max),

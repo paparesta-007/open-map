@@ -1345,6 +1345,10 @@ export class RouteService {
     setBoundedLru(this.staticCache, feedId, index, this.maxStaticFeeds);
   }
 
+  getSqliteStore(): GtfsSqliteStore {
+    return this.sqliteStore;
+  }
+
   getCacheSizes(): { staticFeeds: number; tripUpdates: number; resolved: number } {
     return {
       staticFeeds: this.staticCache.size,

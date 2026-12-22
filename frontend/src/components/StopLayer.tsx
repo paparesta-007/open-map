@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type { GeoJSONSource, LayerSpecification, Map as MapLibreMap } from 'maplibre-gl';
+import { snapBBoxToGrid } from '../utils/bboxSnap';
 import type { BoundingBox, MapStopPin } from '../types';
 import {
   ensureOverlayAnchors,
@@ -247,20 +248,9 @@ export function StopLayer({ map, bbox, altitude, selectedStopId, visible = true 
     const runFetch = async () => {
       if (controller.signal.aborted) return;
       try {
-        const snapDown = (v: number) => Math.floor(v * 100) / 100;
-        const snapUp = (v: number) => Math.ceil(v * 100) / 100;
-        const snappedBBox: BoundingBox = {
-          minLat: snapDown(queryBBox.minLat),
-          maxLat: snapUp(queryBBox.maxLat),
-          minLon: snapDown(queryBBox.minLon),
-          maxLon: snapUp(queryBBox.maxLon),
-        };
-        const params = new URLSearchParams({
-          minLat: snappedBBox.minLat.toFixed(2),
-          maxLat: snappedBBox.maxLat.toFixed(2),
-          minLon: snappedBBox.minLon.toFixed(2),
-          maxLon: snappedBBox.maxLon.toFixed(2),
-        });
+        const snapped = snapBBoxToGrid(queryBBox);
+        const snappedBBox: BoundingBox = snapped.bbox;
+        const params = new URLSearchParams(snapped.params);
         if (onlyTrainStations) {
           params.set('onlyTrainStations', 'true');
         }

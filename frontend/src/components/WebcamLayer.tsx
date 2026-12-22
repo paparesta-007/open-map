@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import type { GeoJSONSource, Map as MapLibreMap } from 'maplibre-gl';
+import { snapBBoxToGrid } from '../utils/bboxSnap';
 import { API_HTTP_BASE } from '../hooks/useStopArrivals';
 import type { BoundingBox, WebcamRecord, WebcamsResponse } from '../types';
 import { ensureOverlayAnchors, OVERLAY_ANCHORS } from '../utils/mapStyles';
@@ -33,23 +34,27 @@ export function WebcamLayer({
   const [webcams, setWebcams] = useState<WebcamRecord[]>([]);
   const fcRef = useRef<GeoJSON.FeatureCollection>(EMPTY_FC);
   const onCacheRef = useRef(onWebcamsCache);
+  const lastFetchKeyRef = useRef('');
   onCacheRef.current = onWebcamsCache;
 
   useEffect(() => {
     if (!visible || altitude > MAX_WEBCAM_ALTITUDE_M) {
+      lastFetchKeyRef.current = '';
       setWebcams([]);
       return;
     }
+
+    const snapped = snapBBoxToGrid(bbox);
+    const zoomLevel = Math.round(map.getZoom());
+    const fetchKey = `${snapped.key}|${zoomLevel}`;
+    if (lastFetchKeyRef.current === fetchKey) return;
 
     const controller = new AbortController();
     const timer = window.setTimeout(async () => {
       try {
         const params = new URLSearchParams({
-          minLat: bbox.minLat.toFixed(4),
-          maxLat: bbox.maxLat.toFixed(4),
-          minLon: bbox.minLon.toFixed(4),
-          maxLon: bbox.maxLon.toFixed(4),
-          zoom: String(Math.round(map.getZoom())),
+          ...snapped.params,
+          zoom: String(zoomLevel),
           limit: '150',
         });
 
@@ -59,6 +64,7 @@ export function WebcamLayer({
         if (!res.ok) return;
         const json = (await res.json()) as WebcamsResponse;
         if (!controller.signal.aborted) {
+          lastFetchKeyRef.current = fetchKey;
           const list = json.webcams ?? [];
           setWebcams(list);
           if (list.length > 0) {

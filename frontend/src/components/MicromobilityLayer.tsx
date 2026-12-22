@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import type { GeoJSONSource, LayerSpecification, Map as MapLibreMap } from 'maplibre-gl';
 import type { BoundingBox, MicromobilityRecord, MicromobilityResponse } from '../types';
+import { snapBBoxToGrid } from '../utils/bboxSnap';
 import { API_HTTP_BASE } from '../hooks/useStopArrivals';
 import { OVERLAY_ANCHORS } from '../utils/mapStyles';
 import { buildFeatureSignature, spatialThinByAltitude } from '../utils/spatialThin';
@@ -138,7 +139,9 @@ export function MicromobilityLayer({
       return;
     }
 
-    if (lastFetchKeyRef.current === bboxKey) return;
+    if (!bbox) return;
+    const snapped = snapBBoxToGrid(bbox);
+    if (lastFetchKeyRef.current === snapped.key) return;
 
     const timer = window.setTimeout(() => {
       fetchAbortRef.current?.abort();
@@ -146,10 +149,7 @@ export function MicromobilityLayer({
       fetchAbortRef.current = ac;
 
       const params = new URLSearchParams({
-        minLat: bbox.minLat.toFixed(4),
-        maxLat: bbox.maxLat.toFixed(4),
-        minLon: bbox.minLon.toFixed(4),
-        maxLon: bbox.maxLon.toFixed(4),
+        ...snapped.params,
         max: '90',
       });
 
@@ -159,7 +159,7 @@ export function MicromobilityLayer({
         .then((res) => (res.ok ? res.json() : null))
         .then((data: MicromobilityResponse | null) => {
           if (data && Array.isArray(data.items)) {
-            lastFetchKeyRef.current = bboxKey;
+            lastFetchKeyRef.current = snapped.key;
             setItems(data.items);
             onCacheRef.current?.(data.items);
           }
