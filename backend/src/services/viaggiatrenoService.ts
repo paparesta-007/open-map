@@ -6,9 +6,9 @@ const VIAGGIATRENO_WEB_BASE =
   'http://www.viaggiatreno.it/infomobilitamobile/pages/cercaTreno/cercaTreno.jsp';
 const STATION_CACHE_TTL_MS = 24 * 60 * 60_000;
 const BOARD_CACHE_TTL_MS = 30_000;
-const SMART_CARING_CACHE_TTL_MS = 60_000;
+const SMART_CARING_CACHE_TTL_MS = 120_000;
 const TIMEOUT_MS = 1800;
-const DETAIL_TIMEOUT_MS = 4000;
+const DETAIL_TIMEOUT_MS = 3200;
 
 export interface SmartCaringNotice {
   text: string;
@@ -489,13 +489,13 @@ export class ViaggiatrenoService {
         ? `${encodeURIComponent(originCode)}/${encodeURIComponent(cleanNum)}/${encodeURIComponent(depEpoch)}`
         : `${encodeURIComponent(originCode)}/${encodeURIComponent(cleanNum)}`;
       const detailUrl = `${VIAGGIATRENO_BASE}/andamentoTreno/${pathSuffix}`;
-      const [detailRes, smartCaringNotices] = await Promise.all([
-        this.fetchImpl(detailUrl, {
-          headers: { Accept: 'application/json', 'User-Agent': 'Mozilla/5.0' },
-          signal: AbortSignal.timeout(DETAIL_TIMEOUT_MS),
-        }),
-        this.getSmartCaringNotices(cleanNum, originCode, depEpochNum).catch(() => []),
-      ]);
+      // Start Smart Caring in parallel but NEVER block fast train clicks on on-time runs
+      // (ViaggiaTreno's Smart Caring JSON is ~165 KB and often takes ~1.8 s).
+      const scPromise = this.getSmartCaringNotices(cleanNum, originCode, depEpochNum).catch(() => []);
+      const detailRes = await this.fetchImpl(detailUrl, {
+        headers: { Accept: 'application/json', 'User-Agent': 'Mozilla/5.0' },
+        signal: AbortSignal.timeout(DETAIL_TIMEOUT_MS),
+      });
       if (!detailRes.ok) return null;
       const data = (await detailRes.json()) as Record<string, unknown> | null;
       if (!data) return null;
@@ -505,6 +505,17 @@ export class ViaggiatrenoService {
           ? Math.round(data.ritardo) * 60
           : undefined;
       const cancelled = data.provvedimento === 1 || data.provvedimento === '1';
+      const rawTipoCheck =
+        typeof data.tipoTreno === 'string' ? data.tipoTreno.trim().toUpperCase() : undefined;
+      const isAnomalous = Boolean(
+        cancelled || (rawTipoCheck && rawTipoCheck !== 'PG') || (ritardo !== undefined && ritardo >= 120),
+      );
+      const smartCaringNotices = await Promise.race<SmartCaringNotice[]>([
+        scPromise,
+        new Promise<SmartCaringNotice[]>((resolve) =>
+          setTimeout(() => resolve([]), isAnomalous ? 1800 : 120),
+        ),
+      ]);
       const arrived = Boolean(data.arrivato);
       const lastDetectedStopName =
         typeof data.stazioneUltimoRilevamento === 'string' &&

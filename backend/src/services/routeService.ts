@@ -8411,6 +8411,9 @@ export class RouteService {
     let staticStops = primaryTripId
       ? await this.loadTripStopTimes(feedCfg, primaryTripId)
       : [];
+    if (staticStops.length === 0 && primaryTripId.endsWith('U') && primaryTripId.length > 2) {
+      staticStops = await this.loadTripStopTimes(feedCfg, primaryTripId.slice(0, -1));
+    }
     if (staticStops.length === 0 && ctx.tripId && ctx.tripId !== primaryTripId) {
       staticStops = await this.loadTripStopTimes(feedCfg, ctx.tripId);
     }
@@ -8643,6 +8646,21 @@ export class RouteService {
       });
     }
 
+    const alertsPromise1 = raceWithTimeout(
+      this.infomobility.getAlertsForService(
+        {
+          feedId,
+          line: routeMeta?.shortName || vehicle.meta?.routeId || vehicle.callsign,
+          operator: vehicle.meta?.operator,
+          city: vehicle.meta?.city,
+          vehicleType: vehicle.type,
+        },
+        5,
+      ),
+      350,
+      [],
+    );
+
     let vtStatus1: Awaited<ReturnType<ViaggiatrenoService['getTrainStatusByNumber']>> = null;
     if (this.allowViaggiatreno && vehicle.type === 'train' && allStops.length > 0) {
       const trainNum = extractRailTrainNumber(
@@ -8688,8 +8706,9 @@ export class RouteService {
     const delaySec = vtStatus1?.delaySec ?? nextStop?.delaySec ?? tuEntry?.delaySec;
     this.backfillStopTimes(allStops, delaySec);
 
-    const previousStops = nextIdx > 0 ? allStops.slice(0, nextIdx) : [];
-    const upcomingStops = nextIdx >= 0 ? allStops.slice(nextIdx) : [];
+    const effectiveNextIdx = nextIdx >= 0 ? nextIdx : allStops.length > 0 ? 0 : -1;
+    const previousStops = effectiveNextIdx > 0 ? allStops.slice(0, effectiveNextIdx) : [];
+    const upcomingStops = effectiveNextIdx >= 0 ? allStops.slice(effectiveNextIdx) : [];
     const lastStop = allStops.length > 0 ? allStops[allStops.length - 1] : undefined;
 
     let destination = vtStatus1?.destination?.trim() || tripMeta?.headsign?.trim() || '';
@@ -8701,20 +8720,7 @@ export class RouteService {
       destination = parts.length > 1 ? parts[parts.length - 1] : routeMeta.longName;
     }
 
-    const serviceAlerts1 = await raceWithTimeout(
-      this.infomobility.getAlertsForService(
-        {
-          feedId,
-          line: routeMeta?.shortName || vehicle.meta?.routeId || vehicle.callsign,
-          operator: vehicle.meta?.operator,
-          city: vehicle.meta?.city,
-          vehicleType: vehicle.type,
-        },
-        5,
-      ),
-      800,
-      [],
-    );
+    const serviceAlerts1 = await alertsPromise1;
 
     return {
       vehicleId: vehicle.id,
