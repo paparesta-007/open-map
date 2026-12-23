@@ -11,21 +11,35 @@ import {
   View,
 } from 'react-native';
 import {
+  Activity,
+  AlertTriangle,
   Bell,
+  Bike,
   Briefcase,
+  Bus,
   CalendarClock,
+  Camera,
   Compass,
+  Fuel,
+  HeartPulse,
   Home,
   Layers,
   Navigation2,
+  Package,
+  ParkingSquare,
+  Plane,
   Route,
   Search,
+  Ship,
   Star,
+  TrainFront,
+  TramFront,
+  Wind,
   X,
+  Zap,
 } from 'lucide-react-native';
 import {
   ALL_VEHICLE_TYPES,
-  CATEGORY_THEMES,
   REGION_PRESETS,
   formatClockTime,
   resolveOperatorLogo,
@@ -43,8 +57,9 @@ import {
 import { API_HTTP_BASE, apiClient } from '../api';
 import { getBundledOperatorIcon } from '../assets/operatorIcons';
 import type { MobileOverlaysState } from '../hooks/useLiveStream';
-import { LIQUID_COLORS, liquidStyles } from '../theme/liquidGlass';
+import { LIQUID_COLORS, LIQUID_FONT, liquidStyles } from '../theme/liquidGlass';
 import { CompactLineBadge, CompactOperatorBadge } from './CompactBadges';
+import type { MobileMapStyle } from './MapLibreWebView';
 import type { ScheduledTripSelection } from './StopArrivalsSheet';
 
 interface TopTrainSearchResult {
@@ -67,6 +82,9 @@ interface TopSearchHudProps {
   onToggleType: (t: VehicleType) => void;
   overlays: MobileOverlaysState;
   onToggleOverlay: (key: keyof MobileOverlaysState) => void;
+  mapStyle?: MobileMapStyle;
+  onChangeMapStyle?: (s: MobileMapStyle) => void;
+  totalActiveLayers?: number;
   trackingMode: VehicleTrackingMode;
   onChangeTrackingMode: (m: VehicleTrackingMode) => void;
   connected: boolean;
@@ -91,18 +109,57 @@ interface TopSearchHudProps {
   onOpenNearby?: () => void;
 }
 
-const OVERLAY_CHIPS: Array<{ key: keyof MobileOverlaysState; label: string }> = [
-  { key: 'airports', label: 'Aeroporti' },
-  { key: 'parking', label: 'Parcheggi' },
-  { key: 'fuel', label: 'Carburante' },
-  { key: 'micromobility', label: 'Sharing' },
-  { key: 'webcams', label: 'Webcam' },
-  { key: 'ev', label: 'Colonnine EV' },
-  { key: 'air', label: 'Qualità Aria' },
-  { key: 'traffic', label: 'Traffico' },
-  { key: 'alerts', label: 'Allerte' },
-  { key: 'essentials', label: 'Farmacie / DAE' },
-  { key: 'locker', label: 'Locker' },
+const SHORT_VEHICLE_LABELS: Record<VehicleType, string> = {
+  bus: 'Bus',
+  metro: 'Metro',
+  tram: 'Tram',
+  train: 'Treni',
+  aircraft: 'Aerei',
+  ship: 'Navi',
+};
+
+function renderMonochromeVehicleGlyph(type: VehicleType, color: string) {
+  if (type === 'metro') {
+    return (
+      <View
+        style={{
+          width: 16,
+          height: 16,
+          borderRadius: 4,
+          backgroundColor: color,
+          alignItems: 'center',
+          justifyContent: 'center',
+        }}
+      >
+        <Text style={{ color: '#FFFFFF', fontSize: 10, fontWeight: '800', lineHeight: 11 }}>
+          M
+        </Text>
+      </View>
+    );
+  }
+  if (type === 'tram') return <TramFront size={16} color={color} />;
+  if (type === 'train') return <TrainFront size={16} color={color} />;
+  if (type === 'aircraft') return <Plane size={16} color={color} />;
+  if (type === 'ship') return <Ship size={16} color={color} />;
+  return <Bus size={16} color={color} />;
+}
+
+const OVERLAY_CHIPS: Array<{
+  key: keyof MobileOverlaysState;
+  label: string;
+  renderIcon: (color: string) => React.ReactNode;
+}> = [
+  { key: 'parking', label: 'Parcheggi', renderIcon: (c) => <ParkingSquare size={16} color={c} /> },
+  { key: 'micromobility', label: 'Sharing', renderIcon: (c) => <Bike size={16} color={c} /> },
+  { key: 'fuel', label: 'Carburanti', renderIcon: (c) => <Fuel size={16} color={c} /> },
+  { key: 'webcams', label: 'Webcam', renderIcon: (c) => <Camera size={16} color={c} /> },
+  { key: 'airports', label: 'Aeroporti', renderIcon: (c) => <Plane size={16} color={c} /> },
+  { key: 'ev', label: 'Colonnine EV', renderIcon: (c) => <Zap size={16} color={c} /> },
+  { key: 'air', label: 'Aria & Meteo', renderIcon: (c) => <Wind size={16} color={c} /> },
+  { key: 'traffic', label: 'Traffico & ZTL', renderIcon: (c) => <Activity size={16} color={c} /> },
+  { key: 'locker', label: 'Locker Pacchi', renderIcon: (c) => <Package size={16} color={c} /> },
+  { key: 'alerts', label: 'Allerte & Sismi', renderIcon: (c) => <AlertTriangle size={16} color={c} /> },
+  { key: 'essentials', label: 'Essenziali', renderIcon: (c) => <HeartPulse size={16} color={c} /> },
 ];
 
 export const TopSearchHud = React.memo(function TopSearchHud({
@@ -112,6 +169,9 @@ export const TopSearchHud = React.memo(function TopSearchHud({
   onToggleType,
   overlays,
   onToggleOverlay,
+  mapStyle = 'normal',
+  onChangeMapStyle,
+  totalActiveLayers,
   trackingMode,
   onChangeTrackingMode,
   connected,
@@ -202,7 +262,7 @@ export const TopSearchHud = React.memo(function TopSearchHud({
     recentSearches.length > 0;
   const showDropdown =
     focused && (query.trim().length >= 2 || trainResults.length > 0 || hasSavedItems);
-  const activeCount = enabledTypes.size;
+  const activeCount = totalActiveLayers ?? enabledTypes.size;
 
   return (
     <View style={[styles.container, { top: Math.max(8, topInset + 6) }]} pointerEvents="box-none">
@@ -255,11 +315,19 @@ export const TopSearchHud = React.memo(function TopSearchHud({
 
         <Pressable
           onPress={() => setFiltersOpen(true)}
-          style={[styles.layersPill, liquidStyles.floatingIsland]}
-          accessibilityLabel="Filtri mezzi e layer"
+          style={[
+            styles.layersPill,
+            liquidStyles.glassPill,
+            filtersOpen && styles.layersPillActive,
+          ]}
+          accessibilityLabel="Filtra mezzi e livelli sulla mappa"
         >
-          <Layers size={15} color={LIQUID_COLORS.inkPrimary} />
-          <Text style={styles.layersCount}>{activeCount}</Text>
+          <Layers size={16} color={filtersOpen ? '#FFFFFF' : LIQUID_COLORS.inkPrimary} />
+          <View style={[styles.layersBadge, filtersOpen && styles.layersBadgeActive]}>
+            <Text style={[styles.layersCount, filtersOpen && styles.layersCountActive]}>
+              {activeCount}
+            </Text>
+          </View>
         </Pressable>
       </View>
 
@@ -580,7 +648,7 @@ export const TopSearchHud = React.memo(function TopSearchHud({
         </View>
       )}
 
-      {/* Filtri, Layer, Tracking & Città Modal */}
+      {/* Unified Web-identical Liquid Glass Modal for Vehicles, Services, Map Style & Regions */}
       <Modal
         visible={filtersOpen}
         transparent
@@ -590,105 +658,161 @@ export const TopSearchHud = React.memo(function TopSearchHud({
         <Pressable style={styles.modalBackdrop} onPress={() => setFiltersOpen(false)}>
           <Pressable style={styles.modalCard} onPress={() => {}}>
             <View style={styles.modalHeader}>
-              <Text style={styles.modalTitle}>Mezzi, Layer e Città</Text>
+              <View>
+                <Text style={styles.modalTitle}>Mezzi e livelli</Text>
+                <Text style={styles.modalSub}>
+                  {totalInViewport.toLocaleString('it-IT')} mezzi live · {activeCount} attivi
+                </Text>
+              </View>
               <Pressable
                 onPress={() => setFiltersOpen(false)}
                 style={styles.modalCloseBtn}
                 hitSlop={8}
+                accessibilityLabel="Chiudi filtri mezzi"
               >
-                <X size={16} color={LIQUID_COLORS.inkSecondary} />
+                <X size={16} color={LIQUID_COLORS.inkMuted} />
               </Pressable>
             </View>
 
-            <ScrollView style={{ maxHeight: 460 }} showsVerticalScrollIndicator={false}>
-              <Text style={styles.sectionLabel}>Mezzi in mappa</Text>
-              <View style={styles.wrapRow}>
+            <ScrollView style={{ maxHeight: 480 }} showsVerticalScrollIndicator={false}>
+              {/* 3-column Monochrome Vehicle Categories matching FilterHUD.tsx */}
+              <Text style={styles.sectionLabel}>MEZZI IN TEMPO REALE</Text>
+              <View style={styles.vehicleGrid3}>
                 {ALL_VEHICLE_TYPES.map((t) => {
                   const active = enabledTypes.has(t);
-                  const theme = CATEGORY_THEMES[t];
+                  const glyphColor = active ? '#1D1D1F' : 'rgba(29,29,31,0.38)';
                   return (
                     <Pressable
                       key={t}
                       onPress={() => onToggleType(t)}
                       style={[
-                        styles.pillChoice,
-                        active && { backgroundColor: theme.hex, borderColor: theme.hex },
+                        styles.vehicleGridBtn,
+                        active ? styles.vehicleGridBtnActive : styles.vehicleGridBtnInactive,
                       ]}
+                      accessibilityState={{ selected: active }}
                     >
-                      <Text style={[styles.pillChoiceText, active && { color: '#FFFFFF' }]}>
-                        {theme.label}
-                      </Text>
-                    </Pressable>
-                  );
-                })}
-              </View>
-
-              <Text style={styles.sectionLabel}>Punti & Layer extra</Text>
-              <View style={styles.wrapRow}>
-                {OVERLAY_CHIPS.map((o) => {
-                  const active = overlays[o.key];
-                  return (
-                    <Pressable
-                      key={o.key}
-                      onPress={() => onToggleOverlay(o.key)}
-                      style={[styles.pillChoice, active && styles.pillChoiceActive]}
-                    >
+                      {renderMonochromeVehicleGlyph(t, glyphColor)}
                       <Text
+                        numberOfLines={1}
                         style={[
-                          styles.pillChoiceText,
-                          active && styles.pillChoiceTextActive,
+                          styles.vehicleGridText,
+                          active ? styles.vehicleGridTextActive : styles.vehicleGridTextInactive,
                         ]}
                       >
-                        {o.label}
+                        {SHORT_VEHICLE_LABELS[t]}
                       </Text>
                     </Pressable>
                   );
                 })}
               </View>
 
-              <Text style={styles.sectionLabel}>Frequenza & Simulazione</Text>
-              <View style={styles.wrapRow}>
-                {(['normal', 'fast', 'livesim'] as VehicleTrackingMode[]).map((mode) => (
-                  <Pressable
-                    key={mode}
-                    onPress={() => onChangeTrackingMode(mode)}
-                    style={[styles.pillChoice, trackingMode === mode && styles.pillChoiceActive]}
-                  >
-                    <Text
-                      style={[
-                        styles.pillChoiceText,
-                        trackingMode === mode && styles.pillChoiceTextActive,
-                      ]}
-                    >
-                      {mode === 'normal'
-                        ? 'Normale'
-                        : mode === 'fast'
-                          ? 'Veloce'
-                          : 'LiveSim GTFS'}
-                    </Text>
-                  </Pressable>
-                ))}
+              {/* 2-column Services & Layers matching FilterHUD.tsx */}
+              <View style={styles.sectionDivider}>
+                <Text style={styles.sectionLabel}>SERVIZI E LIVELLI</Text>
+                <View style={styles.serviceGrid2}>
+                  {OVERLAY_CHIPS.map((o) => {
+                    const active = overlays[o.key];
+                    const iconCol = active ? '#FFFFFF' : LIQUID_COLORS.inkMuted;
+                    return (
+                      <Pressable
+                        key={o.key}
+                        onPress={() => onToggleOverlay(o.key)}
+                        style={[
+                          styles.serviceGridBtn,
+                          active ? styles.serviceGridBtnActive : styles.serviceGridBtnInactive,
+                        ]}
+                        accessibilityState={{ selected: active }}
+                      >
+                        {o.renderIcon(iconCol)}
+                        <Text
+                          numberOfLines={1}
+                          style={[
+                            styles.serviceGridText,
+                            active ? styles.serviceGridTextActive : styles.serviceGridTextInactive,
+                          ]}
+                        >
+                          {o.label}
+                        </Text>
+                      </Pressable>
+                    );
+                  })}
+                </View>
               </View>
 
-              <Text style={styles.sectionLabel}>Vai alla città o regione</Text>
-              <View style={styles.wrapRow}>
-                {REGION_PRESETS.map((r) => (
-                  <Pressable
-                    key={r.label}
-                    style={styles.cityChip}
-                    onPress={() => {
-                      setFiltersOpen(false);
-                      onSelectRegion(r);
-                    }}
-                  >
-                    <Text style={styles.cityChipLabel}>{r.label}</Text>
-                  </Pressable>
-                ))}
+              {/* Map Style & Tracking Fluidity — Web Liquid Glass Wells */}
+              <View style={styles.sectionDivider}>
+                {onChangeMapStyle && (
+                  <View style={{ marginBottom: 10 }}>
+                    <Text style={styles.sectionLabel}>STILE MAPPA</Text>
+                    <View style={liquidStyles.glassWell}>
+                      {(
+                        [
+                          { id: 'normal', label: 'Normale' },
+                          { id: 'satellite', label: 'Satellite' },
+                          { id: '3d', label: '3D' },
+                        ] as Array<{ id: MobileMapStyle; label: string }>
+                      ).map((opt) => {
+                        const active = mapStyle === opt.id;
+                        return (
+                          <Pressable
+                            key={opt.id}
+                            onPress={() => onChangeMapStyle(opt.id)}
+                            style={[styles.wellSegItem, active && liquidStyles.activeSeg]}
+                          >
+                            <Text style={[styles.wellSegText, active && styles.wellSegTextActive]}>
+                              {opt.label}
+                            </Text>
+                          </Pressable>
+                        );
+                      })}
+                    </View>
+                  </View>
+                )}
+
+                <Text style={styles.sectionLabel}>MODALITÀ MAPPA E FLUIDITÀ</Text>
+                <View style={liquidStyles.glassWell}>
+                  {(['normal', 'fast', 'livesim'] as VehicleTrackingMode[]).map((mode) => {
+                    const active = trackingMode === mode;
+                    return (
+                      <Pressable
+                        key={mode}
+                        onPress={() => onChangeTrackingMode(mode)}
+                        style={[styles.wellSegItem, active && liquidStyles.activeSeg]}
+                      >
+                        <Text style={[styles.wellSegText, active && styles.wellSegTextActive]}>
+                          {mode === 'normal'
+                            ? 'Normale'
+                            : mode === 'fast'
+                              ? 'Fast'
+                              : 'LiveSim'}
+                        </Text>
+                      </Pressable>
+                    );
+                  })}
+                </View>
+              </View>
+
+              <View style={styles.sectionDivider}>
+                <Text style={styles.sectionLabel}>VAI ALLA CITTÀ O REGIONE</Text>
+                <View style={styles.wrapRow}>
+                  {REGION_PRESETS.map((r) => (
+                    <Pressable
+                      key={r.label}
+                      style={styles.cityChip}
+                      onPress={() => {
+                        setFiltersOpen(false);
+                        onSelectRegion(r);
+                      }}
+                    >
+                      <Text style={styles.cityChipLabel}>{r.label}</Text>
+                    </Pressable>
+                  ))}
+                </View>
               </View>
 
               {favorites.length > 0 && (
-                <>
-                  <Text style={styles.sectionLabel}>Preferiti salvati ({favorites.length})</Text>
+                <View style={styles.sectionDivider}>
+                  <Text style={styles.sectionLabel}>PREFERITI SALVATI ({favorites.length})</Text>
                   <View style={{ gap: 6 }}>
                     {favorites.map((fav) => (
                       <Pressable
@@ -724,7 +848,7 @@ export const TopSearchHud = React.memo(function TopSearchHud({
                       </Pressable>
                     ))}
                   </View>
-                </>
+                </View>
               )}
             </ScrollView>
           </Pressable>
@@ -752,13 +876,14 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     gap: 8,
-    height: 42,
+    height: 40,
     paddingHorizontal: 14,
   },
   searchInput: {
     flex: 1,
+    fontFamily: LIQUID_FONT,
     fontSize: 14,
-    color: LIQUID_COLORS.inkPrimary,
+    color: '#14171C',
     paddingVertical: 0,
   },
   clearBtn: {
@@ -781,23 +906,43 @@ const styles = StyleSheet.create({
     borderRadius: 999,
   },
   liveCountText: {
+    fontFamily: LIQUID_FONT,
     fontSize: 12,
-    fontWeight: '700',
+    fontWeight: '600',
     color: LIQUID_COLORS.inkSecondary,
     fontVariant: ['tabular-nums'],
   },
   layersPill: {
-    height: 42,
-    paddingHorizontal: 13,
+    height: 40,
+    paddingHorizontal: 12,
     flexDirection: 'row',
     alignItems: 'center',
     gap: 6,
   },
+  layersPillActive: {
+    backgroundColor: '#007AFF',
+    borderColor: '#007AFF',
+  },
+  layersBadge: {
+    borderRadius: 999,
+    backgroundColor: 'rgba(15,23,42,0.07)',
+    paddingHorizontal: 6,
+    paddingVertical: 2,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  layersBadgeActive: {
+    backgroundColor: 'rgba(255,255,255,0.25)',
+  },
   layersCount: {
-    fontSize: 13,
-    fontWeight: '700',
+    fontFamily: LIQUID_FONT,
+    fontSize: 10.5,
+    fontWeight: '600',
     color: LIQUID_COLORS.inkPrimary,
     fontVariant: ['tabular-nums'],
+  },
+  layersCountActive: {
+    color: '#FFFFFF',
   },
   quickPillRow: {
     flexDirection: 'row',
@@ -827,9 +972,11 @@ const styles = StyleSheet.create({
     backgroundColor: 'rgba(15,23,42,0.12)',
   },
   dropdown: {
-    maxHeight: 320,
+    maxHeight: 330,
     overflow: 'hidden',
-    backgroundColor: 'rgba(255,255,255,0.92)',
+    borderRadius: 22,
+    backgroundColor: 'rgba(255,255,255,0.88)',
+    borderColor: 'rgba(255,255,255,0.85)',
   },
   dropdownHeader: {
     flexDirection: 'row',
@@ -880,77 +1027,175 @@ const styles = StyleSheet.create({
   },
   modalBackdrop: {
     flex: 1,
-    backgroundColor: 'rgba(15,23,42,0.38)',
-    justifyContent: 'center',
-    padding: 18,
+    backgroundColor: 'rgba(15,23,42,0.10)',
+    justifyContent: 'flex-end',
+    paddingHorizontal: 12,
+    paddingBottom: 14,
   },
   modalCard: {
-    backgroundColor: 'rgba(255,255,255,0.94)',
-    borderRadius: 24,
+    backgroundColor: 'rgba(255,255,255,0.90)',
+    borderRadius: 28,
     padding: 18,
     borderWidth: 1,
-    borderColor: 'rgba(255,255,255,0.90)',
+    borderColor: 'rgba(255,255,255,0.88)',
     shadowColor: '#0F172A',
-    shadowOpacity: 0.16,
-    shadowRadius: 24,
-    shadowOffset: { width: 0, height: 8 },
-    elevation: 14,
+    shadowOpacity: 0.22,
+    shadowRadius: 28,
+    shadowOffset: { width: 0, height: 10 },
+    elevation: 16,
   },
   modalHeader: {
     flexDirection: 'row',
     justifyContent: 'space-between',
     alignItems: 'center',
-    marginBottom: 8,
+    marginBottom: 14,
   },
   modalTitle: {
-    fontSize: 17,
-    fontWeight: '700',
+    fontFamily: LIQUID_FONT,
+    fontSize: 16,
+    fontWeight: '600',
     color: LIQUID_COLORS.inkPrimary,
+    letterSpacing: -0.2,
+  },
+  modalSub: {
+    fontFamily: LIQUID_FONT,
+    fontSize: 12,
+    color: LIQUID_COLORS.inkMuted,
+    fontVariant: ['tabular-nums'],
+    marginTop: 1,
   },
   modalCloseBtn: {
-    width: 30,
-    height: 30,
+    width: 36,
+    height: 36,
     borderRadius: 999,
     backgroundColor: 'rgba(15,23,42,0.06)',
     alignItems: 'center',
     justifyContent: 'center',
   },
   sectionLabel: {
-    fontSize: 11,
-    fontWeight: '700',
+    fontFamily: LIQUID_FONT,
+    fontSize: 11.5,
+    fontWeight: '600',
     color: LIQUID_COLORS.inkMuted,
-    marginTop: 12,
-    marginBottom: 7,
+    marginBottom: 8,
     textTransform: 'uppercase',
-    letterSpacing: 0.4,
+    letterSpacing: 0.5,
+  },
+  sectionDivider: {
+    marginTop: 14,
+    paddingTop: 14,
+    borderTopWidth: StyleSheet.hairlineWidth,
+    borderTopColor: 'rgba(15,23,42,0.08)',
+  },
+  vehicleGrid3: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: 8,
+  },
+  vehicleGridBtn: {
+    width: '31.3%',
+    minHeight: 44,
+    borderRadius: 16,
+    borderWidth: 1,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 7,
+    paddingHorizontal: 8,
+    paddingVertical: 8,
+  },
+  vehicleGridBtnActive: {
+    backgroundColor: 'rgba(255,255,255,0.95)',
+    borderColor: 'rgba(15,23,42,0.10)',
+    shadowColor: '#0F172A',
+    shadowOpacity: 0.08,
+    shadowRadius: 4,
+    shadowOffset: { width: 0, height: 1 },
+    elevation: 2,
+  },
+  vehicleGridBtnInactive: {
+    backgroundColor: 'rgba(15,23,42,0.045)',
+    borderColor: 'transparent',
+  },
+  vehicleGridText: {
+    fontFamily: LIQUID_FONT,
+    fontSize: 13,
+    fontWeight: '500',
+  },
+  vehicleGridTextActive: {
+    color: LIQUID_COLORS.inkPrimary,
+    fontWeight: '600',
+  },
+  vehicleGridTextInactive: {
+    color: LIQUID_COLORS.inkSubtle,
+  },
+  serviceGrid2: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: 8,
+  },
+  serviceGridBtn: {
+    width: '48.5%',
+    minHeight: 44,
+    borderRadius: 16,
+    borderWidth: 1,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 9,
+    paddingHorizontal: 12,
+    paddingVertical: 8,
+  },
+  serviceGridBtnActive: {
+    backgroundColor: '#1D1D1F',
+    borderColor: '#1D1D1F',
+    shadowColor: '#0F172A',
+    shadowOpacity: 0.12,
+    shadowRadius: 4,
+    shadowOffset: { width: 0, height: 1 },
+    elevation: 2,
+  },
+  serviceGridBtnInactive: {
+    backgroundColor: 'rgba(15,23,42,0.045)',
+    borderColor: 'transparent',
+  },
+  serviceGridText: {
+    fontFamily: LIQUID_FONT,
+    fontSize: 13,
+    fontWeight: '500',
+    flex: 1,
+  },
+  serviceGridTextActive: {
+    color: '#FFFFFF',
+    fontWeight: '600',
+  },
+  serviceGridTextInactive: {
+    color: LIQUID_COLORS.inkMuted,
+  },
+  wellSegItem: {
+    flex: 1,
+    minHeight: 38,
+    borderRadius: 12,
+    alignItems: 'center',
+    justifyContent: 'center',
+    paddingHorizontal: 8,
+  },
+  wellSegText: {
+    fontFamily: LIQUID_FONT,
+    fontSize: 13,
+    fontWeight: '500',
+    color: LIQUID_COLORS.inkMuted,
+  },
+  wellSegTextActive: {
+    fontWeight: '600',
+    color: LIQUID_COLORS.inkPrimary,
   },
   wrapRow: {
     flexDirection: 'row',
     flexWrap: 'wrap',
     gap: 7,
   },
-  pillChoice: {
-    paddingHorizontal: 12,
-    paddingVertical: 7,
-    borderRadius: 999,
-    backgroundColor: 'rgba(15,23,42,0.055)',
-    borderWidth: 1,
-    borderColor: 'rgba(15,23,42,0.07)',
-  },
-  pillChoiceActive: {
-    backgroundColor: LIQUID_COLORS.pillActive,
-    borderColor: LIQUID_COLORS.pillActive,
-  },
-  pillChoiceText: {
-    fontSize: 12.5,
-    fontWeight: '600',
-    color: LIQUID_COLORS.inkSecondary,
-  },
-  pillChoiceTextActive: {
-    color: '#FFFFFF',
-  },
   cityChip: {
-    paddingHorizontal: 11,
+    paddingHorizontal: 12,
     paddingVertical: 7,
     borderRadius: 12,
     backgroundColor: 'rgba(15,23,42,0.045)',
@@ -958,6 +1203,7 @@ const styles = StyleSheet.create({
     borderColor: 'rgba(15,23,42,0.07)',
   },
   cityChipLabel: {
+    fontFamily: LIQUID_FONT,
     fontSize: 12.5,
     fontWeight: '600',
     color: LIQUID_COLORS.inkPrimary,

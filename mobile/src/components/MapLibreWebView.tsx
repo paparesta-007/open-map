@@ -128,7 +128,7 @@ function buildMapLibreHtml(
     maxTileCacheSize: 40,
     cancelPendingTileRequestsWhileZooming: true,
     refreshExpiredTiles: false,
-    pixelRatio: Math.min(window.devicePixelRatio || 2, 1.75)
+    pixelRatio: Math.min(window.devicePixelRatio || 2, 3)
   });
 
   var mapReady = false;
@@ -706,44 +706,59 @@ function buildMapLibreHtml(
     return dKey;
   }
 
-  function paintMedallionCanvas(ctx, boxCss, r, ringCol, isSelected, logoImg, fallbackText, fallbackBg) {
+  function paintMedallionCanvas(ctx, boxCss, outerRadius, ringCol, isSelected, logoImg, fallbackText, fallbackBg) {
     var cx = boxCss / 2;
     var cy = boxCss / 2;
 
     // Soft drop shadow
-    ctx.fillStyle = 'rgba(15, 23, 42, 0.22)';
+    ctx.fillStyle = 'rgba(15, 23, 42, 0.20)';
     ctx.beginPath();
-    ctx.arc(cx, cy + 1, r + 1.4, 0, Math.PI * 2);
+    ctx.arc(cx, cy + 1, outerRadius + 1.8, 0, Math.PI * 2);
     ctx.fill();
 
-    // Colored outer ring (or dark halo when selected)
-    ctx.fillStyle = isSelected ? '#1D1D1F' : (ringCol || '#1D1D1F');
-    ctx.beginPath();
-    ctx.arc(cx, cy, r + 1.8, 0, Math.PI * 2);
-    ctx.fill();
-
-    // Crisp white inner ring
-    ctx.fillStyle = '#FFFFFF';
-    ctx.beginPath();
-    ctx.arc(cx, cy, r - 0.5, 0, Math.PI * 2);
-    ctx.fill();
+    if (isSelected) {
+      ctx.fillStyle = '#1D1D1F';
+      ctx.beginPath();
+      ctx.arc(cx, cy, outerRadius + 2.6, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.fillStyle = '#FFFFFF';
+      ctx.beginPath();
+      ctx.arc(cx, cy, outerRadius + 1.4, 0, Math.PI * 2);
+      ctx.fill();
+    } else {
+      ctx.fillStyle = '#FFFFFF';
+      ctx.beginPath();
+      ctx.arc(cx, cy, outerRadius + 1.8, 0, Math.PI * 2);
+      ctx.fill();
+    }
 
     if (logoImg) {
+      var w = logoImg.naturalWidth || logoImg.width || 112;
+      var h = logoImg.naturalHeight || logoImg.height || 112;
+      var targetDia = outerRadius * 2;
+      var aspect = w / h;
       ctx.save();
       ctx.beginPath();
-      ctx.arc(cx, cy, r - 2.2, 0, Math.PI * 2);
+      ctx.arc(cx, cy, outerRadius, 0, Math.PI * 2);
       ctx.clip();
-      var pad = 4.2;
-      var maxBox = (r - 2.2) * 2 - pad;
-      var sc = Math.min(maxBox / (logoImg.width || 56), maxBox / (logoImg.height || 56));
-      var dw = (logoImg.width || 56) * sc;
-      var dh = (logoImg.height || 56) * sc;
-      ctx.drawImage(logoImg, cx - dw / 2, cy - dh / 2, dw, dh);
+      if (aspect >= 0.85 && aspect <= 1.18) {
+        var coverRatio = Math.max(targetDia / w, targetDia / h);
+        var dw = w * coverRatio;
+        var dh = h * coverRatio;
+        ctx.drawImage(logoImg, cx - dw / 2, cy - dh / 2, dw, dh);
+      } else {
+        ctx.fillStyle = '#FFFFFF';
+        ctx.fillRect(cx - outerRadius, cy - outerRadius, targetDia, targetDia);
+        var containRatio = Math.min((targetDia * 0.86) / w, (targetDia * 0.86) / h);
+        var dw2 = w * containRatio;
+        var dh2 = h * containRatio;
+        ctx.drawImage(logoImg, cx - dw2 / 2, cy - dh2 / 2, dw2, dh2);
+      }
       ctx.restore();
     } else {
       ctx.fillStyle = fallbackBg || ringCol || '#1D1D1F';
       ctx.beginPath();
-      ctx.arc(cx, cy, r - 1.6, 0, Math.PI * 2);
+      ctx.arc(cx, cy, outerRadius, 0, Math.PI * 2);
       ctx.fill();
       var txt = String(fallbackText || '•').slice(0, 4);
       ctx.font = '800 ' + (txt.length >= 3 ? '8' : '9.5') + 'px -apple-system, Roboto, sans-serif';
@@ -756,21 +771,21 @@ function buildMapLibreHtml(
 
   function ensureOperatorMedallion(opKey, ringColor, bg, shortText, isSelected) {
     var ring = ringColor || bg || '#1D1D1F';
-    var key = 'op_' + opKey + '_' + ring + '_' + (isSelected ? '1' : '0');
+    var key = 'op_' + opKey + '_' + (isSelected ? '1' : '0');
     if (badgeCache[key] && !badgeImgLoading[key]) return key;
 
     var dpr = getSpriteDpr();
-    var outerDia = 26 + (isSelected ? 4 : 0);
-    var boxCss = outerDia + 6;
-    var sizePx = boxCss * dpr;
+    var outerRadius = isSelected ? 15.5 : 13.5;
+    var boxCss = (outerRadius + 4) * 2;
+    var sizePx = Math.round(boxCss * dpr);
 
     if (!map.hasImage(key)) {
       var c = document.createElement('canvas');
       c.width = sizePx;
       c.height = sizePx;
       var ctx = c.getContext('2d');
-      ctx.scale(dpr, dpr);
-      paintMedallionCanvas(ctx, boxCss, outerDia / 2, ring, isSelected, null, shortText, ring);
+      ctx.scale(sizePx / boxCss, sizePx / boxCss);
+      paintMedallionCanvas(ctx, boxCss, outerRadius, ring, isSelected, null, shortText, ring);
       var imgData = ctx.getImageData(0, 0, sizePx, sizePx);
       map.addImage(key, { width: sizePx, height: sizePx, data: imgData.data }, { pixelRatio: dpr });
       badgeCache[key] = true;
@@ -786,8 +801,8 @@ function buildMapLibreHtml(
           c2.width = sizePx;
           c2.height = sizePx;
           var ctx2 = c2.getContext('2d');
-          ctx2.scale(dpr, dpr);
-          paintMedallionCanvas(ctx2, boxCss, outerDia / 2, ring, isSelected, img, shortText, ring);
+          ctx2.scale(sizePx / boxCss, sizePx / boxCss);
+          paintMedallionCanvas(ctx2, boxCss, outerRadius, ring, isSelected, img, shortText, ring);
           var id2 = ctx2.getImageData(0, 0, sizePx, sizePx);
           var payload = { width: sizePx, height: sizePx, data: id2.data };
           if (map.hasImage(key)) {
@@ -850,7 +865,7 @@ function buildMapLibreHtml(
     }
 
     if (!map.getSource('stops-src')) {
-      map.addSource('stops-src', { type: 'geojson', data: { type: 'FeatureCollection', features: [] }, maxzoom: 14, buffer: 32 });
+      map.addSource('stops-src', { type: 'geojson', data: { type: 'FeatureCollection', features: [] }, maxzoom: 16, buffer: 32 });
       // Add labels BEFORE icons so stop icons always sit above labels and are never hidden by text collision.
       map.addLayer({
         id: 'stops-rail-labels-layer',
@@ -918,7 +933,7 @@ function buildMapLibreHtml(
     }
 
     if (!map.getSource('pois-src')) {
-      map.addSource('pois-src', { type: 'geojson', data: { type: 'FeatureCollection', features: [] }, maxzoom: 14, buffer: 32 });
+      map.addSource('pois-src', { type: 'geojson', data: { type: 'FeatureCollection', features: [] }, maxzoom: 16, buffer: 32 });
       map.addLayer({
         id: 'pois-label',
         type: 'symbol',
@@ -978,7 +993,7 @@ function buildMapLibreHtml(
     }
 
     if (!map.getSource('vehicles-cones-src')) {
-      map.addSource('vehicles-cones-src', { type: 'geojson', data: { type: 'FeatureCollection', features: [] }, promoteId: 'id', maxzoom: 14, buffer: 32 });
+      map.addSource('vehicles-cones-src', { type: 'geojson', data: { type: 'FeatureCollection', features: [] }, promoteId: 'id', maxzoom: 16, buffer: 32 });
       map.addLayer({
         id: 'vehicles-cones-layer',
         type: 'symbol',
@@ -995,7 +1010,7 @@ function buildMapLibreHtml(
     }
 
     if (!map.getSource('vehicles-src')) {
-      map.addSource('vehicles-src', { type: 'geojson', data: { type: 'FeatureCollection', features: [] }, promoteId: 'id', maxzoom: 14, buffer: 32 });
+      map.addSource('vehicles-src', { type: 'geojson', data: { type: 'FeatureCollection', features: [] }, promoteId: 'id', maxzoom: 16, buffer: 32 });
       // 1. GPU-native circles + SDF labels for urban vehicles (0 Canvas/getImageData overhead)
       map.addLayer({
         id: 'vehicles-urban-circle',

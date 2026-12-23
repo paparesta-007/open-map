@@ -2,7 +2,7 @@ import React, { useCallback, useMemo, useRef, useState } from 'react';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
 import * as Location from 'expo-location';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import { LocateFixed, X } from 'lucide-react-native';
+import { X } from 'lucide-react-native';
 import {
   ALL_VEHICLE_TYPES,
   CATEGORY_THEMES,
@@ -120,6 +120,8 @@ export function LiveMapScreen() {
   });
 
   const [activeTab, setActiveTab] = useState<MobileNavTab>('map');
+  const [mapOptionsOpen, setMapOptionsOpen] = useState(false);
+  const [locatingUser, setLocatingUser] = useState(false);
   const [selectedVehicleId, setSelectedVehicleId] = useState<string | null>(null);
   const [selectedTripFallback, setSelectedTripFallback] =
     useState<ScheduledTripSelection | null>(null);
@@ -189,6 +191,11 @@ export function LiveMapScreen() {
 
   const openTab = useCallback(
     (tab: MobileNavTab) => {
+      if (tab === 'map' && activeTab === 'map') {
+        setMapOptionsOpen((prev) => !prev);
+        return;
+      }
+      setMapOptionsOpen(false);
       if (tab === 'routes' && !tripFrom) {
         setTripFrom({
           lat: viewport.center.lat,
@@ -201,14 +208,30 @@ export function LiveMapScreen() {
       }
       setActiveTab(tab);
     },
-    [clearSheets, tripFrom, viewport.center.lat, viewport.center.lon],
+    [activeTab, clearSheets, tripFrom, viewport.center.lat, viewport.center.lon],
   );
+
+  const totalActiveLayers = useMemo(() => {
+    let count = enabledTypes.size;
+    if (overlays.parking) count += 1;
+    if (overlays.micromobility) count += 1;
+    if (overlays.fuel) count += 1;
+    if (overlays.webcams) count += 1;
+    if (overlays.ev) count += 1;
+    if (overlays.air) count += 1;
+    if (overlays.traffic) count += 1;
+    if (overlays.locker) count += 1;
+    if (overlays.alerts) count += 1;
+    if (overlays.essentials) count += 1;
+    return count;
+  }, [enabledTypes.size, overlays]);
 
   const animateTo = useCallback((lat: number, lon: number, delta = 0.035) => {
     mapRef.current?.flyTo(lat, lon, deltaToZoom(delta));
   }, []);
 
   const handleLocateMe = useCallback(async (): Promise<TripPlannerPoint | null> => {
+    setLocatingUser(true);
     try {
       const { status } = await Location.requestForegroundPermissionsAsync();
       if (status !== 'granted') return null;
@@ -224,6 +247,8 @@ export function LiveMapScreen() {
       };
     } catch {
       return null;
+    } finally {
+      setLocatingUser(false);
     }
   }, [animateTo]);
 
@@ -445,11 +470,12 @@ export function LiveMapScreen() {
           .catch(() => {});
         return;
       }
+      if (mapOptionsOpen) setMapOptionsOpen(false);
       if (selectedVehicleId || selectedTripFallback || selectedStop || selectedPoi) {
         clearSheets();
       }
     },
-    [clearSheets, mapPickTarget, selectedPoi, selectedStop, selectedTripFallback, selectedVehicleId],
+    [clearSheets, mapOptionsOpen, mapPickTarget, selectedPoi, selectedStop, selectedTripFallback, selectedVehicleId],
   );
 
   const selectedPlacePin = useMemo<MapSelectedPlaceData | null>(() => {
@@ -631,6 +657,9 @@ export function LiveMapScreen() {
           onToggleOverlay={(key) => {
             setOverlays((prev) => ({ ...prev, [key]: !prev[key] }));
           }}
+          mapStyle={mapStyle}
+          onChangeMapStyle={setMapStyle}
+          totalActiveLayers={totalActiveLayers}
           trackingMode={trackingMode}
           onChangeTrackingMode={setTrackingMode}
           connected={connected}
@@ -721,7 +750,7 @@ export function LiveMapScreen() {
           style={[
             styles.activeOverlayChip,
             liquidStyles.floatingIsland,
-            { bottom: Math.max(128, insets.bottom + 122) },
+            { bottom: Math.max(72, insets.bottom + 68) },
           ]}
         >
           <Pressable
@@ -749,7 +778,7 @@ export function LiveMapScreen() {
             style={[
               styles.activeOverlayChip,
               liquidStyles.floatingIsland,
-              { bottom: Math.max(128, insets.bottom + 122) },
+              { bottom: Math.max(72, insets.bottom + 68) },
             ]}
           >
             <Pressable
@@ -766,53 +795,6 @@ export function LiveMapScreen() {
             </Pressable>
           </View>
         )}
-
-      {/* Browser-Identical Style Selector + GPS above BottomTabBar on Mappa */}
-      {activeTab === 'map' && !anyDetailSheetOpen && (
-        <View
-          style={[
-            styles.bottomBar,
-            { bottom: Math.max(76, insets.bottom + 70) },
-          ]}
-          pointerEvents="box-none"
-        >
-          <View style={[styles.stylePill, liquidStyles.floatingIsland]}>
-            {(
-              [
-                { id: 'normal', label: 'Normale' },
-                { id: 'satellite', label: 'Satellite' },
-                { id: '3d', label: '3D' },
-              ] as Array<{ id: MobileMapStyle; label: string }>
-            ).map((opt) => {
-              const active = mapStyle === opt.id;
-              return (
-                <Pressable
-                  key={opt.id}
-                  onPress={() => setMapStyle(opt.id)}
-                  style={[styles.styleSegBtn, active && styles.styleSegBtnActive]}
-                >
-                  <Text
-                    style={[
-                      styles.styleSegText,
-                      active && styles.styleSegTextActive,
-                    ]}
-                  >
-                    {opt.label}
-                  </Text>
-                </Pressable>
-              );
-            })}
-          </View>
-
-          <Pressable
-            onPress={() => void handleLocateMe()}
-            style={[styles.gpsFabBtn, liquidStyles.floatingIsland]}
-            accessibilityLabel="La mia posizione"
-          >
-            <LocateFixed size={18} color={LIQUID_COLORS.accent} />
-          </Pressable>
-        </View>
-      )}
 
       {/* 3 Dedicated Full-Page Views: Percorsi | Vicino | Orari */}
       <TripPlannerSheet
@@ -1067,6 +1049,16 @@ export function LiveMapScreen() {
           activeTab={activeTab}
           bottomInset={insets.bottom}
           onSelectTab={openTab}
+          onLocateMe={() => void handleLocateMe()}
+          locatingUser={locatingUser}
+          mapStyle={mapStyle}
+          onChangeMapStyle={setMapStyle}
+          trackingMode={trackingMode}
+          onChangeTrackingMode={setTrackingMode}
+          totalVehicles={vehicles.length}
+          totalActiveLayers={totalActiveLayers}
+          optionsOpen={mapOptionsOpen}
+          onToggleOptions={() => setMapOptionsOpen((v) => !v)}
         />
       )}
     </View>
@@ -1077,44 +1069,6 @@ const styles = StyleSheet.create({
   root: {
     flex: 1,
     backgroundColor: '#FFFFFF',
-  },
-  bottomBar: {
-    position: 'absolute',
-    left: 12,
-    right: 12,
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    zIndex: 20,
-  },
-  stylePill: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    padding: 3,
-    gap: 2,
-  },
-  styleSegBtn: {
-    paddingHorizontal: 11,
-    paddingVertical: 7,
-    borderRadius: 999,
-  },
-  styleSegBtnActive: {
-    backgroundColor: LIQUID_COLORS.pillActive,
-  },
-  styleSegText: {
-    fontSize: 12,
-    fontWeight: '600',
-    color: LIQUID_COLORS.inkMuted,
-  },
-  styleSegTextActive: {
-    color: '#FFFFFF',
-  },
-  gpsFabBtn: {
-    width: 42,
-    height: 42,
-    borderRadius: 999,
-    alignItems: 'center',
-    justifyContent: 'center',
   },
   mapPickBanner: {
     position: 'absolute',
