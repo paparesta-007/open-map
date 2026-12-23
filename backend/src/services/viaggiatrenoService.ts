@@ -390,8 +390,10 @@ export class ViaggiatrenoService {
       if (!Array.isArray(raw)) return [];
 
       const refMs = departureEpochMs ?? Date.now();
-      const windowStart = refMs - 18 * 3_600_000;
-      const windowEnd = refMs + 30 * 3_600_000;
+      // ViaggiaTreno depEpochMs is midnight (00:00 local) of the departure day:
+      // keep a tight same-day window so yesterday's Smart Caring alerts never leak in.
+      const windowStart = departureEpochMs ? refMs - 2 * 3_600_000 : refMs - 14 * 3_600_000;
+      const windowEnd = departureEpochMs ? refMs + 26 * 3_600_000 : refMs + 12 * 3_600_000;
       const seen = new Set<string>();
       const notices: SmartCaringNotice[] = [];
 
@@ -407,7 +409,7 @@ export class ViaggiatrenoService {
         // Strictly keep only notices active for this train's departure date
         let inWindow = false;
         if (Number.isFinite(startVal) && Number.isFinite(endVal)) {
-          inWindow = startVal <= windowEnd && endVal + 86_400_000 >= windowStart;
+          inWindow = startVal <= windowEnd && endVal >= windowStart;
         } else if (Number.isFinite(insertTs)) {
           inWindow = insertTs >= windowStart && insertTs <= windowEnd;
         }

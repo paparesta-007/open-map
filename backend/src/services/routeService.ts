@@ -967,11 +967,16 @@ export class RouteService {
       return undefined;
     };
 
-    // Detect inverted stop list compared to ViaggiaTreno's real origin → destination order
+    // Detect inverted stop list compared to ViaggiaTreno's real origin → destination order.
+    // Guard: if fewer than 2 stops match, this VT entry is a different train sharing the same number
+    // (e.g. Trenord Como-Milano 2120 vs Trenitalia Torino-Genova 2120) — bail out without mutating.
     const matchedIndices: number[] = [];
     for (const s of allStops) {
       const m = findVtMatch(s.name);
       if (m) matchedIndices.push(m.idx);
+    }
+    if (allStops.length >= 2 && matchedIndices.length < 2) {
+      return { nextIdx, reversed: false };
     }
     let reversed = false;
     if (matchedIndices.length >= 2 && matchedIndices[0] > matchedIndices[matchedIndices.length - 1]) {
