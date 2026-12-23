@@ -5,6 +5,7 @@ import {
   Linking,
   Pressable,
   ScrollView,
+  Share,
   StyleSheet,
   Text,
   TextInput,
@@ -13,16 +14,25 @@ import {
 import {
   ArrowLeft,
   ArrowUpDown,
+  Bell,
+  Briefcase,
+  Bus,
   Camera,
+  ChevronDown,
   Clock,
   Compass,
+  Crosshair,
   Fuel,
+  Home,
   LocateFixed,
   MapPin,
   ParkingSquare,
   Plane,
   Route,
+  Share2,
   Sparkles,
+  TrainFront,
+  TramFront,
   X,
   Zap,
 } from 'lucide-react-native';
@@ -31,9 +41,11 @@ import {
   formatCompactMinutes,
   groupTimetableStops,
   resolveOperatorLogo,
+  resolveRoadmapColor,
   resolveTripLegVisual,
   type AirportBoardResponse,
   type AirportPin,
+  type DepartureReminder,
   type EnvironmentPointSummary,
   type EverydayPoiRecord,
   type FuelStationRecord,
@@ -44,6 +56,7 @@ import {
   type NearbyHubResponse,
   type ParkingRecord,
   type PlaceSearchResult,
+  type RecentTripRecord,
   type StopSelection,
   type TimetableTarget,
   type TripModeFilter,
@@ -51,6 +64,7 @@ import {
   type TripPlanResponse,
   type TripPlannerPoint,
   type TripSortMode,
+  type VehicleType,
   type WebcamRecord,
 } from '@livetracking/shared';
 import { API_HTTP_BASE, apiClient } from '../api';
@@ -61,14 +75,134 @@ import { DraggableBottomSheet } from './DraggableBottomSheet';
 import type { ScheduledTripSelection } from './StopArrivalsSheet';
 
 // ---------------------------------------------------------------------------
-// 1. Compact Multimodal A -> B Trip Planner Sheet
+// 1. Full Multimodal A -> B Trip Planner Sheet (Backend /api/plan + Fallback)
 // ---------------------------------------------------------------------------
+
+type MobileTimingMode = 'now' | 'depart_at' | 'arrive_by';
+
+function pad2(n: number): string {
+  return String(n).padStart(2, '0');
+}
+
+function formatHm(date: Date): string {
+  return `${pad2(date.getHours())}:${pad2(date.getMinutes())}`;
+}
+
+function buildTargetMs(dayOffset: number, timeStr: string): number {
+  const m = timeStr.trim().match(/^(\d{1,2}):(\d{2})$/);
+  const now = new Date();
+  const d = new Date(now);
+  d.setDate(now.getDate() + dayOffset);
+  if (m) {
+    const hh = Math.max(0, Math.min(23, Number(m[1])));
+    const mm = Math.max(0, Math.min(59, Number(m[2])));
+    d.setHours(hh, mm, 0, 0);
+  }
+  return d.getTime();
+}
+
+function shiftHm(timeStr: string, deltaMin: number): { timeStr: string; dayDelta: number } {
+  const m = timeStr.trim().match(/^(\d{1,2}):(\d{2})$/);
+  const baseMin = m
+    ? Number(m[1]) * 60 + Number(m[2])
+    : new Date().getHours() * 60 + new Date().getMinutes();
+  const total = baseMin + deltaMin;
+  const dayDelta = Math.floor(total / 1440);
+  const wrapped = ((total % 1440) + 1440) % 1440;
+  return {
+    timeStr: `${pad2(Math.floor(wrapped / 60))}:${pad2(wrapped % 60)}`,
+    dayDelta,
+  };
+}
+
+function mergeTripOptions(existing: TripOption[], incoming: TripOption[]): TripOption[] {
+  const seen = new Set<string>();
+  const out: TripOption[] = [];
+  for (const opt of [...existing, ...incoming]) {
+    const key = `${opt.id}:${opt.departureMs}:${opt.arrivalMs}:${opt.legs.map((l) => l.line || l.mode).join('|')}`;
+    if (seen.has(key)) continue;
+    seen.add(key);
+    out.push(opt);
+  }
+  out.sort((a, b) => a.departureMs - b.departureMs);
+  return out;
+}
+
+function safetyBadgeMeta(level?: TripOption['safetyLevel'], customLabel?: string) {
+  if (!level) return null;
+  if (level === 'assured') {
+    return { label: customLabel || 'Coincidenza sicura', bg: '#DCFCE7', fg: '#15803D', border: '#BBF7D0' };
+  }
+  if (level === 'tight') {
+    return { label: customLabel || 'Stretta', bg: '#FFFBEB', fg: '#92400E', border: '#FDE68A' };
+  }
+  if (level === 'at_risk') {
+    return { label: customLabel || 'A rischio', bg: '#FEF2F2', fg: '#B91C1C', border: '#FECACA' };
+  }
+  return { label: customLabel || 'Persa', bg: '#FEF2F2', fg: '#991B1B', border: '#FCA5A5' };
+}
+
+function stopBgForType(vt?: VehicleType): string {
+  return vt === 'metro' ? '#E11D48' : vt === 'train' ? '#B91C1C' : vt === 'tram' ? '#B85D43' : '#4A6FA5';
+}
+
+function NearbyStopModeBadge({
+  vehicleType,
+  vehicleTypes,
+}: {
+  vehicleType?: VehicleType;
+  vehicleTypes?: VehicleType[];
+}) {
+  const types = Array.from(
+    new Set(
+      (vehicleTypes && vehicleTypes.length > 0 ? vehicleTypes : [vehicleType || 'bus']).map((t) =>
+        t === 'metro' || t === 'train' || t === 'tram' ? t : 'bus',
+      ),
+    ),
+  );
+  const primary = types[0] ?? 'bus';
+  const secondary = types.length > 1 ? types[1] : null;
+  const bg = stopBgForType(primary);
+  return (
+    <View style={styles.nearbyStopBadgeWrap}>
+      <View style={[styles.nearbyStopBadge, { backgroundColor: bg }]}>
+        {primary === 'metro' ? (
+          <Text style={styles.nearbyMetroM}>M</Text>
+        ) : primary === 'train' ? (
+          <TrainFront size={15} color="#FFFFFF" />
+        ) : primary === 'tram' ? (
+          <TramFront size={15} color="#FFFFFF" />
+        ) : (
+          <Bus size={15} color="#FFFFFF" />
+        )}
+      </View>
+      {secondary ? (
+        <View
+          style={[
+            styles.nearbyStopSubDot,
+            { backgroundColor: stopBgForType(secondary) },
+          ]}
+        />
+      ) : null}
+    </View>
+  );
+}
 
 interface TripPlannerSheetProps {
   visible: boolean;
   from: TripPlannerPoint | null;
   to: TripPlannerPoint | null;
   viewportCenter: { lat: number; lon: number };
+  homePlace?: PlaceSearchResult | null;
+  workPlace?: PlaceSearchResult | null;
+  recentTrips?: RecentTripRecord[];
+  reminders?: DepartureReminder[];
+  onSetHomePlace?: (p: PlaceSearchResult | null) => void;
+  onSetWorkPlace?: (p: PlaceSearchResult | null) => void;
+  onPushRecentTrip?: (from: TripPlannerPoint, to: TripPlannerPoint) => void;
+  onToggleReminder?: (rem: Omit<DepartureReminder, 'fired'>) => void;
+  onRequestMapPick?: (target: 'from' | 'to') => void;
+  onSelectParking?: (p: ParkingRecord) => void;
   onChangeFrom: (p: TripPlannerPoint | null) => void;
   onChangeTo: (p: TripPlannerPoint | null) => void;
   onSelectedOptionChange: (opt: TripOption | null) => void;
@@ -82,6 +216,16 @@ export function TripPlannerSheet({
   from,
   to,
   viewportCenter,
+  homePlace,
+  workPlace,
+  recentTrips = [],
+  reminders = [],
+  onSetHomePlace,
+  onSetWorkPlace,
+  onPushRecentTrip,
+  onToggleReminder,
+  onRequestMapPick,
+  onSelectParking,
   onChangeFrom,
   onChangeTo,
   onSelectedOptionChange,
@@ -96,10 +240,23 @@ export function TripPlannerSheet({
 
   const [mode, setMode] = useState<TripModeFilter>('all');
   const [sort, setSort] = useState<TripSortMode>('recommended');
+  const [timingMode, setTimingMode] = useState<MobileTimingMode>('now');
+  const [dayOffset, setDayOffset] = useState(0);
+  const [timeInput, setTimeInput] = useState(() => formatHm(new Date()));
+
   const [loading, setLoading] = useState(false);
+  const [pagingLoading, setPagingLoading] = useState<'earlier' | 'later' | null>(null);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [planData, setPlanData] = useState<TripPlanResponse | null>(null);
   const [selectedId, setSelectedId] = useState<string | null>(null);
+  const [detailOptionId, setDetailOptionId] = useState<string | null>(null);
+  const [toastMsg, setToastMsg] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (!toastMsg) return;
+    const t = setTimeout(() => setToastMsg(null), 2200);
+    return () => clearTimeout(t);
+  }, [toastMsg]);
 
   useEffect(() => {
     const q = searchQuery.trim();
@@ -145,40 +302,169 @@ export function TripPlannerSheet({
     };
   }, [editingField, searchQuery, viewportCenter.lat, viewportCenter.lon]);
 
+  const targetEpochMs = useMemo(() => {
+    if (timingMode === 'now') return undefined;
+    return buildTargetMs(dayOffset, timeInput);
+  }, [timingMode, dayOffset, timeInput]);
+
   useEffect(() => {
     if (!visible || !from || !to) {
       setPlanData(null);
       setSelectedId(null);
+      setDetailOptionId(null);
       onSelectedOptionChange(null);
       return;
     }
     const ctrl = new AbortController();
     setLoading(true);
     setErrorMsg(null);
-    planTripLocally({
-      from,
-      to,
-      mode,
-      sort,
-      signal: ctrl.signal,
-    })
-      .then((res) => {
+    setDetailOptionId(null);
+
+    const run = async () => {
+      try {
+        const res = await apiClient.planTrip(
+          {
+            fromLat: from.lat,
+            fromLon: from.lon,
+            fromName: from.name,
+            toLat: to.lat,
+            toLon: to.lon,
+            toName: to.name,
+            departureMs: timingMode === 'depart_at' ? targetEpochMs : undefined,
+            arriveByMs: timingMode === 'arrive_by' ? targetEpochMs : undefined,
+            sort,
+            mode,
+          },
+          ctrl.signal,
+        );
+        if (ctrl.signal.aborted) return;
         setPlanData(res);
         const best =
           res.options.find((o) => o.id === res.recommendedOptionId) ?? res.options[0] ?? null;
         setSelectedId(best?.id ?? null);
         onSelectedOptionChange(best);
-      })
-      .catch(() => {
-        setErrorMsg('Nessun percorso trovato tra i punti selezionati.');
-      })
-      .finally(() => setLoading(false));
-    return () => ctrl.abort();
-  }, [visible, from, to, mode, sort, onSelectedOptionChange]);
+        if (res.options.length > 0) {
+          onPushRecentTrip?.(from, to);
+        }
+      } catch (err) {
+        if (ctrl.signal.aborted) return;
+        // Fallback to local trip planner ONLY on network failure
+        try {
+          const fallback = await planTripLocally({
+            from,
+            to,
+            mode,
+            sort,
+            signal: ctrl.signal,
+          });
+          if (ctrl.signal.aborted) return;
+          setPlanData(fallback);
+          const best =
+            fallback.options.find((o) => o.id === fallback.recommendedOptionId) ??
+            fallback.options[0] ??
+            null;
+          setSelectedId(best?.id ?? null);
+          onSelectedOptionChange(best);
+        } catch {
+          if (!ctrl.signal.aborted) {
+            setErrorMsg(
+              err instanceof Error && err.message
+                ? `Impossibile calcolare il percorso (${err.message}).`
+                : 'Nessun percorso trovato tra i punti selezionati.',
+            );
+          }
+        }
+      } finally {
+        if (!ctrl.signal.aborted) setLoading(false);
+      }
+    };
 
-  const selectedOption = useMemo(
-    () => (planData?.options ?? []).find((o) => o.id === selectedId) ?? null,
-    [planData?.options, selectedId],
+    void run();
+    return () => ctrl.abort();
+  }, [visible, from, to, mode, sort, timingMode, targetEpochMs, onSelectedOptionChange, onPushRecentTrip]);
+
+  const handleLoadMore = useCallback(
+    async (direction: 'earlier' | 'later') => {
+      if (!from || !to || !planData?.options?.length || pagingLoading) return;
+      const times = planData.options
+        .map((o) => o.departureMs)
+        .filter((ms) => Number.isFinite(ms));
+      if (times.length === 0) return;
+      const anchor = direction === 'earlier' ? Math.min(...times) - 45 * 60_000 : Math.max(...times) + 45 * 60_000;
+      setPagingLoading(direction);
+      try {
+        const res = await apiClient.planTrip({
+          fromLat: from.lat,
+          fromLon: from.lon,
+          fromName: from.name,
+          toLat: to.lat,
+          toLon: to.lon,
+          toName: to.name,
+          departureMs: direction === 'later' ? anchor : undefined,
+          arriveByMs: direction === 'earlier' ? Math.max(Date.now() + 60_000, anchor + 30 * 60_000) : undefined,
+          sort,
+          mode,
+        });
+        setPlanData((prev) =>
+          prev
+            ? {
+                ...prev,
+                options: mergeTripOptions(prev.options, res.options),
+              }
+            : res,
+        );
+      } catch {
+        setToastMsg('Nessuna corsa aggiuntiva trovata');
+      } finally {
+        setPagingLoading(null);
+      }
+    },
+    [from, mode, pagingLoading, planData?.options, sort, to],
+  );
+
+  const handleShareTrip = useCallback(
+    async (opt?: TripOption) => {
+      if (!from || !to) return;
+      const params = new URLSearchParams({
+        from: `${from.lat.toFixed(5)},${from.lon.toFixed(5)}`,
+        to: `${to.lat.toFixed(5)},${to.lon.toFixed(5)}`,
+      });
+      if (from.name) params.set('fromName', from.name);
+      if (to.name) params.set('toName', to.name);
+      const url = `https://margined.it/map?${params.toString()}`;
+      const summary = opt
+        ? `${from.name || 'Partenza'} → ${to.name || 'Destinazione'} (${Math.max(1, Math.round(opt.totalDurationSec / 60))} min, ${opt.transfers} cambi)`
+        : `${from.name || 'Partenza'} → ${to.name || 'Destinazione'}`;
+      try {
+        await Share.share({ message: `${summary}\n${url}`, url });
+      } catch {
+        // ignore cancel
+      }
+    },
+    [from, to],
+  );
+
+  const handleSavePlaceShortcut = useCallback(
+    (kind: 'home' | 'work', pt: TripPlannerPoint) => {
+      const place: PlaceSearchResult = {
+        id: `${kind}:${pt.lat.toFixed(4)},${pt.lon.toFixed(4)}`,
+        name: pt.name || (kind === 'home' ? 'Casa' : 'Lavoro'),
+        subtitle: `${pt.lat.toFixed(4)}, ${pt.lon.toFixed(4)}`,
+        kind: 'point',
+        lat: pt.lat,
+        lon: pt.lon,
+        feedId: pt.feedId,
+        stopId: pt.stopId,
+      };
+      if (kind === 'home') {
+        onSetHomePlace?.(place);
+        setToastMsg('Salvato come Casa');
+      } else {
+        onSetWorkPlace?.(place);
+        setToastMsg('Salvato come Lavoro');
+      }
+    },
+    [onSetHomePlace, onSetWorkPlace],
   );
 
   const cycleSort = useCallback(() => {
@@ -196,14 +482,44 @@ export function TripPlannerSheet({
           ? 'Economico'
           : 'Consigliato';
 
+  const detailOption = useMemo(
+    () => (planData?.options ?? []).find((o) => o.id === detailOptionId) ?? null,
+    [detailOptionId, planData?.options],
+  );
+
+  const hasTransitOptions = useMemo(
+    () => (planData?.options ?? []).some((o) => o.legs.some((l) => l.mode === 'transit')),
+    [planData?.options],
+  );
+
   if (!visible) return null;
 
   const headerNode = (
     <View style={styles.appleHead}>
       <View style={styles.appleTopRow}>
-        <Text style={styles.appleTitle}>Percorso</Text>
+        <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
+          {detailOption && (
+            <Pressable
+              onPress={() => setDetailOptionId(null)}
+              style={styles.appleIconBtn}
+              accessibilityLabel="Torna alle opzioni"
+            >
+              <ArrowLeft size={15} color="#1C1C1E" />
+            </Pressable>
+          )}
+          <Text style={styles.appleTitle}>{detailOption ? 'Dettagli viaggio' : 'Percorso'}</Text>
+        </View>
         <View style={styles.rowGap5}>
           {loading && <ActivityIndicator size="small" color="#8E8E93" />}
+          {from && to && (
+            <Pressable
+              onPress={() => void handleShareTrip(detailOption ?? undefined)}
+              style={styles.appleIconBtn}
+              accessibilityLabel="Condividi percorso"
+            >
+              <Share2 size={14} color="#1C1C1E" />
+            </Pressable>
+          )}
           <Pressable
             onPress={async () => {
               const pt = await onRequestCurrentLocation();
@@ -220,82 +536,250 @@ export function TripPlannerSheet({
         </View>
       </View>
 
-      {/* Apple Maps stacked From / To container */}
-      <View style={styles.appleRouteCard}>
-        <View style={styles.appleRouteCol}>
-          <Pressable
-            onPress={() => {
-              setEditingField('from');
-              setSearchQuery(from?.name || '');
-            }}
-            style={styles.appleRouteRow}
-          >
-            <View style={styles.dotOrigin} />
-            <Text
-              numberOfLines={1}
-              style={[styles.appleRouteText, !from?.name && styles.appleRoutePlaceholder]}
-            >
-              {from?.name || 'Partenza'}
-            </Text>
-          </Pressable>
-          <View style={styles.appleHairline} />
-          <Pressable
-            onPress={() => {
-              setEditingField('to');
-              setSearchQuery(to?.name || '');
-            }}
-            style={styles.appleRouteRow}
-          >
-            <View style={styles.dotDest} />
-            <Text
-              numberOfLines={1}
-              style={[styles.appleRouteText, !to?.name && styles.appleRoutePlaceholder]}
-            >
-              {to?.name || 'Destinazione'}
-            </Text>
-          </Pressable>
-        </View>
+      {!detailOption && (
+        <>
+          {/* Apple Maps stacked From / To container */}
+          <View style={styles.appleRouteCard}>
+            <View style={styles.appleRouteCol}>
+              <Pressable
+                onPress={() => {
+                  setEditingField('from');
+                  setSearchQuery(from?.name || '');
+                }}
+                style={styles.appleRouteRow}
+              >
+                <View style={styles.dotOrigin} />
+                <Text
+                  numberOfLines={1}
+                  style={[styles.appleRouteText, !from?.name && styles.appleRoutePlaceholder]}
+                >
+                  {from?.name || 'Partenza'}
+                </Text>
+              </Pressable>
+              <View style={styles.appleHairline} />
+              <Pressable
+                onPress={() => {
+                  setEditingField('to');
+                  setSearchQuery(to?.name || '');
+                }}
+                style={styles.appleRouteRow}
+              >
+                <View style={styles.dotDest} />
+                <Text
+                  numberOfLines={1}
+                  style={[styles.appleRouteText, !to?.name && styles.appleRoutePlaceholder]}
+                >
+                  {to?.name || 'Destinazione'}
+                </Text>
+              </Pressable>
+            </View>
 
-        <Pressable
-          onPress={() => {
-            const prevFrom = from;
-            onChangeFrom(to);
-            onChangeTo(prevFrom);
-          }}
-          style={styles.appleSwapBtn}
-          accessibilityLabel="Inverti partenza e arrivo"
-        >
-          <ArrowUpDown size={14} color="#636366" />
-        </Pressable>
-      </View>
-
-      {/* Compact Apple Segmented Mode Control */}
-      <View style={styles.appleSegmented}>
-        {(
-          [
-            { id: 'all', label: 'Tutti' },
-            { id: 'transit', label: 'Mezzi' },
-            { id: 'car', label: 'Auto' },
-            { id: 'bike', label: 'Bici' },
-            { id: 'walk', label: 'Piedi' },
-          ] as Array<{ id: TripModeFilter; label: string }>
-        ).map((m) => {
-          const active = mode === m.id;
-          return (
             <Pressable
-              key={m.id}
-              onPress={() => setMode(m.id)}
-              style={[styles.appleSegItem, active && styles.appleSegItemActive]}
+              onPress={() => {
+                const prevFrom = from;
+                onChangeFrom(to);
+                onChangeTo(prevFrom);
+              }}
+              style={styles.appleSwapBtn}
+              accessibilityLabel="Inverti partenza e arrivo"
             >
-              <Text style={[styles.appleSegText, active && styles.appleSegTextActive]}>
-                {m.label}
-              </Text>
+              <ArrowUpDown size={14} color="#636366" />
             </Pressable>
-          );
-        })}
-      </View>
+          </View>
+
+          {/* Compact Apple Segmented Mode Control */}
+          <View style={styles.appleSegmented}>
+            {(
+              [
+                { id: 'all', label: 'Tutti' },
+                { id: 'transit', label: 'Mezzi' },
+                { id: 'train', label: 'Treni' },
+                { id: 'car', label: 'Auto' },
+                { id: 'bike', label: 'Bici' },
+                { id: 'walk', label: 'Piedi' },
+              ] as Array<{ id: TripModeFilter; label: string }>
+            ).map((m) => {
+              const active = mode === m.id;
+              return (
+                <Pressable
+                  key={m.id}
+                  onPress={() => setMode(m.id)}
+                  style={[styles.appleSegItem, active && styles.appleSegItemActive]}
+                >
+                  <Text style={[styles.appleSegText, active && styles.appleSegTextActive]}>
+                    {m.label}
+                  </Text>
+                </Pressable>
+              );
+            })}
+          </View>
+        </>
+      )}
     </View>
   );
+
+  const renderDetailedTimeline = (opt: TripOption) => {
+    const firstTransit = opt.legs.find((l) => l.mode === 'transit');
+    const remId = `trip:${opt.id}:${opt.departureMs}`;
+    const isRemSaved = reminders.some((r) => r.id === remId);
+    const safety = safetyBadgeMeta(opt.safetyLevel, opt.safetyBadge);
+    return (
+      <View style={{ gap: 10 }}>
+        <View style={styles.detailHeroCard}>
+          <View style={styles.rowBetween}>
+            <View style={{ flex: 1, minWidth: 0 }}>
+              <Text numberOfLines={1} style={styles.detailHeroRoute}>
+                {from?.name || 'Partenza'} → {to?.name || 'Destinazione'}
+              </Text>
+              <Text style={styles.detailHeroSub}>
+                {formatClockTime(opt.departureMs)} – {formatClockTime(opt.arrivalMs)} ·{' '}
+                {(opt.totalDistanceMeters / 1000).toFixed(1)} km
+              </Text>
+            </View>
+            <View style={{ alignItems: 'flex-end' }}>
+              <Text style={styles.appleDuration}>
+                {Math.max(1, Math.round(opt.totalDurationSec / 60))}{' '}
+                <Text style={styles.appleDurationUnit}>min ({opt.transfers})</Text>
+              </Text>
+            </View>
+          </View>
+          <View style={[styles.wrapRowInline, { marginTop: 6 }]}>
+            {safety && (
+              <View
+                style={[
+                  styles.safetyPill,
+                  { backgroundColor: safety.bg, borderColor: safety.border },
+                ]}
+              >
+                <Text style={[styles.safetyPillText, { color: safety.fg }]}>{safety.label}</Text>
+              </View>
+            )}
+            {opt.estimatedCostEur != null && (
+              <View style={styles.infoMiniChip}>
+                <Text style={styles.infoMiniChipText}>~€{opt.estimatedCostEur.toFixed(2)}</Text>
+              </View>
+            )}
+            {onToggleReminder && (
+              <Pressable
+                onPress={() => {
+                  onToggleReminder({
+                    id: remId,
+                    line: firstTransit?.line || opt.modeSummary,
+                    destination: to?.name || opt.title,
+                    stopName: firstTransit?.fromName || from?.name || 'Partenza',
+                    targetMs: opt.departureMs,
+                    notifyBeforeMin: 10,
+                  });
+                  setToastMsg(isRemSaved ? 'Promemoria rimosso' : 'Promemoria salvato');
+                }}
+                style={[styles.infoMiniChip, isRemSaved && { backgroundColor: '#EFF6FF', borderColor: '#93C5FD' }]}
+              >
+                <Bell size={11} color={isRemSaved ? '#007AFF' : '#475569'} />
+                <Text style={[styles.infoMiniChipText, isRemSaved && { color: '#007AFF' }]}>
+                  {isRemSaved ? 'Avviso attivo' : 'Ricordami'}
+                </Text>
+              </Pressable>
+            )}
+          </View>
+          {opt.coincidenceSummary?.headline ? (
+            <Text style={[styles.appleSecondaryText, { marginTop: 4 }]}>
+              {opt.coincidenceSummary.headline}
+            </Text>
+          ) : null}
+        </View>
+
+        {opt.selectedParking && (
+          <Pressable
+            onPress={() => onSelectParking?.(opt.selectedParking!)}
+            style={styles.hubHighlightCard}
+          >
+            <ParkingSquare size={18} color="#007AFF" />
+            <View style={{ flex: 1 }}>
+              <Text style={styles.suggestTitle}>
+                Park & Ride · {opt.selectedParking.name}
+              </Text>
+              <Text style={styles.suggestSub}>
+                {opt.selectedParking.freeSpots ?? '?'} posti liberi · Tocca per dettagli
+              </Text>
+            </View>
+          </Pressable>
+        )}
+
+        <View style={styles.detailTimelineWrap}>
+          {opt.legs.map((leg, idx) => {
+            const vis = resolveTripLegVisual(leg);
+            const isTransit = leg.mode === 'transit';
+            const prevLeg = idx > 0 ? opt.legs[idx - 1] : null;
+            const waitMin =
+              isTransit && prevLeg?.arrivalMs && leg.departureMs
+                ? Math.max(0, Math.round((leg.departureMs - prevLeg.arrivalMs) / 60_000))
+                : 0;
+            const legOpIcon =
+              isTransit && vis.logo?.key ? getBundledOperatorIcon(vis.logo.key) : null;
+            const stopCnt = leg.stopCount ?? leg.intermediateStops?.length ?? 0;
+            return (
+              <View key={idx} style={{ gap: 4 }}>
+                {waitMin >= 1 && (
+                  <View style={[styles.waitBadge, { alignSelf: 'flex-start', marginLeft: 18 }]}>
+                    <Text style={styles.waitBadgeText}>Attesa {waitMin} min</Text>
+                  </View>
+                )}
+                <Pressable
+                  style={styles.detailLegCard}
+                  onPress={() => {
+                    if (leg.vehicleId) onSelectVehicleById(leg.vehicleId);
+                  }}
+                >
+                  <View
+                    style={[
+                      styles.detailLegBar,
+                      { backgroundColor: isTransit ? vis.lineBg : '#CBD5E1' },
+                    ]}
+                  />
+                  <View style={{ flex: 1, minWidth: 0, gap: 3 }}>
+                    <View style={[styles.rowBetween, { alignItems: 'center' }]}>
+                      <View style={{ flex: 1, flexDirection: 'row', alignItems: 'center', gap: 6, minWidth: 0 }}>
+                        {legOpIcon && (
+                          <Image
+                            source={legOpIcon}
+                            style={{ width: 24, height: 16 }}
+                            resizeMode="contain"
+                          />
+                        )}
+                        <Text numberOfLines={1} style={styles.detailLegTitle}>
+                          {leg.mode === 'walk'
+                            ? `A piedi · ${Math.round(leg.distanceMeters)} m`
+                            : leg.mode === 'car'
+                              ? `Auto · ${(leg.distanceMeters / 1000).toFixed(1)} km`
+                              : leg.mode === 'bike'
+                                ? `Bici · ${(leg.distanceMeters / 1000).toFixed(1)} km`
+                                : `${vis.lineCode || leg.line} → ${leg.headsign || leg.toName}`}
+                        </Text>
+                      </View>
+                      <Text style={styles.appleStepTime}>
+                        {Math.max(1, Math.round(leg.durationSec / 60))} min
+                      </Text>
+                    </View>
+                    <Text style={styles.appleSecondaryText}>
+                      {formatClockTime(leg.departureMs) ?? ''} {leg.fromName}
+                      {leg.platformLabel ? ` · ${leg.platformLabel}` : ''}
+                    </Text>
+                    <Text style={styles.appleSecondaryText}>
+                      {formatClockTime(leg.arrivalMs) ?? ''} {leg.toName}
+                      {stopCnt > 0 ? ` · ${stopCnt} fermate` : ''}
+                    </Text>
+                    {leg.vehicleId ? (
+                      <Text style={styles.liveTapHint}>● Mezzo live · Tocca per seguire</Text>
+                    ) : null}
+                  </View>
+                </Pressable>
+              </View>
+            );
+          })}
+        </View>
+      </View>
+    );
+  };
 
   return (
     <DraggableBottomSheet visible={visible} initialSnap="half" onClose={onClose} header={headerNode}>
@@ -304,205 +788,522 @@ export function TripPlannerSheet({
         contentContainerStyle={styles.appleBodyContent}
         keyboardShouldPersistTaps="handled"
       >
-        {editingField && (
-          <View style={styles.applePickerBox}>
-            <View style={styles.appleSearchRow}>
-              <TextInput
-                autoFocus
-                value={searchQuery}
-                onChangeText={setSearchQuery}
-                placeholder={
-                  editingField === 'from' ? 'Cerca partenza...' : 'Cerca destinazione...'
-                }
-                placeholderTextColor="#8E8E93"
-                style={styles.appleSearchInput}
-              />
-              {searching && <ActivityIndicator size="small" color="#8E8E93" />}
-              <Pressable onPress={() => setEditingField(null)} hitSlop={8}>
-                <Text style={styles.appleActionText}>Fine</Text>
-              </Pressable>
-            </View>
-            {suggestions.map((item, idx) => (
-              <Pressable
-                key={`${item.id}-${idx}`}
-                style={styles.appleSuggestRow}
-                onPress={() => {
-                  const pt: TripPlannerPoint = {
-                    lat: item.lat,
-                    lon: item.lon,
-                    name: item.name,
-                    stopId: item.stopId,
-                    feedId: item.feedId,
-                  };
-                  if (editingField === 'from') onChangeFrom(pt);
-                  else onChangeTo(pt);
-                  setEditingField(null);
-                  setSearchQuery('');
-                }}
-              >
-                <MapPin size={14} color="#8E8E93" />
-                <View style={{ flex: 1, minWidth: 0 }}>
-                  <Text numberOfLines={1} style={styles.applePrimaryText}>
-                    {item.name}
-                  </Text>
-                  {item.subtitle ? (
-                    <Text numberOfLines={1} style={styles.appleSecondaryText}>
-                      {item.subtitle}
-                    </Text>
-                  ) : null}
-                </View>
-              </Pressable>
-            ))}
+        {toastMsg ? (
+          <View style={styles.toastBanner}>
+            <Text style={styles.toastBannerText}>{toastMsg}</Text>
           </View>
-        )}
+        ) : null}
 
-        {/* Section Header + Compact Sort Toggle */}
-        {(planData?.options?.length ?? 0) > 0 && (
-          <View style={styles.appleSectionBar}>
-            <Text style={styles.appleSectionLabel}>
-              {planData!.options.length}{' '}
-              {planData!.options.length === 1 ? 'PERCORSO' : 'PERCORSI'}
-            </Text>
-            <Pressable onPress={cycleSort} style={styles.appleSortBtn}>
-              <Text style={styles.appleSortText}>{sortLabel} ▾</Text>
-            </Pressable>
-          </View>
-        )}
-
-        {errorMsg ? <Text style={styles.appleSecondaryText}>{errorMsg}</Text> : null}
-
-        {!loading && from && to && (planData?.options?.length ?? 0) === 0 && !errorMsg && (
-          <Text style={styles.appleSecondaryText}>
-            Nessun percorso trovato per questa modalità.
-          </Text>
-        )}
-
-        {(planData?.options ?? []).map((opt) => {
-          const active = opt.id === selectedId;
-          const durMin = Math.max(1, Math.round(opt.totalDurationSec / 60));
-          const distKm = (opt.totalDistanceMeters / 1000).toFixed(1);
-          return (
-            <Pressable
-              key={opt.id}
-              onPress={() => {
-                setSelectedId(opt.id);
-                onSelectedOptionChange(opt);
-              }}
-              style={[styles.appleOptionRow, active && styles.appleOptionRowActive]}
-            >
-              <View style={styles.appleOptionTop}>
-                <View style={styles.appleOptionLeft}>
-                  <Text style={styles.appleDuration}>
-                    {durMin} <Text style={styles.appleDurationUnit}>min ({opt.transfers})</Text>
-                  </Text>
-                  <Text style={styles.appleClockRange}>
-                    {formatClockTime(opt.departureMs)} – {formatClockTime(opt.arrivalMs)}
-                  </Text>
+        {detailOption ? (
+          renderDetailedTimeline(detailOption)
+        ) : (
+          <>
+            {editingField && (
+              <View style={styles.applePickerBox}>
+                <View style={styles.appleSearchRow}>
+                  <TextInput
+                    autoFocus
+                    value={searchQuery}
+                    onChangeText={setSearchQuery}
+                    placeholder={
+                      editingField === 'from' ? 'Cerca partenza...' : 'Cerca destinazione...'
+                    }
+                    placeholderTextColor="#8E8E93"
+                    style={styles.appleSearchInput}
+                  />
+                  {searching && <ActivityIndicator size="small" color="#8E8E93" />}
+                  <Pressable onPress={() => setEditingField(null)} hitSlop={8}>
+                    <Text style={styles.appleActionText}>Fine</Text>
+                  </Pressable>
                 </View>
-                <Text style={styles.appleMetaRight}>
-                  {distKm} km · {opt.transfers === 0 ? 'Diretto' : `${opt.transfers} cambi`}
-                </Text>
-              </View>
 
-              {/* Compact Leg Chain */}
-              <View style={styles.legBadgesRow}>
-                {opt.legs.map((leg, lIdx) => {
-                  if (leg.mode === 'walk') {
-                    return (
-                      <Text key={lIdx} style={styles.appleWalkPill}>
-                        A piedi {Math.max(1, Math.round(leg.durationSec / 60))}m
-                      </Text>
-                    );
-                  }
-                  if (leg.mode === 'car' || leg.mode === 'bike') {
-                    return (
-                      <Text key={lIdx} style={styles.appleWalkPill}>
-                        {leg.mode === 'car' ? 'Auto' : 'Bici'} · {distKm} km
-                      </Text>
-                    );
-                  }
-                  const vis = resolveTripLegVisual(leg);
-                  return (
-                    <View
-                      key={lIdx}
-                      style={[styles.miniLineChip, { backgroundColor: vis.lineBg }]}
+                <View style={styles.pickerQuickRow}>
+                  {onRequestMapPick && (
+                    <Pressable
+                      style={styles.quickActionChip}
+                      onPress={() => {
+                        const field = editingField;
+                        setEditingField(null);
+                        onRequestMapPick(field);
+                      }}
                     >
-                      <Text style={[styles.miniLineText, { color: vis.lineFg }]}>
-                        {vis.lineCode || leg.mode}
+                      <Crosshair size={12} color="#007AFF" />
+                      <Text style={styles.quickActionChipText}>Scegli su mappa</Text>
+                    </Pressable>
+                  )}
+                  {homePlace && (
+                    <Pressable
+                      style={styles.quickActionChip}
+                      onPress={() => {
+                        const pt: TripPlannerPoint = {
+                          lat: homePlace.lat,
+                          lon: homePlace.lon,
+                          name: homePlace.name || 'Casa',
+                        };
+                        if (editingField === 'from') onChangeFrom(pt);
+                        else onChangeTo(pt);
+                        setEditingField(null);
+                      }}
+                    >
+                      <Home size={12} color="#1C1C1E" />
+                      <Text style={styles.quickActionChipText}>Casa</Text>
+                    </Pressable>
+                  )}
+                  {workPlace && (
+                    <Pressable
+                      style={styles.quickActionChip}
+                      onPress={() => {
+                        const pt: TripPlannerPoint = {
+                          lat: workPlace.lat,
+                          lon: workPlace.lon,
+                          name: workPlace.name || 'Lavoro',
+                        };
+                        if (editingField === 'from') onChangeFrom(pt);
+                        else onChangeTo(pt);
+                        setEditingField(null);
+                      }}
+                    >
+                      <Briefcase size={12} color="#1C1C1E" />
+                      <Text style={styles.quickActionChipText}>Lavoro</Text>
+                    </Pressable>
+                  )}
+                </View>
+
+                {suggestions.map((item, idx) => (
+                  <Pressable
+                    key={`${item.id}-${idx}`}
+                    style={styles.appleSuggestRow}
+                    onPress={() => {
+                      const pt: TripPlannerPoint = {
+                        lat: item.lat,
+                        lon: item.lon,
+                        name: item.name,
+                        stopId: item.stopId,
+                        feedId: item.feedId,
+                      };
+                      if (editingField === 'from') onChangeFrom(pt);
+                      else onChangeTo(pt);
+                      setEditingField(null);
+                      setSearchQuery('');
+                    }}
+                  >
+                    <MapPin size={14} color="#8E8E93" />
+                    <View style={{ flex: 1, minWidth: 0 }}>
+                      <Text numberOfLines={1} style={styles.applePrimaryText}>
+                        {item.name}
                       </Text>
+                      {item.subtitle ? (
+                        <Text numberOfLines={1} style={styles.appleSecondaryText}>
+                          {item.subtitle}
+                        </Text>
+                      ) : null}
                     </View>
+                  </Pressable>
+                ))}
+              </View>
+            )}
+
+            {/* Timing controls inside scroll view (scrolls away while browsing options) */}
+            <View style={styles.timingBox}>
+              <View style={styles.appleSegmented}>
+                {(
+                  [
+                    { id: 'now', label: 'Adesso' },
+                    { id: 'depart_at', label: 'Parti alle' },
+                    { id: 'arrive_by', label: 'Arriva entro' },
+                  ] as Array<{ id: MobileTimingMode; label: string }>
+                ).map((t) => {
+                  const active = timingMode === t.id;
+                  return (
+                    <Pressable
+                      key={t.id}
+                      onPress={() => {
+                        setTimingMode(t.id);
+                        if (t.id !== 'now' && !/^\d{1,2}:\d{2}$/.test(timeInput)) {
+                          setTimeInput(formatHm(new Date()));
+                        }
+                      }}
+                      style={[styles.appleSegItem, active && styles.appleSegItemActive]}
+                    >
+                      <Text style={[styles.appleSegText, active && styles.appleSegTextActive]}>
+                        {t.label}
+                      </Text>
+                    </Pressable>
                   );
                 })}
               </View>
 
-              {/* Inline Compact Steps for Selected Option */}
-              {active && opt.legs.length > 0 && (
-                <View style={styles.appleStepsWrap}>
-                  {opt.legs.map((leg, idx) => {
-                    const vis = resolveTripLegVisual(leg);
-                    const isTransit = leg.mode === 'transit';
-                    const prevLeg = idx > 0 ? opt.legs[idx - 1] : null;
-                    const waitMin =
-                      isTransit && prevLeg?.arrivalMs && leg.departureMs
-                        ? Math.max(0, Math.round((leg.departureMs - prevLeg.arrivalMs) / 60_000))
-                        : 0;
-                    const legOpIcon =
-                      isTransit && vis.logo?.key ? getBundledOperatorIcon(vis.logo.key) : null;
-                    return (
+              {timingMode !== 'now' && (
+                <View style={{ gap: 6, marginTop: 6 }}>
+                  <View style={styles.timingRow}>
+                    {[
+                      { offset: 0, label: 'Oggi' },
+                      { offset: 1, label: 'Domani' },
+                      { offset: 2, label: '+2 gg' },
+                    ].map((d) => {
+                      const active = dayOffset === d.offset;
+                      return (
+                        <Pressable
+                          key={d.offset}
+                          onPress={() => setDayOffset(d.offset)}
+                          style={[styles.dayPill, active && styles.dayPillActive]}
+                        >
+                          <Text style={[styles.dayPillText, active && styles.dayPillTextActive]}>
+                            {d.label}
+                          </Text>
+                        </Pressable>
+                      );
+                    })}
+                  </View>
+                  <View style={styles.timingRow}>
+                    {[-30, -15].map((delta) => (
                       <Pressable
-                        key={idx}
-                        style={styles.appleStepRow}
+                        key={delta}
+                        style={styles.stepTimeBtn}
                         onPress={() => {
-                          if (leg.vehicleId) onSelectVehicleById(leg.vehicleId);
+                          const s = shiftHm(timeInput, delta);
+                          setTimeInput(s.timeStr);
+                          setDayOffset((prev) => Math.max(0, Math.min(7, prev + s.dayDelta)));
                         }}
                       >
-                        <View
-                          style={[
-                            styles.appleStepBar,
-                            { backgroundColor: isTransit ? vis.lineBg : '#C7C7CC' },
-                          ]}
-                        />
+                        <Text style={styles.stepTimeText}>{delta}m</Text>
+                      </Pressable>
+                    ))}
+                    <TextInput
+                      value={timeInput}
+                      onChangeText={setTimeInput}
+                      placeholder="HH:MM"
+                      keyboardType="numbers-and-punctuation"
+                      maxLength={5}
+                      style={styles.timeField}
+                    />
+                    {[15, 30].map((delta) => (
+                      <Pressable
+                        key={delta}
+                        style={styles.stepTimeBtn}
+                        onPress={() => {
+                          const s = shiftHm(timeInput, delta);
+                          setTimeInput(s.timeStr);
+                          setDayOffset((prev) => Math.max(0, Math.min(7, prev + s.dayDelta)));
+                        }}
+                      >
+                        <Text style={styles.stepTimeText}>+{delta}m</Text>
+                      </Pressable>
+                    ))}
+                  </View>
+                </View>
+              )}
+            </View>
+
+            {/* Shortcuts & Recent trips when destination is empty */}
+            {!to && !editingField && (
+              <View style={{ gap: 8 }}>
+                {(homePlace || workPlace) && (
+                  <View style={styles.timingRow}>
+                    {homePlace && (
+                      <Pressable
+                        style={styles.shortcutCard}
+                        onPress={() =>
+                          onChangeTo({
+                            lat: homePlace.lat,
+                            lon: homePlace.lon,
+                            name: homePlace.name || 'Casa',
+                          })
+                        }
+                      >
+                        <Home size={14} color="#007AFF" />
+                        <Text numberOfLines={1} style={styles.shortcutCardText}>
+                          Casa
+                        </Text>
+                      </Pressable>
+                    )}
+                    {workPlace && (
+                      <Pressable
+                        style={styles.shortcutCard}
+                        onPress={() =>
+                          onChangeTo({
+                            lat: workPlace.lat,
+                            lon: workPlace.lon,
+                            name: workPlace.name || 'Lavoro',
+                          })
+                        }
+                      >
+                        <Briefcase size={14} color="#007AFF" />
+                        <Text numberOfLines={1} style={styles.shortcutCardText}>
+                          Lavoro
+                        </Text>
+                      </Pressable>
+                    )}
+                  </View>
+                )}
+
+                {recentTrips.length > 0 && (
+                  <View style={{ gap: 6 }}>
+                    <Text style={styles.appleSectionLabel}>PERCORSI RECENTI</Text>
+                    {recentTrips.slice(0, 5).map((rt, idx) => (
+                      <Pressable
+                        key={`${rt.savedAt}-${idx}`}
+                        style={styles.suggestRow}
+                        onPress={() => {
+                          onChangeFrom(rt.from);
+                          onChangeTo(rt.to);
+                        }}
+                      >
+                        <Route size={14} color="#636366" />
                         <View style={{ flex: 1, minWidth: 0 }}>
-                          <View style={[styles.rowBetween, { alignItems: 'center', gap: 6 }]}>
-                            {legOpIcon && (
-                              <Image
-                                source={legOpIcon}
-                                style={{ width: 20, height: 14 }}
-                                resizeMode="contain"
-                              />
-                            )}
-                            <Text numberOfLines={1} style={styles.appleStepTitle}>
-                              {leg.mode === 'walk'
-                                ? `Cammina ${Math.round(leg.distanceMeters)} m`
-                                : leg.mode === 'car'
-                                  ? `Guida ${(leg.distanceMeters / 1000).toFixed(1)} km`
-                                  : leg.mode === 'bike'
-                                    ? `Pedala ${(leg.distanceMeters / 1000).toFixed(1)} km`
-                                    : `${vis.lineCode || leg.line} → ${leg.headsign || leg.toName}`}
-                            </Text>
-                            {waitMin >= 1 && (
-                              <View style={styles.waitBadge}>
-                                <Text style={styles.waitBadgeText}>Attesa {waitMin}m</Text>
-                              </View>
-                            )}
-                            <Text style={styles.appleStepTime}>
-                              {formatClockTime(leg.departureMs) ??
-                                `${Math.max(1, Math.round(leg.durationSec / 60))}m`}
-                            </Text>
-                          </View>
-                          <Text numberOfLines={1} style={styles.appleSecondaryText}>
-                            {leg.fromName} → {leg.toName}
-                            {leg.platformLabel ? ` · ${leg.platformLabel}` : ''}
+                          <Text numberOfLines={1} style={styles.applePrimaryText}>
+                            {rt.from.name || 'Partenza'} → {rt.to.name || 'Destinazione'}
                           </Text>
                         </View>
                       </Pressable>
-                    );
-                  })}
-                </View>
-              )}
-            </Pressable>
-          );
-        })}
+                    ))}
+                  </View>
+                )}
+              </View>
+            )}
+
+            {/* Save destination as Casa / Lavoro */}
+            {to && (onSetHomePlace || onSetWorkPlace) && (
+              <View style={styles.timingRow}>
+                {onSetHomePlace && (
+                  <Pressable
+                    style={styles.quickActionChip}
+                    onPress={() => handleSavePlaceShortcut('home', to)}
+                  >
+                    <Home size={11} color="#475569" />
+                    <Text style={styles.quickActionChipText}>Salva Casa</Text>
+                  </Pressable>
+                )}
+                {onSetWorkPlace && (
+                  <Pressable
+                    style={styles.quickActionChip}
+                    onPress={() => handleSavePlaceShortcut('work', to)}
+                  >
+                    <Briefcase size={11} color="#475569" />
+                    <Text style={styles.quickActionChipText}>Salva Lavoro</Text>
+                  </Pressable>
+                )}
+              </View>
+            )}
+
+            {/* Section Header + Compact Sort Toggle */}
+            {(planData?.options?.length ?? 0) > 0 && (
+              <View style={styles.appleSectionBar}>
+                <Text style={styles.appleSectionLabel}>
+                  {planData!.options.length}{' '}
+                  {planData!.options.length === 1 ? 'PERCORSO' : 'PERCORSI'}
+                </Text>
+                <Pressable onPress={cycleSort} style={styles.appleSortBtn}>
+                  <Text style={styles.appleSortText}>{sortLabel} ▾</Text>
+                </Pressable>
+              </View>
+            )}
+
+            {hasTransitOptions && (
+              <Pressable
+                style={styles.pagingBtn}
+                disabled={pagingLoading !== null}
+                onPress={() => void handleLoadMore('earlier')}
+              >
+                <Text style={styles.pagingBtnText}>
+                  {pagingLoading === 'earlier' ? 'Caricamento…' : '↑ Corse precedenti'}
+                </Text>
+              </Pressable>
+            )}
+
+            {errorMsg ? <Text style={styles.appleSecondaryText}>{errorMsg}</Text> : null}
+
+            {!loading && from && to && (planData?.options?.length ?? 0) === 0 && !errorMsg && (
+              <Text style={styles.appleSecondaryText}>
+                Nessun percorso trovato per questa modalità.
+              </Text>
+            )}
+
+            {(planData?.options ?? []).map((opt) => {
+              const active = opt.id === selectedId;
+              const durMin = Math.max(1, Math.round(opt.totalDurationSec / 60));
+              const distKm = (opt.totalDistanceMeters / 1000).toFixed(1);
+              const safety = safetyBadgeMeta(opt.safetyLevel, opt.safetyBadge);
+              return (
+                <Pressable
+                  key={opt.id}
+                  onPress={() => {
+                    setSelectedId(opt.id);
+                    onSelectedOptionChange(opt);
+                  }}
+                  style={[styles.appleOptionRow, active && styles.appleOptionRowActive]}
+                >
+                  <View style={styles.appleOptionTop}>
+                    <View style={styles.appleOptionLeft}>
+                      <Text style={styles.appleDuration}>
+                        {durMin} <Text style={styles.appleDurationUnit}>min ({opt.transfers})</Text>
+                      </Text>
+                      <Text style={styles.appleClockRange}>
+                        {formatClockTime(opt.departureMs)} – {formatClockTime(opt.arrivalMs)}
+                      </Text>
+                    </View>
+                    <Text style={styles.appleMetaRight}>
+                      {distKm} km · {opt.transfers === 0 ? 'Diretto' : `${opt.transfers} cambi`}
+                    </Text>
+                  </View>
+
+                  {(safety || opt.selectedParking || opt.estimatedCostEur != null) && (
+                    <View style={styles.wrapRowInline}>
+                      {safety && (
+                        <View
+                          style={[
+                            styles.safetyPill,
+                            { backgroundColor: safety.bg, borderColor: safety.border },
+                          ]}
+                        >
+                          <Text style={[styles.safetyPillText, { color: safety.fg }]}>
+                            {safety.label}
+                          </Text>
+                        </View>
+                      )}
+                      {opt.selectedParking && (
+                        <View style={styles.infoMiniChip}>
+                          <ParkingSquare size={10} color="#007AFF" />
+                          <Text style={styles.infoMiniChipText}>
+                            {opt.selectedParking.name}
+                          </Text>
+                        </View>
+                      )}
+                      {opt.estimatedCostEur != null && (
+                        <Text style={styles.appleMetaRight}>
+                          ~€{opt.estimatedCostEur.toFixed(2)}
+                        </Text>
+                      )}
+                    </View>
+                  )}
+
+                  {/* Compact Leg Chain */}
+                  <View style={styles.legBadgesRow}>
+                    {opt.legs.map((leg, lIdx) => {
+                      if (leg.mode === 'walk') {
+                        return (
+                          <Text key={lIdx} style={styles.appleWalkPill}>
+                            A piedi {Math.max(1, Math.round(leg.durationSec / 60))}m
+                          </Text>
+                        );
+                      }
+                      if (leg.mode === 'car' || leg.mode === 'bike') {
+                        return (
+                          <Text key={lIdx} style={styles.appleWalkPill}>
+                            {leg.mode === 'car' ? 'Auto' : 'Bici'} · {distKm} km
+                          </Text>
+                        );
+                      }
+                      const vis = resolveTripLegVisual(leg);
+                      return (
+                        <View
+                          key={lIdx}
+                          style={[styles.miniLineChip, { backgroundColor: vis.lineBg }]}
+                        >
+                          <Text style={[styles.miniLineText, { color: vis.lineFg }]}>
+                            {vis.lineCode || leg.mode}
+                          </Text>
+                        </View>
+                      );
+                    })}
+                  </View>
+
+                  {/* Inline Compact Steps for Selected Option */}
+                  {active && opt.legs.length > 0 && (
+                    <View style={styles.appleStepsWrap}>
+                      {opt.coincidenceSummary?.headline ? (
+                        <Text style={styles.appleSecondaryText}>
+                          {opt.coincidenceSummary.headline}
+                        </Text>
+                      ) : null}
+                      {opt.legs.map((leg, idx) => {
+                        const vis = resolveTripLegVisual(leg);
+                        const isTransit = leg.mode === 'transit';
+                        const prevLeg = idx > 0 ? opt.legs[idx - 1] : null;
+                        const waitMin =
+                          isTransit && prevLeg?.arrivalMs && leg.departureMs
+                            ? Math.max(
+                                0,
+                                Math.round((leg.departureMs - prevLeg.arrivalMs) / 60_000),
+                              )
+                            : 0;
+                        const legOpIcon =
+                          isTransit && vis.logo?.key ? getBundledOperatorIcon(vis.logo.key) : null;
+                        return (
+                          <Pressable
+                            key={idx}
+                            style={styles.appleStepRow}
+                            onPress={() => {
+                              if (leg.vehicleId) onSelectVehicleById(leg.vehicleId);
+                            }}
+                          >
+                            <View
+                              style={[
+                                styles.appleStepBar,
+                                { backgroundColor: isTransit ? vis.lineBg : '#C7C7CC' },
+                              ]}
+                            />
+                            <View style={{ flex: 1, minWidth: 0 }}>
+                              <View style={[styles.rowBetween, { alignItems: 'center', gap: 6 }]}>
+                                {legOpIcon && (
+                                  <Image
+                                    source={legOpIcon}
+                                    style={{ width: 20, height: 14 }}
+                                    resizeMode="contain"
+                                  />
+                                )}
+                                <Text numberOfLines={1} style={styles.appleStepTitle}>
+                                  {leg.mode === 'walk'
+                                    ? `Cammina ${Math.round(leg.distanceMeters)} m`
+                                    : leg.mode === 'car'
+                                      ? `Guida ${(leg.distanceMeters / 1000).toFixed(1)} km`
+                                      : leg.mode === 'bike'
+                                        ? `Pedala ${(leg.distanceMeters / 1000).toFixed(1)} km`
+                                        : `${vis.lineCode || leg.line} → ${leg.headsign || leg.toName}`}
+                                </Text>
+                                {waitMin >= 1 && (
+                                  <View style={styles.waitBadge}>
+                                    <Text style={styles.waitBadgeText}>Attesa {waitMin}m</Text>
+                                  </View>
+                                )}
+                                <Text style={styles.appleStepTime}>
+                                  {formatClockTime(leg.departureMs) ??
+                                    `${Math.max(1, Math.round(leg.durationSec / 60))}m`}
+                                </Text>
+                              </View>
+                              <Text numberOfLines={1} style={styles.appleSecondaryText}>
+                                {leg.fromName} → {leg.toName}
+                                {leg.platformLabel ? ` · ${leg.platformLabel}` : ''}
+                              </Text>
+                            </View>
+                          </Pressable>
+                        );
+                      })}
+                      <Pressable
+                        onPress={() => setDetailOptionId(opt.id)}
+                        style={styles.detailOpenBtn}
+                      >
+                        <Text style={styles.detailOpenBtnText}>Apri dettagli viaggio</Text>
+                      </Pressable>
+                    </View>
+                  )}
+                </Pressable>
+              );
+            })}
+
+            {hasTransitOptions && (
+              <Pressable
+                style={styles.pagingBtn}
+                disabled={pagingLoading !== null}
+                onPress={() => void handleLoadMore('later')}
+              >
+                <Text style={styles.pagingBtnText}>
+                  {pagingLoading === 'later' ? 'Caricamento…' : '↓ Corse successive'}
+                </Text>
+              </Pressable>
+            )}
+          </>
+        )}
       </ScrollView>
     </DraggableBottomSheet>
   );
@@ -516,6 +1317,8 @@ interface LineTimetableSheetProps {
   visible: boolean;
   target: TimetableTarget | null;
   viewportCenter: { lat: number; lon: number };
+  reminders?: DepartureReminder[];
+  onToggleReminder?: (rem: Omit<DepartureReminder, 'fired'>) => void;
   onSelectTarget: (t: TimetableTarget | null) => void;
   onLineMapFocusChange: (focus: LineMapFocus | null) => void;
   onSelectStop: (stop: StopSelection) => void;
@@ -537,10 +1340,14 @@ interface MobileTrainSearchResult {
   tripId: string;
 }
 
+type DirectoryModeFilter = 'all' | 'metro' | 'tram' | 'train' | 'bus' | 'ship';
+
 export function LineTimetableSheet({
   visible,
   target,
   viewportCenter,
+  reminders = [],
+  onToggleReminder,
   onSelectTarget,
   onLineMapFocusChange,
   onSelectStop,
@@ -552,10 +1359,45 @@ export function LineTimetableSheet({
   const [trainResults, setTrainResults] = useState<MobileTrainSearchResult[]>([]);
   const [searching, setSearching] = useState(false);
 
+  const [areaLines, setAreaLines] = useState<LineSearchResult[]>([]);
+  const [areaLoading, setAreaLoading] = useState(false);
+  const [dirModeFilter, setDirModeFilter] = useState<DirectoryModeFilter>('all');
+
   const [timetable, setTimetable] = useState<LineTimetableResponse | null>(null);
   const [loading, setLoading] = useState(false);
   // -1 means "Tutte" (default) so live runs in both directions appear immediately
   const [dirIdx, setDirIdx] = useState(-1);
+  const [showAllDay, setShowAllDay] = useState(false);
+  const [stopPickerOpen, setStopPickerOpen] = useState(false);
+  const [stopsExpanded, setStopsExpanded] = useState(false);
+
+  // Load nearby lines when browsing directory
+  useEffect(() => {
+    if (!visible || target) return;
+    const ctrl = new AbortController();
+    setAreaLoading(true);
+    const params = new URLSearchParams({
+      minLat: String(viewportCenter.lat - 0.08),
+      maxLat: String(viewportCenter.lat + 0.08),
+      minLon: String(viewportCenter.lon - 0.1),
+      maxLon: String(viewportCenter.lon + 0.1),
+      limit: '120',
+    });
+    fetch(`${API_HTTP_BASE}/api/lines/area?${params.toString()}`, { signal: ctrl.signal })
+      .then((res) => (res.ok ? res.json() : { lines: [] }))
+      .then((json: { lines?: LineSearchResult[] }) => {
+        if (!ctrl.signal.aborted) {
+          setAreaLines(Array.isArray(json.lines) ? json.lines : []);
+        }
+      })
+      .catch(() => {
+        if (!ctrl.signal.aborted) setAreaLines([]);
+      })
+      .finally(() => {
+        if (!ctrl.signal.aborted) setAreaLoading(false);
+      });
+    return () => ctrl.abort();
+  }, [visible, target, viewportCenter.lat, viewportCenter.lon]);
 
   useEffect(() => {
     if (!visible || target) return;
@@ -605,12 +1447,15 @@ export function LineTimetableSheet({
   useEffect(() => {
     if (!visible || !target) {
       setTimetable(null);
+      setStopPickerOpen(false);
       onLineMapFocusChange(null);
       return;
     }
     const ctrl = new AbortController();
     setLoading(true);
     setDirIdx(-1);
+    setShowAllDay(false);
+    setStopPickerOpen(false);
     apiClient
       .getLineTimetable(
         {
@@ -659,17 +1504,25 @@ export function LineTimetableSheet({
     const dirs = activeDirection ? [activeDirection] : timetable.directions;
     const list = dirs.flatMap((d) =>
       d.trips
-        .filter((tr) => !tr.isPassed)
+        .filter((tr) => showAllDay || !tr.isPassed)
         .map((tr) => ({ ...tr, headsign: tr.headsign || d.headsign })),
     );
-    list.sort((a, b) => a.realTimeDepartureMs - b.realTimeDepartureMs);
+    list.sort(
+      (a, b) =>
+        (a.targetStopMs ?? a.realTimeDepartureMs) - (b.targetStopMs ?? b.realTimeDepartureMs),
+    );
     return list;
-  }, [activeDirection, timetable]);
+  }, [activeDirection, showAllDay, timetable]);
   const groupedStops = useMemo(() => {
     if (!timetable) return [];
     const dirs = activeDirection ? [activeDirection] : timetable.directions.slice(0, 1);
     return dirs.length > 0 ? groupTimetableStops(dirs) : [];
   }, [activeDirection, timetable]);
+
+  const filteredAreaLines = useMemo(() => {
+    if (dirModeFilter === 'all') return areaLines;
+    return areaLines.filter((l) => l.vehicleType === dirModeFilter);
+  }, [areaLines, dirModeFilter]);
 
   if (!visible) return null;
 
@@ -704,6 +1557,10 @@ export function LineTimetableSheet({
               <Text numberOfLines={1} style={styles.subtitleSmall}>
                 {timetable.city} · {timetable.operator}
                 {timetable.liveVehiclesCount > 0 ? ` · ${timetable.liveVehiclesCount} live` : ''}
+              </Text>
+            ) : !target ? (
+              <Text numberOfLines={1} style={styles.subtitleSmall}>
+                Linee vicine e ricerca numero treno
               </Text>
             ) : null}
           </View>
@@ -743,6 +1600,40 @@ export function LineTimetableSheet({
           ))}
         </ScrollView>
       )}
+
+      {timetable && (
+        <View style={styles.rowBetween}>
+          <Pressable
+            onPress={() => setStopPickerOpen((v) => !v)}
+            style={styles.depStopBtn}
+          >
+            <MapPin size={12} color="#475569" />
+            <Text numberOfLines={1} style={styles.depStopText}>
+              Da: {target?.stopName || timetable.filterStopName || 'Capolinea'}
+            </Text>
+            <ChevronDown size={12} color="#64748B" />
+          </Pressable>
+
+          <View style={styles.prossimeToggle}>
+            <Pressable
+              onPress={() => setShowAllDay(false)}
+              style={[styles.prossimeItem, !showAllDay && styles.prossimeItemActive]}
+            >
+              <Text style={[styles.prossimeText, !showAllDay && styles.prossimeTextActive]}>
+                Prossime
+              </Text>
+            </Pressable>
+            <Pressable
+              onPress={() => setShowAllDay(true)}
+              style={[styles.prossimeItem, showAllDay && styles.prossimeItemActive]}
+            >
+              <Text style={[styles.prossimeText, showAllDay && styles.prossimeTextActive]}>
+                Oggi
+              </Text>
+            </Pressable>
+          </View>
+        </View>
+      )}
     </View>
   );
 
@@ -760,174 +1651,392 @@ export function LineTimetableSheet({
                 style={styles.pickerInput}
               />
               {searching && <ActivityIndicator size="small" color="#007AFF" />}
+              {lineQuery.length > 0 && (
+                <Pressable onPress={() => setLineQuery('')} hitSlop={8}>
+                  <X size={14} color="#64748B" />
+                </Pressable>
+              )}
             </View>
-            {trainResults.length > 0 && (
-              <View style={{ gap: 6 }}>
-                <Text style={styles.sectionTitle}>Treni</Text>
-                {trainResults.map((tr) => {
-                  const opLogo = resolveOperatorLogo({
-                    vehicleType: 'train',
-                    line: tr.line,
-                    feedId: tr.feedId,
-                  });
-                  const opIcon = getBundledOperatorIcon(opLogo?.key);
-                  return (
+
+            {lineQuery.trim().length === 0 ? (
+              <View style={{ gap: 8 }}>
+                <ScrollView
+                  horizontal
+                  showsHorizontalScrollIndicator={false}
+                  contentContainerStyle={styles.chipsScroll}
+                >
+                  {(
+                    [
+                      { id: 'all', label: 'Tutte' },
+                      { id: 'metro', label: 'Metro' },
+                      { id: 'tram', label: 'Tram' },
+                      { id: 'train', label: 'Treni' },
+                      { id: 'bus', label: 'Bus' },
+                      { id: 'ship', label: 'Navi' },
+                    ] as Array<{ id: DirectoryModeFilter; label: string }>
+                  ).map((mf) => {
+                    const active = dirModeFilter === mf.id;
+                    return (
+                      <Pressable
+                        key={mf.id}
+                        onPress={() => setDirModeFilter(mf.id)}
+                        style={[styles.filterPill, active && styles.filterPillActive]}
+                      >
+                        <Text style={[styles.filterText, active && styles.filterTextActive]}>
+                          {mf.label}
+                        </Text>
+                      </Pressable>
+                    );
+                  })}
+                </ScrollView>
+
+                <Text style={styles.sectionTitle}>
+                  Linee vicine ({filteredAreaLines.length})
+                </Text>
+
+                {areaLoading && filteredAreaLines.length === 0 ? (
+                  <ActivityIndicator size="small" color="#007AFF" style={{ marginTop: 12 }} />
+                ) : filteredAreaLines.length === 0 ? (
+                  <Text style={styles.emptyText}>
+                    Nessuna linea trovata in quest'area. Sposta la mappa o cerca una linea.
+                  </Text>
+                ) : (
+                  filteredAreaLines.map((l) => (
                     <Pressable
-                      key={`${tr.feedId}-${tr.trainNumber}`}
+                      key={`area-${l.feedId}-${l.routeId}-${l.line}`}
                       style={styles.suggestRow}
                       onPress={() =>
-                        onSelectVehicleById(null, {
-                          feedId: tr.feedId,
-                          tripId: tr.tripId,
-                          line: tr.line,
-                          destination: tr.destination,
-                          vehicleType: 'train',
-                          delaySec: tr.delaySec,
+                        onSelectTarget({
+                          feedId: l.feedId,
+                          line: l.line,
+                          label: l.longName,
+                          lat: l.center?.lat ?? viewportCenter.lat,
+                          lon: l.center?.lon ?? viewportCenter.lon,
                         })
                       }
                     >
-                      {opIcon && (
-                        <Image
-                          source={opIcon}
-                          style={{ width: 28, height: 20 }}
-                          resizeMode="contain"
-                        />
-                      )}
+                      <CompactLineBadge
+                        line={l.line}
+                        vehicleType={l.vehicleType}
+                        operator={l.operator}
+                        feedId={l.feedId}
+                        city={l.city}
+                        compact
+                      />
                       <View style={{ flex: 1, minWidth: 0 }}>
-                        <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
-                          <View
-                            style={[
-                              styles.miniLineChip,
-                              { backgroundColor: tr.cancelled ? '#DC2626' : '#00695C' },
-                            ]}
-                          >
-                            <Text style={[styles.miniLineText, { color: '#FFFFFF' }]}>
-                              {tr.line}
-                            </Text>
-                          </View>
-                          <Text
-                            style={[
-                              styles.suggestSub,
-                              tr.cancelled && { color: '#B91C1C', fontWeight: '700' },
-                            ]}
-                          >
-                            {tr.cancelled
-                              ? tr.anomalyType || 'Soppresso'
-                              : tr.arrived
-                                ? 'Arrivato'
-                                : 'Orario live'}
-                          </Text>
-                        </View>
-                        <Text numberOfLines={1} style={[styles.suggestTitle, { marginTop: 2 }]}>
-                          {[tr.origin, tr.destination].filter(Boolean).join(' → ') ||
-                            'Treno Trenitalia'}
+                        <Text numberOfLines={1} style={styles.suggestTitle}>
+                          Linea {l.line}
+                          {l.longName ? ` · ${l.longName}` : ''}
+                        </Text>
+                        <Text numberOfLines={1} style={styles.suggestSub}>
+                          {[l.operator, l.city, l.liveCount > 0 ? `${l.liveCount} live` : '']
+                            .filter(Boolean)
+                            .join(' · ')}
                         </Text>
                       </View>
+                    </Pressable>
+                  ))
+                )}
+              </View>
+            ) : (
+              <>
+                {trainResults.length > 0 && (
+                  <View style={{ gap: 6 }}>
+                    <Text style={styles.sectionTitle}>Treni</Text>
+                    {trainResults.map((tr) => {
+                      const opLogo = resolveOperatorLogo({
+                        vehicleType: 'train',
+                        line: tr.line,
+                        feedId: tr.feedId,
+                      });
+                      const opIcon = getBundledOperatorIcon(opLogo?.key);
+                      return (
+                        <Pressable
+                          key={`${tr.feedId}-${tr.trainNumber}`}
+                          style={styles.suggestRow}
+                          onPress={() =>
+                            onSelectVehicleById(null, {
+                              feedId: tr.feedId,
+                              tripId: tr.tripId,
+                              line: tr.line,
+                              destination: tr.destination,
+                              vehicleType: 'train',
+                              delaySec: tr.delaySec,
+                            })
+                          }
+                        >
+                          {opIcon && (
+                            <Image
+                              source={opIcon}
+                              style={{ width: 28, height: 20 }}
+                              resizeMode="contain"
+                            />
+                          )}
+                          <View style={{ flex: 1, minWidth: 0 }}>
+                            <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
+                              <View
+                                style={[
+                                  styles.miniLineChip,
+                                  { backgroundColor: tr.cancelled ? '#DC2626' : '#00695C' },
+                                ]}
+                              >
+                                <Text style={[styles.miniLineText, { color: '#FFFFFF' }]}>
+                                  {tr.line}
+                                </Text>
+                              </View>
+                              <Text
+                                style={[
+                                  styles.suggestSub,
+                                  tr.cancelled && { color: '#B91C1C', fontWeight: '700' },
+                                ]}
+                              >
+                                {tr.cancelled
+                                  ? tr.anomalyType || 'Soppresso'
+                                  : tr.arrived
+                                    ? 'Arrivato'
+                                    : 'Orario live'}
+                              </Text>
+                            </View>
+                            <Text numberOfLines={1} style={[styles.suggestTitle, { marginTop: 2 }]}>
+                              {[tr.origin, tr.destination].filter(Boolean).join(' → ') ||
+                                'Treno Trenitalia'}
+                            </Text>
+                          </View>
+                        </Pressable>
+                      );
+                    })}
+                  </View>
+                )}
+                {lineResults.map((l) => (
+                  <Pressable
+                    key={`${l.feedId}-${l.routeId}-${l.line}`}
+                    style={styles.suggestRow}
+                    onPress={() =>
+                      onSelectTarget({
+                        feedId: l.feedId,
+                        line: l.line,
+                        label: l.longName,
+                        lat: l.center?.lat,
+                        lon: l.center?.lon,
+                      })
+                    }
+                  >
+                    <CompactLineBadge
+                      line={l.line}
+                      vehicleType={l.vehicleType}
+                      operator={l.operator}
+                      feedId={l.feedId}
+                      city={l.city}
+                      compact
+                    />
+                    <View style={{ flex: 1, minWidth: 0 }}>
+                      <Text numberOfLines={1} style={styles.suggestTitle}>
+                        Linea {l.line} · {l.longName || l.city}
+                      </Text>
+                      <Text numberOfLines={1} style={styles.suggestSub}>
+                        {l.operator} · {l.liveCount} live
+                      </Text>
+                    </View>
+                  </Pressable>
+                ))}
+              </>
+            )}
+          </View>
+        ) : loading && !timetable ? (
+          <ActivityIndicator size="small" color="#007AFF" style={{ marginTop: 20 }} />
+        ) : visibleTrips.length > 0 || groupedStops.length > 0 ? (
+          <View style={{ gap: 8 }}>
+            {stopPickerOpen && (
+              <View style={styles.applePickerBox}>
+                <Pressable
+                  style={styles.appleSuggestRow}
+                  onPress={() => {
+                    setStopPickerOpen(false);
+                    if (target) {
+                      onSelectTarget({
+                        ...target,
+                        stopId: undefined,
+                        stopName: undefined,
+                      });
+                    }
+                  }}
+                >
+                  <MapPin size={14} color="#007AFF" />
+                  <Text style={styles.applePrimaryText}>Capolinea (inizio corsa)</Text>
+                </Pressable>
+                {groupedStops.map((gs, idx) => (
+                  <Pressable
+                    key={`pick-${gs.baseKey}-${idx}`}
+                    style={styles.appleSuggestRow}
+                    onPress={() => {
+                      setStopPickerOpen(false);
+                      if (target) {
+                        onSelectTarget({
+                          ...target,
+                          stopId: Array.from(gs.stopIds)[0] ?? gs.meta.stopId,
+                          stopName: gs.displayName,
+                          lat: gs.meta.lat,
+                          lon: gs.meta.lon,
+                        });
+                      }
+                    }}
+                  >
+                    <View style={styles.stopDotSmall} />
+                    <Text numberOfLines={1} style={styles.applePrimaryText}>
+                      {gs.displayName}
+                    </Text>
+                  </Pressable>
+                ))}
+              </View>
+            )}
+
+            <Text style={styles.sectionTitle}>
+              {showAllDay ? 'Corse di oggi' : 'Prossime partenze'} ({visibleTrips.length})
+            </Text>
+
+            {visibleTrips.length === 0 ? (
+              <Text style={styles.emptyText}>
+                Nessuna corsa rimanente. Prova a selezionare "Oggi".
+              </Text>
+            ) : (
+              <View style={{ gap: 6 }}>
+                {visibleTrips.slice(0, 60).map((tr) => {
+                  const effMs = tr.targetStopMs ?? tr.realTimeDepartureMs;
+                  const delayMin =
+                    typeof tr.delaySec === 'number' && Math.abs(tr.delaySec) >= 45
+                      ? Math.round(tr.delaySec / 60)
+                      : 0;
+                  const remId = `tt:${timetable?.feedId}:${tr.tripId}`;
+                  const isRemSaved = reminders.some((r) => r.id === remId);
+                  return (
+                    <Pressable
+                      key={`${tr.tripId}-${effMs}`}
+                      style={[
+                        styles.verticalTripRow,
+                        tr.isLive && styles.verticalTripRowLive,
+                        tr.isCancelled && styles.verticalTripRowCancelled,
+                        tr.isPassed && showAllDay && { opacity: 0.55 },
+                      ]}
+                      onPress={() => {
+                        if (tr.vehicleId) {
+                          onSelectVehicleById(tr.vehicleId);
+                        } else if (timetable) {
+                          onSelectVehicleById(null, {
+                            feedId: timetable.feedId,
+                            tripId: tr.tripId,
+                            line: timetable.line,
+                            destination: tr.headsign,
+                            vehicleType: timetable.vehicleType,
+                            scheduledTimeMs: tr.departureMs,
+                            realTimeMs: effMs,
+                            delaySec: tr.delaySec,
+                            platformLabel: tr.platformLabel,
+                          });
+                        }
+                      }}
+                    >
+                      <Text
+                        style={[
+                          styles.verticalTripClock,
+                          tr.isCancelled && { textDecorationLine: 'line-through', color: '#DC2626' },
+                        ]}
+                      >
+                        {formatClockTime(effMs) ?? '--:--'}
+                      </Text>
+
+                      <View style={{ flex: 1, minWidth: 0, gap: 2 }}>
+                        <View style={{ flexDirection: 'row', alignItems: 'center', gap: 5 }}>
+                          {tr.isCancelled ? (
+                            <Text style={styles.ttCancelledText}>Soppresso</Text>
+                          ) : tr.isLive ? (
+                            <Text style={styles.ttLiveText}>● LIVE</Text>
+                          ) : (
+                            <Text style={styles.ttSchedText}>Programmato</Text>
+                          )}
+                          {delayMin !== 0 && !tr.isCancelled && (
+                            <Text
+                              style={[
+                                styles.ttDelayBadge,
+                                { color: delayMin > 0 ? '#DC2626' : '#7C3AED' },
+                              ]}
+                            >
+                              {delayMin > 0 ? `+${delayMin}'` : `${delayMin}'`}
+                            </Text>
+                          )}
+                          {tr.platformLabel ? (
+                            <Text style={styles.ttPlatformText}>{tr.platformLabel}</Text>
+                          ) : null}
+                        </View>
+                        <Text numberOfLines={1} style={styles.suggestSub}>
+                          {tr.headsign ? `→ ${tr.headsign}` : ''}
+                          {tr.arrivalMs ? ` · Arrivo ${formatClockTime(tr.arrivalMs)}` : ''}
+                        </Text>
+                      </View>
+
+                      {onToggleReminder && !tr.isPassed && !tr.isCancelled && (
+                        <Pressable
+                          hitSlop={8}
+                          onPress={(e) => {
+                            e.stopPropagation();
+                            onToggleReminder({
+                              id: remId,
+                              line: timetable?.line || target.line,
+                              destination: tr.headsign || '',
+                              stopName: target.stopName || timetable?.filterStopName || 'Capolinea',
+                              targetMs: effMs,
+                              notifyBeforeMin: 10,
+                            });
+                          }}
+                          style={[
+                            styles.bellIconBtn,
+                            isRemSaved && { backgroundColor: '#EFF6FF', borderColor: '#93C5FD' },
+                          ]}
+                        >
+                          <Bell
+                            size={13}
+                            color={isRemSaved ? '#007AFF' : '#64748B'}
+                            fill={isRemSaved ? '#007AFF' : 'transparent'}
+                          />
+                        </Pressable>
+                      )}
                     </Pressable>
                   );
                 })}
               </View>
             )}
-            {lineResults.map((l) => (
-              <Pressable
-                key={`${l.feedId}-${l.routeId}-${l.line}`}
-                style={styles.suggestRow}
-                onPress={() =>
-                  onSelectTarget({
-                    feedId: l.feedId,
-                    line: l.line,
-                    label: l.longName,
-                    lat: l.center?.lat,
-                    lon: l.center?.lon,
-                  })
-                }
-              >
-                <CompactLineBadge
-                  line={l.line}
-                  vehicleType={l.vehicleType}
-                  operator={l.operator}
-                  feedId={l.feedId}
-                  city={l.city}
-                  compact
-                />
-                <View style={{ flex: 1, minWidth: 0 }}>
-                  <Text numberOfLines={1} style={styles.suggestTitle}>
-                    Linea {l.line} · {l.longName || l.city}
-                  </Text>
-                  <Text numberOfLines={1} style={styles.suggestSub}>
-                    {l.operator} · {l.liveCount} live
-                  </Text>
-                </View>
-              </Pressable>
-            ))}
-          </View>
-        ) : loading && !timetable ? (
-          <ActivityIndicator size="small" color="#007AFF" style={{ marginTop: 20 }} />
-        ) : visibleTrips.length > 0 || groupedStops.length > 0 ? (
-          <View style={{ gap: 10 }}>
-            <Text style={styles.sectionTitle}>
-              Prossime partenze ({visibleTrips.length})
-            </Text>
-            <ScrollView
-              horizontal
-              showsHorizontalScrollIndicator={false}
-              contentContainerStyle={styles.chipsScroll}
+
+            <Pressable
+              onPress={() => setStopsExpanded((v) => !v)}
+              style={styles.stopsCollapseHeader}
             >
-              {visibleTrips.slice(0, 18).map((tr) => (
+              <Text style={styles.sectionTitle}>
+                Fermate del percorso ({groupedStops.length})
+              </Text>
+              <Text style={styles.appleActionText}>
+                {stopsExpanded ? 'Nascondi' : 'Mostra'}
+              </Text>
+            </Pressable>
+            {stopsExpanded &&
+              groupedStops.map((gs, idx) => (
                 <Pressable
-                  key={tr.tripId}
-                  style={[styles.tripChip, tr.isLive && styles.tripChipLive]}
-                  onPress={() => {
-                    if (tr.vehicleId) {
-                      onSelectVehicleById(tr.vehicleId);
-                    } else if (timetable) {
-                      onSelectVehicleById(null, {
-                        feedId: timetable.feedId,
-                        tripId: tr.tripId,
-                        line: timetable.line,
-                        destination: tr.headsign,
-                        vehicleType: timetable.vehicleType,
-                        scheduledTimeMs: tr.departureMs,
-                        realTimeMs: tr.realTimeDepartureMs,
-                        delaySec: tr.delaySec,
-                        platformLabel: tr.platformLabel,
-                      });
-                    }
-                  }}
+                  key={`${gs.baseKey}-${idx}`}
+                  style={styles.stopLineRow}
+                  onPress={() =>
+                    onSelectStop({
+                      stopId: Array.from(gs.stopIds)[0] ?? gs.meta.stopId,
+                      stopName: gs.displayName,
+                      lat: gs.meta.lat,
+                      lon: gs.meta.lon,
+                      feedId: timetable?.feedId,
+                    })
+                  }
                 >
-                  <Text style={styles.tripChipTime}>
-                    {formatClockTime(tr.realTimeDepartureMs) ?? '--:--'}
-                  </Text>
-                  <Text numberOfLines={1} style={styles.tripChipSub}>
-                    {tr.isLive ? '● LIVE' : 'Orario'}
-                    {dirIdx === -1 && tr.headsign ? ` · ${tr.headsign}` : ''}
-                    {tr.platformLabel ? ` · ${tr.platformLabel}` : ''}
+                  <View style={styles.stopDotSmall} />
+                  <Text numberOfLines={1} style={styles.suggestTitle}>
+                    {gs.displayName}
                   </Text>
                 </Pressable>
               ))}
-            </ScrollView>
-
-            <Text style={styles.sectionTitle}>Fermate del percorso ({groupedStops.length})</Text>
-            {groupedStops.map((gs, idx) => (
-              <Pressable
-                key={`${gs.baseKey}-${idx}`}
-                style={styles.stopLineRow}
-                onPress={() =>
-                  onSelectStop({
-                    stopId: Array.from(gs.stopIds)[0] ?? gs.meta.stopId,
-                    stopName: gs.displayName,
-                    lat: gs.meta.lat,
-                    lon: gs.meta.lon,
-                    feedId: timetable?.feedId,
-                  })
-                }
-              >
-                <View style={styles.stopDotSmall} />
-                <Text numberOfLines={1} style={styles.suggestTitle}>
-                  {gs.displayName}
-                </Text>
-              </Pressable>
-            ))}
           </View>
         ) : (
           <Text style={styles.emptyText}>Nessuna direzione disponibile per questa linea.</Text>
@@ -1091,21 +2200,46 @@ export function NearbyHubSheet({
                   })
                 }
               >
-                <MapPin size={14} color="#0F766E" />
-                <View style={{ flex: 1 }}>
-                  <Text numberOfLines={1} style={styles.suggestTitle}>
-                    {s.stopName}
-                  </Text>
-                  <Text style={styles.suggestSub}>
-                    {Math.round(s.distanceMeters)} m
-                    {s.nextArrivals?.[0]
-                      ? ` · Pross: ${s.nextArrivals[0].line} (${
-                          formatCompactMinutes(
-                            s.nextArrivals[0].realTimeMs ?? s.nextArrivals[0].scheduledTimeMs,
-                          ) ?? ''
-                        })`
-                      : ''}
-                  </Text>
+                <NearbyStopModeBadge
+                  vehicleType={s.vehicleType}
+                  vehicleTypes={s.vehicleTypes}
+                />
+                <View style={{ flex: 1, minWidth: 0, gap: 4 }}>
+                  <View style={styles.rowBetween}>
+                    <Text numberOfLines={1} style={[styles.suggestTitle, { flex: 1 }]}>
+                      {s.stopName}
+                    </Text>
+                    <Text style={styles.suggestSub}>{Math.round(s.distanceMeters)} m</Text>
+                  </View>
+                  {(s.nextArrivals?.length ?? 0) > 0 && (
+                    <View style={styles.wrapRowInline}>
+                      {s.nextArrivals!.slice(0, 3).map((arr, aIdx) => {
+                        const rc = resolveRoadmapColor({
+                          line: arr.line,
+                          vehicleType: arr.vehicleType,
+                          operator: arr.operator,
+                          source: arr.source,
+                          feedId: s.feedId,
+                          lat: s.lat,
+                          lon: s.lon,
+                        });
+                        const eta = formatCompactMinutes(
+                          arr.realTimeMs ?? arr.scheduledTimeMs,
+                        );
+                        return (
+                          <View
+                            key={`${arr.tripId || arr.line}-${aIdx}`}
+                            style={[styles.nearbyArrChip, { backgroundColor: rc.hex }]}
+                          >
+                            <Text style={[styles.nearbyArrText, { color: rc.fgHex }]}>
+                              {arr.line}
+                              {eta ? ` · ${eta}` : ''}
+                            </Text>
+                          </View>
+                        );
+                      })}
+                    </View>
+                  )}
                 </View>
               </Pressable>
             ))}
@@ -2025,5 +3159,375 @@ const styles = StyleSheet.create({
   tripChipLive: {
     borderColor: '#16A34A',
     backgroundColor: '#F0FDF4',
+  },
+  wrapRowInline: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    alignItems: 'center',
+    gap: 5,
+  },
+  toastBanner: {
+    backgroundColor: '#1C1C1E',
+    borderRadius: 10,
+    paddingHorizontal: 12,
+    paddingVertical: 7,
+    alignSelf: 'center',
+  },
+  toastBannerText: {
+    color: '#FFFFFF',
+    fontSize: 12,
+    fontWeight: '700',
+  },
+  pickerQuickRow: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: 6,
+    paddingHorizontal: 11,
+    paddingVertical: 7,
+    borderTopWidth: StyleSheet.hairlineWidth,
+    borderTopColor: '#E5E5EA',
+  },
+  quickActionChip: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 5,
+    paddingHorizontal: 9,
+    paddingVertical: 5,
+    borderRadius: 999,
+    backgroundColor: '#F2F2F7',
+    borderWidth: 1,
+    borderColor: '#E5E5EA',
+  },
+  quickActionChipText: {
+    fontSize: 11.5,
+    fontWeight: '600',
+    color: '#1C1C1E',
+  },
+  timingBox: {
+    backgroundColor: '#F8FAFC',
+    borderRadius: 12,
+    padding: 6,
+    borderWidth: StyleSheet.hairlineWidth,
+    borderColor: '#E2E8F0',
+  },
+  timingRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+  },
+  dayPill: {
+    flex: 1,
+    paddingVertical: 5,
+    borderRadius: 8,
+    backgroundColor: '#FFFFFF',
+    borderWidth: 1,
+    borderColor: '#E2E8F0',
+    alignItems: 'center',
+  },
+  dayPillActive: {
+    backgroundColor: '#1C1C1E',
+    borderColor: '#1C1C1E',
+  },
+  dayPillText: {
+    fontSize: 11.5,
+    fontWeight: '600',
+    color: '#475569',
+  },
+  dayPillTextActive: {
+    color: '#FFFFFF',
+  },
+  stepTimeBtn: {
+    paddingHorizontal: 8,
+    paddingVertical: 6,
+    borderRadius: 8,
+    backgroundColor: '#FFFFFF',
+    borderWidth: 1,
+    borderColor: '#E2E8F0',
+  },
+  stepTimeText: {
+    fontSize: 11.5,
+    fontWeight: '700',
+    color: '#334155',
+  },
+  timeField: {
+    flex: 1,
+    textAlign: 'center',
+    paddingVertical: 5,
+    paddingHorizontal: 8,
+    borderRadius: 8,
+    backgroundColor: '#FFFFFF',
+    borderWidth: 1,
+    borderColor: '#CBD5E1',
+    fontSize: 13.5,
+    fontWeight: '800',
+    color: '#0F172A',
+    fontVariant: ['tabular-nums'],
+  },
+  shortcutCard: {
+    flex: 1,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 7,
+    paddingHorizontal: 11,
+    paddingVertical: 9,
+    borderRadius: 11,
+    backgroundColor: '#F8FAFC',
+    borderWidth: 1,
+    borderColor: '#E2E8F0',
+  },
+  shortcutCardText: {
+    fontSize: 13,
+    fontWeight: '700',
+    color: '#0F172A',
+  },
+  pagingBtn: {
+    paddingVertical: 7,
+    borderRadius: 10,
+    backgroundColor: '#F1F5F9',
+    alignItems: 'center',
+  },
+  pagingBtnText: {
+    fontSize: 12,
+    fontWeight: '700',
+    color: '#334155',
+  },
+  safetyPill: {
+    borderRadius: 999,
+    borderWidth: 1,
+    paddingHorizontal: 7,
+    paddingVertical: 2,
+  },
+  safetyPillText: {
+    fontSize: 10.5,
+    fontWeight: '700',
+  },
+  infoMiniChip: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+    borderRadius: 999,
+    backgroundColor: '#F1F5F9',
+    borderWidth: 1,
+    borderColor: '#E2E8F0',
+    paddingHorizontal: 7,
+    paddingVertical: 2,
+  },
+  infoMiniChipText: {
+    fontSize: 10.5,
+    fontWeight: '700',
+    color: '#334155',
+  },
+  detailOpenBtn: {
+    marginTop: 4,
+    paddingVertical: 7,
+    borderRadius: 9,
+    backgroundColor: '#F2F2F7',
+    alignItems: 'center',
+  },
+  detailOpenBtnText: {
+    fontSize: 12,
+    fontWeight: '700',
+    color: '#007AFF',
+  },
+  detailHeroCard: {
+    backgroundColor: '#F8FAFC',
+    borderRadius: 14,
+    padding: 12,
+    borderWidth: 1,
+    borderColor: '#E2E8F0',
+  },
+  detailHeroRoute: {
+    fontSize: 14.5,
+    fontWeight: '800',
+    color: '#0F172A',
+  },
+  detailHeroSub: {
+    fontSize: 12,
+    color: '#64748B',
+    marginTop: 2,
+  },
+  detailTimelineWrap: {
+    gap: 8,
+  },
+  detailLegCard: {
+    flexDirection: 'row',
+    gap: 10,
+    backgroundColor: '#FFFFFF',
+    borderRadius: 12,
+    padding: 10,
+    borderWidth: 1,
+    borderColor: '#E2E8F0',
+  },
+  detailLegBar: {
+    width: 4,
+    borderRadius: 4,
+  },
+  detailLegTitle: {
+    flex: 1,
+    fontSize: 13,
+    fontWeight: '700',
+    color: '#0F172A',
+  },
+  liveTapHint: {
+    fontSize: 11,
+    fontWeight: '700',
+    color: '#16A34A',
+    marginTop: 2,
+  },
+  depStopBtn: {
+    flex: 1,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 5,
+    paddingHorizontal: 9,
+    paddingVertical: 6,
+    borderRadius: 9,
+    backgroundColor: '#F1F5F9',
+    borderWidth: StyleSheet.hairlineWidth,
+    borderColor: '#CBD5E1',
+    maxWidth: '62%',
+  },
+  depStopText: {
+    flex: 1,
+    fontSize: 11.5,
+    fontWeight: '600',
+    color: '#334155',
+  },
+  prossimeToggle: {
+    flexDirection: 'row',
+    backgroundColor: '#F1F5F9',
+    borderRadius: 8,
+    padding: 2,
+  },
+  prossimeItem: {
+    paddingHorizontal: 9,
+    paddingVertical: 4,
+    borderRadius: 6,
+  },
+  prossimeItemActive: {
+    backgroundColor: '#FFFFFF',
+  },
+  prossimeText: {
+    fontSize: 11.5,
+    fontWeight: '600',
+    color: '#64748B',
+  },
+  prossimeTextActive: {
+    color: '#0F172A',
+    fontWeight: '700',
+  },
+  verticalTripRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 10,
+    paddingHorizontal: 11,
+    paddingVertical: 9,
+    borderRadius: 11,
+    backgroundColor: '#FFFFFF',
+    borderWidth: 1,
+    borderColor: '#E2E8F0',
+  },
+  verticalTripRowLive: {
+    borderColor: '#86EFAC',
+    backgroundColor: '#F0FDF4',
+  },
+  verticalTripRowCancelled: {
+    borderColor: '#FECACA',
+    backgroundColor: '#FEF2F2',
+    opacity: 0.75,
+  },
+  verticalTripClock: {
+    fontSize: 15,
+    fontWeight: '800',
+    color: '#0F172A',
+    fontVariant: ['tabular-nums'],
+    minWidth: 46,
+  },
+  ttLiveText: {
+    fontSize: 10.5,
+    fontWeight: '800',
+    color: '#15803D',
+  },
+  ttSchedText: {
+    fontSize: 10.5,
+    fontWeight: '600',
+    color: '#64748B',
+  },
+  ttCancelledText: {
+    fontSize: 10.5,
+    fontWeight: '800',
+    color: '#DC2626',
+  },
+  ttDelayBadge: {
+    fontSize: 10.5,
+    fontWeight: '800',
+    fontVariant: ['tabular-nums'],
+  },
+  ttPlatformText: {
+    fontSize: 10,
+    fontWeight: '700',
+    color: '#0F766E',
+    backgroundColor: '#CCFBF1',
+    paddingHorizontal: 5,
+    paddingVertical: 1,
+    borderRadius: 4,
+  },
+  bellIconBtn: {
+    width: 30,
+    height: 30,
+    borderRadius: 999,
+    backgroundColor: '#F8FAFC',
+    borderWidth: 1,
+    borderColor: '#E2E8F0',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  stopsCollapseHeader: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    marginTop: 6,
+    paddingVertical: 4,
+  },
+  nearbyStopBadgeWrap: {
+    position: 'relative',
+    width: 30,
+    height: 30,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  nearbyStopBadge: {
+    width: 28,
+    height: 28,
+    borderRadius: 999,
+    alignItems: 'center',
+    justifyContent: 'center',
+    borderWidth: 1.5,
+    borderColor: '#FFFFFF',
+  },
+  nearbyMetroM: {
+    color: '#FFFFFF',
+    fontSize: 13.5,
+    fontWeight: '900',
+  },
+  nearbyStopSubDot: {
+    position: 'absolute',
+    right: -1,
+    bottom: -1,
+    width: 11,
+    height: 11,
+    borderRadius: 999,
+    borderWidth: 1.5,
+    borderColor: '#FFFFFF',
+  },
+  nearbyArrChip: {
+    paddingHorizontal: 6,
+    paddingVertical: 2,
+    borderRadius: 6,
+  },
+  nearbyArrText: {
+    fontSize: 10.5,
+    fontWeight: '800',
+    fontVariant: ['tabular-nums'],
   },
 });

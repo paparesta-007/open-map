@@ -1,6 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import {
   ActivityIndicator,
+  Image,
   Modal,
   Pressable,
   ScrollView,
@@ -10,18 +11,26 @@ import {
   View,
 } from 'react-native';
 import {
+  Bell,
+  Briefcase,
   CalendarClock,
   Compass,
+  Home,
   Layers,
   Navigation2,
   Route,
   Search,
+  Star,
   X,
 } from 'lucide-react-native';
 import {
   ALL_VEHICLE_TYPES,
   CATEGORY_THEMES,
   REGION_PRESETS,
+  formatClockTime,
+  resolveOperatorLogo,
+  type DepartureReminder,
+  type FavoriteItem,
   type LineSearchResult,
   type MapStopPin,
   type PlaceSearchResult,
@@ -31,10 +40,25 @@ import {
   type VehicleTrackingMode,
   type VehicleType,
 } from '@livetracking/shared';
-import { apiClient } from '../api';
+import { API_HTTP_BASE, apiClient } from '../api';
+import { getBundledOperatorIcon } from '../assets/operatorIcons';
 import type { MobileOverlaysState } from '../hooks/useLiveStream';
 import { LIQUID_COLORS, liquidStyles } from '../theme/liquidGlass';
 import { CompactLineBadge, CompactOperatorBadge } from './CompactBadges';
+import type { ScheduledTripSelection } from './StopArrivalsSheet';
+
+interface TopTrainSearchResult {
+  trainNumber: string;
+  line: string;
+  origin?: string;
+  destination?: string;
+  delaySec?: number;
+  cancelled?: boolean;
+  arrived?: boolean;
+  anomalyType?: string;
+  feedId: string;
+  tripId: string;
+}
 
 interface TopSearchHudProps {
   topInset: number;
@@ -49,6 +73,14 @@ interface TopSearchHudProps {
   reconnecting: boolean;
   totalInViewport: number;
   recentSearches: PlaceSearchResult[];
+  favorites?: FavoriteItem[];
+  homePlace?: PlaceSearchResult | null;
+  workPlace?: PlaceSearchResult | null;
+  reminders?: DepartureReminder[];
+  onSelectFavorite?: (fav: FavoriteItem) => void;
+  onRemoveFavorite?: (fav: FavoriteItem) => void;
+  onRemoveReminder?: (rem: DepartureReminder) => void;
+  onSelectTrainResult?: (tripFallback: ScheduledTripSelection) => void;
   onSelectRegion: (region: RegionPreset) => void;
   onSelectVehicleResult: (v: VehicleRecord) => void;
   onSelectStopResult: (s: MapStopPin) => void;
@@ -86,6 +118,14 @@ export function TopSearchHud({
   reconnecting,
   totalInViewport,
   recentSearches,
+  favorites = [],
+  homePlace,
+  workPlace,
+  reminders = [],
+  onSelectFavorite,
+  onRemoveFavorite,
+  onRemoveReminder,
+  onSelectTrainResult,
   onSelectRegion,
   onSelectVehicleResult,
   onSelectStopResult,
@@ -99,12 +139,22 @@ export function TopSearchHud({
   const [focused, setFocused] = useState(false);
   const [loading, setLoading] = useState(false);
   const [results, setResults] = useState<UnifiedSearchResponse | null>(null);
+  const [trainResults, setTrainResults] = useState<TopTrainSearchResult[]>([]);
   const [filtersOpen, setFiltersOpen] = useState(false);
 
   useEffect(() => {
     const trimmed = query.trim();
-    if (trimmed.length < 2) {
+    if (trimmed.length < 1) {
       setResults(null);
+      setTrainResults([]);
+      setLoading(false);
+      return;
+    }
+    const looksLikeTrainNumber =
+      /^(?:REG|RV|SFM\d*|FR|FA|FB|ICN?|EC|EN|TGV|IT|ITALO|TRENO)?\s*\d{1,6}$/i.test(trimmed);
+    if (trimmed.length < 2 && !looksLikeTrainNumber) {
+      setResults(null);
+      setTrainResults([]);
       setLoading(false);
       return;
     }
@@ -112,12 +162,28 @@ export function TopSearchHud({
     setLoading(true);
     const timer = setTimeout(async () => {
       try {
-        const res = await apiClient.searchUnified(
-          trimmed,
-          { lat: viewportCenter.lat, lon: viewportCenter.lon, limit: 8 },
-          ctrl.signal,
-        );
-        setResults(res);
+        const [res, trainRes] = await Promise.all([
+          trimmed.length >= 2
+            ? apiClient.searchUnified(
+                trimmed,
+                { lat: viewportCenter.lat, lon: viewportCenter.lon, limit: 8 },
+                ctrl.signal,
+              )
+            : Promise.resolve(null),
+          looksLikeTrainNumber
+            ? fetch(`${API_HTTP_BASE}/api/trains/search?q=${encodeURIComponent(trimmed)}`, {
+                signal: ctrl.signal,
+              }).catch(() => null)
+            : Promise.resolve(null),
+        ]);
+        if (res) setResults(res);
+        else setResults(null);
+        if (trainRes && trainRes.ok) {
+          const json = (await trainRes.json()) as { trains?: TopTrainSearchResult[] };
+          setTrainResults(Array.isArray(json.trains) ? json.trains : []);
+        } else {
+          setTrainResults([]);
+        }
       } catch {
         // Ignore aborted search
       } finally {
@@ -131,7 +197,14 @@ export function TopSearchHud({
     };
   }, [query, viewportCenter.lat, viewportCenter.lon]);
 
-  const showDropdown = focused && (query.trim().length >= 2 || recentSearches.length > 0);
+  const hasSavedItems =
+    Boolean(homePlace) ||
+    Boolean(workPlace) ||
+    favorites.length > 0 ||
+    reminders.length > 0 ||
+    recentSearches.length > 0;
+  const showDropdown =
+    focused && (query.trim().length >= 2 || trainResults.length > 0 || hasSavedItems);
   const activeCount = enabledTypes.size;
 
   return (
@@ -218,36 +291,209 @@ export function TopSearchHud({
         <View style={[styles.dropdown, liquidStyles.glassCard]}>
           <View style={styles.dropdownHeader}>
             <Text style={styles.dropdownTitle}>
-              {query.trim().length >= 2 ? 'Risultati' : 'Ricerche recenti'}
+              {query.trim().length >= 2 || trainResults.length > 0
+                ? 'Risultati'
+                : 'Preferiti e Recenti'}
             </Text>
             <Pressable onPress={() => setFocused(false)}>
               <Text style={styles.closeLink}>Chiudi</Text>
             </Pressable>
           </View>
           <ScrollView style={styles.dropdownScroll} keyboardShouldPersistTaps="handled">
-            {query.trim().length < 2 &&
-              recentSearches.map((rec, i) => (
-                <Pressable
-                  key={`${rec.id}-${i}`}
-                  style={styles.resultRow}
-                  onPress={() => {
-                    setFocused(false);
-                    onSelectPlaceResult(rec);
-                  }}
-                >
-                  <Navigation2 size={15} color={LIQUID_COLORS.inkMuted} />
-                  <View style={styles.resultMain}>
-                    <Text numberOfLines={1} style={styles.resultTitle}>
-                      {rec.name}
-                    </Text>
-                    {rec.subtitle ? (
-                      <Text numberOfLines={1} style={styles.resultSub}>
-                        {rec.subtitle}
-                      </Text>
-                    ) : null}
+            {query.trim().length < 2 && trainResults.length === 0 && (
+              <>
+                {(homePlace || workPlace) && (
+                  <View style={styles.shortcutRowWrap}>
+                    {homePlace && (
+                      <Pressable
+                        style={styles.savedChip}
+                        onPress={() => {
+                          setFocused(false);
+                          onSelectPlaceResult(homePlace);
+                        }}
+                      >
+                        <Home size={13} color={LIQUID_COLORS.accent} />
+                        <Text numberOfLines={1} style={styles.savedChipText}>
+                          Casa
+                        </Text>
+                      </Pressable>
+                    )}
+                    {workPlace && (
+                      <Pressable
+                        style={styles.savedChip}
+                        onPress={() => {
+                          setFocused(false);
+                          onSelectPlaceResult(workPlace);
+                        }}
+                      >
+                        <Briefcase size={13} color={LIQUID_COLORS.accent} />
+                        <Text numberOfLines={1} style={styles.savedChipText}>
+                          Lavoro
+                        </Text>
+                      </Pressable>
+                    )}
                   </View>
-                </Pressable>
-              ))}
+                )}
+
+                {favorites.length > 0 && (
+                  <>
+                    <Text style={styles.dropSubLabel}>Preferiti</Text>
+                    {favorites.slice(0, 6).map((fav) => (
+                      <Pressable
+                        key={fav.id}
+                        style={styles.resultRow}
+                        onPress={() => {
+                          setFocused(false);
+                          onSelectFavorite?.(fav);
+                        }}
+                      >
+                        <Star size={14} color="#EAB308" fill="#EAB308" />
+                        <View style={styles.resultMain}>
+                          <Text numberOfLines={1} style={styles.resultTitle}>
+                            {fav.title}
+                          </Text>
+                          {fav.subtitle ? (
+                            <Text numberOfLines={1} style={styles.resultSub}>
+                              {fav.subtitle}
+                            </Text>
+                          ) : null}
+                        </View>
+                        {onRemoveFavorite && (
+                          <Pressable
+                            hitSlop={8}
+                            onPress={(e) => {
+                              e.stopPropagation();
+                              onRemoveFavorite(fav);
+                            }}
+                          >
+                            <X size={13} color={LIQUID_COLORS.inkSubtle} />
+                          </Pressable>
+                        )}
+                      </Pressable>
+                    ))}
+                  </>
+                )}
+
+                {reminders.length > 0 && (
+                  <>
+                    <Text style={styles.dropSubLabel}>Promemoria attivi</Text>
+                    {reminders.slice(0, 5).map((rem) => (
+                      <View key={rem.id} style={styles.resultRow}>
+                        <Bell size={14} color={LIQUID_COLORS.accent} />
+                        <View style={styles.resultMain}>
+                          <Text numberOfLines={1} style={styles.resultTitle}>
+                            {rem.line} · {rem.stopName}
+                          </Text>
+                          <Text numberOfLines={1} style={styles.resultSub}>
+                            {formatClockTime(rem.targetMs) ?? ''} {rem.destination}
+                          </Text>
+                        </View>
+                        {onRemoveReminder && (
+                          <Pressable hitSlop={8} onPress={() => onRemoveReminder(rem)}>
+                            <X size={13} color={LIQUID_COLORS.inkSubtle} />
+                          </Pressable>
+                        )}
+                      </View>
+                    ))}
+                  </>
+                )}
+
+                {recentSearches.length > 0 && (
+                  <>
+                    <Text style={styles.dropSubLabel}>Ricerche recenti</Text>
+                    {recentSearches.map((rec, i) => (
+                      <Pressable
+                        key={`${rec.id}-${i}`}
+                        style={styles.resultRow}
+                        onPress={() => {
+                          setFocused(false);
+                          onSelectPlaceResult(rec);
+                        }}
+                      >
+                        <Navigation2 size={15} color={LIQUID_COLORS.inkMuted} />
+                        <View style={styles.resultMain}>
+                          <Text numberOfLines={1} style={styles.resultTitle}>
+                            {rec.name}
+                          </Text>
+                          {rec.subtitle ? (
+                            <Text numberOfLines={1} style={styles.resultSub}>
+                              {rec.subtitle}
+                            </Text>
+                          ) : null}
+                        </View>
+                      </Pressable>
+                    ))}
+                  </>
+                )}
+              </>
+            )}
+
+            {trainResults.length > 0 && (
+              <>
+                <Text style={styles.dropSubLabel}>Treni</Text>
+                {trainResults.map((tr) => {
+                  const opLogo = resolveOperatorLogo({
+                    vehicleType: 'train',
+                    line: tr.line,
+                    feedId: tr.feedId,
+                  });
+                  const opIcon = getBundledOperatorIcon(opLogo?.key);
+                  return (
+                    <Pressable
+                      key={`tr-${tr.feedId}-${tr.trainNumber}`}
+                      style={styles.resultRow}
+                      onPress={() => {
+                        setFocused(false);
+                        onSelectTrainResult?.({
+                          feedId: tr.feedId,
+                          tripId: tr.tripId,
+                          line: tr.line,
+                          destination: tr.destination,
+                          vehicleType: 'train',
+                          delaySec: tr.delaySec,
+                        });
+                      }}
+                    >
+                      {opIcon && (
+                        <Image
+                          source={opIcon}
+                          style={{ width: 28, height: 20 }}
+                          resizeMode="contain"
+                        />
+                      )}
+                      <View style={styles.resultMain}>
+                        <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
+                          <View
+                            style={[
+                              styles.trainPill,
+                              { backgroundColor: tr.cancelled ? '#DC2626' : '#00695C' },
+                            ]}
+                          >
+                            <Text style={styles.trainPillText}>{tr.line}</Text>
+                          </View>
+                          <Text
+                            style={[
+                              styles.resultSub,
+                              tr.cancelled && { color: '#B91C1C', fontWeight: '700' },
+                            ]}
+                          >
+                            {tr.cancelled
+                              ? tr.anomalyType || 'Soppresso'
+                              : tr.arrived
+                                ? 'Arrivato'
+                                : 'Orario live'}
+                          </Text>
+                        </View>
+                        <Text numberOfLines={1} style={styles.resultTitle}>
+                          {[tr.origin, tr.destination].filter(Boolean).join(' → ') ||
+                            'Treno Trenitalia'}
+                        </Text>
+                      </View>
+                    </Pressable>
+                  );
+                })}
+              </>
+            )}
 
             {results?.routes?.map((l) => (
               <Pressable
@@ -462,6 +708,47 @@ export function TopSearchHud({
                   </Pressable>
                 ))}
               </View>
+
+              {favorites.length > 0 && (
+                <>
+                  <Text style={styles.sectionLabel}>Preferiti salvati ({favorites.length})</Text>
+                  <View style={{ gap: 6 }}>
+                    {favorites.map((fav) => (
+                      <Pressable
+                        key={`modal-${fav.id}`}
+                        style={styles.modalFavRow}
+                        onPress={() => {
+                          setFiltersOpen(false);
+                          onSelectFavorite?.(fav);
+                        }}
+                      >
+                        <Star size={14} color="#EAB308" fill="#EAB308" />
+                        <View style={{ flex: 1, minWidth: 0 }}>
+                          <Text numberOfLines={1} style={styles.resultTitle}>
+                            {fav.title}
+                          </Text>
+                          {fav.subtitle ? (
+                            <Text numberOfLines={1} style={styles.resultSub}>
+                              {fav.subtitle}
+                            </Text>
+                          ) : null}
+                        </View>
+                        {onRemoveFavorite && (
+                          <Pressable
+                            hitSlop={8}
+                            onPress={(e) => {
+                              e.stopPropagation();
+                              onRemoveFavorite(fav);
+                            }}
+                          >
+                            <X size={13} color={LIQUID_COLORS.inkSubtle} />
+                          </Pressable>
+                        )}
+                      </Pressable>
+                    ))}
+                  </View>
+                </>
+              )}
             </ScrollView>
           </Pressable>
         </Pressable>
@@ -692,5 +979,58 @@ const styles = StyleSheet.create({
     fontSize: 12.5,
     fontWeight: '600',
     color: LIQUID_COLORS.inkPrimary,
+  },
+  shortcutRowWrap: {
+    flexDirection: 'row',
+    gap: 8,
+    paddingHorizontal: 14,
+    paddingVertical: 9,
+    borderBottomWidth: StyleSheet.hairlineWidth,
+    borderBottomColor: 'rgba(15,23,42,0.06)',
+  },
+  savedChip: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    paddingHorizontal: 11,
+    paddingVertical: 6,
+    borderRadius: 999,
+    backgroundColor: 'rgba(0,122,255,0.08)',
+  },
+  savedChipText: {
+    fontSize: 12.5,
+    fontWeight: '700',
+    color: LIQUID_COLORS.accent,
+  },
+  dropSubLabel: {
+    fontSize: 10.5,
+    fontWeight: '700',
+    color: LIQUID_COLORS.inkMuted,
+    textTransform: 'uppercase',
+    letterSpacing: 0.4,
+    paddingHorizontal: 14,
+    paddingTop: 9,
+    paddingBottom: 3,
+  },
+  trainPill: {
+    borderRadius: 5,
+    paddingHorizontal: 6,
+    paddingVertical: 1.5,
+  },
+  trainPillText: {
+    color: '#FFFFFF',
+    fontSize: 10.5,
+    fontWeight: '800',
+  },
+  modalFavRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 9,
+    paddingHorizontal: 11,
+    paddingVertical: 8,
+    borderRadius: 12,
+    backgroundColor: 'rgba(15,23,42,0.04)',
+    borderWidth: 1,
+    borderColor: 'rgba(15,23,42,0.06)',
   },
 });

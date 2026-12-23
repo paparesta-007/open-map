@@ -12,6 +12,7 @@ import {
   resolveTripLegVisual,
   splitRouteAtVehicle,
   type BoundingBox,
+  type FavoriteItem,
   type LineMapFocus,
   type LineSearchResult,
   type MapStopPin,
@@ -24,6 +25,7 @@ import {
   type VehicleRecord,
   type VehicleType,
 } from '@livetracking/shared';
+import { apiClient } from '../api';
 import { useLiveStream, type MobileOverlaysState } from '../hooks/useLiveStream';
 import { useUserPreferences } from '../hooks/useUserPreferences';
 import {
@@ -31,6 +33,7 @@ import {
   type MapLibreHandle,
   type MapLibreRegionEvent,
   type MapPolylineData,
+  type MapSelectedPlaceData,
   type MapVehiclePinData,
   type MobileMapStyle,
 } from './MapLibreWebView';
@@ -75,11 +78,20 @@ export function LiveMapScreen() {
   const mapRef = useRef<MapLibreHandle | null>(null);
 
   const {
+    favorites,
+    homePlace,
+    workPlace,
+    recentTrips,
+    reminders,
     trackingMode,
     recentSearches,
     isFavorite,
     toggleFavorite,
+    setHomePlace,
+    setWorkPlace,
     pushRecentSearch,
+    pushRecentTrip,
+    toggleReminder,
     setTrackingMode,
   } = useUserPreferences();
 
@@ -118,6 +130,7 @@ export function LiveMapScreen() {
   const [tripFrom, setTripFrom] = useState<TripPlannerPoint | null>(null);
   const [tripTo, setTripTo] = useState<TripPlannerPoint | null>(null);
   const [activeTripOption, setActiveTripOption] = useState<TripOption | null>(null);
+  const [mapPickTarget, setMapPickTarget] = useState<'from' | 'to' | null>(null);
 
   const [timetableOpen, setTimetableOpen] = useState(false);
   const [timetableTarget, setTimetableTarget] = useState<TimetableTarget | null>(null);
@@ -361,11 +374,109 @@ export function LiveMapScreen() {
     [clearSheets],
   );
 
-  const handleTapEmptyFromMap = useCallback(() => {
-    if (selectedVehicleId || selectedTripFallback || selectedStop || selectedPoi || nearbyOpen) {
-      clearSheets();
+  const handleTapEmptyFromMap = useCallback(
+    (coords?: { lat: number; lon: number }) => {
+      if (mapPickTarget && coords) {
+        const pickedTarget = mapPickTarget;
+        setMapPickTarget(null);
+        const fallbackName = `${coords.lat.toFixed(4)}, ${coords.lon.toFixed(4)}`;
+        const initialPt: TripPlannerPoint = {
+          lat: coords.lat,
+          lon: coords.lon,
+          name: fallbackName,
+        };
+        if (pickedTarget === 'from') setTripFrom(initialPt);
+        else setTripTo(initialPt);
+        setTripOpen(true);
+        void apiClient
+          .reverseGeocode(coords.lat, coords.lon)
+          .then((place) => {
+            if (!place?.name) return;
+            const resolved: TripPlannerPoint = {
+              lat: coords.lat,
+              lon: coords.lon,
+              name: place.name,
+            };
+            if (pickedTarget === 'from') setTripFrom(resolved);
+            else setTripTo(resolved);
+          })
+          .catch(() => {});
+        return;
+      }
+      if (selectedVehicleId || selectedTripFallback || selectedStop || selectedPoi || nearbyOpen) {
+        clearSheets();
+      }
+    },
+    [clearSheets, mapPickTarget, nearbyOpen, selectedPoi, selectedStop, selectedTripFallback, selectedVehicleId],
+  );
+
+  const selectedPlacePin = useMemo<MapSelectedPlaceData | null>(() => {
+    if (selectedPoi?.kind === 'place') {
+      return {
+        lat: selectedPoi.item.lat,
+        lon: selectedPoi.item.lon,
+        name: selectedPoi.item.name,
+      };
     }
-  }, [clearSheets, nearbyOpen, selectedPoi, selectedStop, selectedTripFallback, selectedVehicleId]);
+    if (tripOpen && tripTo) {
+      return {
+        lat: tripTo.lat,
+        lon: tripTo.lon,
+        name: tripTo.name || 'Destinazione',
+      };
+    }
+    if (tripOpen && tripFrom) {
+      return {
+        lat: tripFrom.lat,
+        lon: tripFrom.lon,
+        name: tripFrom.name || 'Partenza',
+      };
+    }
+    return null;
+  }, [selectedPoi, tripFrom, tripOpen, tripTo]);
+
+  const handleSelectFavorite = useCallback(
+    (fav: FavoriteItem) => {
+      clearSheets();
+      if (fav.kind === 'stop' && fav.stopId) {
+        setSelectedStop({
+          stopId: fav.stopId,
+          stopName: fav.title,
+          stopCode: fav.stopCode,
+          feedId: fav.feedId,
+          lat: fav.lat,
+          lon: fav.lon,
+        });
+        animateTo(fav.lat, fav.lon, 0.015);
+      } else if (fav.kind === 'vehicle' && fav.vehicleId) {
+        setSelectedVehicleId(fav.vehicleId);
+        animateTo(fav.lat, fav.lon, 0.02);
+      } else if (fav.kind === 'line' && fav.feedId && fav.line) {
+        setTimetableTarget({
+          feedId: fav.feedId,
+          line: fav.line,
+          lat: fav.lat,
+          lon: fav.lon,
+        });
+        setTimetableOpen(true);
+        animateTo(fav.lat, fav.lon, 0.045);
+      } else {
+        setSelectedPoi({
+          kind: 'place',
+          item: {
+            id: fav.id,
+            name: fav.title,
+            subtitle: fav.subtitle,
+            kind: 'point',
+            lat: fav.lat,
+            lon: fav.lon,
+          },
+        });
+        animateTo(fav.lat, fav.lon, 0.02);
+      }
+    },
+    [animateTo, clearSheets],
+  );
 
   const handleFitRoute = useCallback(() => {
     const pts: Array<[number, number]> =
@@ -411,6 +522,7 @@ export function LiveMapScreen() {
         webcams={webcams}
         everyday={everyday}
         polylines={polylines}
+        selectedPlace={selectedPlacePin}
         onRegionChange={setViewport}
         onSelectVehicle={handleSelectVehicleFromMap}
         onSelectStop={handleSelectStopFromMap}
@@ -441,6 +553,18 @@ export function LiveMapScreen() {
         reconnecting={reconnecting}
         totalInViewport={vehicles.length}
         recentSearches={recentSearches}
+        favorites={favorites}
+        homePlace={homePlace}
+        workPlace={workPlace}
+        reminders={reminders}
+        onSelectFavorite={handleSelectFavorite}
+        onRemoveFavorite={(fav) => toggleFavorite(fav)}
+        onRemoveReminder={(rem) => toggleReminder(rem)}
+        onSelectTrainResult={(tripFallback) => {
+          clearSheets();
+          setSelectedVehicleId(`trip:${tripFallback.feedId}:${tripFallback.tripId}`);
+          setSelectedTripFallback(tripFallback);
+        }}
         onSelectRegion={(r: RegionPreset) => {
           const delta = Math.max(0.02, Math.min(18, r.altitude / 150_000));
           animateTo(r.lat, r.lon, delta);
@@ -501,6 +625,30 @@ export function LiveMapScreen() {
           setNearbyOpen(true);
         }}
       />
+
+      {/* Floating banner while picking a point directly on the map */}
+      {mapPickTarget && (
+        <View
+          style={[
+            styles.mapPickBanner,
+            liquidStyles.floatingIsland,
+            { top: Math.max(108, insets.top + 100) },
+          ]}
+        >
+          <Text style={styles.mapPickText}>
+            Tocca la mappa per scegliere {mapPickTarget === 'from' ? 'partenza' : 'destinazione'}
+          </Text>
+          <Pressable
+            onPress={() => {
+              setMapPickTarget(null);
+              setTripOpen(true);
+            }}
+            hitSlop={8}
+          >
+            <Text style={styles.mapPickCancel}>Annulla</Text>
+          </Pressable>
+        </View>
+      )}
 
       {/* Browser-Identical Bottom Floating Liquid Glass Bar: Normale | Satellite | 3D + GPS */}
       {!anySheetOpen && (
@@ -658,6 +806,23 @@ export function LiveMapScreen() {
         from={tripFrom}
         to={tripTo}
         viewportCenter={viewport.center}
+        homePlace={homePlace}
+        workPlace={workPlace}
+        recentTrips={recentTrips}
+        reminders={reminders}
+        onSetHomePlace={setHomePlace}
+        onSetWorkPlace={setWorkPlace}
+        onPushRecentTrip={pushRecentTrip}
+        onToggleReminder={toggleReminder}
+        onRequestMapPick={(target) => {
+          setTripOpen(false);
+          setMapPickTarget(target);
+        }}
+        onSelectParking={(p) => {
+          clearSheets();
+          setSelectedPoi({ kind: 'parking', item: p });
+          animateTo(p.lat, p.lon, 0.018);
+        }}
         onChangeFrom={setTripFrom}
         onChangeTo={setTripTo}
         onSelectedOptionChange={setActiveTripOption}
@@ -676,6 +841,8 @@ export function LiveMapScreen() {
         visible={timetableOpen}
         target={timetableTarget}
         viewportCenter={viewport.center}
+        reminders={reminders}
+        onToggleReminder={toggleReminder}
         onSelectTarget={setTimetableTarget}
         onLineMapFocusChange={setLineFocus}
         onSelectStop={(stop) => {
@@ -798,5 +965,28 @@ const styles = StyleSheet.create({
     borderRadius: 999,
     alignItems: 'center',
     justifyContent: 'center',
+  },
+  mapPickBanner: {
+    position: 'absolute',
+    left: 16,
+    right: 16,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: 10,
+    paddingHorizontal: 14,
+    paddingVertical: 10,
+    zIndex: 40,
+  },
+  mapPickText: {
+    flex: 1,
+    fontSize: 12.5,
+    fontWeight: '700',
+    color: LIQUID_COLORS.inkPrimary,
+  },
+  mapPickCancel: {
+    fontSize: 12.5,
+    fontWeight: '800',
+    color: LIQUID_COLORS.accent,
   },
 });

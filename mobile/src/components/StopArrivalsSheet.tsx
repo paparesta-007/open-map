@@ -61,6 +61,7 @@ export function StopArrivalsSheet({
   const [data, setData] = useState<StopArrivalsResponse | null>(null);
   const [loading, setLoading] = useState(false);
   const [lineFilter, setLineFilter] = useState<string | null>(null);
+  const [includeSiblings, setIncludeSiblings] = useState(false);
 
   const selectionKey = selection ? `${selection.feedId ?? ''}:${selection.stopId}` : '';
 
@@ -73,7 +74,7 @@ export function StopArrivalsSheet({
         lat: selection.lat,
         lon: selection.lon,
         name: selection.stopName,
-        includeSiblings: false,
+        includeSiblings,
       });
       setData(res);
       return res.arrivals?.length ?? 0;
@@ -83,10 +84,11 @@ export function StopArrivalsSheet({
     } finally {
       setLoading(false);
     }
-  }, [selection]);
+  }, [selection, includeSiblings]);
 
   useEffect(() => {
     setLineFilter(null);
+    setIncludeSiblings(false);
     setData(null);
   }, [selectionKey]);
 
@@ -330,13 +332,24 @@ export function StopArrivalsSheet({
         </View>
       </View>
 
-      {/* Line Filter Pills */}
-      {distinctLines.length > 0 && (
-        <ScrollView
-          horizontal
-          showsHorizontalScrollIndicator={false}
-          contentContainerStyle={styles.filterRow}
+      {/* Line Filter Pills + Entrambi i sensi toggle */}
+      <ScrollView
+        horizontal
+        showsHorizontalScrollIndicator={false}
+        contentContainerStyle={styles.filterRow}
+      >
+        <Pressable
+          onPress={() => setIncludeSiblings((v) => !v)}
+          style={[
+            styles.filterPill,
+            includeSiblings && { backgroundColor: '#007AFF', borderColor: '#007AFF' },
+          ]}
         >
+          <Text style={[styles.filterText, includeSiblings && styles.filterTextActive]}>
+            Entrambi i sensi
+          </Text>
+        </Pressable>
+        {distinctLines.length > 0 && (
           <Pressable
             onPress={() => setLineFilter(null)}
             style={[styles.filterPill, !lineFilter && styles.filterPillActive]}
@@ -345,22 +358,22 @@ export function StopArrivalsSheet({
               Tutte ({allArrivals.length})
             </Text>
           </Pressable>
-          {distinctLines.map((item) => {
-            const active = lineFilter === item.line;
-            return (
-              <Pressable
-                key={item.line}
-                onPress={() => setLineFilter(active ? null : item.line)}
-                style={[styles.filterPill, active && styles.filterPillActive]}
-              >
-                <Text style={[styles.filterText, active && styles.filterTextActive]}>
-                  {item.line}
-                </Text>
-              </Pressable>
-            );
-          })}
-        </ScrollView>
-      )}
+        )}
+        {distinctLines.map((item) => {
+          const active = lineFilter === item.line;
+          return (
+            <Pressable
+              key={item.line}
+              onPress={() => setLineFilter(active ? null : item.line)}
+              style={[styles.filterPill, active && styles.filterPillActive]}
+            >
+              <Text style={[styles.filterText, active && styles.filterTextActive]}>
+                {item.line}
+              </Text>
+            </Pressable>
+          );
+        })}
+      </ScrollView>
     </View>
   );
 
