@@ -161,6 +161,7 @@ export default function MoviaJourney() {
         <h2>Dove vuoi andare?</h2>
       </div>
       <div className="route-layout wrap">
+        <div className="route-sticky-col">
         <div className="window-scene">
           {/* Keep Partenza / Destinazione / Summary sticky WITH the vehicle scene */}
           <div className="w-full mb-4">
@@ -243,35 +244,29 @@ export default function MoviaJourney() {
             </div>
           </div>
 
-          <div className="relative flex w-full flex-1 flex-col items-center justify-end min-h-[260px] overflow-hidden rounded-3xl border border-[#e8e8e8] pb-3">
+          <div className="relative flex w-full flex-col items-center justify-end aspect-[16/9] min-h-[260px] overflow-hidden rounded-3xl border border-[#e8e8e8] pb-3.5 bg-[#f7f7f5]">
             <img
-              key={`bg-${stop.image}`}
+              key={stop.image}
               src={
                 stop.image === 'metro'
-                  ? '/vehicles/bg_metro.jpg'
+                  ? '/vehicles/metro_scene.jpg'
                   : stop.image === 'frecciarossa'
-                    ? '/vehicles/bg_rail.jpg'
-                    : '/vehicles/bg_highway.jpg'
+                    ? '/vehicles/frecciarossa_scene.jpg'
+                    : '/vehicles/coach_scene.jpg'
               }
-              alt=""
-              aria-hidden="true"
-              className="pointer-events-none absolute inset-0 h-full w-full -scale-x-100 object-cover object-bottom opacity-70"
+              alt={stop.line}
+              className="pointer-events-none absolute inset-0 h-full w-full object-cover object-center transition-opacity duration-300"
             />
             <div
               aria-hidden="true"
-              className="pointer-events-none absolute inset-0 bg-gradient-to-b from-white/25 via-transparent to-white/60"
+              className="pointer-events-none absolute inset-x-0 bottom-0 h-16 bg-gradient-to-t from-white/55 via-white/15 to-transparent"
             />
-            <img
-              key={stop.line}
-              className="ride relative z-[1] mb-[-4px]"
-              src={`/${stop.image}.webp`}
-              alt={stop.line}
-            />
-            <div className="destination relative z-[2] rounded-full bg-white/92 px-3 py-1 shadow-sm">
+            <div className="destination relative z-[2] rounded-full bg-white/94 px-3.5 py-1 shadow-sm">
               <b>{stop.line}</b>
               <span key={stop.name}>{stop.name}</span>
             </div>
           </div>
+        </div>
         </div>
         <div ref={route} className="itinerary">
           <div className="track-bar" aria-hidden="true">

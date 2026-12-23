@@ -55,6 +55,7 @@ interface VehicleArt {
   label: string;
   accent: string;
   isJpgWhiteBg?: boolean;
+  isFullScene?: boolean;
 }
 
 /**
@@ -94,10 +95,10 @@ export function resolveLegVehicleArt(leg: TripLeg): VehicleArt | null {
       /\bNTV\b/.test(lineUpper)
     ) {
       return {
-        src: '/vehicles/italo.jpg',
+        src: '/vehicles/italo_scene.jpg',
         label: serviceCode,
         accent: '#A60F2D',
-        isJpgWhiteBg: true,
+        isFullScene: true,
       };
     }
     if (
@@ -107,21 +108,27 @@ export function resolveLegVehicleArt(leg: TripLeg): VehicleArt | null {
       lineUpper.startsWith('FB ')
     ) {
       return {
-        src: '/frecciarossa.webp',
+        src: '/vehicles/frecciarossa_scene.jpg',
         label: serviceCode,
         accent: '#DC2626',
+        isFullScene: true,
       };
     }
     return {
-      src: '/vehicles/regional.jpg',
+      src: '/vehicles/regional_scene.jpg',
       label: serviceCode,
       accent: '#1E3A8A',
-      isJpgWhiteBg: true,
+      isFullScene: true,
     };
   }
 
   if (vType === 'metro') {
-    return { src: '/metro.webp', label: serviceCode, accent: '#DB2777' };
+    return {
+      src: '/vehicles/metro_scene.jpg',
+      label: serviceCode,
+      accent: '#DB2777',
+      isFullScene: true,
+    };
   }
 
   if (vType === 'tram') {
@@ -141,27 +148,26 @@ export function resolveLegVehicleArt(leg: TripLeg): VehicleArt | null {
       /\b(N\d{3,4}|FLX)\b/.test(lineUpper)
     ) {
       return {
-        src: '/vehicles/flixbus.jpg',
+        src: '/vehicles/flixbus_scene.jpg',
         label: serviceCode,
         accent: '#5FB800',
-        isJpgWhiteBg: true,
+        isFullScene: true,
       };
     }
-    const isCoach =
-      (leg.durationSec ?? 0) >= 45 * 60 ||
-      opUpper.includes('MARINO') ||
-      opUpper.includes('ARRIVA') ||
-      opUpper.includes('SITA') ||
-      opUpper.includes('COTRAL') ||
-      opUpper.includes('AUTOGUIDOVIE');
     return {
-      src: isCoach ? '/coach.webp' : '/bus.webp',
+      src: '/vehicles/coach_scene.jpg',
       label: serviceCode,
       accent: '#1959EE',
+      isFullScene: true,
     };
   }
 
-  return { src: '/coach.webp', label: serviceCode, accent: '#1959EE' };
+  return {
+    src: '/vehicles/coach_scene.jpg',
+    label: serviceCode,
+    accent: '#1959EE',
+    isFullScene: true,
+  };
 }
 
 interface JourneyStopStep {
@@ -386,7 +392,7 @@ export function TripJourneyView({
   };
 
   return (
-    <div className="pb-12 bg-white">
+    <div className="pb-3 bg-white">
       {/* Top Switcher Strip with (n) transfer count next to duration */}
       <div className="sticky top-0 z-20 flex items-center gap-1.5 border-b border-black/[0.06] bg-white px-3 py-2">
         <button
@@ -420,57 +426,70 @@ export function TripJourneyView({
         </div>
       </div>
 
-      {/* Vehicle Scene with Matching 2D Perspective Background (metro / rail / highway / walk) */}
+      {/* Unified Vehicle + Background Scene (falls back to layered bg only for tram/walk/car) */}
       {(() => {
-        const bgSrc =
-          activeStep?.leg.mode === 'walk'
+        const useFullScene = Boolean(shownArt?.isFullScene);
+        const bgSrc = useFullScene
+          ? null
+          : activeStep?.leg.mode === 'walk'
             ? '/vehicles/bg_walk.jpg'
             : activeStep?.leg.mode === 'car'
               ? '/vehicles/bg_highway.jpg'
-              : activeStep?.isTransit && activeStep.leg.vehicleType === 'metro'
-                ? '/vehicles/bg_metro.jpg'
-                : activeStep?.isTransit && activeStep.leg.vehicleType === 'train'
-                  ? '/vehicles/bg_rail.jpg'
-                  : activeStep?.isTransit && activeStep.leg.vehicleType === 'tram'
-                    ? '/vehicles/bg_rail.jpg'
-                    : activeStep?.isTransit && activeStep.leg.vehicleType === 'bus'
-                      ? '/vehicles/bg_highway.jpg'
-                      : null;
+              : activeStep?.isTransit && activeStep.leg.vehicleType === 'tram'
+                ? '/vehicles/bg_rail.jpg'
+                : null;
         return (
       <div className="border-b border-black/[0.06] bg-white sticky top-[47px] z-10">
-        <div className="relative flex h-[138px] sm:h-[172px] w-full flex-col items-center justify-end overflow-hidden px-4 py-2">
-          {bgSrc && (
+        <div className="relative flex h-[156px] sm:h-[192px] w-full flex-col items-center justify-end overflow-hidden px-4 py-2">
+          {useFullScene && shownArt ? (
             <>
               <img
-                key={bgSrc}
-                src={bgSrc}
-                alt=""
-                aria-hidden="true"
-                className="pointer-events-none absolute inset-0 h-full w-full -scale-x-100 object-cover object-bottom opacity-70 transition-opacity duration-500"
+                key={shownArt.src}
+                src={shownArt.src}
+                alt={shownArt.label}
+                className="pointer-events-none absolute inset-0 h-full w-full object-cover object-center transition-opacity duration-300"
               />
               <div
                 aria-hidden="true"
-                className="pointer-events-none absolute inset-0 bg-gradient-to-b from-white/25 via-transparent to-white/65"
+                className="pointer-events-none absolute inset-x-0 bottom-0 h-14 bg-gradient-to-t from-white/55 via-white/15 to-transparent"
               />
             </>
-          )}
-          {shownArt ? (
-            <img
-              key={shownArt.src}
-              src={shownArt.src}
-              alt={shownArt.label}
-              className={`movia-ride relative z-[1] max-h-[86px] sm:max-h-[116px] w-[76%] object-contain object-bottom ${
-                shownArt.isJpgWhiteBg ? 'mix-blend-multiply' : ''
-              }`}
-            />
           ) : (
-            <div className="relative z-[1] mb-3 flex h-14 w-14 items-center justify-center rounded-2xl bg-[#1959EE]/10 text-[#1959EE]">
-              {activeStep?.leg.mode === 'car' ? (
-                <Car className="h-7 w-7" />
-              ) : (
-                <Footprints className="h-7 w-7" />
+            <>
+              {bgSrc && (
+                <>
+                  <img
+                    key={bgSrc}
+                    src={bgSrc}
+                    alt=""
+                    aria-hidden="true"
+                    className="pointer-events-none absolute inset-0 h-full w-full -scale-x-100 object-cover object-bottom opacity-70 transition-opacity duration-500"
+                  />
+                  <div
+                    aria-hidden="true"
+                    className="pointer-events-none absolute inset-0 bg-gradient-to-b from-white/25 via-transparent to-white/65"
+                  />
+                </>
               )}
-            </div>
+              {shownArt ? (
+                <img
+                  key={shownArt.src}
+                  src={shownArt.src}
+                  alt={shownArt.label}
+                  className={`movia-ride relative z-[1] max-h-[96px] sm:max-h-[124px] w-[76%] object-contain object-bottom ${
+                    shownArt.isJpgWhiteBg ? 'mix-blend-multiply' : ''
+                  }`}
+                />
+              ) : (
+                <div className="relative z-[1] mb-3 flex h-14 w-14 items-center justify-center rounded-2xl bg-[#1959EE]/10 text-[#1959EE]">
+                  {activeStep?.leg.mode === 'car' ? (
+                    <Car className="h-7 w-7" />
+                  ) : (
+                    <Footprints className="h-7 w-7" />
+                  )}
+                </div>
+              )}
+            </>
           )}
 
           {/* Crisp Single-Row Caption: Logo + Service Number + Station + Platform */}
@@ -532,7 +551,7 @@ export function TripJourneyView({
           </i>
         </div>
 
-        <ol className="divide-y divide-black/[0.06] pb-16">
+        <ol className="divide-y divide-black/[0.06] pb-2">
           {steps.map((step, i) => {
             const isCurrent = i === currentIdx;
             const delayInfo =

@@ -950,39 +950,46 @@ export function resolveRailServiceLabel(q: ResolveOperatorQuery): string | null 
   const opAndText = [text, q.operator].filter(Boolean).join(' ').trim();
   if (!opAndText && !q.source && !q.feedId) return null;
 
+  const opLower = [q.operator, q.source, q.feedId].filter(Boolean).join(' ').toLowerCase();
+  const isSncf = opLower.includes('sncf') || /\bfr-sncf\b/i.test(text);
+
   if (/\bitalo\b|\bntv\b/i.test(opAndText)) {
     return 'Italo AV';
   }
   if (text) {
-    const sfmMatch = /\bSFM\s*([1-9A-Z])?\b/i.exec(text);
+    // Remove feed prefixes like "fr-sncf:" or "fr-transilien:" before matching service codes
+    // so the "fr" country code never masquerades as Frecciarossa.
+    const cleanText = text.replace(/\bfr-[a-z0-9_-]+[:/]?/gi, ' ').trim();
+    const sfmMatch = /\bSFM\s*([1-9A-Z])?\b/i.exec(cleanText);
     if (sfmMatch) {
       return sfmMatch[1] ? `SFM ${sfmMatch[1].toUpperCase()}` : 'SFM Piemonte';
     }
-    if (/\bouigo\b/i.test(text)) return 'OUIGO';
-    if (/\blyria\b/i.test(text)) return 'TGV Lyria';
-    if (/\btgv\b|inoui|inoüi/i.test(text)) return 'TGV INOUI';
-    if (/eurostar|thalys/i.test(text)) return 'Eurostar';
-    if (/\bICE\b/i.test(text)) return 'ICE';
-    if (/\bECE\b/i.test(text)) return 'EuroCity-Express';
-    if (/\bRJX?\b|railjet/i.test(text)) return 'Railjet';
-    if (/\bAVE\b/i.test(text)) return 'AVE';
-    if (/\bRER\b/i.test(text)) return 'RER / Transilien';
-    if (/\bTER\b/i.test(text)) return 'TER SNCF';
-    if (/\bRV\b|regionale\s*veloce/i.test(text)) return 'Regionale Veloce';
-    if (/\b(REG|R)\s*\d|\b(REG|R)\b|\bregionale\b/i.test(text)) return 'Regionale';
-    if (/\bFR\b|frecciarossa/i.test(text)) return 'Frecciarossa';
-    if (/\bFA\b|frecciargento/i.test(text)) return 'Frecciargento';
-    if (/\bFB\b|frecciabianca/i.test(text)) return 'Frecciabianca';
-    if (/\bICN\b|intercity\s*notte/i.test(text)) return 'Intercity Notte';
-    if (/\bIC\b|intercity/i.test(text)) return 'Intercity';
-    if (/\bEC\b|eurocity/i.test(text)) return 'EuroCity';
-    if (/\bEN\b|euronight/i.test(text)) return 'EuroNight';
-    if (/\b(MXP|MPX)\b|malpensa/i.test(text)) return 'Malpensa Express';
+    if (/\bouigo\b/i.test(cleanText)) return 'OUIGO';
+    if (/\blyria\b/i.test(cleanText)) return 'TGV Lyria';
+    if (/\btgv\b|inoui|inoüi/i.test(cleanText)) return 'TGV INOUI';
+    if (/eurostar|thalys/i.test(cleanText)) return 'Eurostar';
+    if (/\bICE\b/i.test(cleanText)) return 'ICE';
+    if (/\bECE\b/i.test(cleanText)) return 'EuroCity-Express';
+    if (/\bRJX?\b|railjet/i.test(cleanText)) return 'Railjet';
+    if (/\bAVE\b/i.test(cleanText)) return 'AVE';
+    if (/\bRER\b/i.test(cleanText)) return 'RER / Transilien';
+    if (/\bTER\b/i.test(cleanText)) return 'TER SNCF';
+    if (/\bRV\b|regionale\s*veloce/i.test(cleanText)) return 'Regionale Veloce';
+    if (/\b(REG|R)\s*\d|\b(REG|R)\b|\bregionale\b/i.test(cleanText)) return 'Regionale';
+    if (/frecciarossa/i.test(cleanText) || (!isSncf && /\bFR\b(?!-)/i.test(cleanText))) return 'Frecciarossa';
+    if (/\bFA\b|frecciargento/i.test(cleanText)) return 'Frecciargento';
+    if (/\bFB\b|frecciabianca/i.test(cleanText)) return 'Frecciabianca';
+    if (/\bICN\b|intercity\s*notte/i.test(cleanText)) return 'Intercity Notte';
+    if (/\bIC\b|intercity/i.test(cleanText)) return 'Intercity';
+    if (/\bEC\b|eurocity/i.test(cleanText)) return 'EuroCity';
+    if (/\bEN\b|euronight/i.test(cleanText)) return 'EuroNight';
+    if (/\b(MXP|MPX)\b|malpensa/i.test(cleanText)) return 'Malpensa Express';
   }
   if (q.source === 'italia-italo' || q.feedId === 'italia-italo') return 'Italo AV';
   if (q.source === 'eu-eurostar') return 'Eurostar';
   if (q.source === 'es-renfe' || q.feedId === 'es-renfe') return 'Cercanías';
   if (q.source === 'fr-transilien' || q.feedId === 'fr-transilien') return 'RER / Transilien';
+  if (isSncf) return 'TGV / SNCF';
   return null;
 }
 

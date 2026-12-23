@@ -564,6 +564,23 @@ export function StopArrivalsCard({
                       : arr.vehicleType === 'tram'
                         ? 'TRAM'
                         : 'BUS';
+              // Always show the train number for rail arrivals even when opened directly
+              // from a station (where arr.line can contain only "SFM", "TGV", "FR", "REG", etc.)
+              let badgeDisplayLabel = isGenericTrain ? 'TRENO' : cleanLineLabel;
+              if (arr.vehicleType === 'train' && !/\d/.test(cleanLineLabel)) {
+                const tripStr = (arr.tripId || '').trim();
+                const destStr = (arr.destination || '').trim();
+                const numFromTrip = tripStr.match(
+                  /(?:^|[:_\-\s])(?:IT|FR|FA|FB|ICN?|EC|EN|RV|REG|SFM|TGV|SNCF)?\s*(\d{3,5})(?=$|[:_\-\s])/i,
+                )?.[1];
+                const numFromDest = /^\d{3,5}$/.test(destStr) ? destStr : undefined;
+                const extractedNum = numFromTrip || numFromDest;
+                if (extractedNum) {
+                  badgeDisplayLabel = isGenericTrain
+                    ? extractedNum
+                    : `${cleanLineLabel} ${extractedNum}`;
+                }
+              }
               const metroVis =
                 metroVisualByLine.get(arr.line.toUpperCase()) ??
                 (arr.vehicleType === 'metro'
@@ -632,6 +649,7 @@ export function StopArrivalsCard({
               const canRemind =
                 Boolean(onAddReminder) &&
                 !arr.isPassed &&
+                !arr.isCancelled &&
                 typeof targetMs === 'number' &&
                 targetMs > Date.now() + 60_000;
 
@@ -656,7 +674,13 @@ export function StopArrivalsCard({
                       clickable
                         ? 'hover:bg-white/45 cursor-pointer'
                         : 'cursor-default'
-                    } ${arr.isPassed ? 'opacity-55 hover:opacity-85 bg-black/[0.015]' : ''}`}
+                    } ${
+                      arr.isCancelled
+                        ? 'opacity-50 bg-red-50/40 hover:opacity-75'
+                        : arr.isPassed
+                          ? 'opacity-55 hover:opacity-85 bg-black/[0.015]'
+                          : ''
+                    }`}
                   >
                     <div className="flex items-center justify-between gap-2">
                       <div className="flex min-w-0 items-center gap-1.5">
@@ -685,7 +709,7 @@ export function StopArrivalsCard({
                                 className="h-3 w-3"
                               />
                             )}
-                            <span>{isGenericTrain ? 'TRENO' : cleanLineLabel}</span>
+                            <span>{badgeDisplayLabel}</span>
                           </span>
                         )}
                         <span className="min-w-0 truncate text-[13px] font-medium text-neutral-900">
@@ -705,7 +729,11 @@ export function StopArrivalsCard({
                       </div>
 
                       <div className="flex shrink-0 items-center gap-1.5">
-                        {!arr.isPassed && arr.atPlatform ? (
+                        {arr.isCancelled ? (
+                          <span className="inline-flex items-center rounded-md bg-red-100/90 px-1.5 py-0.5 text-[11px] font-bold text-[#DC2626]">
+                            Soppresso
+                          </span>
+                        ) : !arr.isPassed && arr.atPlatform ? (
                           <span
                             className="inline-flex items-center gap-1 px-1 py-0.5"
                             title="Treno al binario in stazione"
@@ -771,7 +799,11 @@ export function StopArrivalsCard({
                        
                       </div>
                       <div className="flex items-center gap-2 tnum">
-                        {hasClockShift ? (
+                        {arr.isCancelled ? (
+                          <span className="line-through text-neutral-400">
+                            {eta ?? rta ?? '--:--'}
+                          </span>
+                        ) : hasClockShift ? (
                           <>
                             <span className="line-through text-neutral-400">{eta}</span>
                             <span
