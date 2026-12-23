@@ -2028,7 +2028,6 @@ export function ensureMetroIconSprite(map: MapLibreMap): string {
   if (!loadingMetroImg && typeof Image !== 'undefined') {
     loadingMetroImg = true;
     const img = new Image();
-    img.crossOrigin = 'anonymous';
     img.onload = () => {
       cachedMetroImg = img;
       loadingMetroImg = false;
@@ -2115,7 +2114,21 @@ export function ensureOperatorSprite(map: MapLibreMap, key: OperatorLogoKey): st
   const cachedImg = loadedOperatorImages.get(key);
 
   if (!map.hasImage(spriteId)) {
-    registerCanvasSprite(map, spriteId, () => drawOperatorMedallionCanvas(key, cachedImg), 3);
+    if (cachedImg) {
+      const canvas = drawOperatorMedallionCanvas(key, cachedImg);
+      const ctx = canvas.getContext('2d', { willReadFrequently: true });
+      if (ctx) {
+        const imgData = ctx.getImageData(0, 0, canvas.width, canvas.height);
+        staticSpriteImageDataCache.set(spriteId, imgData);
+        try {
+          map.addImage(spriteId, imgData, { pixelRatio: 3 });
+        } catch {
+          // style may still be initializing
+        }
+      }
+    } else {
+      registerCanvasSprite(map, spriteId, () => drawOperatorMedallionCanvas(key), 3);
+    }
   }
 
   if (cachedImg) return spriteId;
@@ -2131,7 +2144,9 @@ export function ensureOperatorSprite(map: MapLibreMap, key: OperatorLogoKey): st
     loadingOperatorImages.add(key);
     const info = OPERATOR_LOGOS[key];
     const img = new Image();
-    img.crossOrigin = 'anonymous';
+    if (/^https?:\/\//i.test(info.iconUrl)) {
+      img.crossOrigin = 'anonymous';
+    }
     img.onload = () => {
       loadedOperatorImages.set(key, img);
       loadingOperatorImages.delete(key);

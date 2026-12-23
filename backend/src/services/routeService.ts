@@ -54,7 +54,11 @@ import { GtfsDiskCache, storageKeyForGtfsUrl } from './gtfsDiskCache.js';
 import { GtfsSqliteStore } from './gtfsSqliteStore.js';
 import { RouteGeometryService } from './routeGeometryService.js';
 import { ShipEnrichmentService } from './shipEnrichmentService.js';
-import { ViaggiatrenoService, type ViaggiatrenoTrainHint } from './viaggiatrenoService.js';
+import {
+  ViaggiatrenoService,
+  type ViaggiatrenoDetailedStatus,
+  type ViaggiatrenoTrainHint,
+} from './viaggiatrenoService.js';
 import { InfomobilityService, type InfomobilityQuery } from './infomobilityService.js';
 
 interface CachedTripUpdateEntry {
@@ -927,6 +931,137 @@ export class RouteService {
     this.registerFeeds(feeds);
   }
 
+  /**
+   * Aligns GTFS stop order & shape to ViaggiaTreno's authoritative live trip direction
+   * (reversing inverted GTFS trips like FOSSANO↔CIRIÈ or PERUGIA↔TORINO) and overlays
+   * live scheduled/actual times, delays, platforms, and exact next-stop index.
+   */
+  private applyViaggiatrenoEnrichment(
+    allStops: RouteStopInfo[],
+    shape: Array<[number, number]>,
+    nextIdx: number,
+    vtStatus: ViaggiatrenoDetailedStatus,
+  ): { nextIdx: number; reversed: boolean } {
+    if (!vtStatus.stops || vtStatus.stops.length === 0 || allStops.length === 0) {
+      return { nextIdx, reversed: false };
+    }
+
+    const vtByNorm = new Map<string, { idx: number; stop: ViaggiatrenoDetailedStatus['stops'][number] }>();
+    vtStatus.stops.forEach((vs, idx) => {
+      const k = normalizeStopName(vs.name);
+      if (k && !vtByNorm.has(k)) vtByNorm.set(k, { idx, stop: vs });
+    });
+
+    const findVtMatch = (stopName: string) => {
+      const ns = normalizeStopName(stopName);
+      if (!ns) return undefined;
+      const direct = vtByNorm.get(ns);
+      if (direct) return direct;
+      if (ns.length >= 4) {
+        for (const [k, v] of vtByNorm) {
+          if (k.startsWith(`${ns} `) || ns.startsWith(`${k} `) || k.includes(ns) || ns.includes(k)) {
+            return v;
+          }
+        }
+      }
+      return undefined;
+    };
+
+    // Detect inverted stop list compared to ViaggiaTreno's real origin → destination order
+    const matchedIndices: number[] = [];
+    for (const s of allStops) {
+      const m = findVtMatch(s.name);
+      if (m) matchedIndices.push(m.idx);
+    }
+    let reversed = false;
+    if (matchedIndices.length >= 2 && matchedIndices[0] > matchedIndices[matchedIndices.length - 1]) {
+      allStops.reverse();
+      allStops.forEach((s, i) => {
+        s.sequence = i + 1;
+      });
+      if (shape.length >= 2) {
+        shape.reverse();
+      }
+      reversed = true;
+    }
+
+    const trainDelaySec = vtStatus.delaySec;
+    for (const s of allStops) {
+      const matched = findVtMatch(s.name);
+      if (!matched) {
+        // If we reversed the trip, clear stale opposite-direction GTFS times on unmatched stops
+        if (reversed) {
+          s.scheduledTimeMs = undefined;
+          s.realTimeMs = undefined;
+          s.arrivalTimeMs = undefined;
+        }
+        continue;
+      }
+      const hit = matched.stop;
+      const effDelaySec = hit.delaySec ?? trainDelaySec;
+      if (effDelaySec !== undefined) s.delaySec = effDelaySec;
+      if (hit.scheduledTimeMs !== undefined) {
+        s.scheduledTimeMs = hit.scheduledTimeMs;
+      }
+      if (hit.realTimeMs !== undefined) {
+        s.realTimeMs = hit.realTimeMs;
+        s.arrivalTimeMs = hit.realTimeMs;
+      } else if (hit.scheduledTimeMs !== undefined) {
+        const predicted = hit.scheduledTimeMs + (effDelaySec ?? 0) * 1000;
+        s.realTimeMs = predicted;
+        s.arrivalTimeMs = predicted;
+      }
+      if (hit.confirmedPlatform) {
+        s.confirmedPlatform = hit.confirmedPlatform;
+        s.platformLabel = hit.confirmedPlatform;
+        s.isPlatformConfirmed = true;
+      }
+      if (hit.scheduledPlatform) {
+        s.scheduledPlatform = hit.scheduledPlatform;
+        if (!s.confirmedPlatform) {
+          s.platformLabel = hit.scheduledPlatform;
+          s.isPlatformConfirmed = false;
+        }
+      } else if (hit.platform) {
+        const p = /^bin/i.test(hit.platform) ? hit.platform : `Bin. ${hit.platform}`;
+        s.platformLabel = p;
+        s.isPlatformConfirmed = hit.isPlatformConfirmed ?? true;
+      }
+    }
+
+    // Recompute nextIdx authoritatively from ViaggiaTreno's last detected beacon or live times
+    let updatedNextIdx = nextIdx;
+    if (vtStatus.arrived) {
+      updatedNextIdx = allStops.length;
+    } else if (vtStatus.lastDetectedStopName) {
+      const lastNorm = normalizeStopName(vtStatus.lastDetectedStopName);
+      const lastIdx = allStops.findIndex((s) => {
+        const ns = normalizeStopName(s.name);
+        return (
+          ns === lastNorm ||
+          (lastNorm.length >= 4 && (ns.startsWith(`${lastNorm} `) || lastNorm.startsWith(`${ns} `)))
+        );
+      });
+      if (lastIdx >= 0) {
+        updatedNextIdx = Math.min(allStops.length - 1, lastIdx + 1);
+      }
+    } else if (reversed) {
+      const nowMs = Date.now();
+      const idxByTime = allStops.findIndex((s) => {
+        const t = s.realTimeMs ?? s.scheduledTimeMs;
+        return t !== undefined && t >= nowMs - 60_000;
+      });
+      updatedNextIdx = idxByTime >= 0 ? idxByTime : 0;
+    }
+
+    allStops.forEach((s, i) => {
+      s.isPassed = i < updatedNextIdx;
+      s.isNext = i === updatedNextIdx;
+    });
+
+    return { nextIdx: updatedNextIdx, reversed };
+  }
+
   getInfomobilitySources() {
     return this.infomobility.getSources();
   }
@@ -1752,44 +1887,7 @@ export class RouteService {
           });
         });
       } else {
-        const vtByNorm = new Map(vtStatus.stops.map((vs) => [normalizeStopName(vs.name), vs]));
-        for (const s of allStops) {
-          const ns = normalizeStopName(s.name);
-          let hit = vtByNorm.get(ns);
-          if (!hit && ns.length >= 4) {
-            for (const [k, v] of vtByNorm) {
-              if (k.startsWith(`${ns} `) || ns.startsWith(`${k} `)) {
-                hit = v;
-                break;
-              }
-            }
-          }
-          if (!hit) continue;
-          if (hit.delaySec !== undefined) s.delaySec = hit.delaySec;
-          if (hit.realTimeMs !== undefined) {
-            s.realTimeMs = hit.realTimeMs;
-            s.arrivalTimeMs = hit.realTimeMs;
-          }
-          if (hit.scheduledTimeMs !== undefined && s.scheduledTimeMs === undefined) {
-            s.scheduledTimeMs = hit.scheduledTimeMs;
-          }
-          if (hit.confirmedPlatform) {
-            s.confirmedPlatform = hit.confirmedPlatform;
-            s.platformLabel = hit.confirmedPlatform;
-            s.isPlatformConfirmed = true;
-          }
-          if (hit.scheduledPlatform) {
-            s.scheduledPlatform = hit.scheduledPlatform;
-            if (!s.confirmedPlatform) {
-              s.platformLabel = hit.scheduledPlatform;
-              s.isPlatformConfirmed = false;
-            }
-          } else if (hit.platform) {
-            const p = /^bin/i.test(hit.platform) ? hit.platform : `Bin. ${hit.platform}`;
-            s.platformLabel = p;
-            s.isPlatformConfirmed = hit.isPlatformConfirmed ?? true;
-          }
-        }
+        this.applyViaggiatrenoEnrichment(allStops, [], -1, vtStatus);
       }
     }
 
@@ -8559,44 +8657,8 @@ export class RouteService {
             null,
           );
           if (vtStatus1?.stops && vtStatus1.stops.length > 0) {
-            const vtByNorm = new Map(vtStatus1.stops.map((vs) => [normalizeStopName(vs.name), vs]));
-            for (const s of allStops) {
-              const ns = normalizeStopName(s.name);
-              let hit = vtByNorm.get(ns);
-              if (!hit && ns.length >= 4) {
-                for (const [k, v] of vtByNorm) {
-                  if (k.startsWith(`${ns} `) || ns.startsWith(`${k} `)) {
-                    hit = v;
-                    break;
-                  }
-                }
-              }
-              if (!hit) continue;
-              if (hit.delaySec !== undefined) s.delaySec = hit.delaySec;
-              if (hit.realTimeMs !== undefined) {
-                s.realTimeMs = hit.realTimeMs;
-                s.arrivalTimeMs = hit.realTimeMs;
-              }
-              if (hit.scheduledTimeMs !== undefined && s.scheduledTimeMs === undefined) {
-                s.scheduledTimeMs = hit.scheduledTimeMs;
-              }
-              if (hit.confirmedPlatform) {
-                s.confirmedPlatform = hit.confirmedPlatform;
-                s.platformLabel = hit.confirmedPlatform;
-                s.isPlatformConfirmed = true;
-              }
-              if (hit.scheduledPlatform) {
-                s.scheduledPlatform = hit.scheduledPlatform;
-                if (!s.confirmedPlatform) {
-                  s.platformLabel = hit.scheduledPlatform;
-                  s.isPlatformConfirmed = false;
-                }
-              } else if (hit.platform) {
-                const p = /^bin/i.test(hit.platform) ? hit.platform : `Bin. ${hit.platform}`;
-                s.platformLabel = p;
-                s.isPlatformConfirmed = hit.isPlatformConfirmed ?? true;
-              }
-            }
+            const applied = this.applyViaggiatrenoEnrichment(allStops, shape, nextIdx, vtStatus1);
+            nextIdx = applied.nextIdx;
           }
         } catch {
           // ignore VT errors
@@ -8618,14 +8680,14 @@ export class RouteService {
     });
 
     const nextStop = nextIdx >= 0 ? allStops[nextIdx] : undefined;
-    const delaySec = nextStop?.delaySec ?? tuEntry?.delaySec ?? vtStatus1?.delaySec;
+    const delaySec = vtStatus1?.delaySec ?? nextStop?.delaySec ?? tuEntry?.delaySec;
     this.backfillStopTimes(allStops, delaySec);
 
     const previousStops = nextIdx > 0 ? allStops.slice(0, nextIdx) : [];
     const upcomingStops = nextIdx >= 0 ? allStops.slice(nextIdx) : [];
     const lastStop = allStops.length > 0 ? allStops[allStops.length - 1] : undefined;
 
-    let destination = tripMeta?.headsign?.trim() || '';
+    let destination = vtStatus1?.destination?.trim() || tripMeta?.headsign?.trim() || '';
     if (!destination && lastStop) {
       destination = lastStop.name;
     }
@@ -8918,44 +8980,8 @@ export class RouteService {
             null,
           );
           if (vtStatus2?.stops && vtStatus2.stops.length > 0) {
-            const vtByNorm = new Map(vtStatus2.stops.map((vs) => [normalizeStopName(vs.name), vs]));
-            for (const s of allStops) {
-              const ns = normalizeStopName(s.name);
-              let hit = vtByNorm.get(ns);
-              if (!hit && ns.length >= 4) {
-                for (const [k, v] of vtByNorm) {
-                  if (k.startsWith(`${ns} `) || ns.startsWith(`${k} `)) {
-                    hit = v;
-                    break;
-                  }
-                }
-              }
-              if (!hit) continue;
-              if (hit.delaySec !== undefined) s.delaySec = hit.delaySec;
-              if (hit.realTimeMs !== undefined) {
-                s.realTimeMs = hit.realTimeMs;
-                s.arrivalTimeMs = hit.realTimeMs;
-              }
-              if (hit.scheduledTimeMs !== undefined && s.scheduledTimeMs === undefined) {
-                s.scheduledTimeMs = hit.scheduledTimeMs;
-              }
-              if (hit.confirmedPlatform) {
-                s.confirmedPlatform = hit.confirmedPlatform;
-                s.platformLabel = hit.confirmedPlatform;
-                s.isPlatformConfirmed = true;
-              }
-              if (hit.scheduledPlatform) {
-                s.scheduledPlatform = hit.scheduledPlatform;
-                if (!s.confirmedPlatform) {
-                  s.platformLabel = hit.scheduledPlatform;
-                  s.isPlatformConfirmed = false;
-                }
-              } else if (hit.platform) {
-                const p = /^bin/i.test(hit.platform) ? hit.platform : `Bin. ${hit.platform}`;
-                s.platformLabel = p;
-                s.isPlatformConfirmed = hit.isPlatformConfirmed ?? true;
-              }
-            }
+            const applied = this.applyViaggiatrenoEnrichment(allStops, shape, nextIdx, vtStatus2);
+            nextIdx = applied.nextIdx;
           }
         } catch {
           // ignore VT errors
@@ -8977,14 +9003,14 @@ export class RouteService {
     });
 
     const nextStop = nextIdx >= 0 ? allStops[nextIdx] : undefined;
-    const delaySec = nextStop?.delaySec ?? tuEntry?.delaySec ?? vtStatus2?.delaySec;
+    const delaySec = vtStatus2?.delaySec ?? nextStop?.delaySec ?? tuEntry?.delaySec;
     this.backfillStopTimes(allStops, delaySec);
 
     const previousStops = nextIdx > 0 ? allStops.slice(0, nextIdx) : [];
     const upcomingStops = nextIdx >= 0 ? allStops.slice(nextIdx) : [];
     const lastStop = allStops.length > 0 ? allStops[allStops.length - 1] : undefined;
 
-    let destination = tripMeta?.headsign?.trim() || '';
+    let destination = vtStatus2?.destination?.trim() || tripMeta?.headsign?.trim() || '';
     if (!destination && lastStop) {
       destination = lastStop.name;
     }

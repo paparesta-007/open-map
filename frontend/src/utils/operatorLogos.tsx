@@ -17,8 +17,8 @@ export function OperatorBadge({
   const boxCls =
     size === 'circle'
       ? isSvg
-        ? 'h-10 max-w-[78px] w-auto rounded-lg px-1.5 py-1'
-        : 'h-10 w-auto rounded-md'
+        ? 'h-10 min-w-[40px] max-w-[78px] w-auto rounded-lg px-1.5 py-1'
+        : 'h-10 w-10 rounded-md'
       : size === 'xs'
         ? 'h-[22px] min-w-[24px] max-w-[36px] w-auto rounded px-1'
         : size === 'md'
@@ -41,7 +41,6 @@ export function OperatorBadge({
         src={info.iconUrl}
         alt={info.label}
         className={imgCls}
-        loading="lazy"
       />
     </span>
   );
