@@ -1,5 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { Animated, Pressable, StyleSheet, Text, View } from 'react-native';
+import { Animated, Platform, Pressable, StyleSheet, Text, View } from 'react-native';
 import type { VehicleTrackingMode } from '@livetracking/shared';
 import {
   CalendarClock,
@@ -324,7 +324,7 @@ const styles = StyleSheet.create({
     borderColor: LIQUID_COLORS.accent,
   },
   optionsSheet: {
-    backgroundColor: 'rgba(255,255,255,0.92)',
+    backgroundColor: Platform.OS === 'android' ? '#FFFFFF' : 'rgba(255,255,255,0.92)',
     borderRadius: 26,
     borderWidth: 1,
     borderColor: 'rgba(255,255,255,0.88)',

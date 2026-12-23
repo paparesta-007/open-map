@@ -3,6 +3,7 @@ import {
   ActivityIndicator,
   Image,
   Modal,
+  Platform,
   Pressable,
   ScrollView,
   StyleSheet,
@@ -1087,7 +1088,7 @@ const styles = StyleSheet.create({
     paddingBottom: 14,
   },
   modalCard: {
-    backgroundColor: 'rgba(255,255,255,0.90)',
+    backgroundColor: Platform.OS === 'android' ? '#FFFFFF' : 'rgba(255,255,255,0.90)',
     borderRadius: 28,
     padding: 18,
     borderWidth: 1,
@@ -1178,13 +1179,13 @@ const styles = StyleSheet.create({
     paddingVertical: 8,
   },
   vehicleGridBtnActive: {
-    backgroundColor: 'rgba(255,255,255,0.95)',
+    backgroundColor: Platform.OS === 'android' ? '#FFFFFF' : 'rgba(255,255,255,0.95)',
     borderColor: 'rgba(15,23,42,0.10)',
     shadowColor: '#0F172A',
     shadowOpacity: 0.08,
     shadowRadius: 4,
     shadowOffset: { width: 0, height: 1 },
-    elevation: 2,
+    elevation: Platform.OS === 'android' ? 0 : 2,
   },
   vehicleGridBtnInactive: {
     backgroundColor: 'rgba(15,23,42,0.045)',

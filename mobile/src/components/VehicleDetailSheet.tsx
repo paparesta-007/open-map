@@ -5,6 +5,7 @@ import {
   Easing,
   Image,
   Linking,
+  Platform,
   Pressable,
   ScrollView,
   Share,
@@ -18,6 +19,7 @@ import {
   ArrowRight,
   Bell,
   Bus,
+  CalendarClock,
   ChevronDown,
   ChevronLeft,
   ChevronUp,
@@ -203,6 +205,7 @@ export const VehicleDetailSheet = React.memo(function VehicleDetailSheet({
   onFitRoute,
   onCenterVehicle,
   onSelectStop,
+  onOpenTimetable,
   onClose,
 }: VehicleDetailSheetProps) {
   const [showAllPrevious, setShowAllPrevious] = useState(false);
@@ -302,21 +305,34 @@ export const VehicleDetailSheet = React.memo(function VehicleDetailSheet({
     return list;
   }, [route?.serviceAlerts, route?.smartCaringNotices, vehicle?.meta?.smartCaringNotices]);
 
+  const lineLabel = vehicle
+    ? vehicle.meta?.routeId || route?.routeShortName || vehicle.callsign
+    : '';
+  const isSurfaceTransit = Boolean(
+    vehicle &&
+      (vehicle.type === 'bus' ||
+        vehicle.type === 'tram' ||
+        vehicle.type === 'metro' ||
+        vehicle.type === 'train'),
+  );
   const viaggiatrenoUrl = route?.viaggiatrenoUrl ?? vehicle?.meta?.viaggiatrenoUrl;
   const hasInfoBtn = unifiedNotices.length > 0 || Boolean(viaggiatrenoUrl);
+  const canOpenTimetable = Boolean(
+    isSurfaceTransit && vehicle?.meta?.source && lineLabel,
+  );
+  const hasSecondTrailingBtn = hasInfoBtn || canOpenTimetable;
 
   useEffect(() => {
     Animated.timing(trailingCompactAnim, {
-      toValue: hasInfoBtn && compactActions && !actionsExpanded ? 1 : 0,
+      toValue: hasSecondTrailingBtn && compactActions && !actionsExpanded ? 1 : 0,
       duration: 280,
       easing: Easing.out(Easing.cubic),
       useNativeDriver: false,
     }).start();
-  }, [hasInfoBtn, compactActions, actionsExpanded, trailingCompactAnim]);
+  }, [hasSecondTrailingBtn, compactActions, actionsExpanded, trailingCompactAnim]);
 
   if (!vehicle) return null;
 
-  const lineLabel = vehicle.meta?.routeId || route?.routeShortName || vehicle.callsign;
   const roadmapColor = resolveRoadmapColor({
     line: lineLabel,
     callsign: vehicle.callsign,
@@ -359,12 +375,6 @@ export const VehicleDetailSheet = React.memo(function VehicleDetailSheet({
     route?.routeLongName ||
     vehicle.callsign ||
     'Corsa live';
-
-  const isSurfaceTransit =
-    vehicle.type === 'bus' ||
-    vehicle.type === 'tram' ||
-    vehicle.type === 'metro' ||
-    vehicle.type === 'train';
 
   const hasRealTime = isSurfaceTransit
     ? (!vehicle.meta?.isScheduled && vehicle.meta?.tripStatus !== 'scheduled') ||
@@ -740,20 +750,22 @@ export const VehicleDetailSheet = React.memo(function VehicleDetailSheet({
           style={[
             styles.trailingOuter,
             liquidStyles.floatingIsland,
-            { width: hasInfoBtn ? trailingWidth : 44 },
+            { width: hasSecondTrailingBtn ? trailingWidth : 44 },
           ]}
         >
           <View style={styles.pillClip}>
             <LiquidGlassBackdrop variant="floating" borderRadius={999} />
             <Animated.View
-              pointerEvents={hasInfoBtn && compactActions && !actionsExpanded ? 'none' : 'auto'}
+              pointerEvents={
+                hasSecondTrailingBtn && compactActions && !actionsExpanded ? 'none' : 'auto'
+              }
               style={[
                 styles.trailingExpandedRow,
-                hasInfoBtn && { opacity: trailingExpandedOpacity },
+                hasSecondTrailingBtn && { opacity: trailingExpandedOpacity },
               ]}
             >
-              {hasInfoBtn &&
-                (unifiedNotices.length === 0 && viaggiatrenoUrl ? (
+              {hasInfoBtn ? (
+                unifiedNotices.length === 0 && viaggiatrenoUrl ? (
                   <Pressable
                     onPress={() => void Linking.openURL(viaggiatrenoUrl)}
                     style={({ pressed }) => [styles.trailingBtn, pressed && { opacity: 0.72 }]}
@@ -779,7 +791,23 @@ export const VehicleDetailSheet = React.memo(function VehicleDetailSheet({
                       color={infoPopoverOpen ? '#FFFFFF' : LIQUID_COLORS.danger}
                     />
                   </Pressable>
-                ))}
+                )
+              ) : canOpenTimetable ? (
+                <Pressable
+                  onPress={() =>
+                    onOpenTimetable({
+                      feedId: vehicle.meta!.source!,
+                      line: lineLabel,
+                      lat: vehicle.lat,
+                      lon: vehicle.lon,
+                    })
+                  }
+                  style={({ pressed }) => [styles.trailingBtn, pressed && { opacity: 0.72 }]}
+                  accessibilityLabel="Apri orari linea"
+                >
+                  <CalendarClock size={17} color={LIQUID_COLORS.accent} />
+                </Pressable>
+              ) : null}
 
               <Pressable
                 onPress={handleShare}
@@ -790,7 +818,7 @@ export const VehicleDetailSheet = React.memo(function VehicleDetailSheet({
               </Pressable>
             </Animated.View>
 
-            {hasInfoBtn && (
+            {hasSecondTrailingBtn && (
               <Animated.View
                 pointerEvents={compactActions && !actionsExpanded ? 'auto' : 'none'}
                 style={[styles.trailingCompactFill, { opacity: trailingCollapsedOpacity }]}
@@ -1381,7 +1409,7 @@ const styles = StyleSheet.create({
     right: 12,
     bottom: 66,
     maxHeight: 280,
-    backgroundColor: 'rgba(255,255,255,0.93)',
+    backgroundColor: Platform.OS === 'android' ? '#FFFFFF' : 'rgba(255,255,255,0.93)',
     borderRadius: 22,
     borderWidth: 1,
     borderColor: 'rgba(255,255,255,0.88)',

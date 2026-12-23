@@ -559,6 +559,52 @@ export function useLiveStream({
           const res = await apiClient.getVehicleRoute(selectedVehicleId, ctrl.signal);
           if (!cancelled) {
             setSelectedRoute(res);
+            setSelectedVehicle((prev) => {
+              if (prev && prev.id === selectedVehicleId) return prev;
+              const inRaw = rawMapRef.current.get(selectedVehicleId);
+              if (inRaw) return inRaw;
+              const shapePt = res.shape?.[0];
+              const stopPt = res.allStops?.find(
+                (s) => Number.isFinite(s.lat) && Number.isFinite(s.lon),
+              );
+              const fallbackLat =
+                shapePt?.[0] ?? stopPt?.lat ?? selectedTripFallback?.lat ?? (bounds.minLat + bounds.maxLat) / 2;
+              const fallbackLon =
+                shapePt?.[1] ?? stopPt?.lon ?? selectedTripFallback?.lon ?? (bounds.minLon + bounds.maxLon) / 2;
+              const inferredType: VehicleType = res.flightInfo
+                ? 'aircraft'
+                : res.shipInfo
+                  ? 'ship'
+                  : selectedTripFallback?.vehicleType ??
+                    (/^(?:train|rail)|viaggiatreno|italo|trenitalia/i.test(selectedVehicleId)
+                      ? 'train'
+                      : 'bus');
+              const inferredSource =
+                selectedTripFallback?.feedId ??
+                (selectedVehicleId.includes(':') ? selectedVehicleId.split(':')[1] : undefined);
+              return {
+                id: res.vehicleId || selectedVehicleId,
+                type: inferredType,
+                callsign: res.routeShortName || selectedTripFallback?.line || selectedVehicleId,
+                lat: fallbackLat,
+                lon: fallbackLon,
+                altitude: 0,
+                speed: 0,
+                heading: 0,
+                updatedAt: Date.now(),
+                meta: {
+                  routeId: res.routeShortName || selectedTripFallback?.line,
+                  destination: res.destination || selectedTripFallback?.destination,
+                  operator: selectedTripFallback?.operator,
+                  source: inferredSource,
+                  delaySec: res.delaySec,
+                  isCancelled: res.isCancelled,
+                  anomalyType: res.anomalyType,
+                  officialNotice: res.officialNotice,
+                  viaggiatrenoUrl: res.viaggiatrenoUrl,
+                },
+              };
+            });
             setRouteLoading(false);
             const missingStops =
               (res.allStops?.length ?? 0) === 0 &&
@@ -581,17 +627,25 @@ export function useLiveStream({
       if (!ok && !cancelled) setRouteLoading(false);
     };
 
-    // Show immediate placeholder for scheduled trips while getTripStatus loads
-    if (selectedTripFallback && (!selectedVehicleId || selectedVehicleId.startsWith('trip:'))) {
+    // Show immediate placeholder (even when live vehicleId is outside current viewport) while route loads
+    const liveInMap =
+      selectedVehicleId && !selectedVehicleId.startsWith('trip:')
+        ? rawMapRef.current.get(selectedVehicleId) ?? null
+        : null;
+    if (liveInMap) {
+      setSelectedVehicle(liveInMap);
+    } else if (selectedTripFallback) {
+      const targetId =
+        selectedVehicleId || `trip:${selectedTripFallback.feedId}:${selectedTripFallback.tripId}`;
       setSelectedVehicle((prev) =>
-        prev?.id === `trip:${selectedTripFallback.feedId}:${selectedTripFallback.tripId}`
+        prev?.id === targetId
           ? prev
           : {
-              id: `trip:${selectedTripFallback.feedId}:${selectedTripFallback.tripId}`,
+              id: targetId,
               type: selectedTripFallback.vehicleType ?? 'bus',
               callsign: selectedTripFallback.line,
-              lat: (bounds.minLat + bounds.maxLat) / 2,
-              lon: (bounds.minLon + bounds.maxLon) / 2,
+              lat: selectedTripFallback.lat ?? (bounds.minLat + bounds.maxLat) / 2,
+              lon: selectedTripFallback.lon ?? (bounds.minLon + bounds.maxLon) / 2,
               altitude: 0,
               speed: 0,
               heading: 0,
@@ -601,8 +655,11 @@ export function useLiveStream({
                 destination: selectedTripFallback.destination,
                 operator: selectedTripFallback.operator,
                 source: selectedTripFallback.feedId,
-                isScheduled: true,
-                tripStatus: 'scheduled',
+                isScheduled: !selectedVehicleId || selectedVehicleId.startsWith('trip:'),
+                tripStatus:
+                  selectedVehicleId && !selectedVehicleId.startsWith('trip:')
+                    ? undefined
+                    : 'scheduled',
               },
             },
       );

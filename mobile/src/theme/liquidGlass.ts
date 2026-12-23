@@ -64,9 +64,9 @@ export const LIQUID_COLORS = {
   card: IS_ANDROID ? 'rgba(255, 255, 255, 0.34)' : 'rgba(255, 255, 255, 0.22)',
   cardGlass: IS_ANDROID ? 'rgba(235, 242, 255, 0.28)' : 'rgba(255, 255, 255, 0.18)',
   cardActive: IS_ANDROID ? 'rgba(255, 255, 255, 0.58)' : 'rgba(255, 255, 255, 0.44)',
-  activeSegBg: IS_ANDROID ? 'rgba(255, 255, 255, 0.72)' : 'rgba(255, 255, 255, 0.58)',
-  well: IS_ANDROID ? 'rgba(15, 23, 42, 0.10)' : 'rgba(15, 23, 42, 0.06)',
-  pill: IS_ANDROID ? 'rgba(255, 255, 255, 0.36)' : 'rgba(255, 255, 255, 0.24)',
+  activeSegBg: IS_ANDROID ? '#FFFFFF' : 'rgba(255, 255, 255, 0.58)',
+  well: IS_ANDROID ? 'rgba(15, 23, 42, 0.08)' : 'rgba(15, 23, 42, 0.06)',
+  pill: IS_ANDROID ? '#F8FAFC' : 'rgba(255, 255, 255, 0.24)',
   pillActive: '#14161A',
 
   // Bordi specular/rim per dare "spessore" anche senza shader
@@ -97,7 +97,7 @@ export const LIQUID_COLORS = {
 
 export const liquidStyles = StyleSheet.create({
   sheet: {
-    backgroundColor: LIQUID_COLORS.sheetBg,
+    backgroundColor: IS_ANDROID ? '#FFFFFF' : LIQUID_COLORS.sheetBg,
     borderTopLeftRadius: LIQUID_GLASS_CONFIG.radius.sheet,
     borderTopRightRadius: LIQUID_GLASS_CONFIG.radius.sheet,
     borderTopWidth: 1.5,
@@ -133,7 +133,7 @@ export const liquidStyles = StyleSheet.create({
     backgroundColor: LIQUID_COLORS.fullPageHeaderBg,
   },
   floatingIsland: {
-    backgroundColor: LIQUID_COLORS.floatingBg,
+    backgroundColor: IS_ANDROID ? '#F8FAFC' : LIQUID_COLORS.floatingBg,
     borderRadius: LIQUID_GLASS_CONFIG.radius.pill,
     borderWidth: 1,
     borderTopColor: 'rgba(255, 255, 255, 0.92)',
@@ -156,7 +156,7 @@ export const liquidStyles = StyleSheet.create({
     shadowOpacity: 0.14,
     shadowRadius: 14,
     shadowOffset: { width: 0, height: 4 },
-    elevation: 5,
+    elevation: IS_ANDROID ? 2 : 5,
   },
   glassWell: {
     backgroundColor: LIQUID_COLORS.well,
@@ -171,16 +171,16 @@ export const liquidStyles = StyleSheet.create({
     backgroundColor: LIQUID_COLORS.activeSegBg,
     borderRadius: LIQUID_GLASS_CONFIG.radius.activeSeg,
     borderWidth: 1,
-    borderTopColor: 'rgba(255, 255, 255, 0.90)',
-    borderColor: LIQUID_COLORS.borderLight,
+    borderTopColor: 'rgba(255, 255, 255, 0.95)',
+    borderColor: IS_ANDROID ? 'rgba(15, 23, 42, 0.08)' : LIQUID_COLORS.borderLight,
     shadowColor: '#090D16',
-    shadowOpacity: 0.14,
-    shadowRadius: 8,
+    shadowOpacity: 0.10,
+    shadowRadius: 6,
     shadowOffset: { width: 0, height: 2 },
-    elevation: 3,
+    elevation: IS_ANDROID ? 0 : 3,
   },
   glassCard: {
-    backgroundColor: LIQUID_COLORS.cardGlass,
+    backgroundColor: IS_ANDROID ? '#FFFFFF' : LIQUID_COLORS.cardGlass,
     borderRadius: LIQUID_GLASS_CONFIG.radius.card,
     borderWidth: 1,
     borderTopColor: 'rgba(255, 255, 255, 0.72)',
@@ -191,7 +191,7 @@ export const liquidStyles = StyleSheet.create({
     shadowOpacity: 0.06,
     shadowRadius: 12,
     shadowOffset: { width: 0, height: 4 },
-    elevation: 2,
+    elevation: IS_ANDROID ? 0 : 2,
   },
   glassCardActive: {
     backgroundColor: LIQUID_COLORS.cardActive,

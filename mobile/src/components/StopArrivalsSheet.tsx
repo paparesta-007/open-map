@@ -38,6 +38,8 @@ export interface ScheduledTripSelection {
   destination?: string;
   vehicleType?: VehicleType;
   operator?: string;
+  lat?: number;
+  lon?: number;
   scheduledTimeMs?: number;
   realTimeMs?: number;
   delaySec?: number;
@@ -229,6 +231,8 @@ export const StopArrivalsSheet = React.memo(function StopArrivalsSheet({
                     destination: arr.destination || arr.origin,
                     vehicleType: arr.vehicleType,
                     operator: arr.operator,
+                    lat: selection.lat,
+                    lon: selection.lon,
                     scheduledTimeMs: arr.scheduledTimeMs,
                     realTimeMs: arr.realTimeMs,
                     delaySec: arr.delaySec,

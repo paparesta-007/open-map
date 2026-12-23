@@ -4,6 +4,7 @@ import {
   FlatList,
   Image,
   Linking,
+  Platform,
   Pressable,
   ScrollView,
   Share,
@@ -3817,7 +3818,7 @@ const styles = StyleSheet.create({
   },
   appleOptionRow: {
     position: 'relative',
-    backgroundColor: 'rgba(255,255,255,0.86)',
+    backgroundColor: Platform.OS === 'android' ? '#FFFFFF' : 'rgba(255,255,255,0.86)',
     borderRadius: 22,
     padding: 16,
     borderWidth: StyleSheet.hairlineWidth,
@@ -3831,7 +3832,7 @@ const styles = StyleSheet.create({
   },
   appleOptionRowActive: {
     borderColor: 'rgba(0,102,204,0.45)',
-    backgroundColor: 'rgba(255,255,255,0.97)',
+    backgroundColor: Platform.OS === 'android' ? '#FFFFFF' : 'rgba(255,255,255,0.97)',
     shadowColor: LIQUID_COLORS.accent,
     shadowOpacity: 0.10,
     shadowRadius: 14,
@@ -3997,11 +3998,13 @@ const styles = StyleSheet.create({
   },
   dayPillActive: {
     backgroundColor: LIQUID_COLORS.activeSegBg,
+    borderWidth: StyleSheet.hairlineWidth,
+    borderColor: 'rgba(15,23,42,0.08)',
     shadowColor: '#0F172A',
     shadowOpacity: 0.09,
     shadowRadius: 5,
     shadowOffset: { width: 0, height: 2 },
-    elevation: 2,
+    elevation: Platform.OS === 'android' ? 0 : 2,
   },
   dayPillText: {
     fontSize: 12,
@@ -4186,11 +4189,13 @@ const styles = StyleSheet.create({
   },
   prossimeItemActive: {
     backgroundColor: LIQUID_COLORS.activeSegBg,
+    borderWidth: StyleSheet.hairlineWidth,
+    borderColor: 'rgba(15,23,42,0.08)',
     shadowColor: '#0F172A',
     shadowOpacity: 0.09,
     shadowRadius: 4,
     shadowOffset: { width: 0, height: 1 },
-    elevation: 2,
+    elevation: Platform.OS === 'android' ? 0 : 2,
   },
   prossimeText: {
     fontSize: 11.5,
