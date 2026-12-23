@@ -597,77 +597,98 @@ export function TelemetryCard({
                       </span>
                     </div>
 
-                    {/* High-priority live operational notices + Floating Liquid Glass Smart Caring / ViaggiaTreno */}
-                    {(vehicle.meta?.lastDetectedStopName ||
-                      vehicle.meta?.officialNotice ||
-                      vehicle.meta?.anomalyType ||
-                      vehicle.meta?.viaggiatrenoUrl ||
-                      (vehicle.meta?.smartCaringNotices?.length ?? 0) > 0) && (
-                      <div className="mt-2 space-y-1.5">
-                        <div className="flex flex-wrap items-center gap-1.5 text-[11.5px]">
-                          {vehicle.meta?.anomalyType && (
-                            <span className="inline-flex items-center gap-1 rounded-full bg-rose-50 px-2.5 py-0.5 font-semibold text-rose-700 ring-1 ring-rose-200/90">
-                              <span className="h-1.5 w-1.5 rounded-full bg-rose-600" />
-                              {vehicle.meta.anomalyType}
-                            </span>
-                          )}
-                          {vehicle.meta?.lastDetectedStopName && !isCompletedTrip && (
-                            <span
-                              className="inline-flex items-center gap-1 rounded-full bg-neutral-100/90 px-2.5 py-0.5 font-medium text-neutral-700"
-                              title={
-                                vehicle.meta.lastDetectedTimeMs
-                                  ? `Rilevato alle ${formatClockTime(vehicle.meta.lastDetectedTimeMs)}`
-                                  : undefined
-                              }
-                            >
-                              <span className="font-normal text-neutral-400">Boa:</span>
-                              <span className="font-semibold text-neutral-800">
-                                {vehicle.meta.lastDetectedStopName}
-                              </span>
-                              {vehicle.meta.lastDetectedTimeMs && (
-                                <span className="text-[11px] text-neutral-500 tnum">
-                                  ({formatClockTime(vehicle.meta.lastDetectedTimeMs)})
+                    {/* Clean 2-tier hierarchy: (1) status/location line, (2) action pills */}
+                    {(() => {
+                      const anomalyType = route.anomalyType ?? vehicle.meta?.anomalyType;
+                      const officialNotice = route.officialNotice ?? vehicle.meta?.officialNotice;
+                      const lastDetectedStopName =
+                        route.lastDetectedStopName ?? vehicle.meta?.lastDetectedStopName;
+                      const lastDetectedTimeMs =
+                        route.lastDetectedTimeMs ?? vehicle.meta?.lastDetectedTimeMs;
+                      const viaggiatrenoUrl = route.viaggiatrenoUrl ?? vehicle.meta?.viaggiatrenoUrl;
+                      const smartCaringNotices =
+                        route.smartCaringNotices ?? vehicle.meta?.smartCaringNotices ?? [];
+                      const hasMetaLine = Boolean(
+                        anomalyType ||
+                          (lastDetectedStopName && !isCompletedTrip) ||
+                          (officialNotice && !anomalyType),
+                      );
+                      const hasActionRow = Boolean(
+                        smartCaringNotices.length > 0 || viaggiatrenoUrl,
+                      );
+                      if (!hasMetaLine && !hasActionRow) return null;
+
+                      return (
+                        <div className="mt-2.5 space-y-2">
+                          {hasMetaLine && (
+                            <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-[11.5px] leading-tight">
+                              {anomalyType && (
+                                <span className="inline-flex items-center gap-1 font-semibold text-[#B91C1C]">
+                                  <span className="h-1.5 w-1.5 rounded-full bg-[#DC2626]" />
+                                  {anomalyType}
                                 </span>
                               )}
-                            </span>
-                          )}
-                          {vehicle.meta?.officialNotice && !vehicle.meta?.anomalyType && (
-                            <span className="inline-flex items-center gap-1 rounded-full bg-amber-50 px-2.5 py-0.5 font-medium text-amber-800 ring-1 ring-amber-200/80">
-                              {vehicle.meta.officialNotice}
-                            </span>
-                          )}
-                          {vehicle.meta?.smartCaringNotices &&
-                            vehicle.meta.smartCaringNotices.length > 0 && (
-                              <button
-                                type="button"
-                                onClick={() => setSmartCaringOpen((o) => !o)}
-                                aria-expanded={smartCaringOpen}
-                                className="inline-flex items-center gap-1 rounded-full bg-[#B91C1C] px-2.5 py-0.5 font-semibold text-white shadow-xs transition hover:bg-[#991B1B] active:scale-95 cursor-pointer"
-                              >
-                                <Bell className="h-3 w-3 shrink-0" />
-                                <span>Smart Caring</span>
-                                <span className="ml-0.5 rounded-full bg-white/25 px-1.5 text-[10.5px] font-bold leading-tight tnum">
-                                  {vehicle.meta.smartCaringNotices.length}
+                              {anomalyType && lastDetectedStopName && !isCompletedTrip && (
+                                <span className="text-neutral-300">·</span>
+                              )}
+                              {lastDetectedStopName && !isCompletedTrip && (
+                                <span
+                                  className="inline-flex items-center gap-1 text-[#636366]"
+                                  title={
+                                    lastDetectedTimeMs
+                                      ? `Rilevato alle ${formatClockTime(lastDetectedTimeMs)}`
+                                      : undefined
+                                  }
+                                >
+                                  <span>Ultima boa:</span>
+                                  <span className="font-semibold text-[#1D1D1F]">
+                                    {lastDetectedStopName}
+                                  </span>
+                                  {lastDetectedTimeMs && (
+                                    <span className="tnum text-[#8E8E93]">
+                                      ({formatClockTime(lastDetectedTimeMs)})
+                                    </span>
+                                  )}
                                 </span>
-                              </button>
-                            )}
-                          {vehicle.meta?.viaggiatrenoUrl && (
-                            <a
-                              href={vehicle.meta.viaggiatrenoUrl}
-                              target="_blank"
-                              rel="noopener noreferrer"
-                              className="inline-flex items-center gap-1 rounded-full border border-black/[0.08] bg-white/80 backdrop-blur-md px-2.5 py-0.5 font-semibold text-[#1D1D1F] shadow-2xs transition hover:bg-white active:scale-95"
-                              title="Apri scheda ufficiale su ViaggiaTreno"
-                            >
-                              <span>ViaggiaTreno</span>
-                              <ExternalLink className="h-3 w-3 shrink-0 text-[#636366]" />
-                            </a>
+                              )}
+                              {officialNotice && !anomalyType && (
+                                <span className="font-medium text-amber-800">{officialNotice}</span>
+                              )}
+                            </div>
                           )}
-                        </div>
 
-                        {smartCaringOpen &&
-                          vehicle.meta?.smartCaringNotices &&
-                          vehicle.meta.smartCaringNotices.length > 0 && (
+                          {hasActionRow && (
+                            <div className="flex flex-wrap items-center gap-1.5 text-[11.5px]">
+                              {smartCaringNotices.length > 0 && (
+                                <button
+                                  type="button"
+                                  onClick={() => setSmartCaringOpen((o) => !o)}
+                                  aria-expanded={smartCaringOpen}
+                                  className="inline-flex h-7 items-center gap-1.5 rounded-full bg-[#B91C1C] px-2.5 font-semibold text-white shadow-xs transition hover:bg-[#991B1B] active:scale-95 cursor-pointer"
+                                >
+                                  <Bell className="h-3 w-3 shrink-0" />
+                                  <span>Smart Caring</span>
+                                  <span className="rounded-full bg-white/25 px-1.5 text-[10px] font-bold leading-tight tnum">
+                                    {smartCaringNotices.length}
+                                  </span>
+                                </button>
+                              )}
+                              {viaggiatrenoUrl && (
+                                <a
+                                  href={viaggiatrenoUrl}
+                                  target="_blank"
+                                  rel="noopener noreferrer"
+                                  className="inline-flex h-7 items-center gap-1.5 rounded-full border border-black/[0.08] bg-white/85 backdrop-blur-md px-2.5 font-semibold text-[#1D1D1F] shadow-2xs transition hover:bg-white active:scale-95"
+                                  title="Apri scheda ufficiale su ViaggiaTreno"
+                                >
+                                  <span>ViaggiaTreno</span>
+                                  <ExternalLink className="h-3 w-3 shrink-0 text-[#636366]" />
+                                </a>
+                              )}
+                            </div>
+                          )}
+
+                          {smartCaringOpen && smartCaringNotices.length > 0 && (
                             <div className="liquid-glass-card rounded-2xl border border-rose-200/70 bg-white/92 backdrop-blur-xl p-3 text-[12px] text-[#1D1D1F] shadow-md space-y-2">
                               <div className="flex items-center justify-between gap-2">
                                 <span className="inline-flex items-center gap-1.5 text-[11px] font-bold uppercase tracking-wide text-[#B91C1C]">
@@ -684,7 +705,7 @@ export function TelemetryCard({
                                 </button>
                               </div>
                               <div className="space-y-1.5">
-                                {vehicle.meta.smartCaringNotices.map((n, idx) => (
+                                {smartCaringNotices.map((n, idx) => (
                                   <div
                                     key={`${n.timestampMs ?? idx}-${idx}`}
                                     className="rounded-xl bg-rose-50/70 px-2.5 py-2 leading-snug ring-1 ring-rose-100"
@@ -703,8 +724,9 @@ export function TelemetryCard({
                               </div>
                             </div>
                           )}
-                      </div>
-                    )}
+                        </div>
+                      );
+                    })()}
                   </div>
                 )}
 

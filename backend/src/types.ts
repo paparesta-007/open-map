@@ -180,6 +180,12 @@ export interface VehicleRouteDetails {
   projectedPath?: Array<[number, number]>;
   delaySec?: number;
   isCancelled?: boolean;
+  lastDetectedStopName?: string;
+  lastDetectedTimeMs?: number;
+  officialNotice?: string;
+  anomalyType?: string;
+  viaggiatrenoUrl?: string;
+  smartCaringNotices?: Array<{ text: string; timestampMs?: number }>;
   flightInfo?: AircraftFlightInfo;
   shipInfo?: ShipInfo;
   source: 'gtfs' | 'trail' | 'flight';

@@ -1913,6 +1913,14 @@ export class RouteService {
       trail: [],
       delaySec,
       isCancelled: isCancelled || undefined,
+      lastDetectedStopName:
+        vtStatus?.lastDetectedStopName ||
+        (isCompleted ? lastStop?.name : previousStops[previousStops.length - 1]?.name),
+      lastDetectedTimeMs: vtStatus?.lastDetectedTimeMs,
+      officialNotice: vtStatus?.officialNotice,
+      anomalyType: vtStatus?.anomalyType,
+      viaggiatrenoUrl: vtStatus?.viaggiatrenoUrl,
+      smartCaringNotices: vtStatus?.smartCaringNotices,
       source: 'gtfs',
     };
 
@@ -8505,6 +8513,7 @@ export class RouteService {
       });
     }
 
+    let vtStatus1: Awaited<ReturnType<ViaggiatrenoService['getTrainStatusByNumber']>> = null;
     if (this.allowViaggiatreno && vehicle.type === 'train' && allStops.length > 0) {
       const trainNum = extractRailTrainNumber(
         vehicle.callsign,
@@ -8517,13 +8526,13 @@ export class RouteService {
       );
       if (trainNum) {
         try {
-          const vtStatus = await raceWithTimeout(
+          vtStatus1 = await raceWithTimeout(
             this.viaggiatreno.getTrainStatusByNumber(trainNum, allStops[0]?.name),
-            1_200,
+            2_500,
             null,
           );
-          if (vtStatus?.stops && vtStatus.stops.length > 0) {
-            const vtByNorm = new Map(vtStatus.stops.map((vs) => [normalizeStopName(vs.name), vs]));
+          if (vtStatus1?.stops && vtStatus1.stops.length > 0) {
+            const vtByNorm = new Map(vtStatus1.stops.map((vs) => [normalizeStopName(vs.name), vs]));
             for (const s of allStops) {
               const ns = normalizeStopName(s.name);
               let hit = vtByNorm.get(ns);
@@ -8582,7 +8591,7 @@ export class RouteService {
     });
 
     const nextStop = nextIdx >= 0 ? allStops[nextIdx] : undefined;
-    const delaySec = nextStop?.delaySec ?? tuEntry?.delaySec;
+    const delaySec = nextStop?.delaySec ?? tuEntry?.delaySec ?? vtStatus1?.delaySec;
     this.backfillStopTimes(allStops, delaySec);
 
     const previousStops = nextIdx > 0 ? allStops.slice(0, nextIdx) : [];
@@ -8610,7 +8619,13 @@ export class RouteService {
       shape,
       trail,
       delaySec,
-      isCancelled: tuEntry?.isCancelled || undefined,
+      isCancelled: Boolean(tuEntry?.isCancelled || vtStatus1?.cancelled) || undefined,
+      lastDetectedStopName: vtStatus1?.lastDetectedStopName,
+      lastDetectedTimeMs: vtStatus1?.lastDetectedTimeMs,
+      officialNotice: vtStatus1?.officialNotice,
+      anomalyType: vtStatus1?.anomalyType,
+      viaggiatrenoUrl: vtStatus1?.viaggiatrenoUrl,
+      smartCaringNotices: vtStatus1?.smartCaringNotices,
       source: shape.length > 0 || allStops.length > 0 || Boolean(destination) ? 'gtfs' : 'trail',
     };
   }
@@ -8840,6 +8855,7 @@ export class RouteService {
       });
     }
 
+    let vtStatus2: Awaited<ReturnType<ViaggiatrenoService['getTrainStatusByNumber']>> = null;
     if (this.allowViaggiatreno && vehicle.type === 'train' && allStops.length > 0) {
       const trainNum =
         extractRailTrainNumber(
@@ -8853,13 +8869,13 @@ export class RouteService {
         );
       if (trainNum) {
         try {
-          const vtStatus = await raceWithTimeout(
+          vtStatus2 = await raceWithTimeout(
             this.viaggiatreno.getTrainStatusByNumber(trainNum, allStops[0]?.name),
-            1_200,
+            2_500,
             null,
           );
-          if (vtStatus?.stops && vtStatus.stops.length > 0) {
-            const vtByNorm = new Map(vtStatus.stops.map((vs) => [normalizeStopName(vs.name), vs]));
+          if (vtStatus2?.stops && vtStatus2.stops.length > 0) {
+            const vtByNorm = new Map(vtStatus2.stops.map((vs) => [normalizeStopName(vs.name), vs]));
             for (const s of allStops) {
               const ns = normalizeStopName(s.name);
               let hit = vtByNorm.get(ns);
@@ -8918,7 +8934,7 @@ export class RouteService {
     });
 
     const nextStop = nextIdx >= 0 ? allStops[nextIdx] : undefined;
-    const delaySec = nextStop?.delaySec ?? tuEntry?.delaySec;
+    const delaySec = nextStop?.delaySec ?? tuEntry?.delaySec ?? vtStatus2?.delaySec;
     this.backfillStopTimes(allStops, delaySec);
 
     const previousStops = nextIdx > 0 ? allStops.slice(0, nextIdx) : [];
@@ -8946,7 +8962,13 @@ export class RouteService {
       shape,
       trail,
       delaySec,
-      isCancelled: tuEntry?.isCancelled || undefined,
+      isCancelled: Boolean(tuEntry?.isCancelled || vtStatus2?.cancelled) || undefined,
+      lastDetectedStopName: vtStatus2?.lastDetectedStopName,
+      lastDetectedTimeMs: vtStatus2?.lastDetectedTimeMs,
+      officialNotice: vtStatus2?.officialNotice,
+      anomalyType: vtStatus2?.anomalyType,
+      viaggiatrenoUrl: vtStatus2?.viaggiatrenoUrl,
+      smartCaringNotices: vtStatus2?.smartCaringNotices,
       source: shape.length > 0 || allStops.length > 0 || Boolean(destination) ? 'gtfs' : 'trail',
     };
   }

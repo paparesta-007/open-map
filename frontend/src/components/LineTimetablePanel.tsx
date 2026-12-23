@@ -27,7 +27,7 @@ import type {
   VehicleType,
 } from '../types';
 import { MetroLineBadge, resolveMetroLineVisual } from '../utils/metroIcons';
-import { resolveRoadmapColor } from '../utils/operatorLogos';
+import { OperatorBadge, resolveOperatorLogo, resolveRoadmapColor } from '../utils/operatorLogos';
 import {
   formatClockTime,
   formatCompactMinutes,
@@ -1258,6 +1258,11 @@ export function LineTimetablePanel({
                           const delayInfo = formatDelayBadge(
                             tr.delaySec,
                           );
+                          const opLogo = resolveOperatorLogo({
+                            vehicleType: 'train',
+                            line: tr.line,
+                            feedId: tr.feedId,
+                          });
                           return (
                             <button
                               key={`${tr.feedId}-${tr.trainNumber}`}
@@ -1275,24 +1280,31 @@ export function LineTimetablePanel({
                               className="flex w-full items-center justify-between gap-3 px-3.5 py-2.5 text-left transition hover:bg-white cursor-pointer"
                             >
                               <div className="flex min-w-0 items-center gap-2.5">
-                                <span
-                                  className={`inline-flex shrink-0 items-center justify-center rounded-lg px-2.5 py-1 text-[12px] font-bold text-white leading-none ${
-                                    tr.cancelled ? 'bg-[#DC2626]' : 'bg-[#00695C]'
-                                  }`}
-                                >
-                                  {tr.line}
-                                </span>
+                                {opLogo?.iconUrl && <OperatorBadge info={opLogo} size="sm" />}
                                 <div className="min-w-0">
-                                  <div className="truncate text-[13.5px] font-semibold text-[#1D1D1F]">
+                                  <div className="flex items-center gap-1.5">
+                                    <span
+                                      className={`inline-flex shrink-0 items-center justify-center rounded-md px-2 py-0.5 text-[11.5px] font-bold text-white leading-none ${
+                                        tr.cancelled ? 'bg-[#DC2626]' : 'bg-[#00695C]'
+                                      }`}
+                                    >
+                                      {tr.line}
+                                    </span>
+                                    <span
+                                      className={`truncate text-[11.5px] font-semibold ${
+                                        tr.cancelled ? 'text-[#B91C1C]' : 'text-[#6E6E73]'
+                                      }`}
+                                    >
+                                      {tr.cancelled
+                                        ? tr.anomalyType || 'Soppresso'
+                                        : tr.arrived
+                                          ? 'Arrivato'
+                                          : delayInfo?.label || 'In orario'}
+                                    </span>
+                                  </div>
+                                  <div className="mt-1 truncate text-[13px] font-medium text-[#1D1D1F]">
                                     {[tr.origin, tr.destination].filter(Boolean).join(' → ') ||
                                       'Treno Trenitalia'}
-                                  </div>
-                                  <div className="text-[11.5px] text-[#6E6E73]">
-                                    {tr.cancelled
-                                      ? tr.anomalyType || 'Soppresso'
-                                      : tr.arrived
-                                        ? 'Arrivato'
-                                        : delayInfo?.label || 'Orario live'}
                                   </div>
                                 </div>
                               </div>
