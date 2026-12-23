@@ -38,6 +38,7 @@ import {
   RefreshCw,
   Route,
   Search,
+  Send,
   Share2,
   Ship,
   Sparkles,
@@ -375,6 +376,7 @@ export const TripPlannerSheet = React.memo(function TripPlannerSheet({
   const [mode, setMode] = useState<TripModeFilter>('all');
   const [sort, setSort] = useState<TripSortMode>('recommended');
   const [timingMode, setTimingMode] = useState<MobileTimingMode>('now');
+  const [timingExpanded, setTimingExpanded] = useState(false);
   const [dayOffset, setDayOffset] = useState(0);
   const [timeInput, setTimeInput] = useState(() => formatHm(new Date()));
 
@@ -686,40 +688,94 @@ export const TripPlannerSheet = React.memo(function TripPlannerSheet({
 
       {!detailOption && (
         <>
-          {/* Apple Maps stacked From / To container */}
-          <View style={styles.appleRouteCard}>
-            <View style={styles.appleRouteCol}>
-              <Pressable
-                onPress={() => {
-                  setEditingField('from');
-                  setSearchQuery(from?.name || '');
-                }}
-                style={styles.appleRouteRow}
-              >
-                <View style={styles.dotOrigin} />
-                <Text
-                  numberOfLines={1}
-                  style={[styles.appleRouteText, !from?.name && styles.appleRoutePlaceholder]}
-                >
-                  {from?.name || 'Partenza'}
-                </Text>
-              </Pressable>
-              <View style={styles.appleHairline} />
-              <Pressable
-                onPress={() => {
-                  setEditingField('to');
-                  setSearchQuery(to?.name || '');
-                }}
-                style={styles.appleRouteRow}
-              >
-                <View style={styles.dotDest} />
-                <Text
-                  numberOfLines={1}
-                  style={[styles.appleRouteText, !to?.name && styles.appleRoutePlaceholder]}
-                >
-                  {to?.name || 'Destinazione'}
-                </Text>
-              </Pressable>
+          {/* Screenshot-matched Origine / Destinazione Card + Floating Swap */}
+          <View style={styles.routeCardRow}>
+            <View style={styles.appleRouteCard}>
+              <View style={styles.appleRouteCol}>
+                <View style={styles.appleRouteRow}>
+                  <Pressable
+                    onPress={() => {
+                      setEditingField('from');
+                      setSearchQuery(from?.name || '');
+                    }}
+                    style={styles.routeTapFlex}
+                  >
+                    <View style={styles.dotOrigin} />
+                    <Text
+                      numberOfLines={1}
+                      style={[styles.appleRouteText, !from?.name && styles.appleRoutePlaceholder]}
+                    >
+                      {from?.name || 'Origine'}
+                    </Text>
+                  </Pressable>
+                  <View style={styles.routeInlineActions}>
+                    <Pressable
+                      onPress={async () => {
+                        const pt = await onRequestCurrentLocation();
+                        if (pt) onChangeFrom(pt);
+                      }}
+                      hitSlop={6}
+                      style={({ pressed }) => [styles.routeInlineBtn, pressed && { opacity: 0.65 }]}
+                      accessibilityLabel="Usa posizione attuale come origine"
+                    >
+                      <LocateFixed size={15} color={LIQUID_COLORS.inkMuted} />
+                    </Pressable>
+                    {onRequestMapPick && (
+                      <Pressable
+                        onPress={() => onRequestMapPick('from')}
+                        hitSlop={6}
+                        style={({ pressed }) => [styles.routeInlineBtn, pressed && { opacity: 0.65 }]}
+                        accessibilityLabel="Scegli origine su mappa"
+                      >
+                        <MapPin size={15} color={LIQUID_COLORS.inkMuted} />
+                      </Pressable>
+                    )}
+                  </View>
+                </View>
+
+                <View style={styles.appleHairline} />
+
+                <View style={styles.appleRouteRow}>
+                  <Pressable
+                    onPress={() => {
+                      setEditingField('to');
+                      setSearchQuery(to?.name || '');
+                    }}
+                    style={styles.routeTapFlex}
+                  >
+                    <View style={styles.dotDest} />
+                    <Text
+                      numberOfLines={1}
+                      style={[styles.appleRouteText, !to?.name && styles.appleRoutePlaceholder]}
+                    >
+                      {to?.name || 'Destinazione'}
+                    </Text>
+                  </Pressable>
+                  <View style={styles.routeInlineActions}>
+                    <Pressable
+                      onPress={async () => {
+                        const pt = await onRequestCurrentLocation();
+                        if (pt) onChangeTo(pt);
+                      }}
+                      hitSlop={6}
+                      style={({ pressed }) => [styles.routeInlineBtn, pressed && { opacity: 0.65 }]}
+                      accessibilityLabel="Usa posizione attuale come destinazione"
+                    >
+                      <LocateFixed size={15} color={LIQUID_COLORS.inkMuted} />
+                    </Pressable>
+                    {onRequestMapPick && (
+                      <Pressable
+                        onPress={() => onRequestMapPick('to')}
+                        hitSlop={6}
+                        style={({ pressed }) => [styles.routeInlineBtn, pressed && { opacity: 0.65 }]}
+                        accessibilityLabel="Scegli destinazione su mappa"
+                      >
+                        <MapPin size={15} color={LIQUID_COLORS.inkMuted} />
+                      </Pressable>
+                    )}
+                  </View>
+                </View>
+              </View>
             </View>
 
             <Pressable
@@ -728,7 +784,7 @@ export const TripPlannerSheet = React.memo(function TripPlannerSheet({
                 onChangeFrom(to);
                 onChangeTo(prevFrom);
               }}
-              style={({ pressed }) => [styles.appleSwapBtn, pressed && { opacity: 0.72 }]}
+              style={({ pressed }) => [styles.appleSwapBtnCircle, pressed && { opacity: 0.72 }]}
               hitSlop={6}
               accessibilityRole="button"
               accessibilityLabel="Inverti partenza e arrivo"
@@ -737,42 +793,65 @@ export const TripPlannerSheet = React.memo(function TripPlannerSheet({
             </Pressable>
           </View>
 
-          {/* Horizontal scrollable Mode Pills (clean, never cramped on mobile widths) */}
-          <ScrollView
-            horizontal
-            showsHorizontalScrollIndicator={false}
-            contentContainerStyle={styles.modePillsScroll}
-          >
-            {(
-              [
-                { id: 'all', label: 'Tutti' },
-                { id: 'transit', label: 'Mezzi' },
-                { id: 'train', label: 'Treni' },
-                { id: 'car', label: 'Auto' },
-                { id: 'bike', label: 'Bici' },
-                { id: 'walk', label: 'Piedi' },
-              ] as Array<{ id: TripModeFilter; label: string }>
-            ).map((m) => {
-              const active = mode === m.id;
-              return (
-                <Pressable
-                  key={m.id}
-                  onPress={() => setMode(m.id)}
-                  accessibilityRole="button"
-                  accessibilityState={{ selected: active }}
-                  style={({ pressed }) => [
-                    styles.filterPill,
-                    active && styles.filterPillActive,
-                    pressed && { opacity: 0.78 },
-                  ]}
-                >
-                  <Text style={[styles.filterText, active && styles.filterTextActive]}>
-                    {m.label}
-                  </Text>
-                </Pressable>
-              );
-            })}
-          </ScrollView>
+          {/* Compact "Parti ora v" timing pill + Mode Pills */}
+          <View style={styles.timingPillRow}>
+            <Pressable
+              onPress={() => setTimingExpanded((v) => !v)}
+              style={({ pressed }) => [styles.timingPillBtn, pressed && { opacity: 0.75 }]}
+              accessibilityRole="button"
+            >
+              <Text style={styles.timingPillText}>
+                {timingMode === 'now'
+                  ? 'Parti ora'
+                  : timingMode === 'depart_at'
+                    ? `Parti ${dayOffset === 1 ? 'domani ' : dayOffset === 2 ? '+2g ' : ''}${timeInput}`
+                    : `Arriva ${dayOffset === 1 ? 'domani ' : dayOffset === 2 ? '+2g ' : ''}${timeInput}`}
+              </Text>
+              {timingExpanded ? (
+                <ChevronUp size={14} color={LIQUID_COLORS.inkPrimary} />
+              ) : (
+                <ChevronDown size={14} color={LIQUID_COLORS.inkPrimary} />
+              )}
+            </Pressable>
+          </View>
+
+          {to && (
+            <ScrollView
+              horizontal
+              showsHorizontalScrollIndicator={false}
+              contentContainerStyle={styles.modePillsScroll}
+            >
+              {(
+                [
+                  { id: 'all', label: 'Tutti' },
+                  { id: 'transit', label: 'Mezzi' },
+                  { id: 'train', label: 'Treni' },
+                  { id: 'car', label: 'Auto' },
+                  { id: 'bike', label: 'Bici' },
+                  { id: 'walk', label: 'Piedi' },
+                ] as Array<{ id: TripModeFilter; label: string }>
+              ).map((m) => {
+                const active = mode === m.id;
+                return (
+                  <Pressable
+                    key={m.id}
+                    onPress={() => setMode(m.id)}
+                    accessibilityRole="button"
+                    accessibilityState={{ selected: active }}
+                    style={({ pressed }) => [
+                      styles.filterPill,
+                      active && styles.filterPillActive,
+                      pressed && { opacity: 0.78 },
+                    ]}
+                  >
+                    <Text style={[styles.filterText, active && styles.filterTextActive]}>
+                      {m.label}
+                    </Text>
+                  </Pressable>
+                );
+              })}
+            </ScrollView>
+          )}
         </>
       )}
     </View>
@@ -1074,101 +1153,109 @@ export const TripPlannerSheet = React.memo(function TripPlannerSheet({
               </View>
             )}
 
-            {/* Timing controls inside scroll view (scrolls away while browsing options) */}
-            <View style={styles.timingBox}>
-              <View style={styles.appleSegmented}>
-                {(
-                  [
-                    { id: 'now', label: 'Adesso' },
-                    { id: 'depart_at', label: 'Parti alle' },
-                    { id: 'arrive_by', label: 'Arriva entro' },
-                  ] as Array<{ id: MobileTimingMode; label: string }>
-                ).map((t) => {
-                  const active = timingMode === t.id;
-                  return (
-                    <Pressable
-                      key={t.id}
-                      onPress={() => {
-                        setTimingMode(t.id);
-                        if (t.id !== 'now' && !/^\d{1,2}:\d{2}$/.test(timeInput)) {
-                          setTimeInput(formatHm(new Date()));
-                        }
-                      }}
-                      style={[styles.appleSegItem, active && styles.appleSegItemActive]}
-                    >
-                      <Text style={[styles.appleSegText, active && styles.appleSegTextActive]}>
-                        {t.label}
-                      </Text>
-                    </Pressable>
-                  );
-                })}
-              </View>
-
-              {timingMode !== 'now' && (
-                <View style={{ gap: 6, marginTop: 6 }}>
-                  <View style={styles.timingRow}>
-                    {[
-                      { offset: 0, label: 'Oggi' },
-                      { offset: 1, label: 'Domani' },
-                      { offset: 2, label: '+2 gg' },
-                    ].map((d) => {
-                      const active = dayOffset === d.offset;
-                      return (
-                        <Pressable
-                          key={d.offset}
-                          onPress={() => setDayOffset(d.offset)}
-                          style={[styles.dayPill, active && styles.dayPillActive]}
-                        >
-                          <Text style={[styles.dayPillText, active && styles.dayPillTextActive]}>
-                            {d.label}
-                          </Text>
-                        </Pressable>
-                      );
-                    })}
-                  </View>
-                  <View style={styles.timingRow}>
-                    {[-30, -15].map((delta) => (
+            {/* Expandable Timing controls (opened via "Parti ora v" pill) */}
+            {timingExpanded && (
+              <View style={styles.timingBox}>
+                <View style={styles.appleSegmented}>
+                  {(
+                    [
+                      { id: 'now', label: 'Adesso' },
+                      { id: 'depart_at', label: 'Parti alle' },
+                      { id: 'arrive_by', label: 'Arriva entro' },
+                    ] as Array<{ id: MobileTimingMode; label: string }>
+                  ).map((t) => {
+                    const active = timingMode === t.id;
+                    return (
                       <Pressable
-                        key={delta}
-                        style={styles.stepTimeBtn}
+                        key={t.id}
                         onPress={() => {
-                          const s = shiftHm(timeInput, delta);
-                          setTimeInput(s.timeStr);
-                          setDayOffset((prev) => Math.max(0, Math.min(7, prev + s.dayDelta)));
+                          setTimingMode(t.id);
+                          if (t.id !== 'now' && !/^\d{1,2}:\d{2}$/.test(timeInput)) {
+                            setTimeInput(formatHm(new Date()));
+                          }
                         }}
+                        style={[styles.appleSegItem, active && styles.appleSegItemActive]}
                       >
-                        <Text style={styles.stepTimeText}>{delta}m</Text>
+                        <Text style={[styles.appleSegText, active && styles.appleSegTextActive]}>
+                          {t.label}
+                        </Text>
                       </Pressable>
-                    ))}
-                    <TextInput
-                      value={timeInput}
-                      onChangeText={setTimeInput}
-                      placeholder="HH:MM"
-                      keyboardType="numbers-and-punctuation"
-                      maxLength={5}
-                      style={styles.timeField}
-                    />
-                    {[15, 30].map((delta) => (
-                      <Pressable
-                        key={delta}
-                        style={styles.stepTimeBtn}
-                        onPress={() => {
-                          const s = shiftHm(timeInput, delta);
-                          setTimeInput(s.timeStr);
-                          setDayOffset((prev) => Math.max(0, Math.min(7, prev + s.dayDelta)));
-                        }}
-                      >
-                        <Text style={styles.stepTimeText}>+{delta}m</Text>
-                      </Pressable>
-                    ))}
-                  </View>
+                    );
+                  })}
                 </View>
-              )}
-            </View>
 
-            {/* Shortcuts & Recent trips when destination is empty */}
+                {timingMode !== 'now' && (
+                  <View style={{ gap: 6, marginTop: 6 }}>
+                    <View style={styles.timingRow}>
+                      {[
+                        { offset: 0, label: 'Oggi' },
+                        { offset: 1, label: 'Domani' },
+                        { offset: 2, label: '+2 gg' },
+                      ].map((d) => {
+                        const active = dayOffset === d.offset;
+                        return (
+                          <Pressable
+                            key={d.offset}
+                            onPress={() => setDayOffset(d.offset)}
+                            style={[styles.dayPill, active && styles.dayPillActive]}
+                          >
+                            <Text style={[styles.dayPillText, active && styles.dayPillTextActive]}>
+                              {d.label}
+                            </Text>
+                          </Pressable>
+                        );
+                      })}
+                    </View>
+                    <View style={styles.timingRow}>
+                      {[-30, -15].map((delta) => (
+                        <Pressable
+                          key={delta}
+                          style={styles.stepTimeBtn}
+                          onPress={() => {
+                            const s = shiftHm(timeInput, delta);
+                            setTimeInput(s.timeStr);
+                            setDayOffset((prev) => Math.max(0, Math.min(7, prev + s.dayDelta)));
+                          }}
+                        >
+                          <Text style={styles.stepTimeText}>{delta}m</Text>
+                        </Pressable>
+                      ))}
+                      <TextInput
+                        value={timeInput}
+                        onChangeText={setTimeInput}
+                        placeholder="HH:MM"
+                        keyboardType="numbers-and-punctuation"
+                        maxLength={5}
+                        style={styles.timeField}
+                      />
+                      {[15, 30].map((delta) => (
+                        <Pressable
+                          key={delta}
+                          style={styles.stepTimeBtn}
+                          onPress={() => {
+                            const s = shiftHm(timeInput, delta);
+                            setTimeInput(s.timeStr);
+                            setDayOffset((prev) => Math.max(0, Math.min(7, prev + s.dayDelta)));
+                          }}
+                        >
+                          <Text style={styles.stepTimeText}>+{delta}m</Text>
+                        </Pressable>
+                      ))}
+                    </View>
+                  </View>
+                )}
+              </View>
+            )}
+
+            {/* Hint + Shortcuts & Recent trips matching Web mobile Percorso */}
             {!to && !editingField && (
-              <View style={{ gap: 8 }}>
+              <View style={{ gap: 12 }}>
+                <View style={styles.emptyHintCard}>
+                  <Text style={styles.emptyHintText}>
+                    Inserisci partenza e destinazione, oppure usa l&apos;icona segnaposto per selezionare un punto sulla mappa.
+                  </Text>
+                </View>
+
                 {(homePlace || workPlace) && (
                   <View style={styles.timingRow}>
                     {homePlace && (
@@ -1209,23 +1296,25 @@ export const TripPlannerSheet = React.memo(function TripPlannerSheet({
                 )}
 
                 {recentTrips.length > 0 && (
-                  <View style={{ gap: 6 }}>
-                    <Text style={styles.appleSectionLabel}>Percorsi recenti</Text>
-                    {recentTrips.slice(0, 5).map((rt, idx) => (
+                  <View style={styles.webGroupCard}>
+                    <Text style={styles.recentHeaderLabel}>RECENTI</Text>
+                    {recentTrips.slice(0, 6).map((rt, idx, arr) => (
                       <Pressable
                         key={`${rt.savedAt}-${idx}`}
-                        style={styles.suggestRow}
+                        style={({ pressed }) => [
+                          styles.recentRowItem,
+                          idx < arr.length - 1 && styles.webGroupRowBorder,
+                          pressed && { opacity: 0.72 },
+                        ]}
                         onPress={() => {
                           onChangeFrom(rt.from);
                           onChangeTo(rt.to);
                         }}
                       >
-                        <Route size={14} color="#636366" />
-                        <View style={{ flex: 1, minWidth: 0 }}>
-                          <Text numberOfLines={1} style={styles.applePrimaryText}>
-                            {rt.from.name || 'Partenza'} → {rt.to.name || 'Destinazione'}
-                          </Text>
-                        </View>
+                        <Text numberOfLines={1} style={styles.recentRowText}>
+                          {rt.from.name || 'Partenza'} → {rt.to.name || 'Destinazione'}
+                        </Text>
+                        <Send size={14} color={LIQUID_COLORS.inkSubtle} />
                       </Pressable>
                     ))}
                   </View>
@@ -1627,6 +1716,13 @@ export const LineTimetableSheet = React.memo(function LineTimetableSheet({
   const [showAllDay, setShowAllDay] = useState(false);
   const [stopPickerOpen, setStopPickerOpen] = useState(false);
   const [stopsExpanded, setStopsExpanded] = useState(false);
+  const [wizardDismissed, setWizardDismissed] = useState(false);
+  const [wizardStopQuery, setWizardStopQuery] = useState('');
+
+  useEffect(() => {
+    setWizardDismissed(false);
+    setWizardStopQuery('');
+  }, [target?.feedId, target?.line]);
 
   // Load nearby lines when browsing directory
   useEffect(() => {
@@ -1775,6 +1871,15 @@ export const LineTimetableSheet = React.memo(function LineTimetableSheet({
     const dirs = activeDirection ? [activeDirection] : timetable.directions.slice(0, 1);
     return dirs.length > 0 ? groupTimetableStops(dirs) : [];
   }, [activeDirection, timetable]);
+
+  const wizardActive = Boolean(
+    target && !target.stopId && !wizardDismissed && timetable && groupedStops.length > 0,
+  );
+  const filteredWizardStops = useMemo(() => {
+    const q = wizardStopQuery.trim().toLowerCase();
+    if (!q) return groupedStops;
+    return groupedStops.filter((gs) => gs.displayName.toLowerCase().includes(q));
+  }, [groupedStops, wizardStopQuery]);
 
   const filteredAreaLines = useMemo(() => {
     if (dirModeFilter === 'all') return areaLines;
@@ -2000,15 +2105,22 @@ export const LineTimetableSheet = React.memo(function LineTimetableSheet({
         </ScrollView>
       )}
 
-      {timetable && (
+      {timetable && !wizardActive && (
         <View style={styles.rowBetween}>
           <Pressable
-            onPress={() => setStopPickerOpen((v) => !v)}
+            onPress={() => {
+              if (target?.stopId) {
+                setWizardDismissed(false);
+                onSelectTarget({ ...target, stopId: undefined, stopName: undefined });
+              } else {
+                setStopPickerOpen((v) => !v);
+              }
+            }}
             style={styles.depStopBtn}
           >
-            <MapPin size={12} color="#475569" />
+            <MapPin size={12} color={LIQUID_COLORS.accent} />
             <Text numberOfLines={1} style={styles.depStopText}>
-              Da: {target?.stopName || timetable.filterStopName || 'Capolinea'}
+              {target?.stopName ? `Da: ${target.stopName}` : 'Scegli fermata'}
             </Text>
             <ChevronDown size={13} color={LIQUID_COLORS.inkMuted} />
           </Pressable>
@@ -2163,6 +2275,67 @@ export const LineTimetableSheet = React.memo(function LineTimetableSheet({
           </View>
         ) : loading && !timetable ? (
           <ActivityIndicator size="small" color={LIQUID_COLORS.accent} style={{ marginTop: 20 }} />
+        ) : wizardActive && timetable ? (
+          <View style={{ gap: 12 }}>
+            <View style={styles.wizardCard}>
+              <Text style={styles.wizardTitle}>Da quale fermata parti?</Text>
+              <Text style={styles.wizardSub}>
+                Scegli una fermata per vedere le partenze della linea {target!.line}.
+              </Text>
+              <View style={[styles.webSearchBar, { marginTop: 8 }]}>
+                <Search size={15} color={LIQUID_COLORS.inkSubtle} />
+                <TextInput
+                  value={wizardStopQuery}
+                  onChangeText={setWizardStopQuery}
+                  placeholder="Cerca fermata sulla linea…"
+                  placeholderTextColor={LIQUID_COLORS.inkSubtle}
+                  style={styles.pickerInput}
+                />
+                {wizardStopQuery.length > 0 && (
+                  <Pressable onPress={() => setWizardStopQuery('')} hitSlop={8}>
+                    <X size={14} color={LIQUID_COLORS.inkMuted} />
+                  </Pressable>
+                )}
+              </View>
+              <Pressable
+                onPress={() => setWizardDismissed(true)}
+                style={({ pressed }) => [styles.wizardAllBtn, pressed && { opacity: 0.78 }]}
+              >
+                <Text style={styles.wizardAllBtnText}>
+                  Mostra tutte le corse (da Capolinea)
+                </Text>
+                <ChevronRight size={15} color={LIQUID_COLORS.accent} />
+              </Pressable>
+            </View>
+
+            <View style={styles.webGroupCard}>
+              {filteredWizardStops.map((gs, idx, arr) => (
+                <Pressable
+                  key={`wiz-${gs.baseKey}-${idx}`}
+                  style={({ pressed }) => [
+                    styles.webGroupRow,
+                    idx < arr.length - 1 && styles.webGroupRowBorder,
+                    pressed && { opacity: 0.72 },
+                  ]}
+                  onPress={() => {
+                    onSelectTarget({
+                      ...target!,
+                      stopId: Array.from(gs.stopIds)[0] ?? gs.meta.stopId,
+                      stopName: gs.displayName,
+                      lat: gs.meta.lat,
+                      lon: gs.meta.lon,
+                    });
+                  }}
+                >
+                  <View style={styles.stopDotSmall} />
+                  <Text numberOfLines={1} style={[styles.webRowTitle, { flex: 1 }]}>
+                    {gs.displayName}
+                  </Text>
+                  <ChevronRight size={15} color={LIQUID_COLORS.inkSubtle} />
+                </Pressable>
+              ))}
+            </View>
+          </View>
         ) : visibleTrips.length > 0 || groupedStops.length > 0 ? (
           <View style={{ gap: 10 }}>
             {stopPickerOpen && (
@@ -3664,13 +3837,21 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
   },
-  appleRouteCard: {
+  routeCardRow: {
     flexDirection: 'row',
     alignItems: 'center',
-    backgroundColor: LIQUID_COLORS.well,
-    borderRadius: 16,
+    gap: 10,
+  },
+  appleRouteCard: {
+    flex: 1,
+    flexDirection: 'row',
+    alignItems: 'center',
+    backgroundColor: 'rgba(255,255,255,0.72)',
+    borderRadius: 18,
+    borderWidth: StyleSheet.hairlineWidth,
+    borderColor: 'rgba(15,23,42,0.08)',
     paddingLeft: 13,
-    paddingRight: 6,
+    paddingRight: 8,
     paddingVertical: 2,
   },
   appleRouteCol: {
@@ -3680,32 +3861,52 @@ const styles = StyleSheet.create({
   appleRouteRow: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 9,
+    justifyContent: 'space-between',
+    gap: 8,
     minHeight: 46,
-    paddingVertical: 10,
+    paddingVertical: 8,
+  },
+  routeTapFlex: {
+    flex: 1,
+    minWidth: 0,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 9,
+  },
+  routeInlineActions: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 2,
+  },
+  routeInlineBtn: {
+    width: 30,
+    height: 30,
+    borderRadius: 999,
+    alignItems: 'center',
+    justifyContent: 'center',
   },
   appleHairline: {
     height: StyleSheet.hairlineWidth,
     backgroundColor: LIQUID_COLORS.borderLight,
-    marginLeft: 16,
+    marginLeft: 18,
   },
   dotOrigin: {
-    width: 8,
-    height: 8,
+    width: 9,
+    height: 9,
     borderRadius: 999,
     borderWidth: 2,
-    borderColor: LIQUID_COLORS.accent,
+    borderColor: '#16A34A',
     backgroundColor: '#FFFFFF',
   },
   dotDest: {
-    width: 8,
-    height: 8,
+    width: 9,
+    height: 9,
     borderRadius: 999,
-    backgroundColor: LIQUID_COLORS.inkPrimary,
+    backgroundColor: '#DC2626',
   },
   appleRouteText: {
     flex: 1,
-    fontSize: 14,
+    fontSize: 14.5,
     fontWeight: '600',
     color: LIQUID_COLORS.inkPrimary,
   },
@@ -3713,12 +3914,109 @@ const styles = StyleSheet.create({
     color: LIQUID_COLORS.inkSubtle,
     fontWeight: '500',
   },
-  appleSwapBtn: {
+  appleSwapBtnCircle: {
     width: 38,
     height: 38,
     borderRadius: 999,
+    backgroundColor: 'rgba(255,255,255,0.78)',
+    borderWidth: StyleSheet.hairlineWidth,
+    borderColor: 'rgba(15,23,42,0.08)',
     alignItems: 'center',
     justifyContent: 'center',
+  },
+  timingPillRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+  },
+  timingPillBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    minHeight: 36,
+    paddingHorizontal: 14,
+    paddingVertical: 7,
+    borderRadius: 999,
+    backgroundColor: 'rgba(255,255,255,0.72)',
+    borderWidth: StyleSheet.hairlineWidth,
+    borderColor: 'rgba(15,23,42,0.08)',
+  },
+  timingPillText: {
+    fontSize: 13.5,
+    fontWeight: '600',
+    color: LIQUID_COLORS.inkPrimary,
+  },
+  emptyHintCard: {
+    backgroundColor: 'rgba(255,255,255,0.68)',
+    borderRadius: 20,
+    borderWidth: StyleSheet.hairlineWidth,
+    borderColor: 'rgba(15,23,42,0.08)',
+    paddingHorizontal: 18,
+    paddingVertical: 20,
+    alignItems: 'center',
+  },
+  emptyHintText: {
+    fontSize: 13.5,
+    lineHeight: 20,
+    color: LIQUID_COLORS.inkMuted,
+    textAlign: 'center',
+  },
+  recentHeaderLabel: {
+    fontSize: 11.5,
+    fontWeight: '700',
+    letterSpacing: 0.4,
+    color: LIQUID_COLORS.inkSubtle,
+    paddingHorizontal: 15,
+    paddingTop: 14,
+    paddingBottom: 6,
+  },
+  recentRowItem: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: 10,
+    minHeight: 48,
+    paddingHorizontal: 15,
+    paddingVertical: 12,
+  },
+  recentRowText: {
+    flex: 1,
+    fontSize: 14,
+    fontWeight: '500',
+    color: LIQUID_COLORS.inkPrimary,
+  },
+  wizardCard: {
+    backgroundColor: 'rgba(255,255,255,0.78)',
+    borderRadius: 22,
+    borderWidth: StyleSheet.hairlineWidth,
+    borderColor: 'rgba(15,23,42,0.08)',
+    padding: 16,
+    gap: 4,
+  },
+  wizardTitle: {
+    fontSize: 18,
+    fontWeight: '700',
+    color: LIQUID_COLORS.inkPrimary,
+    letterSpacing: -0.3,
+  },
+  wizardSub: {
+    fontSize: 13,
+    color: LIQUID_COLORS.inkMuted,
+    lineHeight: 18,
+  },
+  wizardAllBtn: {
+    marginTop: 8,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    minHeight: 44,
+    paddingHorizontal: 14,
+    borderRadius: 14,
+    backgroundColor: LIQUID_COLORS.accentSoft,
+  },
+  wizardAllBtnText: {
+    fontSize: 13.5,
+    fontWeight: '600',
+    color: LIQUID_COLORS.accent,
   },
   appleSegmented: {
     flexDirection: 'row',
@@ -4334,7 +4632,7 @@ const styles = StyleSheet.create({
     paddingBottom: 10,
     borderBottomWidth: StyleSheet.hairlineWidth,
     borderBottomColor: 'rgba(15,23,42,0.08)',
-    backgroundColor: 'rgba(255,255,255,0.90)',
+    backgroundColor: 'transparent',
   },
   mapActionChip: {
     flexDirection: 'row',

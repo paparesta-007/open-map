@@ -238,13 +238,17 @@ export const VehicleDetailSheet = React.memo(function VehicleDetailSheet({
     return () => clearInterval(id);
   }, [vehiclePresent]);
 
-  const runTrailingAnim = (toCollapsed: boolean) => {
+  const runTrailingAnim = (toCollapsed: boolean, syncStateAfter = true) => {
     Animated.timing(trailingCompactAnim, {
       toValue: hasSecondTrailingRef.current && toCollapsed ? 1 : 0,
       duration: 280,
       easing: Easing.out(Easing.cubic),
       useNativeDriver: false,
-    }).start();
+    }).start(({ finished }) => {
+      if (finished && syncStateAfter && hasSecondTrailingRef.current) {
+        setTrailingCollapsed(toCollapsed);
+      }
+    });
   };
 
   const handleScroll = (e: NativeSyntheticEvent<NativeScrollEvent>) => {
@@ -262,10 +266,7 @@ export const VehicleDetailSheet = React.memo(function VehicleDetailSheet({
         easing: Easing.out(Easing.cubic),
         useNativeDriver: false,
       }).start();
-      runTrailingAnim(nextCompact);
-      if (hasSecondTrailingRef.current) {
-        requestAnimationFrame(() => setTrailingCollapsed(nextCompact));
-      }
+      runTrailingAnim(nextCompact, true);
     }
   };
 
@@ -719,18 +720,19 @@ export const VehicleDetailSheet = React.memo(function VehicleDetailSheet({
         </View>
       )}
 
-      {/* Single-pill Floating Liquid Glass Bottom Action Bar (280ms width morph, 1 shadow) */}
+      {/* Single-pill Floating Bottom Action Bar (280ms width morph, zero re-render during animation) */}
       <View style={styles.floatingBar} pointerEvents="box-none">
         {canFitRoute ? (
           <Animated.View
             style={[
               styles.inquadraOuter,
-              liquidStyles.floatingIsland,
               { width: inquadraWidth },
             ]}
           >
             <View style={styles.pillClip}>
-              <LiquidGlassBackdrop variant="floating" borderRadius={999} />
+              {Platform.OS === 'ios' && (
+                <LiquidGlassBackdrop variant="floating" borderRadius={999} />
+              )}
               <Pressable
                 onPress={() => {
                   if (onFitRoute) onFitRoute();
@@ -759,12 +761,13 @@ export const VehicleDetailSheet = React.memo(function VehicleDetailSheet({
         <Animated.View
           style={[
             styles.trailingOuter,
-            liquidStyles.floatingIsland,
             { width: hasSecondTrailingBtn ? trailingWidth : 44 },
           ]}
         >
           <View style={styles.pillClip}>
-            <LiquidGlassBackdrop variant="floating" borderRadius={999} />
+            {Platform.OS === 'ios' && (
+              <LiquidGlassBackdrop variant="floating" borderRadius={999} />
+            )}
             <Animated.View
               pointerEvents={
                 hasSecondTrailingBtn && trailingCollapsed && !actionsExpanded ? 'none' : 'auto'
@@ -1510,6 +1513,14 @@ const styles = StyleSheet.create({
   inquadraOuter: {
     height: 44,
     borderRadius: 999,
+    backgroundColor: Platform.OS === 'android' ? '#FFFFFF' : 'rgba(255,255,255,0.82)',
+    borderWidth: 1,
+    borderColor: 'rgba(15,23,42,0.08)',
+    shadowColor: '#0F172A',
+    shadowOpacity: 0.14,
+    shadowRadius: 12,
+    shadowOffset: { width: 0, height: 4 },
+    elevation: 4,
   },
   inquadraInner: {
     flex: 1,
@@ -1523,6 +1534,14 @@ const styles = StyleSheet.create({
     height: 44,
     borderRadius: 999,
     position: 'relative',
+    backgroundColor: Platform.OS === 'android' ? '#FFFFFF' : 'rgba(255,255,255,0.82)',
+    borderWidth: 1,
+    borderColor: 'rgba(15,23,42,0.08)',
+    shadowColor: '#0F172A',
+    shadowOpacity: 0.14,
+    shadowRadius: 12,
+    shadowOffset: { width: 0, height: 4 },
+    elevation: 4,
   },
   trailingExpandedRow: {
     flex: 1,

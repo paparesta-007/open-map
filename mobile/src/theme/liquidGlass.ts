@@ -53,11 +53,11 @@ export const LIQUID_GLASS_CONFIG = {
 } as const;
 
 export const LIQUID_COLORS = {
-  sheetBg: LIQUID_GLASS_CONFIG.overlay.sheet,
+  sheetBg: IS_ANDROID ? 'rgba(248, 251, 255, 0.82)' : LIQUID_GLASS_CONFIG.overlay.sheet,
   sheetHeaderBg: 'rgba(255, 255, 255, 0.0)',
-  fullPageBg: LIQUID_GLASS_CONFIG.overlay.fullPage,
-  fullPageHeaderBg: IS_ANDROID ? 'rgba(255, 255, 255, 0.44)' : 'rgba(255, 255, 255, 0.26)',
-  floatingBg: LIQUID_GLASS_CONFIG.overlay.floating,
+  fullPageBg: IS_ANDROID ? 'rgba(244, 248, 255, 0.78)' : LIQUID_GLASS_CONFIG.overlay.fullPage,
+  fullPageHeaderBg: 'transparent',
+  floatingBg: IS_ANDROID ? 'rgba(255, 255, 255, 0.84)' : LIQUID_GLASS_CONFIG.overlay.floating,
 
   surface: IS_ANDROID ? 'rgba(255, 255, 255, 0.62)' : 'rgba(255, 255, 255, 0.48)',
   surfaceStrong: IS_ANDROID ? 'rgba(255, 255, 255, 0.76)' : 'rgba(255, 255, 255, 0.68)',
@@ -97,7 +97,7 @@ export const LIQUID_COLORS = {
 
 export const liquidStyles = StyleSheet.create({
   sheet: {
-    backgroundColor: IS_ANDROID ? '#FFFFFF' : LIQUID_COLORS.sheetBg,
+    backgroundColor: IS_ANDROID ? 'transparent' : LIQUID_COLORS.sheetBg,
     borderTopLeftRadius: LIQUID_GLASS_CONFIG.radius.sheet,
     borderTopRightRadius: LIQUID_GLASS_CONFIG.radius.sheet,
     borderTopWidth: 1.5,
@@ -110,7 +110,7 @@ export const liquidStyles = StyleSheet.create({
     shadowOpacity: 0.22,
     shadowRadius: 32,
     shadowOffset: { width: 0, height: -10 },
-    elevation: 14,
+    elevation: IS_ANDROID ? 0 : 14,
   },
   sheetHeader: {
     backgroundColor: LIQUID_COLORS.sheetHeaderBg,

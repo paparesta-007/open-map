@@ -14,10 +14,9 @@ import { LIQUID_GLASS_CONFIG } from '../theme/liquidGlass';
 export type LiquidGlassVariant = 'sheet' | 'fullPage' | 'floating';
 
 function resolveAndroidFrostedGlass(variant: LiquidGlassVariant): string {
-  // +20% di opacita' rispetto a 0.84 / 0.88 (clampato a 1.0)
-  if (variant === 'floating') return 'rgba(248, 250, 252, 1)';
-  if (variant === 'fullPage') return 'rgba(250, 252, 255, 1)';
-  return 'rgba(255, 255, 255, 1)';
+  if (variant === 'floating') return 'rgba(255, 255, 255, 0.84)';
+  if (variant === 'fullPage') return 'rgba(244, 248, 255, 0.78)';
+  return 'rgba(248, 251, 255, 0.82)';
 }
 
 export function LiquidGlassBackdrop({
@@ -55,9 +54,16 @@ export function LiquidGlassBackdrop({
             StyleSheet.absoluteFill,
             styles.clipFill,
             radiusStyle,
-            { backgroundColor: resolveAndroidFrostedGlass(variant) },
           ]}
-      />
+      >
+        <BlurView
+            tint="light"
+            intensity={intensity}
+            experimentalBlurMethod="dimezisBlurView"
+            style={StyleSheet.absoluteFill}
+        />
+        <View style={[StyleSheet.absoluteFill, { backgroundColor: resolveAndroidFrostedGlass(variant) }]} />
+      </View>
   );
 }
 
@@ -106,12 +112,22 @@ export function LiquidGlassSurface({
                 style={[
                   StyleSheet.absoluteFill,
                   styles.clipFill,
-                  {
-                    borderRadius: resolvedRadius,
-                    backgroundColor: resolveAndroidFrostedGlass(variant),
-                  },
+                  { borderRadius: resolvedRadius },
                 ]}
-            />
+            >
+              <BlurView
+                  tint="light"
+                  intensity={intensity}
+                  experimentalBlurMethod="dimezisBlurView"
+                  style={StyleSheet.absoluteFill}
+              />
+              <View
+                  style={[
+                    StyleSheet.absoluteFill,
+                    { backgroundColor: resolveAndroidFrostedGlass(variant) },
+                  ]}
+              />
+            </View>
         )}
         {contentStyle ? <View style={contentStyle}>{children}</View> : children}
       </View>
