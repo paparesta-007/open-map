@@ -210,20 +210,23 @@ export const VehicleDetailSheet = React.memo(function VehicleDetailSheet({
 }: VehicleDetailSheetProps) {
   const [showAllPrevious, setShowAllPrevious] = useState(false);
   const [infoPopoverOpen, setInfoPopoverOpen] = useState(false);
-  const [compactActions, setCompactActions] = useState(false);
+  const [trailingCollapsed, setTrailingCollapsed] = useState(false);
   const [actionsExpanded, setActionsExpanded] = useState(false);
   const [nowMs, setNowMs] = useState(() => Date.now());
 
   const compactRef = useRef(false);
+  const actionsExpandedRef = useRef(false);
+  const hasSecondTrailingRef = useRef(false);
   const compactAnim = useRef(new Animated.Value(0)).current;
   const trailingCompactAnim = useRef(new Animated.Value(0)).current;
 
   useEffect(() => {
     setShowAllPrevious(false);
     setInfoPopoverOpen(false);
-    setCompactActions(false);
+    setTrailingCollapsed(false);
     setActionsExpanded(false);
     compactRef.current = false;
+    actionsExpandedRef.current = false;
     compactAnim.setValue(0);
     trailingCompactAnim.setValue(0);
   }, [vehicle?.id, compactAnim, trailingCompactAnim]);
@@ -235,19 +238,34 @@ export const VehicleDetailSheet = React.memo(function VehicleDetailSheet({
     return () => clearInterval(id);
   }, [vehiclePresent]);
 
+  const runTrailingAnim = (toCollapsed: boolean) => {
+    Animated.timing(trailingCompactAnim, {
+      toValue: hasSecondTrailingRef.current && toCollapsed ? 1 : 0,
+      duration: 280,
+      easing: Easing.out(Easing.cubic),
+      useNativeDriver: false,
+    }).start();
+  };
+
   const handleScroll = (e: NativeSyntheticEvent<NativeScrollEvent>) => {
     const nextTop = e.nativeEvent.contentOffset.y;
     const nextCompact = nextTop > 24;
     if (nextCompact !== compactRef.current) {
       compactRef.current = nextCompact;
-      setCompactActions(nextCompact);
-      if (!nextCompact) setActionsExpanded(false);
+      if (!nextCompact && actionsExpandedRef.current) {
+        actionsExpandedRef.current = false;
+        setActionsExpanded(false);
+      }
       Animated.timing(compactAnim, {
         toValue: nextCompact ? 1 : 0,
         duration: 280,
         easing: Easing.out(Easing.cubic),
         useNativeDriver: false,
       }).start();
+      runTrailingAnim(nextCompact);
+      if (hasSecondTrailingRef.current) {
+        requestAnimationFrame(() => setTrailingCollapsed(nextCompact));
+      }
     }
   };
 
@@ -321,15 +339,7 @@ export const VehicleDetailSheet = React.memo(function VehicleDetailSheet({
     isSurfaceTransit && vehicle?.meta?.source && lineLabel,
   );
   const hasSecondTrailingBtn = hasInfoBtn || canOpenTimetable;
-
-  useEffect(() => {
-    Animated.timing(trailingCompactAnim, {
-      toValue: hasSecondTrailingBtn && compactActions && !actionsExpanded ? 1 : 0,
-      duration: 280,
-      easing: Easing.out(Easing.cubic),
-      useNativeDriver: false,
-    }).start();
-  }, [hasSecondTrailingBtn, compactActions, actionsExpanded, trailingCompactAnim]);
+  hasSecondTrailingRef.current = hasSecondTrailingBtn;
 
   if (!vehicle) return null;
 
@@ -605,7 +615,7 @@ export const VehicleDetailSheet = React.memo(function VehicleDetailSheet({
 
   const inquadraWidth = compactAnim.interpolate({
     inputRange: [0, 1],
-    outputRange: [116, 44],
+    outputRange: [108, 44],
   });
   const inquadraLabelOpacity = compactAnim.interpolate({
     inputRange: [0, 0.45],
@@ -757,7 +767,7 @@ export const VehicleDetailSheet = React.memo(function VehicleDetailSheet({
             <LiquidGlassBackdrop variant="floating" borderRadius={999} />
             <Animated.View
               pointerEvents={
-                hasSecondTrailingBtn && compactActions && !actionsExpanded ? 'none' : 'auto'
+                hasSecondTrailingBtn && trailingCollapsed && !actionsExpanded ? 'none' : 'auto'
               }
               style={[
                 styles.trailingExpandedRow,
@@ -820,11 +830,15 @@ export const VehicleDetailSheet = React.memo(function VehicleDetailSheet({
 
             {hasSecondTrailingBtn && (
               <Animated.View
-                pointerEvents={compactActions && !actionsExpanded ? 'auto' : 'none'}
+                pointerEvents={trailingCollapsed && !actionsExpanded ? 'auto' : 'none'}
                 style={[styles.trailingCompactFill, { opacity: trailingCollapsedOpacity }]}
               >
                 <Pressable
-                  onPress={() => setActionsExpanded(true)}
+                  onPress={() => {
+                    actionsExpandedRef.current = true;
+                    setActionsExpanded(true);
+                    runTrailingAnim(false);
+                  }}
                   style={({ pressed }) => [
                     styles.trailingCompactBtn,
                     pressed && { opacity: 0.72 },

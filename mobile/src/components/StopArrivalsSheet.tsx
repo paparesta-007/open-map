@@ -424,7 +424,7 @@ export const StopArrivalsSheet = React.memo(function StopArrivalsSheet({
 
   const vaiWidth = compactAnim.interpolate({
     inputRange: [0, 1],
-    outputRange: [88, 44],
+    outputRange: [72, 44],
   });
   const vaiLabelOpacity = compactAnim.interpolate({
     inputRange: [0, 0.45],
