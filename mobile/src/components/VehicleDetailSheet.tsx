@@ -533,28 +533,32 @@ export const VehicleDetailSheet = React.memo(function VehicleDetailSheet({
           </View>
         </View>
 
-        <Pressable onPress={onClose} style={styles.closeBtn} hitSlop={8}>
-          <X size={16} color={LIQUID_COLORS.inkSecondary} />
+        <Pressable
+          onPress={onClose}
+          style={({ pressed }) => [styles.closeBtn, pressed && { opacity: 0.72 }]}
+          hitSlop={6}
+          accessibilityRole="button"
+          accessibilityLabel="Chiudi scheda mezzo"
+        >
+          <X size={17} color={LIQUID_COLORS.inkSecondary} />
         </Pressable>
       </View>
 
-      {/* Direction + Last Updated + Clean 1-line status/beacon metadata row */}
+      {/* Clean Direction + Quiet Timestamp + Non partito inline */}
       <View style={styles.directionBlock}>
-        <View style={styles.directionHeadRow}>
-          <Text style={styles.directionLabel}>DIREZIONE</Text>
-          <Text style={styles.updatedAgoText}>
-            Ultimo agg. {formatUpdatedAgo(vehicle.updatedAt || nowMs, nowMs)}
-          </Text>
-        </View>
         <View style={styles.directionValueRow}>
-          <ArrowRight size={14} color={roadmapColor.hex} />
+          <ArrowRight size={15} color={roadmapColor.hex} />
           <Text numberOfLines={1} style={styles.directionValue}>
             {headerTitle}
           </Text>
-          {isNotDeparted && (
+          {isNotDeparted ? (
             <View style={styles.notDepartedPill}>
               <Text style={styles.notDepartedText}>Non partito</Text>
             </View>
+          ) : (
+            <Text style={styles.updatedAgoText}>
+              {formatUpdatedAgo(vehicle.updatedAt || nowMs, nowMs)}
+            </Text>
           )}
         </View>
 
@@ -625,8 +629,8 @@ export const VehicleDetailSheet = React.memo(function VehicleDetailSheet({
           <LiquidGlassBackdrop variant="sheet" borderRadius={22} />
           <View style={styles.popoverHeader}>
             <View style={styles.popoverTitleRow}>
-              <Bell size={14} color={LIQUID_COLORS.danger} />
-              <Text style={styles.popoverTitle}>INFOMOBILITÀ E AVVISI</Text>
+              <Bell size={15} color={LIQUID_COLORS.danger} />
+              <Text style={styles.popoverTitle}>Avvisi e infomobilità</Text>
               {unifiedNotices.length > 0 && (
                 <View style={styles.popoverCountPill}>
                   <Text style={styles.popoverCountText}>{unifiedNotices.length}</Text>
@@ -635,10 +639,12 @@ export const VehicleDetailSheet = React.memo(function VehicleDetailSheet({
             </View>
             <Pressable
               onPress={() => setInfoPopoverOpen(false)}
-              style={styles.popoverCloseBtn}
+              style={({ pressed }) => [styles.popoverCloseBtn, pressed && { opacity: 0.72 }]}
               hitSlop={8}
+              accessibilityRole="button"
+              accessibilityLabel="Chiudi avvisi"
             >
-              <X size={13} color={LIQUID_COLORS.inkMuted} />
+              <X size={14} color={LIQUID_COLORS.inkMuted} />
             </Pressable>
           </View>
           <ScrollView style={styles.popoverScroll} showsVerticalScrollIndicator>
@@ -848,8 +854,8 @@ export const VehicleDetailSheet = React.memo(function VehicleDetailSheet({
           <View style={styles.sectionHead}>
             <Text style={styles.sectionTitle}>
               {routeLoading && totalStopsCount === 0
-                ? 'PERCORSO E FERMATE'
-                : `PERCORSO E FERMATE (${totalStopsCount})`}
+                ? 'Fermate'
+                : `Fermate · ${totalStopsCount}`}
             </Text>
             {routeLoading && (
               <ActivityIndicator size="small" color={LIQUID_COLORS.accent} />
@@ -946,7 +952,7 @@ export const VehicleDetailSheet = React.memo(function VehicleDetailSheet({
                             st.isPlatformConfirmed && styles.platformConfirmed,
                           ]}
                         >
-                          {st.isPlatformConfirmed ? '✓ ' : '🕒 '}
+                          {st.isPlatformConfirmed ? '✓ ' : ''}
                           {st.platformLabel}
                         </Text>
                       ) : null}
@@ -1058,7 +1064,7 @@ export const VehicleDetailSheet = React.memo(function VehicleDetailSheet({
                               st.isPlatformConfirmed && styles.platformConfirmed,
                             ]}
                           >
-                            {st.isPlatformConfirmed ? '✓ ' : '🕒 '}
+                            {st.isPlatformConfirmed ? '✓ ' : ''}
                             {st.platformLabel}
                           </Text>
                         ) : null}
@@ -1134,9 +1140,10 @@ const styles = StyleSheet.create({
   headerTextWrap: { flex: 1, minWidth: 0 },
   titleLineRow: { flexDirection: 'row', alignItems: 'center', gap: 7 },
   headerTitle: {
-    fontSize: 18,
+    fontSize: 20,
     fontWeight: '700',
     color: LIQUID_COLORS.inkPrimary,
+    letterSpacing: -0.4,
     flexShrink: 1,
   },
   liveDot: { width: 9, height: 9, borderRadius: 999 },
@@ -1144,34 +1151,23 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     gap: 6,
-    marginTop: 1,
+    marginTop: 2,
     flexWrap: 'wrap',
   },
-  headerMeta: { fontSize: 12.5, fontWeight: '500', color: LIQUID_COLORS.inkMuted },
-  metaSep: { color: '#CBD5E1', fontSize: 12 },
-  delayHeadline: { fontSize: 12.5, fontWeight: '600' },
+  headerMeta: { fontSize: 13, fontWeight: '500', color: LIQUID_COLORS.inkMuted },
+  metaSep: { color: LIQUID_COLORS.inkSubtle, fontSize: 12 },
+  delayHeadline: { fontSize: 13, fontWeight: '600' },
   closeBtn: {
-    width: 32,
-    height: 32,
+    width: 36,
+    height: 36,
     borderRadius: 999,
     backgroundColor: 'rgba(15,23,42,0.06)',
     alignItems: 'center',
     justifyContent: 'center',
   },
-  directionBlock: { gap: 2 },
-  directionHeadRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-  },
-  directionLabel: {
-    fontSize: 10.5,
-    fontWeight: '700',
-    letterSpacing: 0.5,
-    color: LIQUID_COLORS.inkMuted,
-  },
+  directionBlock: { gap: 4, paddingTop: 2 },
   updatedAgoText: {
-    fontSize: 11,
+    fontSize: 12,
     fontWeight: '500',
     color: LIQUID_COLORS.inkSubtle,
     fontVariant: ['tabular-nums'],
@@ -1179,10 +1175,10 @@ const styles = StyleSheet.create({
   directionValueRow: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 6,
+    gap: 7,
   },
   directionValue: {
-    fontSize: 15,
+    fontSize: 15.5,
     fontWeight: '600',
     color: LIQUID_COLORS.inkPrimary,
     flex: 1,
@@ -1215,17 +1211,17 @@ const styles = StyleSheet.create({
   officialNoticeText: { fontSize: 11.5, fontWeight: '600', color: '#92400E' },
   sheetInner: { flex: 1, position: 'relative' },
   bodyScroll: { flex: 1 },
-  bodyContent: { paddingHorizontal: 14, paddingTop: 12, paddingBottom: 82 },
+  bodyContent: { paddingHorizontal: 16, paddingTop: 14, paddingBottom: 82 },
   sectionHead: {
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
-    marginBottom: 10,
+    marginBottom: 12,
   },
   sectionTitle: {
-    fontSize: 11,
-    fontWeight: '700',
-    letterSpacing: 0.5,
+    fontSize: 13.5,
+    fontWeight: '600',
+    letterSpacing: -0.1,
     color: LIQUID_COLORS.inkMuted,
   },
   skeletonWrap: { gap: 12, paddingVertical: 8 },
@@ -1251,17 +1247,17 @@ const styles = StyleSheet.create({
     borderColor: 'rgba(255, 255, 255, 0.92)',
   },
 
-  prevToggleText: { fontSize: 12, fontWeight: '500', color: LIQUID_COLORS.inkPrimary },
-  roadmapRow: { flexDirection: 'row', alignItems: 'center', minHeight: 42 },
-  markerRow: { flexDirection: 'row', alignItems: 'center', minHeight: 36 },
+  prevToggleText: { fontSize: 13, fontWeight: '500', color: LIQUID_COLORS.inkPrimary },
+  roadmapRow: { flexDirection: 'row', alignItems: 'center', minHeight: 46 },
+  markerRow: { flexDirection: 'row', alignItems: 'center', minHeight: 38 },
   leftClockCol: { width: 48, alignItems: 'flex-end', paddingRight: 6 },
-  leftClockPrimary: { fontSize: 12.5, fontWeight: '600', fontVariant: ['tabular-nums'] },
+  leftClockPrimary: { fontSize: 13.5, fontWeight: '600', fontVariant: ['tabular-nums'] },
   leftClockPassed: { color: LIQUID_COLORS.inkSubtle },
   leftClockUpcoming: { color: LIQUID_COLORS.inkPrimary },
   leftClockDelayed: { color: LIQUID_COLORS.dangerBright },
-  leftClockEarly: { color: '#7C3AED' },
+  leftClockEarly: { color: '#6D28D9' },
   leftClockStruck: {
-    fontSize: 10.5,
+    fontSize: 11.5,
     color: LIQUID_COLORS.inkSubtle,
     textDecorationLine: 'line-through',
     fontVariant: ['tabular-nums'],
@@ -1339,34 +1335,36 @@ const styles = StyleSheet.create({
   completedBadgeText: { fontSize: 11.5, fontWeight: '600', color: LIQUID_COLORS.inkSecondary },
   stopCardPassed: {
     flex: 1,
+    minHeight: 44,
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
     gap: 8,
     paddingHorizontal: 8,
-    paddingVertical: 7,
-    opacity: 0.55,
+    paddingVertical: 10,
+    opacity: 0.72,
   },
   stopCardUpcoming: {
     flex: 1,
+    minHeight: 44,
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
     gap: 8,
     paddingHorizontal: 8,
-    paddingVertical: 7,
+    paddingVertical: 10,
     borderRadius: 12,
   },
   stopInfo: { flex: 1, minWidth: 0, flexDirection: 'row', alignItems: 'center', gap: 6, flexWrap: 'wrap' },
-  stopNamePassed: { fontSize: 13, fontWeight: '500', color: LIQUID_COLORS.inkMuted, flexShrink: 1 },
-  stopName: { fontSize: 13.5, fontWeight: '500', color: LIQUID_COLORS.inkPrimary, flexShrink: 1 },
-  stopNameNext: { fontWeight: '700', color: LIQUID_COLORS.inkPrimary },
+  stopNamePassed: { fontSize: 14, fontWeight: '500', color: LIQUID_COLORS.inkMuted, flexShrink: 1 },
+  stopName: { fontSize: 14.5, fontWeight: '500', color: LIQUID_COLORS.inkPrimary, flexShrink: 1 },
+  stopNameNext: { fontSize: 15, fontWeight: '700', color: LIQUID_COLORS.inkPrimary },
   platformTag: {
-    fontSize: 11,
+    fontSize: 11.5,
     fontWeight: '600',
     color: LIQUID_COLORS.inkMuted,
     backgroundColor: 'rgba(15,23,42,0.055)',
-    paddingHorizontal: 6,
+    paddingHorizontal: 7,
     paddingVertical: 2,
     borderRadius: 6,
   },
@@ -1374,9 +1372,9 @@ const styles = StyleSheet.create({
   delayPill: { borderRadius: 6, paddingHorizontal: 6, paddingVertical: 2 },
   delayPillLate: { backgroundColor: '#FEF2F2' },
   delayPillEarly: { backgroundColor: '#F5F3FF' },
-  delayPillText: { fontSize: 11, fontWeight: '700', fontVariant: ['tabular-nums'] },
+  delayPillText: { fontSize: 11.5, fontWeight: '700', fontVariant: ['tabular-nums'] },
   delayPillTextLate: { color: LIQUID_COLORS.dangerBright },
-  delayPillTextEarly: { color: '#7C3AED' },
+  delayPillTextEarly: { color: '#6D28D9' },
   infoPopover: {
     position: 'absolute',
     left: 12,
@@ -1403,21 +1401,21 @@ const styles = StyleSheet.create({
   },
   popoverTitleRow: { flexDirection: 'row', alignItems: 'center', gap: 6 },
   popoverTitle: {
-    fontSize: 11,
-    fontWeight: '700',
-    letterSpacing: 0.4,
+    fontSize: 13,
+    fontWeight: '600',
+    letterSpacing: -0.1,
     color: LIQUID_COLORS.inkPrimary,
   },
   popoverCountPill: {
     borderRadius: 999,
     backgroundColor: '#FEE2E2',
-    paddingHorizontal: 6,
-    paddingVertical: 1,
+    paddingHorizontal: 7,
+    paddingVertical: 1.5,
   },
-  popoverCountText: { fontSize: 10, fontWeight: '700', color: LIQUID_COLORS.danger },
+  popoverCountText: { fontSize: 11, fontWeight: '700', color: LIQUID_COLORS.danger },
   popoverCloseBtn: {
-    width: 24,
-    height: 24,
+    width: 32,
+    height: 32,
     borderRadius: 999,
     backgroundColor: 'rgba(15,23,42,0.06)',
     alignItems: 'center',

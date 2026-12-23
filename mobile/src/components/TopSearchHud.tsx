@@ -19,6 +19,8 @@ import {
   Bus,
   CalendarClock,
   Camera,
+  ChevronDown,
+  ChevronUp,
   Compass,
   Fuel,
   HeartPulse,
@@ -199,6 +201,7 @@ export const TopSearchHud = React.memo(function TopSearchHud({
   const [results, setResults] = useState<UnifiedSearchResponse | null>(null);
   const [trainResults, setTrainResults] = useState<TopTrainSearchResult[]>([]);
   const [filtersOpen, setFiltersOpen] = useState(false);
+  const [showAllLayers, setShowAllLayers] = useState(false);
 
   useEffect(() => {
     const trimmed = query.trim();
@@ -264,6 +267,12 @@ export const TopSearchHud = React.memo(function TopSearchHud({
   const showDropdown =
     focused && (query.trim().length >= 2 || trainResults.length > 0 || hasSavedItems);
   const activeCount = totalActiveLayers ?? enabledTypes.size;
+  const primaryOverlays = OVERLAY_CHIPS.slice(0, 5);
+  const secondaryOverlays = OVERLAY_CHIPS.slice(5);
+  const activeSecondaryCount = secondaryOverlays.reduce(
+    (acc, o) => (overlays[o.key] ? acc + 1 : acc),
+    0,
+  );
 
   return (
     <View style={[styles.container, { top: Math.max(8, topInset + 6) }]} pointerEvents="box-none">
@@ -289,10 +298,12 @@ export const TopSearchHud = React.memo(function TopSearchHud({
                 setQuery('');
                 setResults(null);
               }}
-              hitSlop={8}
+              hitSlop={10}
+              accessibilityRole="button"
+              accessibilityLabel="Cancella ricerca"
               style={({ pressed }) => [styles.clearBtn, pressed && { opacity: 0.72 }]}
             >
-              <X size={12} color={LIQUID_COLORS.inkMuted} />
+              <X size={13} color={LIQUID_COLORS.inkMuted} />
             </Pressable>
           ) : (
             <View style={styles.liveCountWrap}>
@@ -317,6 +328,7 @@ export const TopSearchHud = React.memo(function TopSearchHud({
 
         <Pressable
           onPress={() => setFiltersOpen(true)}
+          accessibilityRole="button"
           style={({ pressed }) => [
             styles.layersPill,
             liquidStyles.glassPill,
@@ -674,27 +686,30 @@ export const TopSearchHud = React.memo(function TopSearchHud({
                 onPress={() => setFiltersOpen(false)}
                 style={styles.modalCloseBtn}
                 hitSlop={8}
+                accessibilityRole="button"
                 accessibilityLabel="Chiudi filtri mezzi"
               >
                 <X size={16} color={LIQUID_COLORS.inkMuted} />
               </Pressable>
             </View>
 
-            <ScrollView style={{ maxHeight: 480 }} showsVerticalScrollIndicator={false}>
-              {/* 3-column Monochrome Vehicle Categories matching FilterHUD.tsx */}
-              <Text style={styles.sectionLabel}>MEZZI IN TEMPO REALE</Text>
+            <ScrollView style={{ maxHeight: 500 }} showsVerticalScrollIndicator={false}>
+              {/* 3-column Monochrome Vehicle Categories matching Apple Maps */}
+              <Text style={styles.sectionLabel}>Mezzi</Text>
               <View style={styles.vehicleGrid3}>
                 {ALL_VEHICLE_TYPES.map((t) => {
                   const active = enabledTypes.has(t);
-                  const glyphColor = active ? '#1D1D1F' : 'rgba(29,29,31,0.38)';
+                  const glyphColor = active ? LIQUID_COLORS.inkPrimary : LIQUID_COLORS.inkSubtle;
                   return (
                     <Pressable
                       key={t}
                       onPress={() => onToggleType(t)}
-                      style={[
+                      style={({ pressed }) => [
                         styles.vehicleGridBtn,
                         active ? styles.vehicleGridBtnActive : styles.vehicleGridBtnInactive,
+                        pressed && { opacity: 0.75 },
                       ]}
+                      accessibilityRole="button"
                       accessibilityState={{ selected: active }}
                     >
                       {renderMonochromeVehicleGlyph(t, glyphColor)}
@@ -712,21 +727,47 @@ export const TopSearchHud = React.memo(function TopSearchHud({
                 })}
               </View>
 
-              {/* 2-column Services & Layers matching FilterHUD.tsx */}
+              {/* 2-column Services & Layers with Progressive Disclosure */}
               <View style={styles.sectionDivider}>
-                <Text style={styles.sectionLabel}>SERVIZI E LIVELLI</Text>
-                <View style={styles.serviceGrid2}>
-                  {OVERLAY_CHIPS.map((o) => {
+                <View style={styles.sectionHeaderRow}>
+                  <Text style={[styles.sectionLabel, { marginBottom: 0 }]}>Livelli mappa</Text>
+                  <Pressable
+                    onPress={() => setShowAllLayers((v) => !v)}
+                    hitSlop={8}
+                    style={({ pressed }) => [styles.moreLayersBtn, pressed && { opacity: 0.7 }]}
+                    accessibilityRole="button"
+                    accessibilityLabel={
+                      showAllLayers ? 'Mostra meno livelli' : 'Mostra altri livelli'
+                    }
+                  >
+                    <Text style={styles.moreLayersText}>
+                      {showAllLayers
+                        ? 'Meno'
+                        : activeSecondaryCount > 0
+                          ? `Altri (${activeSecondaryCount})`
+                          : 'Altri'}
+                    </Text>
+                    {showAllLayers ? (
+                      <ChevronUp size={14} color={LIQUID_COLORS.accent} />
+                    ) : (
+                      <ChevronDown size={14} color={LIQUID_COLORS.accent} />
+                    )}
+                  </Pressable>
+                </View>
+                <View style={[styles.serviceGrid2, { marginTop: 10 }]}>
+                  {(showAllLayers ? OVERLAY_CHIPS : primaryOverlays).map((o) => {
                     const active = overlays[o.key];
                     const iconCol = active ? '#FFFFFF' : LIQUID_COLORS.inkMuted;
                     return (
                       <Pressable
                         key={o.key}
                         onPress={() => onToggleOverlay(o.key)}
-                        style={[
+                        style={({ pressed }) => [
                           styles.serviceGridBtn,
                           active ? styles.serviceGridBtnActive : styles.serviceGridBtnInactive,
+                          pressed && { opacity: 0.78 },
                         ]}
+                        accessibilityRole="button"
                         accessibilityState={{ selected: active }}
                       >
                         {o.renderIcon(iconCol)}
@@ -748,8 +789,8 @@ export const TopSearchHud = React.memo(function TopSearchHud({
               {/* Map Style & Tracking Fluidity — Web Liquid Glass Wells */}
               <View style={styles.sectionDivider}>
                 {onChangeMapStyle && (
-                  <View style={{ marginBottom: 10 }}>
-                    <Text style={styles.sectionLabel}>STILE MAPPA</Text>
+                  <View style={{ marginBottom: 12 }}>
+                    <Text style={styles.sectionLabel}>Stile mappa</Text>
                     <View style={liquidStyles.glassWell}>
                       {(
                         [
@@ -764,6 +805,8 @@ export const TopSearchHud = React.memo(function TopSearchHud({
                             key={opt.id}
                             onPress={() => onChangeMapStyle(opt.id)}
                             style={[styles.wellSegItem, active && liquidStyles.activeSeg]}
+                            accessibilityRole="button"
+                            accessibilityState={{ selected: active }}
                           >
                             <Text style={[styles.wellSegText, active && styles.wellSegTextActive]}>
                               {opt.label}
@@ -775,7 +818,7 @@ export const TopSearchHud = React.memo(function TopSearchHud({
                   </View>
                 )}
 
-                <Text style={styles.sectionLabel}>MODALITÀ MAPPA E FLUIDITÀ</Text>
+                <Text style={styles.sectionLabel}>Fluidità</Text>
                 <View style={liquidStyles.glassWell}>
                   {(['normal', 'fast', 'livesim'] as VehicleTrackingMode[]).map((mode) => {
                     const active = trackingMode === mode;
@@ -784,6 +827,8 @@ export const TopSearchHud = React.memo(function TopSearchHud({
                         key={mode}
                         onPress={() => onChangeTrackingMode(mode)}
                         style={[styles.wellSegItem, active && liquidStyles.activeSeg]}
+                        accessibilityRole="button"
+                        accessibilityState={{ selected: active }}
                       >
                         <Text style={[styles.wellSegText, active && styles.wellSegTextActive]}>
                           {mode === 'normal'
@@ -799,12 +844,12 @@ export const TopSearchHud = React.memo(function TopSearchHud({
               </View>
 
               <View style={styles.sectionDivider}>
-                <Text style={styles.sectionLabel}>VAI ALLA CITTÀ O REGIONE</Text>
+                <Text style={styles.sectionLabel}>Città rapide</Text>
                 <View style={styles.wrapRow}>
                   {REGION_PRESETS.map((r) => (
                     <Pressable
                       key={r.label}
-                      style={styles.cityChip}
+                      style={({ pressed }) => [styles.cityChip, pressed && { opacity: 0.72 }]}
                       onPress={() => {
                         setFiltersOpen(false);
                         onSelectRegion(r);
@@ -818,7 +863,7 @@ export const TopSearchHud = React.memo(function TopSearchHud({
 
               {favorites.length > 0 && (
                 <View style={styles.sectionDivider}>
-                  <Text style={styles.sectionLabel}>PREFERITI SALVATI ({favorites.length})</Text>
+                  <Text style={styles.sectionLabel}>Preferiti ({favorites.length})</Text>
                   <View style={{ gap: 6 }}>
                     {favorites.map((fav) => (
                       <Pressable
@@ -882,19 +927,19 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     gap: 8,
-    height: 40,
+    height: 44,
     paddingHorizontal: 14,
   },
   searchInput: {
     flex: 1,
     fontFamily: LIQUID_FONT,
-    fontSize: 14,
-    color: '#14171C',
+    fontSize: 15,
+    color: LIQUID_COLORS.inkPrimary,
     paddingVertical: 0,
   },
   clearBtn: {
-    width: 20,
-    height: 20,
+    width: 24,
+    height: 24,
     borderRadius: 999,
     backgroundColor: 'rgba(15,23,42,0.08)',
     alignItems: 'center',
@@ -919,15 +964,15 @@ const styles = StyleSheet.create({
     fontVariant: ['tabular-nums'],
   },
   layersPill: {
-    height: 40,
-    paddingHorizontal: 12,
+    height: 44,
+    paddingHorizontal: 13,
     flexDirection: 'row',
     alignItems: 'center',
     gap: 6,
   },
   layersPillActive: {
-    backgroundColor: '#007AFF',
-    borderColor: '#007AFF',
+    backgroundColor: LIQUID_COLORS.accent,
+    borderColor: LIQUID_COLORS.accent,
   },
   layersBadge: {
     borderRadius: 999,
@@ -989,47 +1034,50 @@ const styles = StyleSheet.create({
     justifyContent: 'space-between',
     alignItems: 'center',
     paddingHorizontal: 14,
-    paddingVertical: 9,
+    paddingVertical: 11,
     borderBottomWidth: StyleSheet.hairlineWidth,
     borderBottomColor: LIQUID_COLORS.borderSubtle,
   },
   dropdownTitle: {
-    fontSize: 11,
-    fontWeight: '700',
+    fontFamily: LIQUID_FONT,
+    fontSize: 13,
+    fontWeight: '600',
     color: LIQUID_COLORS.inkMuted,
-    textTransform: 'uppercase',
-    letterSpacing: 0.4,
   },
   closeLink: {
-    fontSize: 12.5,
+    fontFamily: LIQUID_FONT,
+    fontSize: 13,
     fontWeight: '600',
     color: LIQUID_COLORS.accent,
   },
   dropdownScroll: {
-    maxHeight: 272,
+    maxHeight: 284,
   },
   resultRow: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: 10,
+    minHeight: 48,
     paddingHorizontal: 14,
-    paddingVertical: 9,
+    paddingVertical: 11,
     borderBottomWidth: StyleSheet.hairlineWidth,
-    borderBottomColor: 'rgba(15,23,42,0.05)',
+    borderBottomColor: 'rgba(15,23,42,0.06)',
   },
   resultMain: {
     flex: 1,
     minWidth: 0,
   },
   resultTitle: {
-    fontSize: 13.5,
+    fontFamily: LIQUID_FONT,
+    fontSize: 14.5,
     fontWeight: '600',
     color: LIQUID_COLORS.inkPrimary,
   },
   resultSub: {
-    fontSize: 11.5,
+    fontFamily: LIQUID_FONT,
+    fontSize: 12.5,
     color: LIQUID_COLORS.inkMuted,
-    marginTop: 1,
+    marginTop: 2,
   },
   modalBackdrop: {
     flex: 1,
@@ -1080,16 +1128,35 @@ const styles = StyleSheet.create({
   },
   sectionLabel: {
     fontFamily: LIQUID_FONT,
-    fontSize: 11.5,
+    fontSize: 13,
     fontWeight: '600',
     color: LIQUID_COLORS.inkMuted,
     marginBottom: 8,
-    textTransform: 'uppercase',
-    letterSpacing: 0.5,
+    letterSpacing: -0.1,
+  },
+  sectionHeaderRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+  },
+  moreLayersBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 3,
+    minHeight: 32,
+    paddingHorizontal: 8,
+    borderRadius: 999,
+    backgroundColor: LIQUID_COLORS.accentSoft,
+  },
+  moreLayersText: {
+    fontFamily: LIQUID_FONT,
+    fontSize: 12.5,
+    fontWeight: '600',
+    color: LIQUID_COLORS.accent,
   },
   sectionDivider: {
-    marginTop: 14,
-    paddingTop: 14,
+    marginTop: 16,
+    paddingTop: 16,
     borderTopWidth: StyleSheet.hairlineWidth,
     borderTopColor: 'rgba(15,23,42,0.08)',
   },
@@ -1201,8 +1268,10 @@ const styles = StyleSheet.create({
     gap: 7,
   },
   cityChip: {
-    paddingHorizontal: 12,
-    paddingVertical: 7,
+    minHeight: 38,
+    justifyContent: 'center',
+    paddingHorizontal: 13,
+    paddingVertical: 8,
     borderRadius: 12,
     backgroundColor: 'rgba(15,23,42,0.045)',
     borderWidth: 1,
@@ -1210,7 +1279,7 @@ const styles = StyleSheet.create({
   },
   cityChipLabel: {
     fontFamily: LIQUID_FONT,
-    fontSize: 12.5,
+    fontSize: 13,
     fontWeight: '600',
     color: LIQUID_COLORS.inkPrimary,
   },
@@ -1218,7 +1287,7 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     gap: 8,
     paddingHorizontal: 14,
-    paddingVertical: 9,
+    paddingVertical: 10,
     borderBottomWidth: StyleSheet.hairlineWidth,
     borderBottomColor: 'rgba(15,23,42,0.06)',
   },
@@ -1226,25 +1295,26 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     gap: 6,
-    paddingHorizontal: 11,
-    paddingVertical: 6,
+    minHeight: 36,
+    paddingHorizontal: 13,
+    paddingVertical: 7,
     borderRadius: 999,
-    backgroundColor: 'rgba(0,122,255,0.08)',
+    backgroundColor: LIQUID_COLORS.accentSoft,
   },
   savedChipText: {
-    fontSize: 12.5,
-    fontWeight: '700',
+    fontFamily: LIQUID_FONT,
+    fontSize: 13,
+    fontWeight: '600',
     color: LIQUID_COLORS.accent,
   },
   dropSubLabel: {
-    fontSize: 10.5,
-    fontWeight: '700',
+    fontFamily: LIQUID_FONT,
+    fontSize: 12.5,
+    fontWeight: '600',
     color: LIQUID_COLORS.inkMuted,
-    textTransform: 'uppercase',
-    letterSpacing: 0.4,
     paddingHorizontal: 14,
-    paddingTop: 9,
-    paddingBottom: 3,
+    paddingTop: 10,
+    paddingBottom: 4,
   },
   trainPill: {
     borderRadius: 5,

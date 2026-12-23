@@ -124,6 +124,8 @@ export const BottomTabBar = React.memo(function BottomTabBar({
             </View>
             <Pressable
               onPress={onToggleOptions}
+              hitSlop={6}
+              accessibilityRole="button"
               accessibilityLabel="Chiudi opzioni mappa"
               style={({ pressed }) => [styles.optionsCloseBtn, pressed && { opacity: 0.72 }]}
             >
@@ -157,7 +159,7 @@ export const BottomTabBar = React.memo(function BottomTabBar({
 
           {onChangeTrackingMode && (
             <View style={styles.trackingSection}>
-              <Text style={styles.trackingHeading}>MODALITÀ MAPPA E FLUIDITÀ</Text>
+              <Text style={styles.trackingHeading}>Fluidità mappa</Text>
               <View style={liquidStyles.glassWell}>
                 {TRACKING_OPTIONS.map((m) => {
                   const active = trackingMode === m.id;
@@ -207,7 +209,7 @@ export const BottomTabBar = React.memo(function BottomTabBar({
 
           {TABS.map((t) => {
             const active = activeTab === t.id;
-            const color = active ? LIQUID_COLORS.inkPrimary : LIQUID_COLORS.inkMuted;
+            const color = active ? LIQUID_COLORS.inkPrimary : LIQUID_COLORS.inkSubtle;
             return (
               <Pressable
                 key={t.id}
@@ -235,6 +237,7 @@ export const BottomTabBar = React.memo(function BottomTabBar({
         {onLocateMe && activeTab === 'map' && (
           <Pressable
             onPress={onLocateMe}
+            accessibilityRole="button"
             style={({ pressed }) => [
               styles.gpsBtn,
               liquidStyles.floatingIsland,
@@ -291,7 +294,7 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
     gap: 2,
-    minHeight: 42,
+    minHeight: 44,
     borderRadius: 999,
     paddingHorizontal: 4,
   },
@@ -303,7 +306,7 @@ const styles = StyleSheet.create({
     fontSize: 10.5,
     lineHeight: 13,
     fontWeight: '500',
-    color: LIQUID_COLORS.inkMuted,
+    color: LIQUID_COLORS.inkSubtle,
   },
   tabLabelActive: {
     color: LIQUID_COLORS.inkPrimary,
@@ -364,7 +367,7 @@ const styles = StyleSheet.create({
   },
   wellSegBtn: {
     flex: 1,
-    minHeight: 40,
+    minHeight: 42,
     borderRadius: 12,
     alignItems: 'center',
     justifyContent: 'center',
@@ -381,13 +384,13 @@ const styles = StyleSheet.create({
     color: LIQUID_COLORS.inkPrimary,
   },
   trackingSection: {
-    gap: 6,
+    gap: 8,
   },
   trackingHeading: {
     fontFamily: LIQUID_FONT,
-    fontSize: 11,
+    fontSize: 13,
     fontWeight: '600',
-    letterSpacing: 0.5,
+    letterSpacing: -0.1,
     color: LIQUID_COLORS.inkMuted,
     paddingHorizontal: 4,
   },

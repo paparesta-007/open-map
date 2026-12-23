@@ -640,17 +640,21 @@ export const TripPlannerSheet = React.memo(function TripPlannerSheet({
               <ArrowLeft size={15} color="#1C1C1E" />
             </Pressable>
           )}
-          <Text style={styles.appleTitle}>{detailOption ? 'Dettagli viaggio' : 'Percorso'}</Text>
+          <Text style={[styles.appleTitle, fullPage && !detailOption && styles.appleLargeTitle]}>
+            {detailOption ? 'Dettagli viaggio' : 'Percorso'}
+          </Text>
         </View>
         <View style={styles.rowGap5}>
-          {loading && <ActivityIndicator size="small" color="#8E8E93" />}
+          {loading && <ActivityIndicator size="small" color={LIQUID_COLORS.inkSubtle} />}
           {from && to && (
             <Pressable
               onPress={() => void handleShareTrip(detailOption ?? undefined)}
-              style={styles.appleIconBtn}
+              style={({ pressed }) => [styles.appleIconBtn, pressed && { opacity: 0.72 }]}
+              hitSlop={6}
+              accessibilityRole="button"
               accessibilityLabel="Condividi percorso"
             >
-              <Share2 size={14} color="#1C1C1E" />
+              <Share2 size={15} color={LIQUID_COLORS.inkPrimary} />
             </Pressable>
           )}
           <Pressable
@@ -658,14 +662,22 @@ export const TripPlannerSheet = React.memo(function TripPlannerSheet({
               const pt = await onRequestCurrentLocation();
               if (pt) onChangeFrom(pt);
             }}
-            style={styles.appleIconBtn}
+            style={({ pressed }) => [styles.appleIconBtn, pressed && { opacity: 0.72 }]}
+            hitSlop={6}
+            accessibilityRole="button"
             accessibilityLabel="Usa posizione attuale"
           >
-            <LocateFixed size={15} color="#007AFF" />
+            <LocateFixed size={16} color={LIQUID_COLORS.accent} />
           </Pressable>
           {!fullPage && (
-            <Pressable onPress={onClose} style={styles.appleIconBtn} accessibilityLabel="Chiudi">
-              <X size={15} color="#636366" />
+            <Pressable
+              onPress={onClose}
+              style={({ pressed }) => [styles.appleIconBtn, pressed && { opacity: 0.72 }]}
+              hitSlop={6}
+              accessibilityRole="button"
+              accessibilityLabel="Chiudi"
+            >
+              <X size={16} color={LIQUID_COLORS.inkSecondary} />
             </Pressable>
           )}
         </View>
@@ -715,15 +727,21 @@ export const TripPlannerSheet = React.memo(function TripPlannerSheet({
                 onChangeFrom(to);
                 onChangeTo(prevFrom);
               }}
-              style={styles.appleSwapBtn}
+              style={({ pressed }) => [styles.appleSwapBtn, pressed && { opacity: 0.72 }]}
+              hitSlop={6}
+              accessibilityRole="button"
               accessibilityLabel="Inverti partenza e arrivo"
             >
-              <ArrowUpDown size={14} color="#636366" />
+              <ArrowUpDown size={15} color={LIQUID_COLORS.inkSecondary} />
             </Pressable>
           </View>
 
-          {/* Pill-shaped Mode Filter Well matching Web TripPlannerPanel */}
-          <View style={styles.webModeWell}>
+          {/* Horizontal scrollable Mode Pills (clean, never cramped on mobile widths) */}
+          <ScrollView
+            horizontal
+            showsHorizontalScrollIndicator={false}
+            contentContainerStyle={styles.modePillsScroll}
+          >
             {(
               [
                 { id: 'all', label: 'Tutti' },
@@ -739,15 +757,21 @@ export const TripPlannerSheet = React.memo(function TripPlannerSheet({
                 <Pressable
                   key={m.id}
                   onPress={() => setMode(m.id)}
-                  style={[styles.webModeSegBtn, active && liquidStyles.activeSeg]}
+                  accessibilityRole="button"
+                  accessibilityState={{ selected: active }}
+                  style={({ pressed }) => [
+                    styles.filterPill,
+                    active && styles.filterPillActive,
+                    pressed && { opacity: 0.78 },
+                  ]}
                 >
-                  <Text style={[styles.appleSegText, active && styles.appleSegTextActive]}>
+                  <Text style={[styles.filterText, active && styles.filterTextActive]}>
                     {m.label}
                   </Text>
                 </Pressable>
               );
             })}
-          </View>
+          </ScrollView>
         </>
       )}
     </View>
@@ -818,8 +842,8 @@ export const TripPlannerSheet = React.memo(function TripPlannerSheet({
                 }}
                 style={[styles.infoMiniChip, isRemSaved && { backgroundColor: '#EFF6FF', borderColor: '#93C5FD' }]}
               >
-                <Bell size={11} color={isRemSaved ? '#007AFF' : '#475569'} />
-                <Text style={[styles.infoMiniChipText, isRemSaved && { color: '#007AFF' }]}>
+                <Bell size={12} color={isRemSaved ? LIQUID_COLORS.accent : LIQUID_COLORS.inkMuted} />
+                <Text style={[styles.infoMiniChipText, isRemSaved && { color: LIQUID_COLORS.accent }]}>
                   {isRemSaved ? 'Avviso attivo' : 'Ricordami'}
                 </Text>
               </Pressable>
@@ -837,7 +861,7 @@ export const TripPlannerSheet = React.memo(function TripPlannerSheet({
             onPress={() => onSelectParking?.(opt.selectedParking!)}
             style={styles.hubHighlightCard}
           >
-            <ParkingSquare size={18} color="#007AFF" />
+            <ParkingSquare size={18} color={LIQUID_COLORS.accent} />
             <View style={{ flex: 1 }}>
               <Text style={styles.suggestTitle}>
                 Park & Ride · {opt.selectedParking.name}
@@ -954,10 +978,10 @@ export const TripPlannerSheet = React.memo(function TripPlannerSheet({
                     placeholder={
                       editingField === 'from' ? 'Cerca partenza...' : 'Cerca destinazione...'
                     }
-                    placeholderTextColor="#8E8E93"
+                    placeholderTextColor={LIQUID_COLORS.inkSubtle}
                     style={styles.appleSearchInput}
                   />
-                  {searching && <ActivityIndicator size="small" color="#8E8E93" />}
+                  {searching && <ActivityIndicator size="small" color={LIQUID_COLORS.inkSubtle} />}
                   <Pressable onPress={() => setEditingField(null)} hitSlop={8}>
                     <Text style={styles.appleActionText}>Fine</Text>
                   </Pressable>
@@ -973,7 +997,7 @@ export const TripPlannerSheet = React.memo(function TripPlannerSheet({
                         onRequestMapPick(field);
                       }}
                     >
-                      <Crosshair size={12} color="#007AFF" />
+                      <Crosshair size={12} color={LIQUID_COLORS.accent} />
                       <Text style={styles.quickActionChipText}>Scegli su mappa</Text>
                     </Pressable>
                   )}
@@ -1033,7 +1057,7 @@ export const TripPlannerSheet = React.memo(function TripPlannerSheet({
                       setSearchQuery('');
                     }}
                   >
-                    <MapPin size={14} color="#8E8E93" />
+                    <MapPin size={14} color={LIQUID_COLORS.inkSubtle} />
                     <View style={{ flex: 1, minWidth: 0 }}>
                       <Text numberOfLines={1} style={styles.applePrimaryText}>
                         {item.name}
@@ -1157,7 +1181,7 @@ export const TripPlannerSheet = React.memo(function TripPlannerSheet({
                           })
                         }
                       >
-                        <Home size={14} color="#007AFF" />
+                        <Home size={14} color={LIQUID_COLORS.accent} />
                         <Text numberOfLines={1} style={styles.shortcutCardText}>
                           Casa
                         </Text>
@@ -1174,7 +1198,7 @@ export const TripPlannerSheet = React.memo(function TripPlannerSheet({
                           })
                         }
                       >
-                        <Briefcase size={14} color="#007AFF" />
+                        <Briefcase size={14} color={LIQUID_COLORS.accent} />
                         <Text numberOfLines={1} style={styles.shortcutCardText}>
                           Lavoro
                         </Text>
@@ -1185,7 +1209,7 @@ export const TripPlannerSheet = React.memo(function TripPlannerSheet({
 
                 {recentTrips.length > 0 && (
                   <View style={{ gap: 6 }}>
-                    <Text style={styles.appleSectionLabel}>PERCORSI RECENTI</Text>
+                    <Text style={styles.appleSectionLabel}>Percorsi recenti</Text>
                     {recentTrips.slice(0, 5).map((rt, idx) => (
                       <Pressable
                         key={`${rt.savedAt}-${idx}`}
@@ -1389,7 +1413,7 @@ export const TripPlannerSheet = React.memo(function TripPlannerSheet({
                       </View>
                     </View>
 
-                    {safety && (
+                    {safety && opt.safetyLevel && opt.safetyLevel !== 'assured' && (
                       <View
                         style={[
                           styles.safetyPill,
@@ -1848,7 +1872,7 @@ export const LineTimetableSheet = React.memo(function LineTimetableSheet({
             />
           )}
           <View style={{ flex: 1, minWidth: 0 }}>
-            <Text numberOfLines={1} style={styles.sheetTitle}>
+            <Text numberOfLines={1} style={[styles.sheetTitle, fullPage && !target && styles.appleLargeTitle]}>
               {target ? `Orari · Linea ${target.line}` : 'Orari'}
             </Text>
             {timetable ? (
@@ -1902,7 +1926,11 @@ export const LineTimetableSheet = React.memo(function LineTimetableSheet({
           </View>
 
           {lineQuery.trim().length === 0 && (
-            <View style={liquidStyles.glassWell}>
+            <ScrollView
+              horizontal
+              showsHorizontalScrollIndicator={false}
+              contentContainerStyle={styles.modePillsScroll}
+            >
               {(
                 [
                   { id: 'all', label: 'Tutte' },
@@ -1918,18 +1946,24 @@ export const LineTimetableSheet = React.memo(function LineTimetableSheet({
                   <Pressable
                     key={mf.id}
                     onPress={() => setDirModeFilter(mf.id)}
-                    style={[styles.webWellSegItem, active && liquidStyles.activeSeg]}
+                    accessibilityRole="button"
+                    accessibilityState={{ selected: active }}
+                    style={({ pressed }) => [
+                      styles.filterPill,
+                      active && styles.filterPillActive,
+                      pressed && { opacity: 0.78 },
+                    ]}
                   >
                     <Text
                       numberOfLines={1}
-                      style={[styles.webWellSegText, active && styles.webWellSegTextActive]}
+                      style={[styles.filterText, active && styles.filterTextActive]}
                     >
                       {mf.label}
                     </Text>
                   </Pressable>
                 );
               })}
-            </View>
+            </ScrollView>
           )}
         </View>
       )}
@@ -1975,7 +2009,7 @@ export const LineTimetableSheet = React.memo(function LineTimetableSheet({
             <Text numberOfLines={1} style={styles.depStopText}>
               Da: {target?.stopName || timetable.filterStopName || 'Capolinea'}
             </Text>
-            <ChevronDown size={12} color="#64748B" />
+            <ChevronDown size={13} color={LIQUID_COLORS.inkMuted} />
           </Pressable>
 
           <View style={styles.prossimeToggle}>
@@ -2014,7 +2048,7 @@ export const LineTimetableSheet = React.memo(function LineTimetableSheet({
             {lineQuery.trim().length === 0 ? (
               <View style={{ gap: 14 }}>
                 {areaLoading && filteredAreaLines.length === 0 ? (
-                  <ActivityIndicator size="small" color="#007AFF" style={{ marginTop: 12 }} />
+                  <ActivityIndicator size="small" color={LIQUID_COLORS.accent} style={{ marginTop: 12 }} />
                 ) : filteredAreaLines.length === 0 ? (
                   <View style={styles.webEmptyCard}>
                     <Text style={styles.emptyText}>
@@ -2127,7 +2161,7 @@ export const LineTimetableSheet = React.memo(function LineTimetableSheet({
             )}
           </View>
         ) : loading && !timetable ? (
-          <ActivityIndicator size="small" color="#007AFF" style={{ marginTop: 20 }} />
+          <ActivityIndicator size="small" color={LIQUID_COLORS.accent} style={{ marginTop: 20 }} />
         ) : visibleTrips.length > 0 || groupedStops.length > 0 ? (
           <View style={{ gap: 10 }}>
             {stopPickerOpen && (
@@ -2145,7 +2179,7 @@ export const LineTimetableSheet = React.memo(function LineTimetableSheet({
                     }
                   }}
                 >
-                  <MapPin size={14} color="#007AFF" />
+                  <MapPin size={14} color={LIQUID_COLORS.accent} />
                   <Text style={styles.applePrimaryText}>Capolinea (inizio corsa)</Text>
                 </Pressable>
                 {groupedStops.map((gs, idx) => (
@@ -2280,9 +2314,9 @@ export const LineTimetableSheet = React.memo(function LineTimetableSheet({
                           ]}
                         >
                           <Bell
-                            size={13}
-                            color={isRemSaved ? '#007AFF' : '#64748B'}
-                            fill={isRemSaved ? '#007AFF' : 'transparent'}
+                            size={14}
+                            color={isRemSaved ? LIQUID_COLORS.accent : LIQUID_COLORS.inkMuted}
+                            fill={isRemSaved ? LIQUID_COLORS.accent : 'transparent'}
                           />
                         </Pressable>
                       )}
@@ -2445,7 +2479,7 @@ export const NearbyHubSheet = React.memo(function NearbyHubSheet({
     <View style={styles.sheetHead}>
       {/* Row 1: Title | Mappa / GPS well + Refresh */}
       <View style={styles.sheetTopRow}>
-        <Text style={styles.sheetTitle}>Vicino a te</Text>
+        <Text style={[styles.sheetTitle, fullPage && styles.appleLargeTitle]}>Vicino a te</Text>
         <View style={styles.rowGap5}>
           <View style={styles.compactWell}>
             <Pressable
@@ -2461,7 +2495,7 @@ export const NearbyHubSheet = React.memo(function NearbyHubSheet({
               style={[
                 styles.compactWellSeg,
                 { flexDirection: 'row', gap: 4 },
-                sourceMode === 'gps' && { backgroundColor: '#007AFF' },
+                sourceMode === 'gps' && { backgroundColor: LIQUID_COLORS.accent },
               ]}
             >
               <LocateFixed size={12} color={sourceMode === 'gps' ? '#FFFFFF' : LIQUID_COLORS.inkMuted} />
@@ -2475,12 +2509,24 @@ export const NearbyHubSheet = React.memo(function NearbyHubSheet({
               </Text>
             </Pressable>
           </View>
-          <Pressable onPress={() => void load()} style={styles.iconBtn} accessibilityLabel="Aggiorna">
-            <RefreshCw size={14} color={LIQUID_COLORS.inkSecondary} />
+          <Pressable
+            onPress={() => void load()}
+            style={({ pressed }) => [styles.iconBtn, pressed && { opacity: 0.72 }]}
+            hitSlop={6}
+            accessibilityRole="button"
+            accessibilityLabel="Aggiorna"
+          >
+            <RefreshCw size={15} color={LIQUID_COLORS.inkSecondary} />
           </Pressable>
           {!fullPage && (
-            <Pressable onPress={onClose} style={styles.iconBtn}>
-              <X size={15} color={LIQUID_COLORS.inkSecondary} />
+            <Pressable
+              onPress={onClose}
+              style={({ pressed }) => [styles.iconBtn, pressed && { opacity: 0.72 }]}
+              hitSlop={6}
+              accessibilityRole="button"
+              accessibilityLabel="Chiudi"
+            >
+              <X size={16} color={LIQUID_COLORS.inkSecondary} />
             </Pressable>
           )}
         </View>
@@ -2705,8 +2751,8 @@ export const NearbyHubSheet = React.memo(function NearbyHubSheet({
             {data.bestParking && (
               <View style={styles.webServiceCard}>
                 <View style={styles.webServiceRow}>
-                  <View style={[styles.webServiceIconBox, { backgroundColor: 'rgba(0,122,255,0.12)' }]}>
-                    <ParkingSquare size={18} color="#007AFF" />
+                  <View style={[styles.webServiceIconBox, { backgroundColor: LIQUID_COLORS.accentSoft }]}>
+                    <ParkingSquare size={18} color={LIQUID_COLORS.accent} />
                   </View>
                   <View style={{ flex: 1, minWidth: 0 }}>
                     <View style={styles.rowBetween}>
@@ -3066,7 +3112,7 @@ export const PoiDetailSheet = React.memo(function PoiDetailSheet({
       <ScrollView style={styles.scroll} contentContainerStyle={styles.bodyContent}>
         {poi.kind === 'airport' && (
           <View style={{ gap: 8 }}>
-            {loading && <ActivityIndicator size="small" color="#007AFF" />}
+            {loading && <ActivityIndicator size="small" color={LIQUID_COLORS.accent} />}
             {airportBoard && (
               <>
                 <Text style={styles.sectionTitle}>
@@ -3228,8 +3274,8 @@ const styles = StyleSheet.create({
     gap: 5,
   },
   iconBtn: {
-    width: 32,
-    height: 32,
+    width: 36,
+    height: 36,
     borderRadius: 999,
     backgroundColor: LIQUID_COLORS.well,
     alignItems: 'center',
@@ -3343,29 +3389,26 @@ const styles = StyleSheet.create({
     paddingRight: 10,
   },
   filterPill: {
-    paddingHorizontal: 11,
-    paddingVertical: 6,
+    minHeight: 36,
+    justifyContent: 'center',
+    paddingHorizontal: 14,
+    paddingVertical: 7,
     borderRadius: 999,
     backgroundColor: LIQUID_COLORS.well,
-    borderWidth: 1,
-    borderColor: 'transparent',
+    borderWidth: StyleSheet.hairlineWidth,
+    borderColor: 'rgba(15,23,42,0.08)',
   },
   filterPillActive: {
-    backgroundColor: LIQUID_COLORS.activeSegBg,
-    borderColor: 'rgba(15,23,42,0.08)',
-    shadowColor: '#0F172A',
-    shadowOpacity: 0.08,
-    shadowRadius: 4,
-    shadowOffset: { width: 0, height: 1 },
-    elevation: 2,
+    backgroundColor: LIQUID_COLORS.pillActive,
+    borderColor: LIQUID_COLORS.pillActive,
   },
   filterText: {
-    fontSize: 12,
-    fontWeight: '500',
-    color: LIQUID_COLORS.inkMuted,
+    fontSize: 13,
+    fontWeight: '600',
+    color: LIQUID_COLORS.inkSecondary,
   },
   filterTextActive: {
-    color: LIQUID_COLORS.inkPrimary,
+    color: '#FFFFFF',
     fontWeight: '600',
   },
   sortPill: {
@@ -3467,10 +3510,11 @@ const styles = StyleSheet.create({
     marginTop: 4,
   },
   sectionTitle: {
-    fontSize: 11.5,
-    fontWeight: '700',
+    fontFamily: LIQUID_FONT,
+    fontSize: 13.5,
+    fontWeight: '600',
     color: LIQUID_COLORS.inkMuted,
-    textTransform: 'uppercase',
+    letterSpacing: -0.1,
   },
   legRow: {
     flexDirection: 'row',
@@ -3588,7 +3632,7 @@ const styles = StyleSheet.create({
   },
   // Apple Maps Compact Monochrome Grayscale Styles for TripPlannerSheet
   appleHead: {
-    gap: 8,
+    gap: 10,
   },
   appleTopRow: {
     flexDirection: 'row',
@@ -3597,14 +3641,23 @@ const styles = StyleSheet.create({
   },
   appleTitle: {
     fontFamily: LIQUID_FONT,
-    fontSize: 18,
+    fontSize: 20,
     fontWeight: '700',
     color: LIQUID_COLORS.inkPrimary,
-    letterSpacing: -0.3,
+    letterSpacing: -0.4,
+  },
+  appleLargeTitle: {
+    fontSize: 24,
+    letterSpacing: -0.5,
+  },
+  modePillsScroll: {
+    gap: 8,
+    paddingRight: 10,
+    paddingVertical: 2,
   },
   appleIconBtn: {
-    width: 30,
-    height: 30,
+    width: 36,
+    height: 36,
     borderRadius: 999,
     backgroundColor: LIQUID_COLORS.well,
     alignItems: 'center',
@@ -3614,8 +3667,8 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     backgroundColor: LIQUID_COLORS.well,
-    borderRadius: 12,
-    paddingLeft: 11,
+    borderRadius: 16,
+    paddingLeft: 13,
     paddingRight: 6,
     paddingVertical: 2,
   },
@@ -3626,8 +3679,9 @@ const styles = StyleSheet.create({
   appleRouteRow: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 8,
-    paddingVertical: 7,
+    gap: 9,
+    minHeight: 46,
+    paddingVertical: 10,
   },
   appleHairline: {
     height: StyleSheet.hairlineWidth,
@@ -3650,7 +3704,7 @@ const styles = StyleSheet.create({
   },
   appleRouteText: {
     flex: 1,
-    fontSize: 13,
+    fontSize: 14,
     fontWeight: '600',
     color: LIQUID_COLORS.inkPrimary,
   },
@@ -3659,8 +3713,8 @@ const styles = StyleSheet.create({
     fontWeight: '500',
   },
   appleSwapBtn: {
-    width: 30,
-    height: 30,
+    width: 38,
+    height: 38,
     borderRadius: 999,
     alignItems: 'center',
     justifyContent: 'center',
@@ -3742,41 +3796,44 @@ const styles = StyleSheet.create({
     paddingVertical: 2,
   },
   appleSectionLabel: {
-    fontSize: 11,
-    fontWeight: '700',
-    color: LIQUID_COLORS.inkSubtle,
-    letterSpacing: 0.4,
+    fontFamily: LIQUID_FONT,
+    fontSize: 13,
+    fontWeight: '600',
+    color: LIQUID_COLORS.inkMuted,
+    letterSpacing: -0.1,
   },
   appleSortBtn: {
-    paddingHorizontal: 8,
-    paddingVertical: 3,
-    borderRadius: 7,
+    minHeight: 32,
+    justifyContent: 'center',
+    paddingHorizontal: 10,
+    paddingVertical: 4,
+    borderRadius: 8,
     backgroundColor: LIQUID_COLORS.well,
   },
   appleSortText: {
-    fontSize: 11.5,
+    fontSize: 12.5,
     fontWeight: '600',
     color: LIQUID_COLORS.inkSecondary,
   },
   appleOptionRow: {
     position: 'relative',
     backgroundColor: 'rgba(255,255,255,0.86)',
-    borderRadius: 20,
-    padding: 14,
-    borderWidth: 1,
+    borderRadius: 22,
+    padding: 16,
+    borderWidth: StyleSheet.hairlineWidth,
     borderColor: 'rgba(15,23,42,0.08)',
     shadowColor: '#0F172A',
-    shadowOpacity: 0.05,
+    shadowOpacity: 0.04,
     shadowRadius: 10,
     shadowOffset: { width: 0, height: 2 },
     elevation: 2,
-    gap: 6,
+    gap: 9,
   },
   appleOptionRowActive: {
-    borderColor: 'rgba(0,122,255,0.50)',
+    borderColor: 'rgba(0,102,204,0.45)',
     backgroundColor: 'rgba(255,255,255,0.97)',
-    shadowColor: '#007AFF',
-    shadowOpacity: 0.12,
+    shadowColor: LIQUID_COLORS.accent,
+    shadowOpacity: 0.10,
     shadowRadius: 14,
     shadowOffset: { width: 0, height: 4 },
     elevation: 3,
@@ -3794,18 +3851,18 @@ const styles = StyleSheet.create({
   },
   appleDuration: {
     fontFamily: LIQUID_FONT,
-    fontSize: 18,
+    fontSize: 20,
     fontWeight: '700',
     color: LIQUID_COLORS.inkPrimary,
-    letterSpacing: -0.3,
+    letterSpacing: -0.4,
   },
   appleDurationUnit: {
-    fontSize: 12.5,
+    fontSize: 13,
     fontWeight: '600',
     color: LIQUID_COLORS.inkMuted,
   },
   appleClockRange: {
-    fontSize: 12,
+    fontSize: 13,
     fontWeight: '600',
     color: LIQUID_COLORS.inkMuted,
   },
@@ -4000,13 +4057,15 @@ const styles = StyleSheet.create({
     color: LIQUID_COLORS.inkPrimary,
   },
   pagingBtn: {
-    paddingVertical: 7,
-    borderRadius: 10,
+    minHeight: 44,
+    justifyContent: 'center',
+    paddingVertical: 10,
+    borderRadius: 12,
     backgroundColor: LIQUID_COLORS.well,
     alignItems: 'center',
   },
   pagingBtnText: {
-    fontSize: 12,
+    fontSize: 13,
     fontWeight: '700',
     color: LIQUID_COLORS.inkSecondary,
   },
@@ -4037,14 +4096,16 @@ const styles = StyleSheet.create({
     color: LIQUID_COLORS.inkSecondary,
   },
   detailOpenBtn: {
-    marginTop: 4,
-    paddingVertical: 7,
-    borderRadius: 9,
+    marginTop: 6,
+    minHeight: 44,
+    justifyContent: 'center',
+    paddingVertical: 10,
+    borderRadius: 12,
     backgroundColor: LIQUID_COLORS.well,
     alignItems: 'center',
   },
   detailOpenBtnText: {
-    fontSize: 12,
+    fontSize: 13.5,
     fontWeight: '700',
     color: LIQUID_COLORS.accent,
   },
@@ -4197,8 +4258,8 @@ const styles = StyleSheet.create({
     borderRadius: 4,
   },
   bellIconBtn: {
-    width: 30,
-    height: 30,
+    width: 36,
+    height: 36,
     borderRadius: 999,
     backgroundColor: LIQUID_COLORS.cardGlass,
     borderWidth: 1,
@@ -4331,12 +4392,12 @@ const styles = StyleSheet.create({
   recommendedBar: {
     position: 'absolute',
     left: 0,
-    top: 12,
-    bottom: 12,
+    top: 14,
+    bottom: 14,
     width: 3,
     borderTopRightRadius: 4,
     borderBottomRightRadius: 4,
-    backgroundColor: '#007AFF',
+    backgroundColor: LIQUID_COLORS.accent,
   },
   optionKickerLeft: {
     flex: 1,
@@ -4346,14 +4407,14 @@ const styles = StyleSheet.create({
     gap: 7,
   },
   optionKickerText: {
-    fontSize: 11.5,
+    fontSize: 12,
     fontWeight: '600',
     color: LIQUID_COLORS.inkMuted,
   },
   optionConsigliato: {
-    fontSize: 11.5,
+    fontSize: 12,
     fontWeight: '600',
-    color: '#007AFF',
+    color: LIQUID_COLORS.accent,
   },
   liveInlineWrap: {
     flexDirection: 'row',
@@ -4415,8 +4476,8 @@ const styles = StyleSheet.create({
     borderRadius: 16,
     borderWidth: 1,
     borderColor: 'rgba(15,23,42,0.08)',
-    paddingHorizontal: 12,
-    height: 40,
+    paddingHorizontal: 13,
+    height: 44,
   },
   webWellSegItem: {
     flex: 1,
@@ -4449,17 +4510,18 @@ const styles = StyleSheet.create({
   },
   webGroupCard: {
     backgroundColor: 'rgba(255,255,255,0.86)',
-    borderRadius: 18,
-    borderWidth: 1,
-    borderColor: 'rgba(15,23,42,0.07)',
+    borderRadius: 20,
+    borderWidth: StyleSheet.hairlineWidth,
+    borderColor: 'rgba(15,23,42,0.08)',
     overflow: 'hidden',
   },
   webGroupRow: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: 10,
-    paddingHorizontal: 14,
-    paddingVertical: 11,
+    minHeight: 52,
+    paddingHorizontal: 15,
+    paddingVertical: 13,
   },
   webGroupRowBorder: {
     borderBottomWidth: StyleSheet.hairlineWidth,
@@ -4507,21 +4569,23 @@ const styles = StyleSheet.create({
     gap: 2,
   },
   compactWellSeg: {
-    paddingHorizontal: 8,
-    paddingVertical: 4.5,
-    borderRadius: 9.5,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  compactWellSegLg: {
-    paddingHorizontal: 12,
+    minHeight: 34,
+    paddingHorizontal: 9,
     paddingVertical: 5,
     borderRadius: 9.5,
     alignItems: 'center',
     justifyContent: 'center',
   },
+  compactWellSegLg: {
+    minHeight: 36,
+    paddingHorizontal: 13,
+    paddingVertical: 6,
+    borderRadius: 9.5,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
   compactWellText: {
-    fontSize: 11.5,
+    fontSize: 12,
     fontWeight: '500',
     color: LIQUID_COLORS.inkMuted,
   },
@@ -4530,42 +4594,44 @@ const styles = StyleSheet.create({
     color: LIQUID_COLORS.inkPrimary,
   },
   expandRadiusBtn: {
-    backgroundColor: '#007AFF',
+    minHeight: 40,
+    justifyContent: 'center',
+    backgroundColor: LIQUID_COLORS.accent,
     borderRadius: 999,
-    paddingHorizontal: 16,
-    paddingVertical: 7,
+    paddingHorizontal: 18,
+    paddingVertical: 8,
   },
   expandRadiusBtnText: {
-    fontSize: 12.5,
+    fontSize: 13,
     fontWeight: '600',
     color: '#FFFFFF',
   },
   webStopGroupCard: {
     backgroundColor: 'rgba(255,255,255,0.86)',
-    borderRadius: 18,
-    borderWidth: 1,
-    borderColor: 'rgba(15,23,42,0.07)',
+    borderRadius: 22,
+    borderWidth: StyleSheet.hairlineWidth,
+    borderColor: 'rgba(15,23,42,0.08)',
     overflow: 'hidden',
   },
   webStopHeaderRow: {
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
-    gap: 8,
-    paddingHorizontal: 14,
-    paddingVertical: 12,
+    gap: 10,
+    paddingHorizontal: 15,
+    paddingVertical: 14,
   },
   webStopMainTap: {
     flex: 1,
     minWidth: 0,
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 10,
+    gap: 11,
   },
   webStopIconBox: {
-    width: 32,
-    height: 32,
-    borderRadius: 10,
+    width: 34,
+    height: 34,
+    borderRadius: 11,
     alignItems: 'center',
     justifyContent: 'center',
   },
@@ -4577,21 +4643,21 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
   },
   webStopTitle: {
-    fontSize: 14,
+    fontSize: 15,
     fontWeight: '600',
     color: LIQUID_COLORS.inkPrimary,
   },
   webStopMeta: {
-    fontSize: 12,
+    fontSize: 12.5,
     color: LIQUID_COLORS.inkMuted,
-    marginTop: 1,
+    marginTop: 2,
     fontVariant: ['tabular-nums'],
   },
   webNavCircleBtn: {
-    width: 32,
-    height: 32,
+    width: 38,
+    height: 38,
     borderRadius: 999,
-    backgroundColor: 'rgba(15,23,42,0.055)',
+    backgroundColor: 'rgba(15,23,42,0.06)',
     alignItems: 'center',
     justifyContent: 'center',
   },
@@ -4604,8 +4670,9 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'space-between',
     gap: 8,
-    paddingHorizontal: 14,
-    paddingVertical: 9,
+    minHeight: 44,
+    paddingHorizontal: 15,
+    paddingVertical: 11,
   },
   webArrivalLeft: {
     flex: 1,
@@ -4647,10 +4714,10 @@ const styles = StyleSheet.create({
   },
   webServiceCard: {
     backgroundColor: 'rgba(255,255,255,0.86)',
-    borderRadius: 18,
-    borderWidth: 1,
-    borderColor: 'rgba(15,23,42,0.07)',
-    padding: 14,
+    borderRadius: 22,
+    borderWidth: StyleSheet.hairlineWidth,
+    borderColor: 'rgba(15,23,42,0.08)',
+    padding: 16,
   },
   webServiceRow: {
     flexDirection: 'row',
@@ -4702,10 +4769,10 @@ const styles = StyleSheet.create({
     color: LIQUID_COLORS.inkPrimary,
   },
   webGoCircleBtn: {
-    width: 28,
-    height: 28,
+    width: 34,
+    height: 34,
     borderRadius: 999,
-    backgroundColor: '#007AFF',
+    backgroundColor: LIQUID_COLORS.accent,
     alignItems: 'center',
     justifyContent: 'center',
   },

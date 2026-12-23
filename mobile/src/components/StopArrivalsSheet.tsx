@@ -345,12 +345,24 @@ export const StopArrivalsSheet = React.memo(function StopArrivalsSheet({
             </Text>
           ) : null}
         </View>
-        <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
-          <Pressable onPress={() => void load()} style={styles.closeBtn} hitSlop={8}>
-            <RefreshCw size={14} color={LIQUID_COLORS.inkSecondary} />
+        <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
+          <Pressable
+            onPress={() => void load()}
+            style={({ pressed }) => [styles.closeBtn, pressed && { opacity: 0.72 }]}
+            hitSlop={6}
+            accessibilityRole="button"
+            accessibilityLabel="Aggiorna arrivi"
+          >
+            <RefreshCw size={15} color={LIQUID_COLORS.inkSecondary} />
           </Pressable>
-          <Pressable onPress={onClose} style={styles.closeBtn} hitSlop={10}>
-            <X size={16} color={LIQUID_COLORS.inkSecondary} />
+          <Pressable
+            onPress={onClose}
+            style={({ pressed }) => [styles.closeBtn, pressed && { opacity: 0.72 }]}
+            hitSlop={6}
+            accessibilityRole="button"
+            accessibilityLabel="Chiudi fermata"
+          >
+            <X size={17} color={LIQUID_COLORS.inkSecondary} />
           </Pressable>
         </View>
       </View>
@@ -363,9 +375,15 @@ export const StopArrivalsSheet = React.memo(function StopArrivalsSheet({
       >
         <Pressable
           onPress={() => setIncludeSiblings((v) => !v)}
-          style={[
+          accessibilityRole="button"
+          accessibilityState={{ selected: includeSiblings }}
+          style={({ pressed }) => [
             styles.filterPill,
-            includeSiblings && { backgroundColor: '#007AFF', borderColor: '#007AFF' },
+            includeSiblings && {
+              backgroundColor: LIQUID_COLORS.accent,
+              borderColor: LIQUID_COLORS.accent,
+            },
+            pressed && { opacity: 0.78 },
           ]}
         >
           <Text style={[styles.filterText, includeSiblings && styles.filterTextActive]}>
@@ -505,23 +523,23 @@ const styles = StyleSheet.create({
     gap: 4,
   },
   codeText: {
-    fontSize: 12,
+    fontSize: 13,
     fontWeight: '600',
     color: LIQUID_COLORS.inkMuted,
   },
   closeBtn: {
-    width: 32,
-    height: 32,
+    width: 36,
+    height: 36,
     borderRadius: 999,
     backgroundColor: LIQUID_COLORS.well,
     alignItems: 'center',
     justifyContent: 'center',
   },
   title: {
-    fontSize: 18,
+    fontSize: 20,
     fontWeight: '700',
     color: LIQUID_COLORS.inkPrimary,
-    letterSpacing: -0.3,
+    letterSpacing: -0.4,
   },
   arrivalRowCancelled: {
     opacity: 0.5,
@@ -556,9 +574,9 @@ const styles = StyleSheet.create({
   vaiOuter: {
     height: 44,
     borderRadius: 999,
-    backgroundColor: '#007AFF',
-    shadowColor: '#007AFF',
-    shadowOpacity: 0.28,
+    backgroundColor: LIQUID_COLORS.accent,
+    shadowColor: LIQUID_COLORS.accent,
+    shadowOpacity: 0.24,
     shadowRadius: 10,
     shadowOffset: { width: 0, height: 4 },
     elevation: 6,
@@ -611,24 +629,26 @@ const styles = StyleSheet.create({
     borderColor: '#FDE047',
   },
   filterRow: {
-    gap: 6,
+    gap: 8,
     paddingRight: 10,
     paddingTop: 2,
   },
   filterPill: {
-    paddingHorizontal: 11,
-    paddingVertical: 5,
+    minHeight: 36,
+    justifyContent: 'center',
+    paddingHorizontal: 14,
+    paddingVertical: 7,
     borderRadius: 999,
     backgroundColor: LIQUID_COLORS.well,
-    borderWidth: 1,
-    borderColor: LIQUID_COLORS.borderSubtle,
+    borderWidth: StyleSheet.hairlineWidth,
+    borderColor: 'rgba(15,23,42,0.08)',
   },
   filterPillActive: {
     backgroundColor: LIQUID_COLORS.pillActive,
     borderColor: LIQUID_COLORS.pillActive,
   },
   filterText: {
-    fontSize: 12,
+    fontSize: 13,
     fontWeight: '600',
     color: LIQUID_COLORS.inkSecondary,
   },
@@ -640,8 +660,8 @@ const styles = StyleSheet.create({
     backgroundColor: 'transparent',
   },
   listContent: {
-    paddingHorizontal: 14,
-    paddingVertical: 4,
+    paddingHorizontal: 16,
+    paddingVertical: 6,
     paddingBottom: 28,
   },
   loadingWrap: {
@@ -666,10 +686,11 @@ const styles = StyleSheet.create({
   arrivalRow: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 8,
-    paddingVertical: 10,
+    gap: 10,
+    minHeight: 54,
+    paddingVertical: 13,
     borderBottomWidth: StyleSheet.hairlineWidth,
-    borderBottomColor: LIQUID_COLORS.borderLight,
+    borderBottomColor: 'rgba(15,23,42,0.08)',
   },
   opLogoImg: {
     width: 28,
@@ -678,26 +699,26 @@ const styles = StyleSheet.create({
   arrivalMid: {
     flex: 1,
     minWidth: 0,
-    gap: 2,
+    gap: 3,
   },
   arrivalDest: {
-    fontSize: 13.5,
+    fontSize: 14.5,
     fontWeight: '600',
     color: LIQUID_COLORS.inkPrimary,
   },
   platformTag: {
     alignSelf: 'flex-start',
-    fontSize: 10,
+    fontSize: 11,
     fontWeight: '700',
     color: LIQUID_COLORS.inkSecondary,
     backgroundColor: LIQUID_COLORS.well,
-    paddingHorizontal: 6,
-    paddingVertical: 1.5,
+    paddingHorizontal: 7,
+    paddingVertical: 2,
     borderRadius: 6,
   },
   arrivalRight: {
     alignItems: 'flex-end',
-    gap: 2,
+    gap: 3,
   },
   etaTopRow: {
     flexDirection: 'row',
@@ -708,24 +729,24 @@ const styles = StyleSheet.create({
     width: 7,
     height: 7,
     borderRadius: 999,
-    backgroundColor: '#16A34A',
+    backgroundColor: LIQUID_COLORS.successBright,
   },
   etaMain: {
-    fontSize: 13,
-    fontWeight: '800',
+    fontSize: 14,
+    fontWeight: '700',
     color: LIQUID_COLORS.inkPrimary,
     fontVariant: ['tabular-nums'],
   },
   delayInline: {
-    fontSize: 11.5,
+    fontSize: 12,
     fontWeight: '700',
     fontVariant: ['tabular-nums'],
   },
   delayLate: {
-    color: '#DC2626',
+    color: LIQUID_COLORS.danger,
   },
   delayEarly: {
-    color: '#7C3AED',
+    color: '#6D28D9',
   },
   clockRow: {
     flexDirection: 'row',
@@ -733,13 +754,13 @@ const styles = StyleSheet.create({
     gap: 5,
   },
   clockStruck: {
-    fontSize: 11.5,
+    fontSize: 12,
     color: LIQUID_COLORS.inkSubtle,
     textDecorationLine: 'line-through',
     fontVariant: ['tabular-nums'],
   },
   clockMain: {
-    fontSize: 12,
+    fontSize: 12.5,
     fontWeight: '600',
     color: LIQUID_COLORS.inkMuted,
     fontVariant: ['tabular-nums'],
