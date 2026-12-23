@@ -23,10 +23,10 @@
       "enabled": true
     },
     {
-      "id": "gtt-torino-variazioni",
-      "name": "GTT Torino",
-      "format": "rss",
-      "url": "https://www.gtt.to.it/cms/avvisi/variazioni?format=feed&type=rss",
+      "id": "gtt-torino-gtfsrt-alerts",
+      "name": "GTT Torino Live",
+      "format": "gtfs-rt-alerts",
+      "url": "https://percorsieorari.gtt.to.it/das_gtfsrt/alerts.aspx",
       "feedIds": ["torino-gtt", "torino-metro"],
       "operators": ["gtt"],
       "cities": ["torino"],
@@ -37,7 +37,7 @@
       "id": "gtt-torino-avvisi",
       "name": "GTT Avvisi",
       "format": "rss",
-      "url": "https://www.gtt.to.it/cms/risorse/avvisi?format=feed&type=rss",
+      "url": "https://www.gtt.to.it/cms/avvisi-e-informazioni-di-servizio?format=feed&type=rss",
       "feedIds": ["torino-gtt", "torino-metro"],
       "operators": ["gtt"],
       "cities": ["torino"],

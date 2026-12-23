@@ -14,7 +14,7 @@ describe('InfomobilityService unified parser', () => {
     const ids = cfg.sources.map((s) => s.id);
     expect(ids).toContain('viaggiatreno-news');
     expect(ids).toContain('rfi-infomobilita');
-    expect(ids).toContain('gtt-torino-variazioni');
+    expect(ids).toContain('gtt-torino-gtfsrt-alerts');
     expect(ids).toContain('atac-roma-alerts');
   });
 

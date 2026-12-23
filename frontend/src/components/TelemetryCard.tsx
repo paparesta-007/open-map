@@ -637,7 +637,14 @@ export function TelemetryCard({
                     {/* Clean 1-line status/location metadata row */}
                     {(() => {
                       const anomalyType = route.anomalyType ?? vehicle.meta?.anomalyType;
-                      const officialNotice = route.officialNotice ?? vehicle.meta?.officialNotice;
+                      const rawOfficialNotice = route.officialNotice ?? vehicle.meta?.officialNotice;
+                      const isRedundantDelayNotice = Boolean(
+                        rawOfficialNotice &&
+                          /^(?:in orario|ritardo|anticipo|in ritardo|in anticipo)\b/i.test(
+                            rawOfficialNotice.trim(),
+                          ),
+                      );
+                      const officialNotice = isRedundantDelayNotice ? undefined : rawOfficialNotice;
                       const lastDetectedStopName =
                         route.lastDetectedStopName ?? vehicle.meta?.lastDetectedStopName;
                       const lastDetectedTimeMs =
@@ -1295,7 +1302,11 @@ export function TelemetryCard({
                     rel="noopener noreferrer"
                     title="Apri info treno su ViaggiaTreno"
                     aria-label="Apri info treno su ViaggiaTreno"
-                    className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full text-[#B91C1C] transition hover:bg-rose-500/12 active:scale-95 cursor-pointer"
+                    className={`flex h-9 w-9 shrink-0 items-center justify-center rounded-full transition active:scale-95 cursor-pointer ${
+                      route?.isCancelled || route?.anomalyType || vehicle.meta?.anomalyType
+                        ? 'text-[#B91C1C] hover:bg-rose-500/12'
+                        : 'text-[#15803D] hover:bg-emerald-500/12'
+                    }`}
                   >
                     <Info className="h-4 w-4" />
                   </a>

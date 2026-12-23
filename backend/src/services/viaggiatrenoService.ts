@@ -402,6 +402,14 @@ export class ViaggiatrenoService {
         const text = textRaw.replace(/<[^>]*>/g, '').replace(/\s+/g, ' ').trim();
         if (!text) continue;
 
+        // Drop notices that specifically concern a DIFFERENT train number
+        // (ViaggiaTreno sometimes attaches future timetable notices for e.g. train 26915
+        // to the entire line array, polluting train 26985 with irrelevant alerts).
+        const mentionedTrains = Array.from(text.matchAll(/\btreno\s+(\d{3,6})\b/gi)).map((m) => m[1]);
+        if (mentionedTrains.length > 0 && !mentionedTrains.includes(cleanNum)) {
+          continue;
+        }
+
         const startVal = Number(item.startValidity ?? NaN);
         const endVal = Number(item.endValidity ?? NaN);
         const insertTs = Number(item.insertTimestamp ?? NaN);
