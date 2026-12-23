@@ -775,7 +775,7 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     gap: 8,
-    height: 44,
+    height: 42,
     paddingHorizontal: 14,
   },
   searchInput: {
@@ -810,7 +810,7 @@ const styles = StyleSheet.create({
     fontVariant: ['tabular-nums'],
   },
   layersPill: {
-    height: 44,
+    height: 42,
     paddingHorizontal: 13,
     flexDirection: 'row',
     alignItems: 'center',
@@ -852,7 +852,7 @@ const styles = StyleSheet.create({
   dropdown: {
     maxHeight: 320,
     overflow: 'hidden',
-    backgroundColor: 'rgba(255,255,255,0.97)',
+    backgroundColor: 'rgba(255,255,255,0.92)',
   },
   dropdownHeader: {
     flexDirection: 'row',
@@ -908,11 +908,16 @@ const styles = StyleSheet.create({
     padding: 18,
   },
   modalCard: {
-    backgroundColor: 'rgba(255,255,255,0.97)',
+    backgroundColor: 'rgba(255,255,255,0.94)',
     borderRadius: 24,
     padding: 18,
     borderWidth: 1,
-    borderColor: 'rgba(15,23,42,0.08)',
+    borderColor: 'rgba(255,255,255,0.90)',
+    shadowColor: '#0F172A',
+    shadowOpacity: 0.16,
+    shadowRadius: 24,
+    shadowOffset: { width: 0, height: 8 },
+    elevation: 14,
   },
   modalHeader: {
     flexDirection: 'row',
@@ -956,8 +961,8 @@ const styles = StyleSheet.create({
     borderColor: 'rgba(15,23,42,0.07)',
   },
   pillChoiceActive: {
-    backgroundColor: '#1D1D1F',
-    borderColor: '#1D1D1F',
+    backgroundColor: LIQUID_COLORS.pillActive,
+    borderColor: LIQUID_COLORS.pillActive,
   },
   pillChoiceText: {
     fontSize: 12.5,

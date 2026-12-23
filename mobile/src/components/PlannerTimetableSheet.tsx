@@ -69,6 +69,7 @@ import {
 } from '@livetracking/shared';
 import { API_HTTP_BASE, apiClient } from '../api';
 import { getBundledOperatorIcon } from '../assets/operatorIcons';
+import { LIQUID_COLORS, LIQUID_FONT } from '../theme/liquidGlass';
 import { planTripLocally } from '../utils/localTripPlanner';
 import { CompactLineBadge } from './CompactBadges';
 import { DraggableBottomSheet } from './DraggableBottomSheet';
@@ -1532,11 +1533,11 @@ export function LineTimetableSheet({
         <View style={styles.sheetTitleWrap}>
           {target ? (
             <Pressable onPress={() => onSelectTarget(null)} style={styles.iconBtn}>
-              <ArrowLeft size={14} color="#475569" />
+              <ArrowLeft size={15} color={LIQUID_COLORS.inkSecondary} />
             </Pressable>
           ) : (
-            <View style={[styles.badgeIcon, { backgroundColor: '#CCFBF1' }]}>
-              <Clock size={15} color="#0F766E" />
+            <View style={[styles.badgeIcon, { backgroundColor: LIQUID_COLORS.well }]}>
+              <Clock size={15} color={LIQUID_COLORS.inkPrimary} />
             </View>
           )}
           {target && (
@@ -2097,8 +2098,8 @@ export function NearbyHubSheet({
     <View style={styles.sheetHead}>
       <View style={styles.sheetTopRow}>
         <View style={styles.sheetTitleWrap}>
-          <View style={[styles.badgeIcon, { backgroundColor: '#F3E8FF' }]}>
-            <Compass size={15} color="#7C3AED" />
+          <View style={[styles.badgeIcon, { backgroundColor: LIQUID_COLORS.well }]}>
+            <Compass size={15} color={LIQUID_COLORS.inkPrimary} />
           </View>
           <View>
             <Text style={styles.sheetTitle}>Vicino a te</Text>
@@ -2106,7 +2107,7 @@ export function NearbyHubSheet({
           </View>
         </View>
         <Pressable onPress={onClose} style={styles.iconBtn}>
-          <X size={15} color="#475569" />
+          <X size={15} color={LIQUID_COLORS.inkSecondary} />
         </Pressable>
       </View>
     </View>
@@ -2116,7 +2117,7 @@ export function NearbyHubSheet({
     <DraggableBottomSheet visible={visible} initialSnap="half" onClose={onClose} header={headerNode}>
       <ScrollView style={styles.scroll} contentContainerStyle={styles.bodyContent}>
         {loading && !data ? (
-          <ActivityIndicator size="small" color="#7C3AED" style={{ marginTop: 20 }} />
+          <ActivityIndicator size="small" color={LIQUID_COLORS.accent} style={{ marginTop: 20 }} />
         ) : (
           <View style={{ gap: 8 }}>
             {data?.bestParking && (
@@ -2324,19 +2325,19 @@ export function PoiDetailSheet({
     <View style={styles.sheetHead}>
       <View style={styles.sheetTopRow}>
         <View style={styles.sheetTitleWrap}>
-          <View style={[styles.badgeIcon, { backgroundColor: '#EFF6FF' }]}>
+          <View style={[styles.badgeIcon, { backgroundColor: LIQUID_COLORS.well }]}>
             {poi.kind === 'airport' ? (
-              <Plane size={15} color="#E11D48" />
+              <Plane size={15} color={LIQUID_COLORS.inkPrimary} />
             ) : poi.kind === 'parking' ? (
-              <ParkingSquare size={15} color="#007AFF" />
+              <ParkingSquare size={15} color={LIQUID_COLORS.accent} />
             ) : poi.kind === 'fuel' ? (
-              <Fuel size={15} color="#EA580C" />
+              <Fuel size={15} color={LIQUID_COLORS.inkPrimary} />
             ) : poi.kind === 'micromobility' ? (
-              <Zap size={15} color="#16A34A" />
+              <Zap size={15} color={LIQUID_COLORS.successBright} />
             ) : poi.kind === 'webcam' ? (
-              <Camera size={15} color="#0284C7" />
+              <Camera size={15} color={LIQUID_COLORS.accent} />
             ) : (
-              <Sparkles size={15} color="#007AFF" />
+              <Sparkles size={15} color={LIQUID_COLORS.accent} />
             )}
           </View>
           <View style={{ flex: 1, minWidth: 0 }}>
@@ -2516,20 +2517,23 @@ const styles = StyleSheet.create({
     gap: 8,
   },
   badgeIcon: {
-    width: 28,
-    height: 28,
-    borderRadius: 9,
+    width: 32,
+    height: 32,
+    borderRadius: 999,
     alignItems: 'center',
     justifyContent: 'center',
   },
   sheetTitle: {
-    fontSize: 15,
-    fontWeight: '800',
-    color: '#0F172A',
+    fontFamily: LIQUID_FONT,
+    fontSize: 18,
+    fontWeight: '700',
+    color: LIQUID_COLORS.inkPrimary,
+    letterSpacing: -0.3,
   },
   subtitleSmall: {
-    fontSize: 11.5,
-    color: '#64748B',
+    fontFamily: LIQUID_FONT,
+    fontSize: 12,
+    color: LIQUID_COLORS.inkMuted,
   },
   rowGap5: {
     flexDirection: 'row',
@@ -2537,10 +2541,10 @@ const styles = StyleSheet.create({
     gap: 5,
   },
   iconBtn: {
-    width: 28,
-    height: 28,
+    width: 32,
+    height: 32,
     borderRadius: 999,
-    backgroundColor: '#F1F5F9',
+    backgroundColor: LIQUID_COLORS.well,
     alignItems: 'center',
     justifyContent: 'center',
   },
@@ -2548,14 +2552,14 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     gap: 4,
-    backgroundColor: '#007AFF',
+    backgroundColor: LIQUID_COLORS.accent,
     paddingHorizontal: 10,
     paddingVertical: 6,
     borderRadius: 999,
   },
   goBtnText: {
     fontSize: 12,
-    fontWeight: '800',
+    fontWeight: '700',
     color: '#FFFFFF',
   },
   routeInputsRow: {
@@ -2567,27 +2571,27 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     gap: 5,
-    backgroundColor: '#F8FAFC',
+    backgroundColor: LIQUID_COLORS.cardGlass,
     borderRadius: 10,
     paddingHorizontal: 8,
     paddingVertical: 6,
     borderWidth: 1,
-    borderColor: '#E2E8F0',
+    borderColor: LIQUID_COLORS.borderLight,
   },
   pointPillActive: {
-    borderColor: '#007AFF',
-    backgroundColor: '#EFF6FF',
+    borderColor: LIQUID_COLORS.accent,
+    backgroundColor: LIQUID_COLORS.accentSoft,
   },
   pointTag: {
     fontSize: 10,
-    fontWeight: '800',
-    color: '#64748B',
+    fontWeight: '700',
+    color: LIQUID_COLORS.inkMuted,
   },
   pointText: {
     flex: 1,
     fontSize: 12,
     fontWeight: '700',
-    color: '#0F172A',
+    color: LIQUID_COLORS.inkPrimary,
   },
   scroll: {
     flex: 1,
@@ -2599,11 +2603,11 @@ const styles = StyleSheet.create({
     gap: 8,
   },
   pickerBox: {
-    backgroundColor: '#F8FAFC',
+    backgroundColor: LIQUID_COLORS.cardGlass,
     borderRadius: 14,
     padding: 8,
     borderWidth: 1,
-    borderColor: '#CBD5E1',
+    borderColor: LIQUID_COLORS.borderLight,
     gap: 4,
   },
   searchRow: {
@@ -2615,17 +2619,17 @@ const styles = StyleSheet.create({
     paddingHorizontal: 10,
     paddingVertical: 6,
     borderWidth: 1,
-    borderColor: '#E2E8F0',
+    borderColor: LIQUID_COLORS.borderLight,
   },
   pickerInput: {
     flex: 1,
     fontSize: 13,
-    color: '#0F172A',
+    color: LIQUID_COLORS.inkPrimary,
   },
   linkBlue: {
     fontSize: 12,
     fontWeight: '700',
-    color: '#007AFF',
+    color: LIQUID_COLORS.accent,
   },
   suggestRow: {
     flexDirection: 'row',
@@ -2636,16 +2640,16 @@ const styles = StyleSheet.create({
     backgroundColor: '#FFFFFF',
     borderRadius: 10,
     borderWidth: StyleSheet.hairlineWidth,
-    borderColor: '#E2E8F0',
+    borderColor: LIQUID_COLORS.borderLight,
   },
   suggestTitle: {
     fontSize: 13,
     fontWeight: '700',
-    color: '#0F172A',
+    color: LIQUID_COLORS.inkPrimary,
   },
   suggestSub: {
     fontSize: 11.5,
-    color: '#64748B',
+    color: LIQUID_COLORS.inkMuted,
   },
   chipsScroll: {
     gap: 6,
@@ -2655,15 +2659,15 @@ const styles = StyleSheet.create({
     paddingHorizontal: 10,
     paddingVertical: 5,
     borderRadius: 999,
-    backgroundColor: '#F1F5F9',
+    backgroundColor: LIQUID_COLORS.well,
   },
   filterPillActive: {
-    backgroundColor: '#0F172A',
+    backgroundColor: LIQUID_COLORS.inkPrimary,
   },
   filterText: {
     fontSize: 11.5,
     fontWeight: '700',
-    color: '#475569',
+    color: LIQUID_COLORS.inkMuted,
   },
   filterTextActive: {
     color: '#FFFFFF',
@@ -2672,38 +2676,38 @@ const styles = StyleSheet.create({
     paddingHorizontal: 9,
     paddingVertical: 4,
     borderRadius: 999,
-    backgroundColor: '#F8FAFC',
+    backgroundColor: LIQUID_COLORS.cardGlass,
     borderWidth: 1,
-    borderColor: '#E2E8F0',
+    borderColor: LIQUID_COLORS.borderLight,
   },
   sortPillActive: {
-    borderColor: '#007AFF',
-    backgroundColor: '#EFF6FF',
+    borderColor: LIQUID_COLORS.accent,
+    backgroundColor: LIQUID_COLORS.accentSoft,
   },
   sortText: {
     fontSize: 11,
     fontWeight: '600',
-    color: '#64748B',
+    color: LIQUID_COLORS.inkMuted,
   },
   sortTextActive: {
-    color: '#007AFF',
+    color: LIQUID_COLORS.accent,
     fontWeight: '700',
   },
   emptyText: {
     fontSize: 12.5,
-    color: '#64748B',
+    color: LIQUID_COLORS.inkMuted,
   },
   optionCard: {
-    backgroundColor: '#F8FAFC',
+    backgroundColor: LIQUID_COLORS.cardGlass,
     borderRadius: 14,
     padding: 10,
     borderWidth: 1,
-    borderColor: '#E2E8F0',
+    borderColor: LIQUID_COLORS.borderLight,
     gap: 5,
   },
   optionCardActive: {
-    borderColor: '#007AFF',
-    backgroundColor: '#EFF6FF',
+    borderColor: LIQUID_COLORS.accent,
+    backgroundColor: LIQUID_COLORS.accentSoft,
   },
   optionTop: {
     flexDirection: 'row',
@@ -2721,8 +2725,8 @@ const styles = StyleSheet.create({
   walkBadge: {
     fontSize: 10.5,
     fontWeight: '700',
-    color: '#64748B',
-    backgroundColor: '#E2E8F0',
+    color: LIQUID_COLORS.inkMuted,
+    backgroundColor: LIQUID_COLORS.borderLight,
     paddingHorizontal: 6,
     paddingVertical: 2,
     borderRadius: 6,
@@ -2734,12 +2738,12 @@ const styles = StyleSheet.create({
   },
   miniLineText: {
     fontSize: 11,
-    fontWeight: '800',
+    fontWeight: '700',
   },
   optionDuration: {
     fontSize: 14,
-    fontWeight: '800',
-    color: '#0F172A',
+    fontWeight: '700',
+    color: LIQUID_COLORS.inkPrimary,
   },
   optionBottom: {
     flexDirection: 'row',
@@ -2750,12 +2754,12 @@ const styles = StyleSheet.create({
   optionMeta: {
     flex: 1,
     fontSize: 11.5,
-    color: '#475569',
+    color: LIQUID_COLORS.inkMuted,
     fontWeight: '600',
   },
   safetyTag: {
     fontSize: 10,
-    fontWeight: '800',
+    fontWeight: '700',
     color: '#15803D',
     backgroundColor: '#DCFCE7',
     paddingHorizontal: 6,
@@ -2768,8 +2772,8 @@ const styles = StyleSheet.create({
   },
   sectionTitle: {
     fontSize: 11.5,
-    fontWeight: '800',
-    color: '#475569',
+    fontWeight: '700',
+    color: LIQUID_COLORS.inkMuted,
     textTransform: 'uppercase',
   },
   legRow: {
@@ -2777,7 +2781,7 @@ const styles = StyleSheet.create({
     gap: 8,
     paddingVertical: 6,
     paddingHorizontal: 8,
-    backgroundColor: '#F8FAFC',
+    backgroundColor: LIQUID_COLORS.cardGlass,
     borderRadius: 10,
   },
   legBar: {
@@ -2793,34 +2797,34 @@ const styles = StyleSheet.create({
     flex: 1,
     fontSize: 12.5,
     fontWeight: '700',
-    color: '#0F172A',
+    color: LIQUID_COLORS.inkPrimary,
   },
   legClock: {
     fontSize: 12,
-    fontWeight: '800',
-    color: '#007AFF',
+    fontWeight: '700',
+    color: LIQUID_COLORS.accent,
   },
   legSub: {
     fontSize: 11.5,
-    color: '#64748B',
+    color: LIQUID_COLORS.inkMuted,
   },
   tripChip: {
     paddingHorizontal: 10,
     paddingVertical: 7,
     borderRadius: 10,
-    backgroundColor: '#F8FAFC',
+    backgroundColor: LIQUID_COLORS.cardGlass,
     borderWidth: 1,
-    borderColor: '#E2E8F0',
+    borderColor: LIQUID_COLORS.borderLight,
     minWidth: 74,
   },
   tripChipTime: {
     fontSize: 13.5,
-    fontWeight: '800',
-    color: '#0F172A',
+    fontWeight: '700',
+    color: LIQUID_COLORS.inkPrimary,
   },
   tripChipSub: {
     fontSize: 10,
-    color: '#007AFF',
+    color: LIQUID_COLORS.accent,
     fontWeight: '700',
   },
   stopLineRow: {
@@ -2829,23 +2833,23 @@ const styles = StyleSheet.create({
     gap: 8,
     paddingVertical: 6,
     borderBottomWidth: StyleSheet.hairlineWidth,
-    borderBottomColor: '#E2E8F0',
+    borderBottomColor: LIQUID_COLORS.borderLight,
   },
   stopDotSmall: {
     width: 8,
     height: 8,
     borderRadius: 999,
-    backgroundColor: '#007AFF',
+    backgroundColor: LIQUID_COLORS.accent,
   },
   hubHighlightCard: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: 10,
-    backgroundColor: '#F8FAFC',
+    backgroundColor: LIQUID_COLORS.cardGlass,
     borderRadius: 12,
     padding: 10,
     borderWidth: 1,
-    borderColor: '#E2E8F0',
+    borderColor: LIQUID_COLORS.borderLight,
   },
   priceRow: {
     flexDirection: 'row',
@@ -2853,37 +2857,37 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     paddingVertical: 7,
     paddingHorizontal: 10,
-    backgroundColor: '#F8FAFC',
+    backgroundColor: LIQUID_COLORS.cardGlass,
     borderRadius: 10,
   },
   priceValue: {
     fontSize: 14,
-    fontWeight: '800',
-    color: '#0F172A',
+    fontWeight: '700',
+    color: LIQUID_COLORS.inkPrimary,
   },
   infoBox: {
-    backgroundColor: '#F8FAFC',
+    backgroundColor: LIQUID_COLORS.cardGlass,
     borderRadius: 12,
     padding: 10,
     gap: 3,
     borderWidth: StyleSheet.hairlineWidth,
-    borderColor: '#E2E8F0',
+    borderColor: LIQUID_COLORS.borderLight,
   },
   webcamImg: {
     width: '100%',
     height: 170,
     borderRadius: 12,
-    backgroundColor: '#E2E8F0',
+    backgroundColor: LIQUID_COLORS.borderLight,
   },
   openExternalBtn: {
-    backgroundColor: '#007AFF',
+    backgroundColor: LIQUID_COLORS.accent,
     borderRadius: 12,
     paddingVertical: 10,
     alignItems: 'center',
   },
   openExternalText: {
     color: '#FFFFFF',
-    fontWeight: '800',
+    fontWeight: '700',
     fontSize: 13,
   },
   // Apple Maps Compact Monochrome Grayscale Styles for TripPlannerSheet
@@ -2896,23 +2900,24 @@ const styles = StyleSheet.create({
     justifyContent: 'space-between',
   },
   appleTitle: {
-    fontSize: 17,
+    fontFamily: LIQUID_FONT,
+    fontSize: 18,
     fontWeight: '700',
-    color: '#1C1C1E',
+    color: LIQUID_COLORS.inkPrimary,
     letterSpacing: -0.3,
   },
   appleIconBtn: {
     width: 30,
     height: 30,
     borderRadius: 999,
-    backgroundColor: '#F2F2F7',
+    backgroundColor: LIQUID_COLORS.well,
     alignItems: 'center',
     justifyContent: 'center',
   },
   appleRouteCard: {
     flexDirection: 'row',
     alignItems: 'center',
-    backgroundColor: '#F2F2F7',
+    backgroundColor: LIQUID_COLORS.well,
     borderRadius: 12,
     paddingLeft: 11,
     paddingRight: 6,
@@ -2930,7 +2935,7 @@ const styles = StyleSheet.create({
   },
   appleHairline: {
     height: StyleSheet.hairlineWidth,
-    backgroundColor: '#D1D1D6',
+    backgroundColor: LIQUID_COLORS.borderLight,
     marginLeft: 16,
   },
   dotOrigin: {
@@ -2938,23 +2943,23 @@ const styles = StyleSheet.create({
     height: 8,
     borderRadius: 999,
     borderWidth: 2,
-    borderColor: '#007AFF',
+    borderColor: LIQUID_COLORS.accent,
     backgroundColor: '#FFFFFF',
   },
   dotDest: {
     width: 8,
     height: 8,
     borderRadius: 999,
-    backgroundColor: '#1C1C1E',
+    backgroundColor: LIQUID_COLORS.inkPrimary,
   },
   appleRouteText: {
     flex: 1,
     fontSize: 13,
     fontWeight: '600',
-    color: '#1C1C1E',
+    color: LIQUID_COLORS.inkPrimary,
   },
   appleRoutePlaceholder: {
-    color: '#8E8E93',
+    color: LIQUID_COLORS.inkSubtle,
     fontWeight: '500',
   },
   appleSwapBtn: {
@@ -2966,7 +2971,7 @@ const styles = StyleSheet.create({
   },
   appleSegmented: {
     flexDirection: 'row',
-    backgroundColor: '#F2F2F7',
+    backgroundColor: LIQUID_COLORS.well,
     borderRadius: 9,
     padding: 2,
   },
@@ -2980,15 +2985,15 @@ const styles = StyleSheet.create({
   appleSegItemActive: {
     backgroundColor: '#FFFFFF',
     borderWidth: StyleSheet.hairlineWidth,
-    borderColor: '#E5E5EA',
+    borderColor: LIQUID_COLORS.borderLight,
   },
   appleSegText: {
     fontSize: 11.5,
     fontWeight: '600',
-    color: '#636366',
+    color: LIQUID_COLORS.inkMuted,
   },
   appleSegTextActive: {
-    color: '#1C1C1E',
+    color: LIQUID_COLORS.inkPrimary,
     fontWeight: '700',
   },
   appleBodyContent: {
@@ -3001,7 +3006,7 @@ const styles = StyleSheet.create({
     backgroundColor: '#FFFFFF',
     borderRadius: 12,
     borderWidth: 1,
-    borderColor: '#E5E5EA',
+    borderColor: LIQUID_COLORS.borderLight,
     overflow: 'hidden',
   },
   appleSearchRow: {
@@ -3010,17 +3015,17 @@ const styles = StyleSheet.create({
     gap: 8,
     paddingHorizontal: 11,
     paddingVertical: 8,
-    backgroundColor: '#F2F2F7',
+    backgroundColor: LIQUID_COLORS.well,
   },
   appleSearchInput: {
     flex: 1,
     fontSize: 13.5,
-    color: '#1C1C1E',
+    color: LIQUID_COLORS.inkPrimary,
   },
   appleActionText: {
     fontSize: 13,
     fontWeight: '600',
-    color: '#007AFF',
+    color: LIQUID_COLORS.accent,
   },
   appleSuggestRow: {
     flexDirection: 'row',
@@ -3029,7 +3034,7 @@ const styles = StyleSheet.create({
     paddingHorizontal: 11,
     paddingVertical: 8,
     borderTopWidth: StyleSheet.hairlineWidth,
-    borderTopColor: '#E5E5EA',
+    borderTopColor: LIQUID_COLORS.borderLight,
   },
   appleSectionBar: {
     flexDirection: 'row',
@@ -3040,30 +3045,30 @@ const styles = StyleSheet.create({
   appleSectionLabel: {
     fontSize: 11,
     fontWeight: '700',
-    color: '#8E8E93',
+    color: LIQUID_COLORS.inkSubtle,
     letterSpacing: 0.4,
   },
   appleSortBtn: {
     paddingHorizontal: 8,
     paddingVertical: 3,
     borderRadius: 7,
-    backgroundColor: '#F2F2F7',
+    backgroundColor: LIQUID_COLORS.well,
   },
   appleSortText: {
     fontSize: 11.5,
     fontWeight: '600',
-    color: '#3A3A3C',
+    color: LIQUID_COLORS.inkSecondary,
   },
   appleOptionRow: {
     backgroundColor: '#FFFFFF',
     borderRadius: 12,
     padding: 11,
     borderWidth: 1,
-    borderColor: '#E5E5EA',
+    borderColor: LIQUID_COLORS.borderLight,
     gap: 6,
   },
   appleOptionRowActive: {
-    borderColor: '#1C1C1E',
+    borderColor: LIQUID_COLORS.inkPrimary,
     borderWidth: 1.5,
   },
   appleOptionTop: {
@@ -3078,31 +3083,32 @@ const styles = StyleSheet.create({
     gap: 8,
   },
   appleDuration: {
-    fontSize: 17,
-    fontWeight: '800',
-    color: '#1C1C1E',
+    fontFamily: LIQUID_FONT,
+    fontSize: 18,
+    fontWeight: '700',
+    color: LIQUID_COLORS.inkPrimary,
     letterSpacing: -0.3,
   },
   appleDurationUnit: {
     fontSize: 12.5,
     fontWeight: '600',
-    color: '#636366',
+    color: LIQUID_COLORS.inkMuted,
   },
   appleClockRange: {
     fontSize: 12,
     fontWeight: '600',
-    color: '#636366',
+    color: LIQUID_COLORS.inkMuted,
   },
   appleMetaRight: {
     fontSize: 11.5,
     fontWeight: '600',
-    color: '#8E8E93',
+    color: LIQUID_COLORS.inkSubtle,
   },
   appleWalkPill: {
     fontSize: 11,
     fontWeight: '600',
-    color: '#636366',
-    backgroundColor: '#F2F2F7',
+    color: LIQUID_COLORS.inkMuted,
+    backgroundColor: LIQUID_COLORS.well,
     paddingHorizontal: 7,
     paddingVertical: 2,
     borderRadius: 6,
@@ -3111,7 +3117,7 @@ const styles = StyleSheet.create({
     marginTop: 4,
     paddingTop: 8,
     borderTopWidth: StyleSheet.hairlineWidth,
-    borderTopColor: '#E5E5EA',
+    borderTopColor: LIQUID_COLORS.borderLight,
     gap: 7,
   },
   appleStepRow: {
@@ -3127,21 +3133,21 @@ const styles = StyleSheet.create({
     flex: 1,
     fontSize: 12.5,
     fontWeight: '600',
-    color: '#1C1C1E',
+    color: LIQUID_COLORS.inkPrimary,
   },
   appleStepTime: {
     fontSize: 12,
     fontWeight: '700',
-    color: '#1C1C1E',
+    color: LIQUID_COLORS.inkPrimary,
   },
   applePrimaryText: {
     fontSize: 13,
     fontWeight: '600',
-    color: '#1C1C1E',
+    color: LIQUID_COLORS.inkPrimary,
   },
   appleSecondaryText: {
     fontSize: 11.5,
-    color: '#636366',
+    color: LIQUID_COLORS.inkMuted,
   },
   waitBadge: {
     borderRadius: 999,
@@ -3167,7 +3173,7 @@ const styles = StyleSheet.create({
     gap: 5,
   },
   toastBanner: {
-    backgroundColor: '#1C1C1E',
+    backgroundColor: LIQUID_COLORS.inkPrimary,
     borderRadius: 10,
     paddingHorizontal: 12,
     paddingVertical: 7,
@@ -3185,7 +3191,7 @@ const styles = StyleSheet.create({
     paddingHorizontal: 11,
     paddingVertical: 7,
     borderTopWidth: StyleSheet.hairlineWidth,
-    borderTopColor: '#E5E5EA',
+    borderTopColor: LIQUID_COLORS.borderLight,
   },
   quickActionChip: {
     flexDirection: 'row',
@@ -3194,21 +3200,21 @@ const styles = StyleSheet.create({
     paddingHorizontal: 9,
     paddingVertical: 5,
     borderRadius: 999,
-    backgroundColor: '#F2F2F7',
+    backgroundColor: LIQUID_COLORS.well,
     borderWidth: 1,
-    borderColor: '#E5E5EA',
+    borderColor: LIQUID_COLORS.borderLight,
   },
   quickActionChipText: {
     fontSize: 11.5,
     fontWeight: '600',
-    color: '#1C1C1E',
+    color: LIQUID_COLORS.inkPrimary,
   },
   timingBox: {
-    backgroundColor: '#F8FAFC',
+    backgroundColor: LIQUID_COLORS.cardGlass,
     borderRadius: 12,
     padding: 6,
     borderWidth: StyleSheet.hairlineWidth,
-    borderColor: '#E2E8F0',
+    borderColor: LIQUID_COLORS.borderLight,
   },
   timingRow: {
     flexDirection: 'row',
@@ -3221,17 +3227,17 @@ const styles = StyleSheet.create({
     borderRadius: 8,
     backgroundColor: '#FFFFFF',
     borderWidth: 1,
-    borderColor: '#E2E8F0',
+    borderColor: LIQUID_COLORS.borderLight,
     alignItems: 'center',
   },
   dayPillActive: {
-    backgroundColor: '#1C1C1E',
-    borderColor: '#1C1C1E',
+    backgroundColor: LIQUID_COLORS.inkPrimary,
+    borderColor: LIQUID_COLORS.inkPrimary,
   },
   dayPillText: {
     fontSize: 11.5,
     fontWeight: '600',
-    color: '#475569',
+    color: LIQUID_COLORS.inkMuted,
   },
   dayPillTextActive: {
     color: '#FFFFFF',
@@ -3242,12 +3248,12 @@ const styles = StyleSheet.create({
     borderRadius: 8,
     backgroundColor: '#FFFFFF',
     borderWidth: 1,
-    borderColor: '#E2E8F0',
+    borderColor: LIQUID_COLORS.borderLight,
   },
   stepTimeText: {
     fontSize: 11.5,
     fontWeight: '700',
-    color: '#334155',
+    color: LIQUID_COLORS.inkSecondary,
   },
   timeField: {
     flex: 1,
@@ -3257,10 +3263,10 @@ const styles = StyleSheet.create({
     borderRadius: 8,
     backgroundColor: '#FFFFFF',
     borderWidth: 1,
-    borderColor: '#CBD5E1',
+    borderColor: LIQUID_COLORS.borderLight,
     fontSize: 13.5,
-    fontWeight: '800',
-    color: '#0F172A',
+    fontWeight: '700',
+    color: LIQUID_COLORS.inkPrimary,
     fontVariant: ['tabular-nums'],
   },
   shortcutCard: {
@@ -3271,25 +3277,25 @@ const styles = StyleSheet.create({
     paddingHorizontal: 11,
     paddingVertical: 9,
     borderRadius: 11,
-    backgroundColor: '#F8FAFC',
+    backgroundColor: LIQUID_COLORS.cardGlass,
     borderWidth: 1,
-    borderColor: '#E2E8F0',
+    borderColor: LIQUID_COLORS.borderLight,
   },
   shortcutCardText: {
     fontSize: 13,
     fontWeight: '700',
-    color: '#0F172A',
+    color: LIQUID_COLORS.inkPrimary,
   },
   pagingBtn: {
     paddingVertical: 7,
     borderRadius: 10,
-    backgroundColor: '#F1F5F9',
+    backgroundColor: LIQUID_COLORS.well,
     alignItems: 'center',
   },
   pagingBtnText: {
     fontSize: 12,
     fontWeight: '700',
-    color: '#334155',
+    color: LIQUID_COLORS.inkSecondary,
   },
   safetyPill: {
     borderRadius: 999,
@@ -3306,44 +3312,44 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     gap: 4,
     borderRadius: 999,
-    backgroundColor: '#F1F5F9',
+    backgroundColor: LIQUID_COLORS.well,
     borderWidth: 1,
-    borderColor: '#E2E8F0',
+    borderColor: LIQUID_COLORS.borderLight,
     paddingHorizontal: 7,
     paddingVertical: 2,
   },
   infoMiniChipText: {
     fontSize: 10.5,
     fontWeight: '700',
-    color: '#334155',
+    color: LIQUID_COLORS.inkSecondary,
   },
   detailOpenBtn: {
     marginTop: 4,
     paddingVertical: 7,
     borderRadius: 9,
-    backgroundColor: '#F2F2F7',
+    backgroundColor: LIQUID_COLORS.well,
     alignItems: 'center',
   },
   detailOpenBtnText: {
     fontSize: 12,
     fontWeight: '700',
-    color: '#007AFF',
+    color: LIQUID_COLORS.accent,
   },
   detailHeroCard: {
-    backgroundColor: '#F8FAFC',
+    backgroundColor: LIQUID_COLORS.cardGlass,
     borderRadius: 14,
     padding: 12,
     borderWidth: 1,
-    borderColor: '#E2E8F0',
+    borderColor: LIQUID_COLORS.borderLight,
   },
   detailHeroRoute: {
     fontSize: 14.5,
-    fontWeight: '800',
-    color: '#0F172A',
+    fontWeight: '700',
+    color: LIQUID_COLORS.inkPrimary,
   },
   detailHeroSub: {
     fontSize: 12,
-    color: '#64748B',
+    color: LIQUID_COLORS.inkMuted,
     marginTop: 2,
   },
   detailTimelineWrap: {
@@ -3356,7 +3362,7 @@ const styles = StyleSheet.create({
     borderRadius: 12,
     padding: 10,
     borderWidth: 1,
-    borderColor: '#E2E8F0',
+    borderColor: LIQUID_COLORS.borderLight,
   },
   detailLegBar: {
     width: 4,
@@ -3366,7 +3372,7 @@ const styles = StyleSheet.create({
     flex: 1,
     fontSize: 13,
     fontWeight: '700',
-    color: '#0F172A',
+    color: LIQUID_COLORS.inkPrimary,
   },
   liveTapHint: {
     fontSize: 11,
@@ -3382,20 +3388,20 @@ const styles = StyleSheet.create({
     paddingHorizontal: 9,
     paddingVertical: 6,
     borderRadius: 9,
-    backgroundColor: '#F1F5F9',
+    backgroundColor: LIQUID_COLORS.well,
     borderWidth: StyleSheet.hairlineWidth,
-    borderColor: '#CBD5E1',
+    borderColor: LIQUID_COLORS.borderLight,
     maxWidth: '62%',
   },
   depStopText: {
     flex: 1,
     fontSize: 11.5,
     fontWeight: '600',
-    color: '#334155',
+    color: LIQUID_COLORS.inkSecondary,
   },
   prossimeToggle: {
     flexDirection: 'row',
-    backgroundColor: '#F1F5F9',
+    backgroundColor: LIQUID_COLORS.well,
     borderRadius: 8,
     padding: 2,
   },
@@ -3410,10 +3416,10 @@ const styles = StyleSheet.create({
   prossimeText: {
     fontSize: 11.5,
     fontWeight: '600',
-    color: '#64748B',
+    color: LIQUID_COLORS.inkMuted,
   },
   prossimeTextActive: {
-    color: '#0F172A',
+    color: LIQUID_COLORS.inkPrimary,
     fontWeight: '700',
   },
   verticalTripRow: {
@@ -3425,7 +3431,7 @@ const styles = StyleSheet.create({
     borderRadius: 11,
     backgroundColor: '#FFFFFF',
     borderWidth: 1,
-    borderColor: '#E2E8F0',
+    borderColor: LIQUID_COLORS.borderLight,
   },
   verticalTripRowLive: {
     borderColor: '#86EFAC',
@@ -3438,36 +3444,36 @@ const styles = StyleSheet.create({
   },
   verticalTripClock: {
     fontSize: 15,
-    fontWeight: '800',
-    color: '#0F172A',
+    fontWeight: '700',
+    color: LIQUID_COLORS.inkPrimary,
     fontVariant: ['tabular-nums'],
     minWidth: 46,
   },
   ttLiveText: {
     fontSize: 10.5,
-    fontWeight: '800',
+    fontWeight: '700',
     color: '#15803D',
   },
   ttSchedText: {
     fontSize: 10.5,
     fontWeight: '600',
-    color: '#64748B',
+    color: LIQUID_COLORS.inkMuted,
   },
   ttCancelledText: {
     fontSize: 10.5,
-    fontWeight: '800',
+    fontWeight: '700',
     color: '#DC2626',
   },
   ttDelayBadge: {
     fontSize: 10.5,
-    fontWeight: '800',
+    fontWeight: '700',
     fontVariant: ['tabular-nums'],
   },
   ttPlatformText: {
     fontSize: 10,
     fontWeight: '700',
-    color: '#0F766E',
-    backgroundColor: '#CCFBF1',
+    color: LIQUID_COLORS.inkSecondary,
+    backgroundColor: LIQUID_COLORS.well,
     paddingHorizontal: 5,
     paddingVertical: 1,
     borderRadius: 4,
@@ -3476,9 +3482,9 @@ const styles = StyleSheet.create({
     width: 30,
     height: 30,
     borderRadius: 999,
-    backgroundColor: '#F8FAFC',
+    backgroundColor: LIQUID_COLORS.cardGlass,
     borderWidth: 1,
-    borderColor: '#E2E8F0',
+    borderColor: LIQUID_COLORS.borderLight,
     alignItems: 'center',
     justifyContent: 'center',
   },
@@ -3527,7 +3533,7 @@ const styles = StyleSheet.create({
   },
   nearbyArrText: {
     fontSize: 10.5,
-    fontWeight: '800',
+    fontWeight: '700',
     fontVariant: ['tabular-nums'],
   },
 });

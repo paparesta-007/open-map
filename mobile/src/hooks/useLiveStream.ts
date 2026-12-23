@@ -64,8 +64,64 @@ const DEFAULT_STATS: StoreStats = {
 };
 
 const MAX_MOBILE_MARKERS = 250;
-const MAX_MOBILE_STOPS = 120;
+const MAX_MOBILE_STOPS = 55;
 const DELTA_FLUSH_THROTTLE_MS = 250;
+
+function getMobileStopScore(stop: MapStopPin): number {
+  switch (stop.vehicleType) {
+    case 'train':
+      return 400;
+    case 'metro':
+      return 300;
+    case 'tram':
+      return 200;
+    case 'bus':
+      return 100;
+    default:
+      return 50;
+  }
+}
+
+function thinStopsForMobile(
+  rawStops: MapStopPin[],
+  bounds: BoundingBox,
+  zoom: number,
+): MapStopPin[] {
+  if (rawStops.length === 0) return [];
+  const cLat = (bounds.minLat + bounds.maxLat) / 2;
+  const cLon = (bounds.minLon + bounds.maxLon) / 2;
+
+  const ranked = [...rawStops].sort((a, b) => {
+    const scoreDiff = getMobileStopScore(b) - getMobileStopScore(a);
+    if (scoreDiff !== 0) return scoreDiff;
+    const da = Math.hypot(a.lat - cLat, a.lon - cLon);
+    const db = Math.hypot(b.lat - cLat, b.lon - cLon);
+    return da - db || a.stopId.localeCompare(b.stopId);
+  });
+
+  if (zoom >= 16.0) {
+    return ranked.slice(0, MAX_MOBILE_STOPS);
+  }
+
+  const gridZoom = Math.max(10, Math.floor(zoom));
+  const worldPx = 512 * Math.pow(2, gridZoom);
+  const cellPx = zoom < 14.5 ? 92 : 76;
+  const takenCells = new Set<string>();
+  const out: MapStopPin[] = [];
+
+  for (const s of ranked) {
+    const wx = ((s.lon + 180) / 360) * worldPx;
+    const latRad = (Math.max(-85, Math.min(85, s.lat)) * Math.PI) / 180;
+    const wy =
+      ((1 - Math.log(Math.tan(latRad) + 1 / Math.cos(latRad)) / Math.PI) / 2) * worldPx;
+    const key = `${Math.floor(wx / cellPx)},${Math.floor(wy / cellPx)}`;
+    if (takenCells.has(key)) continue;
+    takenCells.add(key);
+    out.push(s);
+    if (out.length >= MAX_MOBILE_STOPS) break;
+  }
+  return out;
+}
 
 function spatialSubsample(
   list: VehicleRecord[],
@@ -210,6 +266,9 @@ export function useLiveStream({
     }
   }, [flushVisibleVehicles]);
 
+  const scheduleDeltaFlushRef = useRef<() => void>(() => {});
+  scheduleDeltaFlushRef.current = scheduleDeltaFlush;
+
   useEffect(() => {
     let closed = false;
     let reconnectTimer: ReturnType<typeof setTimeout> | null = null;
@@ -250,7 +309,7 @@ export function useLiveStream({
             }
             rawMapRef.current = nextMap;
             if (msg.stats) latestStatsRef.current = msg.stats;
-            scheduleDeltaFlush();
+            scheduleDeltaFlushRef.current();
           } else if (msg.type === 'delta') {
             const map = rawMapRef.current;
             for (const id of msg.removed ?? []) {
@@ -260,7 +319,7 @@ export function useLiveStream({
               map.set(v.id, v);
             }
             if (msg.stats) latestStatsRef.current = msg.stats;
-            scheduleDeltaFlush();
+            scheduleDeltaFlushRef.current();
           }
         } catch {
           // Ignore malformed WS frame
@@ -332,26 +391,20 @@ export function useLiveStream({
     return () => clearTimeout(timer);
   }, [bounds, zoom]);
 
-  // Fetch stops in bounds at medium/high zoom (instant on first load, 100ms debounce on pan)
+  // Fetch stops with web-parity zoom hierarchy & deterministic grid thinning so mobile maps never flood.
   useEffect(() => {
-    if (zoom < 12.2) {
+    if (zoom < 11.2) {
       setStops([]);
       return;
     }
+    const onlyTrainStations = zoom < 14.0;
     const ctrl = new AbortController();
     const delay = initialStopsFetchedRef.current ? 100 : 0;
     const timer = setTimeout(async () => {
       try {
-        const res = await apiClient.getStopsInBounds(bounds, false, ctrl.signal);
+        const res = await apiClient.getStopsInBounds(bounds, onlyTrainStations, ctrl.signal);
         initialStopsFetchedRef.current = true;
-        const cLat = (bounds.minLat + bounds.maxLat) / 2;
-        const cLon = (bounds.minLon + bounds.maxLon) / 2;
-        const sorted = [...(res.stops ?? [])].sort(
-          (a, b) =>
-            Math.hypot(a.lat - cLat, a.lon - cLon) -
-            Math.hypot(b.lat - cLat, b.lon - cLon),
-        );
-        setStops(sorted.slice(0, MAX_MOBILE_STOPS));
+        setStops(thinStopsForMobile(res.stops ?? [], bounds, zoom));
       } catch {
         // Abort or transient error
       }

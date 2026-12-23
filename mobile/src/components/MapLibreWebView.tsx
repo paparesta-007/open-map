@@ -790,14 +790,15 @@ function buildMapLibreHtml(
       map.addSource('stops-src', { type: 'geojson', data: { type: 'FeatureCollection', features: [] }, maxzoom: 14, buffer: 32 });
       // Add labels BEFORE icons so stop icons always sit above labels and are never hidden by text collision.
       map.addLayer({
-        id: 'stops-labels-layer',
+        id: 'stops-rail-labels-layer',
         type: 'symbol',
         source: 'stops-src',
-        minzoom: 13.2,
+        minzoom: 12.8,
+        filter: ['==', ['get', 'vehicleType'], 'train'],
         layout: {
           'text-field': ['get', 'stopLabel'],
           'text-font': ['Noto Sans Bold'],
-          'text-size': ['interpolate', ['linear'], ['zoom'], 13.2, 10.0, 16.5, 11.6],
+          'text-size': ['interpolate', ['linear'], ['zoom'], 12.8, 10.2, 16.0, 11.8],
           'text-offset': [0, 1.45],
           'text-anchor': 'top',
           'text-max-width': 9.5,
@@ -807,7 +808,31 @@ function buildMapLibreHtml(
           'symbol-sort-key': ['get', 'sortKey']
         },
         paint: {
-          'text-color': '#171717',
+          'text-color': '#1D1D1F',
+          'text-halo-color': 'rgba(255,255,255,0.95)',
+          'text-halo-width': 2.0
+        }
+      });
+      map.addLayer({
+        id: 'stops-labels-layer',
+        type: 'symbol',
+        source: 'stops-src',
+        minzoom: 15.2,
+        filter: ['!=', ['get', 'vehicleType'], 'train'],
+        layout: {
+          'text-field': ['get', 'stopLabel'],
+          'text-font': ['Noto Sans Bold'],
+          'text-size': ['interpolate', ['linear'], ['zoom'], 15.2, 10.0, 17.0, 11.4],
+          'text-offset': [0, 1.45],
+          'text-anchor': 'top',
+          'text-max-width': 9.5,
+          'text-padding': 4,
+          'text-optional': true,
+          'text-allow-overlap': false,
+          'symbol-sort-key': ['get', 'sortKey']
+        },
+        paint: {
+          'text-color': '#1D1D1F',
           'text-halo-color': 'rgba(255,255,255,0.95)',
           'text-halo-width': 2.0
         }
@@ -816,11 +841,11 @@ function buildMapLibreHtml(
         id: 'stops-layer',
         type: 'symbol',
         source: 'stops-src',
-        minzoom: 12.2,
+        minzoom: 11.2,
         layout: {
           'icon-image': ['get', 'stopIcon'],
           'icon-anchor': 'center',
-          'icon-size': ['interpolate', ['linear'], ['zoom'], 12.2, 0.625, 14.0, 0.6875, 15.5, 0.75],
+          'icon-size': ['interpolate', ['linear'], ['zoom'], 11.2, 0.56, 14.2, 0.64, 16.0, 0.72],
           'icon-allow-overlap': true,
           'icon-ignore-placement': true,
           'icon-padding': 2,
@@ -908,14 +933,30 @@ function buildMapLibreHtml(
 
     if (!map.getSource('vehicles-src')) {
       map.addSource('vehicles-src', { type: 'geojson', data: { type: 'FeatureCollection', features: [] }, maxzoom: 14, buffer: 32 });
+      // Split into two layers because MapLibre v5 icon-rotation-alignment is a constant (not data-driven).
       map.addLayer({
         id: 'vehicles-layer',
         type: 'symbol',
         source: 'vehicles-src',
+        filter: ['!=', ['get', 'isDir'], true],
+        layout: {
+          'icon-image': ['get', 'icon'],
+          'icon-rotation-alignment': 'viewport',
+          'icon-allow-overlap': true,
+          'icon-ignore-placement': true,
+          'symbol-sort-key': ['get', 'sortKey']
+        }
+      });
+      map.addLayer({
+        id: 'vehicles-dir-layer',
+        type: 'symbol',
+        source: 'vehicles-src',
+        filter: ['==', ['get', 'isDir'], true],
         layout: {
           'icon-image': ['get', 'icon'],
           'icon-rotate': ['get', 'rotate'],
-          'icon-rotation-alignment': ['case', ['==', ['get', 'isDir'], true], 'map', 'viewport'],
+          'icon-rotation-alignment': 'map',
+          'icon-pitch-alignment': 'map',
           'icon-allow-overlap': true,
           'icon-ignore-placement': true,
           'symbol-sort-key': ['get', 'sortKey']
@@ -1187,14 +1228,14 @@ function buildMapLibreHtml(
 
   map.on('load', function() {
     mapReady = true;
-    suppressBaseTransitPois();
-    ensureSourcesAndLayers();
-    if (pendingQueue.mapStyle !== null) { setMapStyle(pendingQueue.mapStyle); pendingQueue.mapStyle = null; }
-    if (pendingQueue.polylines !== null) { setPolylines(pendingQueue.polylines); pendingQueue.polylines = null; }
-    if (pendingQueue.stops !== null) { setStops(pendingQueue.stops); pendingQueue.stops = null; }
-    if (pendingQueue.pois !== null) { setPois(pendingQueue.pois); pendingQueue.pois = null; }
-    if (pendingQueue.vehicles !== null) { setVehicles(pendingQueue.vehicles); pendingQueue.vehicles = null; }
-    if (pendingQueue.selectedPlace !== null) { setSelectedPlace(pendingQueue.selectedPlace); pendingQueue.selectedPlace = null; }
+    try { suppressBaseTransitPois(); } catch (e) {}
+    try { ensureSourcesAndLayers(); } catch (e) {}
+    try { if (pendingQueue.mapStyle !== null) { setMapStyle(pendingQueue.mapStyle); pendingQueue.mapStyle = null; } } catch (e) {}
+    try { if (pendingQueue.polylines !== null) { setPolylines(pendingQueue.polylines); pendingQueue.polylines = null; } } catch (e) {}
+    try { if (pendingQueue.stops !== null) { setStops(pendingQueue.stops); pendingQueue.stops = null; } } catch (e) {}
+    try { if (pendingQueue.pois !== null) { setPois(pendingQueue.pois); pendingQueue.pois = null; } } catch (e) {}
+    try { if (pendingQueue.vehicles !== null) { setVehicles(pendingQueue.vehicles); pendingQueue.vehicles = null; } } catch (e) {}
+    try { if (pendingQueue.selectedPlace !== null) { setSelectedPlace(pendingQueue.selectedPlace); pendingQueue.selectedPlace = null; } } catch (e) {}
     emitRegion();
     post({ type: 'ready' });
   });
@@ -1205,7 +1246,10 @@ function buildMapLibreHtml(
     var pt = e.point;
     var box = [[pt.x - 14, pt.y - 14], [pt.x + 14, pt.y + 14]];
 
-    var vHits = map.getLayer('vehicles-layer') ? map.queryRenderedFeatures(box, { layers: ['vehicles-layer'] }) : [];
+    var vehicleLayers = [];
+    if (map.getLayer('vehicles-layer')) vehicleLayers.push('vehicles-layer');
+    if (map.getLayer('vehicles-dir-layer')) vehicleLayers.push('vehicles-dir-layer');
+    var vHits = vehicleLayers.length > 0 ? map.queryRenderedFeatures(box, { layers: vehicleLayers }) : [];
     if (vHits.length > 0) {
       post({ type: 'tapVehicle', id: vHits[0].properties.id });
       return;
@@ -1213,6 +1257,7 @@ function buildMapLibreHtml(
 
     var stopLayers = [];
     if (map.getLayer('stops-layer')) stopLayers.push('stops-layer');
+    if (map.getLayer('stops-rail-labels-layer')) stopLayers.push('stops-rail-labels-layer');
     if (map.getLayer('stops-labels-layer')) stopLayers.push('stops-labels-layer');
     var sHits = stopLayers.length > 0 ? map.queryRenderedFeatures(box, { layers: stopLayers }) : [];
     if (sHits.length > 0) {

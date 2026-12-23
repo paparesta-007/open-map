@@ -22,7 +22,7 @@ import {
 } from '@livetracking/shared';
 import { apiClient } from '../api';
 import { getBundledOperatorIcon } from '../assets/operatorIcons';
-import { LIQUID_COLORS } from '../theme/liquidGlass';
+import { LIQUID_COLORS, liquidStyles } from '../theme/liquidGlass';
 import { CompactLineBadge } from './CompactBadges';
 import { DraggableBottomSheet } from './DraggableBottomSheet';
 
@@ -421,7 +421,11 @@ export function StopArrivalsSheet({
           </Pressable>
           <Pressable
             onPress={onToggleFavorite}
-            style={[styles.favFloatingBtn, isFavorite && styles.circleBtnFav]}
+            style={[
+              styles.favFloatingBtn,
+              liquidStyles.floatingIsland,
+              isFavorite && styles.circleBtnFav,
+            ]}
           >
             <Star
               size={16}
@@ -455,33 +459,33 @@ const styles = StyleSheet.create({
     color: LIQUID_COLORS.inkMuted,
   },
   closeBtn: {
-    width: 30,
-    height: 30,
+    width: 32,
+    height: 32,
     borderRadius: 999,
-    backgroundColor: '#F1F5F9',
+    backgroundColor: LIQUID_COLORS.well,
     alignItems: 'center',
     justifyContent: 'center',
   },
   title: {
-    fontSize: 17,
-    fontWeight: '800',
+    fontSize: 18,
+    fontWeight: '700',
     color: LIQUID_COLORS.inkPrimary,
-    letterSpacing: -0.2,
+    letterSpacing: -0.3,
   },
   arrivalRowCancelled: {
     opacity: 0.5,
-    backgroundColor: 'rgba(254,242,242,0.55)',
+    backgroundColor: LIQUID_COLORS.dangerSoft,
   },
   cancelledPill: {
-    borderRadius: 6,
-    backgroundColor: '#FEE2E2',
-    paddingHorizontal: 6,
+    borderRadius: 999,
+    backgroundColor: LIQUID_COLORS.dangerSoft,
+    paddingHorizontal: 7,
     paddingVertical: 2,
   },
   cancelledPillText: {
     fontSize: 10.5,
     fontWeight: '700',
-    color: '#DC2626',
+    color: LIQUID_COLORS.danger,
   },
   floatingBar: {
     position: 'absolute',
@@ -511,16 +515,8 @@ const styles = StyleSheet.create({
     width: 44,
     height: 44,
     borderRadius: 999,
-    backgroundColor: 'rgba(255,255,255,0.95)',
-    borderWidth: 1,
-    borderColor: 'rgba(15,23,42,0.08)',
     alignItems: 'center',
     justifyContent: 'center',
-    shadowColor: '#0F172A',
-    shadowOpacity: 0.12,
-    shadowRadius: 10,
-    shadowOffset: { width: 0, height: 4 },
-    elevation: 6,
   },
   actionsRow: {
     flexDirection: 'row',
@@ -564,25 +560,25 @@ const styles = StyleSheet.create({
     paddingHorizontal: 11,
     paddingVertical: 5,
     borderRadius: 999,
-    backgroundColor: '#FFFFFF',
+    backgroundColor: LIQUID_COLORS.well,
     borderWidth: 1,
-    borderColor: '#E2E8F0',
+    borderColor: LIQUID_COLORS.borderSubtle,
   },
   filterPillActive: {
-    backgroundColor: LIQUID_COLORS.inkPrimary,
-    borderColor: LIQUID_COLORS.inkPrimary,
+    backgroundColor: LIQUID_COLORS.pillActive,
+    borderColor: LIQUID_COLORS.pillActive,
   },
   filterText: {
     fontSize: 12,
-    fontWeight: '700',
-    color: LIQUID_COLORS.inkPrimary,
+    fontWeight: '600',
+    color: LIQUID_COLORS.inkSecondary,
   },
   filterTextActive: {
     color: '#FFFFFF',
   },
   scroll: {
     flex: 1,
-    backgroundColor: '#FFFFFF',
+    backgroundColor: 'transparent',
   },
   listContent: {
     paddingHorizontal: 14,
@@ -614,7 +610,7 @@ const styles = StyleSheet.create({
     gap: 8,
     paddingVertical: 10,
     borderBottomWidth: StyleSheet.hairlineWidth,
-    borderBottomColor: '#E2E8F0',
+    borderBottomColor: LIQUID_COLORS.borderLight,
   },
   opLogoImg: {
     width: 28,
@@ -633,12 +629,12 @@ const styles = StyleSheet.create({
   platformTag: {
     alignSelf: 'flex-start',
     fontSize: 10,
-    fontWeight: '800',
-    color: '#0F766E',
-    backgroundColor: '#CCFBF1',
-    paddingHorizontal: 5,
-    paddingVertical: 1,
-    borderRadius: 4,
+    fontWeight: '700',
+    color: LIQUID_COLORS.inkSecondary,
+    backgroundColor: LIQUID_COLORS.well,
+    paddingHorizontal: 6,
+    paddingVertical: 1.5,
+    borderRadius: 6,
   },
   arrivalRight: {
     alignItems: 'flex-end',
@@ -679,13 +675,13 @@ const styles = StyleSheet.create({
   },
   clockStruck: {
     fontSize: 11.5,
-    color: '#94A3B8',
+    color: LIQUID_COLORS.inkSubtle,
     textDecorationLine: 'line-through',
     fontVariant: ['tabular-nums'],
   },
   clockMain: {
     fontSize: 12,
-    fontWeight: '700',
+    fontWeight: '600',
     color: LIQUID_COLORS.inkMuted,
     fontVariant: ['tabular-nums'],
   },

@@ -354,7 +354,7 @@ export function LiveMapScreen() {
   );
 
   const visibleStops = useMemo(
-    () => (viewport.zoom >= 12.2 ? stops : EMPTY_STOPS),
+    () => (viewport.zoom >= 11.2 ? stops : EMPTY_STOPS),
     [stops, viewport.zoom],
   );
 
@@ -949,19 +949,19 @@ const styles = StyleSheet.create({
     borderRadius: 999,
   },
   styleSegBtnActive: {
-    backgroundColor: '#1D1D1F',
+    backgroundColor: LIQUID_COLORS.pillActive,
   },
   styleSegText: {
     fontSize: 12,
     fontWeight: '600',
-    color: '#636366',
+    color: LIQUID_COLORS.inkMuted,
   },
   styleSegTextActive: {
     color: '#FFFFFF',
   },
   gpsFabBtn: {
-    width: 40,
-    height: 40,
+    width: 42,
+    height: 42,
     borderRadius: 999,
     alignItems: 'center',
     justifyContent: 'center',
@@ -981,12 +981,12 @@ const styles = StyleSheet.create({
   mapPickText: {
     flex: 1,
     fontSize: 12.5,
-    fontWeight: '700',
+    fontWeight: '600',
     color: LIQUID_COLORS.inkPrimary,
   },
   mapPickCancel: {
     fontSize: 12.5,
-    fontWeight: '800',
+    fontWeight: '700',
     color: LIQUID_COLORS.accent,
   },
 });
