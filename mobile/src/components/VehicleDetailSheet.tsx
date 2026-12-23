@@ -190,7 +190,7 @@ function VehicleMarkerIcon({ type, color }: { type: VehicleRecord['type']; color
   return <Bus size={14} color={color} />;
 }
 
-export function VehicleDetailSheet({
+export const VehicleDetailSheet = React.memo(function VehicleDetailSheet({
   vehicle,
   route,
   routeLoading,
@@ -219,10 +219,12 @@ export function VehicleDetailSheet({
     prevTopRef.current = 0;
   }, [vehicle?.id]);
 
+  const vehiclePresent = Boolean(vehicle);
   useEffect(() => {
+    if (!vehiclePresent) return;
     const id = setInterval(() => setNowMs(Date.now()), 5_000);
     return () => clearInterval(id);
-  }, []);
+  }, [vehiclePresent]);
 
   const handleScroll = (e: NativeSyntheticEvent<NativeScrollEvent>) => {
     const nextTop = e.nativeEvent.contentOffset.y;
@@ -969,7 +971,7 @@ export function VehicleDetailSheet({
       </View>
     </DraggableBottomSheet>
   );
-}
+});
 
 const styles = StyleSheet.create({
   headerContainer: { gap: 8 },

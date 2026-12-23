@@ -1182,14 +1182,14 @@ export function resolveFuelBrandSpriteId(brand?: string): string {
 }
 
 export function ensureFuelPinSprite(map: MapLibreMap): string {
-  if (map.isStyleLoaded() && !map.hasImage('fuel:pin')) {
+  if (map.getStyle() && !map.hasImage('fuel:pin')) {
     registerCanvasSprite(map, 'fuel:pin', buildFuelPinCanvas, 3);
   }
   return 'fuel:pin';
 }
 
 export function ensureWebcamSprite(map: MapLibreMap): string {
-  if (map.isStyleLoaded() && !map.hasImage('webcam:pin')) {
+  if (map.getStyle() && !map.hasImage('webcam:pin')) {
     registerCanvasSprite(map, 'webcam:pin', buildWebcamPinCanvas, 3);
   }
   return 'webcam:pin';
@@ -1198,7 +1198,7 @@ export function ensureWebcamSprite(map: MapLibreMap): string {
 export function ensureFuelBrandSprite(map: MapLibreMap, brand?: string): string {
   const key = matchFuelBrandKey(brand);
   if (!key) return ensureFuelPinSprite(map);
-  return map.isStyleLoaded() ? registerFuelBrandSprite(map, key) : `fuel:brand:${key}`;
+  return map.getStyle() ? registerFuelBrandSprite(map, key) : `fuel:brand:${key}`;
 }
 
 function buildParkingPinCanvas(availability: 'ok' | 'low' | 'full'): HTMLCanvasElement {
@@ -1387,7 +1387,7 @@ export function ensureMicromobilitySprite(
   category: MicromobilityVehicleCategory,
 ): string {
   const spriteId = resolveMicromobilitySpriteId(brandKey, category);
-  if (map.isStyleLoaded() && !map.hasImage(spriteId)) {
+  if (map.getStyle() && !map.hasImage(spriteId)) {
     const normCategory: MicromobilityVehicleCategory =
       category === 'ebike' ? 'bike' : category;
     registerCanvasSprite(map, spriteId, () => buildMicromobilityPinCanvas(brandKey, normCategory), 3);
@@ -1529,7 +1529,7 @@ export function ensureEverydayPoiSprite(
   status?: 'ok' | 'warn' | 'critical' | 'neutral',
 ): EverydaySpriteKey {
   const spriteId = resolveEverydaySpriteId(category, status);
-  if (map.isStyleLoaded() && !map.hasImage(spriteId)) {
+  if (map.getStyle() && !map.hasImage(spriteId)) {
     registerCanvasSprite(map, spriteId, () => buildEverydayPoiPinCanvas(spriteId), 3);
   }
   return spriteId;

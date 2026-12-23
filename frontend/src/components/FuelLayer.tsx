@@ -263,7 +263,7 @@ function FuelLayerImpl({
         'text-anchor': 'top',
         'text-offset': [0, 1.48],
         'text-padding': 7,
-        'text-allow-overlap': ['step', ['zoom'], false, 16.0, true],
+        'text-allow-overlap': false,
         'text-optional': true,
         'symbol-sort-key': ['*', -1, ['get', 'isSelected']],
       },

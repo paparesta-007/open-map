@@ -49,7 +49,7 @@ interface StopArrivalsSheetProps {
   onClose: () => void;
 }
 
-export function StopArrivalsSheet({
+export const StopArrivalsSheet = React.memo(function StopArrivalsSheet({
   selection,
   isFavorite,
   onToggleFavorite,
@@ -437,7 +437,7 @@ export function StopArrivalsSheet({
       </View>
     </DraggableBottomSheet>
   );
-}
+});
 
 const styles = StyleSheet.create({
   header: {

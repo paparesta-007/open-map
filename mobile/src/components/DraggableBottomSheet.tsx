@@ -50,9 +50,16 @@ export function DraggableBottomSheet({
   const [snap, setSnap] = useState<MobileSheetSnap>(initialSnap);
   const currentSnap = forcedSnap ?? snap;
 
-  const heightAnim = useRef(new Animated.Value(snaps[currentSnap])).current;
-  const activeHeightRef = useRef(snaps[currentSnap]);
-  const dragStartHeightRef = useRef(snaps[currentSnap]);
+  // Compute native-driver translateY offsets relative to full sheet height so drag/snap
+  // NEVER touches Flexbox height layout on Android (60 FPS on UI thread).
+  const offsetForSnap = useCallback(
+    (s: MobileSheetSnap) => Math.max(0, snaps.full - snaps[s]),
+    [snaps],
+  );
+
+  const translateYAnim = useRef(new Animated.Value(snaps.full + 40)).current;
+  const activeOffsetRef = useRef(offsetForSnap(currentSnap));
+  const dragStartOffsetRef = useRef(offsetForSnap(currentSnap));
   const snapRef = useRef<MobileSheetSnap>(currentSnap);
   snapRef.current = currentSnap;
   const onCloseRef = useRef(onClose);
@@ -65,19 +72,19 @@ export function DraggableBottomSheet({
     return () => sub.remove();
   }, []);
 
-  const animateToHeight = useCallback(
+  const animateToOffset = useCallback(
     (toValue: number, cb?: () => void) => {
-      activeHeightRef.current = toValue;
-      Animated.spring(heightAnim, {
+      activeOffsetRef.current = toValue;
+      Animated.spring(translateYAnim, {
         toValue,
-        useNativeDriver: false,
-        tension: 95,
-        friction: 14,
+        useNativeDriver: true,
+        tension: 110,
+        friction: 15,
       }).start(({ finished }) => {
         if (finished && cb) cb();
       });
     },
-    [heightAnim],
+    [translateYAnim],
   );
 
   const prevVisibleRef = useRef(visible);
@@ -85,20 +92,21 @@ export function DraggableBottomSheet({
   useEffect(() => {
     if (visible && !prevVisibleRef.current) {
       setSnap(initialSnap);
+      translateYAnim.setValue(snaps.full + 32);
     }
     prevVisibleRef.current = visible;
-  }, [visible, initialSnap]);
+  }, [visible, initialSnap, snaps.full, translateYAnim]);
 
   useEffect(() => {
     if (!visible) return;
-    const nextH = snaps[currentSnap];
-    animateToHeight(nextH);
-  }, [visible, currentSnap, snaps, animateToHeight]);
+    animateToOffset(offsetForSnap(currentSnap));
+  }, [visible, currentSnap, offsetForSnap, animateToOffset]);
 
   const resolveNextSnap = useCallback(
-    (finalH: number, vy: number): MobileSheetSnap | 'dismiss' => {
+    (finalOffset: number, vy: number): MobileSheetSnap | 'dismiss' => {
       const closeFn = onCloseRef.current;
-      if (closeFn && (vy > 0.85 || finalH < snaps.peek * 0.68)) {
+      const visibleH = snaps.full - finalOffset;
+      if (closeFn && (vy > 0.85 || visibleH < snaps.peek * 0.68)) {
         return 'dismiss';
       }
       if (vy < -0.55) {
@@ -113,7 +121,7 @@ export function DraggableBottomSheet({
       let best: MobileSheetSnap = 'half';
       let bestDist = Infinity;
       for (const s of candidates) {
-        const d = Math.abs(finalH - snaps[s]);
+        const d = Math.abs(finalOffset - offsetForSnap(s));
         if (d < bestDist) {
           bestDist = d;
           best = s;
@@ -121,7 +129,7 @@ export function DraggableBottomSheet({
       }
       return best;
     },
-    [snaps],
+    [offsetForSnap, snaps],
   );
 
   // PanResponder attached to Grabber + Pinned Header ONLY.
@@ -134,42 +142,51 @@ export function DraggableBottomSheet({
         onMoveShouldSetPanResponder: (_evt, gs) =>
           Math.abs(gs.dy) > 6 && Math.abs(gs.dy) > Math.abs(gs.dx) * 1.05,
         onPanResponderGrant: () => {
-          heightAnim.stopAnimation((val) => {
-            dragStartHeightRef.current = typeof val === 'number' ? val : snaps[snapRef.current];
-            activeHeightRef.current = dragStartHeightRef.current;
+          translateYAnim.stopAnimation((val) => {
+            dragStartOffsetRef.current =
+              typeof val === 'number' ? val : offsetForSnap(snapRef.current);
+            activeOffsetRef.current = dragStartOffsetRef.current;
           });
         },
         onPanResponderMove: (_evt, gs) => {
-          const minH = onCloseRef.current ? 44 : snaps.peek;
-          const next = Math.max(
-            minH,
-            Math.min(snaps.full + 16, dragStartHeightRef.current - gs.dy),
-          );
-          activeHeightRef.current = next;
-          heightAnim.setValue(next);
+          const maxOffset = onCloseRef.current ? snaps.full - 32 : offsetForSnap('peek');
+          const next = Math.max(0, Math.min(maxOffset, dragStartOffsetRef.current + gs.dy));
+          activeOffsetRef.current = next;
+          translateYAnim.setValue(next);
         },
         onPanResponderRelease: (_evt, gs) => {
-          const finalH = activeHeightRef.current;
-          const decision = resolveNextSnap(finalH, gs.vy);
+          const finalOffset = activeOffsetRef.current;
+          const decision = resolveNextSnap(finalOffset, gs.vy);
           const closeFn = onCloseRef.current;
           if (decision === 'dismiss' && closeFn) {
-            animateToHeight(0, closeFn);
+            animateToOffset(snaps.full + 40, closeFn);
           } else if (decision !== 'dismiss') {
             setSnap(decision);
-            animateToHeight(snaps[decision]);
+            animateToOffset(offsetForSnap(decision));
           }
         },
         onPanResponderTerminate: () => {
-          animateToHeight(snaps[snapRef.current]);
+          animateToOffset(offsetForSnap(snapRef.current));
         },
       }),
-    [animateToHeight, heightAnim, resolveNextSnap, snaps],
+    [animateToOffset, offsetForSnap, resolveNextSnap, snaps.full, translateYAnim],
   );
 
   if (!visible) return null;
 
+  const currentBottomPad = offsetForSnap(currentSnap);
+
   return (
-    <Animated.View style={[styles.sheet, liquidStyles.sheet, { height: heightAnim }]}>
+    <Animated.View
+      style={[
+        styles.sheet,
+        liquidStyles.sheet,
+        {
+          height: snaps.full,
+          transform: [{ translateY: translateYAnim }],
+        },
+      ]}
+    >
       {/* Grabber + Pinned Header: draggable together */}
       <View {...handlePanResponder.panHandlers} style={[styles.dragZone, liquidStyles.sheetHeader]}>
         <Pressable
@@ -179,7 +196,7 @@ export function DraggableBottomSheet({
             const next: MobileSheetSnap =
               currentSnap === 'peek' ? 'half' : currentSnap === 'half' ? 'full' : 'half';
             setSnap(next);
-            animateToHeight(snaps[next]);
+            animateToOffset(offsetForSnap(next));
           }}
           style={styles.grabberRow}
         >
@@ -189,8 +206,8 @@ export function DraggableBottomSheet({
         <View style={styles.headerWrap}>{header}</View>
       </View>
 
-      {/* Route / Arrivals / Body below header: scrolls independently, never drags sheet */}
-      <View style={styles.bodyWrap}>{children}</View>
+      {/* Route / Arrivals / Body below header: scrolls independently within visible region */}
+      <View style={[styles.bodyWrap, { paddingBottom: currentBottomPad }]}>{children}</View>
     </Animated.View>
   );
 }

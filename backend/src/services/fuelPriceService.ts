@@ -497,6 +497,19 @@ export class FuelPriceService {
     this.extractedAt = extractedAt;
   }
 
+  async ensureLoaded(waitMs = 9000): Promise<void> {
+    if (this.stopped || process.env.VITEST || this.getTotalStationsCount() > 0) return;
+    const p = this.refresh();
+    if (!p) return;
+    await Promise.race([
+      p,
+      new Promise<void>((resolve) => {
+        const t = setTimeout(resolve, waitMs);
+        t.unref();
+      }),
+    ]);
+  }
+
   async refresh(): Promise<void> {
     if (this.stopped) return;
     if (this.inFlightRefresh) return this.inFlightRefresh;

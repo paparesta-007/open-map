@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   ActivityIndicator,
+  FlatList,
   Image,
   Linking,
   Pressable,
@@ -25,9 +26,11 @@ import {
   Fuel,
   Home,
   LocateFixed,
+  Map as MapIcon,
   MapPin,
   ParkingSquare,
   Plane,
+  RefreshCw,
   Route,
   Share2,
   Sparkles,
@@ -191,6 +194,9 @@ function NearbyStopModeBadge({
 
 interface TripPlannerSheetProps {
   visible: boolean;
+  fullPage?: boolean;
+  topInset?: number;
+  bottomInset?: number;
   from: TripPlannerPoint | null;
   to: TripPlannerPoint | null;
   viewportCenter: { lat: number; lon: number };
@@ -204,6 +210,7 @@ interface TripPlannerSheetProps {
   onToggleReminder?: (rem: Omit<DepartureReminder, 'fired'>) => void;
   onRequestMapPick?: (target: 'from' | 'to') => void;
   onSelectParking?: (p: ParkingRecord) => void;
+  onShowOptionOnMap?: (opt: TripOption) => void;
   onChangeFrom: (p: TripPlannerPoint | null) => void;
   onChangeTo: (p: TripPlannerPoint | null) => void;
   onSelectedOptionChange: (opt: TripOption | null) => void;
@@ -212,8 +219,11 @@ interface TripPlannerSheetProps {
   onClose: () => void;
 }
 
-export function TripPlannerSheet({
+export const TripPlannerSheet = React.memo(function TripPlannerSheet({
   visible,
+  fullPage = false,
+  topInset = 0,
+  bottomInset = 0,
   from,
   to,
   viewportCenter,
@@ -227,6 +237,7 @@ export function TripPlannerSheet({
   onToggleReminder,
   onRequestMapPick,
   onSelectParking,
+  onShowOptionOnMap,
   onChangeFrom,
   onChangeTo,
   onSelectedOptionChange,
@@ -531,9 +542,11 @@ export function TripPlannerSheet({
           >
             <LocateFixed size={15} color="#007AFF" />
           </Pressable>
-          <Pressable onPress={onClose} style={styles.appleIconBtn} accessibilityLabel="Chiudi">
-            <X size={15} color="#636366" />
-          </Pressable>
+          {!fullPage && (
+            <Pressable onPress={onClose} style={styles.appleIconBtn} accessibilityLabel="Chiudi">
+              <X size={15} color="#636366" />
+            </Pressable>
+          )}
         </View>
       </View>
 
@@ -660,6 +673,15 @@ export function TripPlannerSheet({
                 <Text style={styles.infoMiniChipText}>~€{opt.estimatedCostEur.toFixed(2)}</Text>
               </View>
             )}
+            {onShowOptionOnMap && (
+              <Pressable
+                onPress={() => onShowOptionOnMap(opt)}
+                style={[styles.infoMiniChip, { backgroundColor: '#1D1D1F', borderColor: '#1D1D1F' }]}
+              >
+                <MapIcon size={11} color="#FFFFFF" />
+                <Text style={[styles.infoMiniChipText, { color: '#FFFFFF' }]}>Mappa</Text>
+              </Pressable>
+            )}
             {onToggleReminder && (
               <Pressable
                 onPress={() => {
@@ -782,11 +804,13 @@ export function TripPlannerSheet({
     );
   };
 
-  return (
-    <DraggableBottomSheet visible={visible} initialSnap="half" onClose={onClose} header={headerNode}>
+  const plannerBody = (
       <ScrollView
         style={styles.scroll}
-        contentContainerStyle={styles.appleBodyContent}
+        contentContainerStyle={[
+          styles.appleBodyContent,
+          fullPage && { paddingBottom: Math.max(96, bottomInset + 86) },
+        ]}
         keyboardShouldPersistTaps="handled"
       >
         {toastMsg ? (
@@ -1280,12 +1304,24 @@ export function TripPlannerSheet({
                           </Pressable>
                         );
                       })}
-                      <Pressable
-                        onPress={() => setDetailOptionId(opt.id)}
-                        style={styles.detailOpenBtn}
-                      >
-                        <Text style={styles.detailOpenBtnText}>Apri dettagli viaggio</Text>
-                      </Pressable>
+                      <View style={styles.timingRow}>
+                        <Pressable
+                          onPress={() => setDetailOptionId(opt.id)}
+                          style={[styles.detailOpenBtn, { flex: 1 }]}
+                        >
+                          <Text style={styles.detailOpenBtnText}>Dettagli viaggio</Text>
+                        </Pressable>
+                        {onShowOptionOnMap && (
+                          <Pressable
+                            onPress={() => onShowOptionOnMap(opt)}
+                            style={[styles.detailOpenBtn, { flex: 1, backgroundColor: '#1D1D1F' }]}
+                          >
+                            <Text style={[styles.detailOpenBtnText, { color: '#FFFFFF' }]}>
+                              Mostra su mappa
+                            </Text>
+                          </Pressable>
+                        )}
+                      </View>
                     </View>
                   )}
                 </Pressable>
@@ -1306,9 +1342,23 @@ export function TripPlannerSheet({
           </>
         )}
       </ScrollView>
+  );
+
+  if (fullPage) {
+    return (
+      <View style={[styles.fullPageContainer, { paddingTop: Math.max(12, topInset + 8) }]}>
+        <View style={styles.fullPageHeader}>{headerNode}</View>
+        {plannerBody}
+      </View>
+    );
+  }
+
+  return (
+    <DraggableBottomSheet visible={visible} initialSnap="half" onClose={onClose} header={headerNode}>
+      {plannerBody}
     </DraggableBottomSheet>
   );
-}
+});
 
 // ---------------------------------------------------------------------------
 // 2. Line Timetable Sheet
@@ -1316,10 +1366,14 @@ export function TripPlannerSheet({
 
 interface LineTimetableSheetProps {
   visible: boolean;
+  fullPage?: boolean;
+  topInset?: number;
+  bottomInset?: number;
   target: TimetableTarget | null;
   viewportCenter: { lat: number; lon: number };
   reminders?: DepartureReminder[];
   onToggleReminder?: (rem: Omit<DepartureReminder, 'fired'>) => void;
+  onShowLineOnMap?: () => void;
   onSelectTarget: (t: TimetableTarget | null) => void;
   onLineMapFocusChange: (focus: LineMapFocus | null) => void;
   onSelectStop: (stop: StopSelection) => void;
@@ -1343,12 +1397,16 @@ interface MobileTrainSearchResult {
 
 type DirectoryModeFilter = 'all' | 'metro' | 'tram' | 'train' | 'bus' | 'ship';
 
-export function LineTimetableSheet({
+export const LineTimetableSheet = React.memo(function LineTimetableSheet({
   visible,
+  fullPage = false,
+  topInset = 0,
+  bottomInset = 0,
   target,
   viewportCenter,
   reminders = [],
   onToggleReminder,
+  onShowLineOnMap,
   onSelectTarget,
   onLineMapFocusChange,
   onSelectStop,
@@ -1566,9 +1624,23 @@ export function LineTimetableSheet({
             ) : null}
           </View>
         </View>
-        <Pressable onPress={onClose} style={styles.iconBtn}>
-          <X size={15} color="#475569" />
-        </Pressable>
+        <View style={styles.rowGap5}>
+          {target && onShowLineOnMap && (
+            <Pressable
+              onPress={onShowLineOnMap}
+              style={styles.mapActionChip}
+              accessibilityLabel="Vedi linea su mappa"
+            >
+              <MapIcon size={12} color="#FFFFFF" />
+              <Text style={styles.mapActionChipText}>Mappa</Text>
+            </Pressable>
+          )}
+          {!fullPage && (
+            <Pressable onPress={onClose} style={styles.iconBtn}>
+              <X size={15} color={LIQUID_COLORS.inkSecondary} />
+            </Pressable>
+          )}
+        </View>
       </View>
 
       {timetable && timetable.directions.length > 1 && (
@@ -1638,9 +1710,14 @@ export function LineTimetableSheet({
     </View>
   );
 
-  return (
-    <DraggableBottomSheet visible={visible} initialSnap="half" onClose={onClose} header={headerNode}>
-      <ScrollView style={styles.scroll} contentContainerStyle={styles.bodyContent}>
+  const timetableBody = (
+      <ScrollView
+        style={styles.scroll}
+        contentContainerStyle={[
+          styles.bodyContent,
+          fullPage && { paddingBottom: Math.max(96, bottomInset + 86) },
+        ]}
+      >
         {!target ? (
           <View style={{ gap: 8 }}>
             <View style={styles.searchRow}>
@@ -1702,41 +1779,49 @@ export function LineTimetableSheet({
                     Nessuna linea trovata in quest'area. Sposta la mappa o cerca una linea.
                   </Text>
                 ) : (
-                  filteredAreaLines.map((l) => (
-                    <Pressable
-                      key={`area-${l.feedId}-${l.routeId}-${l.line}`}
-                      style={styles.suggestRow}
-                      onPress={() =>
-                        onSelectTarget({
-                          feedId: l.feedId,
-                          line: l.line,
-                          label: l.longName,
-                          lat: l.center?.lat ?? viewportCenter.lat,
-                          lon: l.center?.lon ?? viewportCenter.lon,
-                        })
-                      }
-                    >
-                      <CompactLineBadge
-                        line={l.line}
-                        vehicleType={l.vehicleType}
-                        operator={l.operator}
-                        feedId={l.feedId}
-                        city={l.city}
-                        compact
-                      />
-                      <View style={{ flex: 1, minWidth: 0 }}>
-                        <Text numberOfLines={1} style={styles.suggestTitle}>
-                          Linea {l.line}
-                          {l.longName ? ` · ${l.longName}` : ''}
-                        </Text>
-                        <Text numberOfLines={1} style={styles.suggestSub}>
-                          {[l.operator, l.city, l.liveCount > 0 ? `${l.liveCount} live` : '']
-                            .filter(Boolean)
-                            .join(' · ')}
-                        </Text>
-                      </View>
-                    </Pressable>
-                  ))
+                  <FlatList
+                    data={filteredAreaLines}
+                    scrollEnabled={false}
+                    initialNumToRender={16}
+                    maxToRenderPerBatch={16}
+                    windowSize={5}
+                    keyExtractor={(l, idx) => `area-${l.feedId}-${l.routeId}-${l.line}-${idx}`}
+                    ItemSeparatorComponent={() => <View style={{ height: 6 }} />}
+                    renderItem={({ item: l }) => (
+                      <Pressable
+                        style={styles.suggestRow}
+                        onPress={() =>
+                          onSelectTarget({
+                            feedId: l.feedId,
+                            line: l.line,
+                            label: l.longName,
+                            lat: l.center?.lat ?? viewportCenter.lat,
+                            lon: l.center?.lon ?? viewportCenter.lon,
+                          })
+                        }
+                      >
+                        <CompactLineBadge
+                          line={l.line}
+                          vehicleType={l.vehicleType}
+                          operator={l.operator}
+                          feedId={l.feedId}
+                          city={l.city}
+                          compact
+                        />
+                        <View style={{ flex: 1, minWidth: 0 }}>
+                          <Text numberOfLines={1} style={styles.suggestTitle}>
+                            Linea {l.line}
+                            {l.longName ? ` · ${l.longName}` : ''}
+                          </Text>
+                          <Text numberOfLines={1} style={styles.suggestSub}>
+                            {[l.operator, l.city, l.liveCount > 0 ? `${l.liveCount} live` : '']
+                              .filter(Boolean)
+                              .join(' · ')}
+                          </Text>
+                        </View>
+                      </Pressable>
+                    )}
+                  />
                 )}
               </View>
             ) : (
@@ -1900,8 +1985,15 @@ export function LineTimetableSheet({
                 Nessuna corsa rimanente. Prova a selezionare "Oggi".
               </Text>
             ) : (
-              <View style={{ gap: 6 }}>
-                {visibleTrips.slice(0, 60).map((tr) => {
+              <FlatList
+                data={visibleTrips.slice(0, 80)}
+                scrollEnabled={false}
+                initialNumToRender={16}
+                maxToRenderPerBatch={16}
+                windowSize={5}
+                keyExtractor={(tr) => `${tr.tripId}-${tr.targetStopMs ?? tr.realTimeDepartureMs}`}
+                ItemSeparatorComponent={() => <View style={{ height: 6 }} />}
+                renderItem={({ item: tr }) => {
                   const effMs = tr.targetStopMs ?? tr.realTimeDepartureMs;
                   const delayMin =
                     typeof tr.delaySec === 'number' && Math.abs(tr.delaySec) >= 45
@@ -1911,7 +2003,6 @@ export function LineTimetableSheet({
                   const isRemSaved = reminders.some((r) => r.id === remId);
                   return (
                     <Pressable
-                      key={`${tr.tripId}-${effMs}`}
                       style={[
                         styles.verticalTripRow,
                         tr.isLive && styles.verticalTripRowLive,
@@ -2002,8 +2093,8 @@ export function LineTimetableSheet({
                       )}
                     </Pressable>
                   );
-                })}
-              </View>
+                }}
+              />
             )}
 
             <Pressable
@@ -2043,18 +2134,36 @@ export function LineTimetableSheet({
           <Text style={styles.emptyText}>Nessuna direzione disponibile per questa linea.</Text>
         )}
       </ScrollView>
+  );
+
+  if (fullPage) {
+    return (
+      <View style={[styles.fullPageContainer, { paddingTop: Math.max(12, topInset + 8) }]}>
+        <View style={styles.fullPageHeader}>{headerNode}</View>
+        {timetableBody}
+      </View>
+    );
+  }
+
+  return (
+    <DraggableBottomSheet visible={visible} initialSnap="half" onClose={onClose} header={headerNode}>
+      {timetableBody}
     </DraggableBottomSheet>
   );
-}
+});
 
 // ---------------------------------------------------------------------------
-// 3. Nearby Hub Sheet
+// 3. Nearby Hub Sheet / Dedicated View
 // ---------------------------------------------------------------------------
 
-export function NearbyHubSheet({
+export const NearbyHubSheet = React.memo(function NearbyHubSheet({
   visible,
+  fullPage = false,
+  topInset = 0,
+  bottomInset = 0,
   lat,
   lon,
+  onRecenterGps,
   onSelectStop,
   onSelectParking,
   onSelectFuel,
@@ -2063,8 +2172,12 @@ export function NearbyHubSheet({
   onClose,
 }: {
   visible: boolean;
+  fullPage?: boolean;
+  topInset?: number;
+  bottomInset?: number;
   lat: number;
   lon: number;
+  onRecenterGps?: () => void;
   onSelectStop: (s: StopSelection) => void;
   onSelectParking: (p: ParkingRecord) => void;
   onSelectFuel: (f: FuelStationRecord) => void;
@@ -2106,16 +2219,33 @@ export function NearbyHubSheet({
             <Text style={styles.subtitleSmall}>Entro 900m dal centro mappa / GPS</Text>
           </View>
         </View>
-        <Pressable onPress={onClose} style={styles.iconBtn}>
-          <X size={15} color={LIQUID_COLORS.inkSecondary} />
-        </Pressable>
+        <View style={styles.rowGap5}>
+          {onRecenterGps && (
+            <Pressable onPress={onRecenterGps} style={styles.iconBtn} accessibilityLabel="GPS">
+              <LocateFixed size={15} color={LIQUID_COLORS.accent} />
+            </Pressable>
+          )}
+          <Pressable onPress={() => void load()} style={styles.iconBtn} accessibilityLabel="Aggiorna">
+            <RefreshCw size={14} color={LIQUID_COLORS.inkSecondary} />
+          </Pressable>
+          {!fullPage && (
+            <Pressable onPress={onClose} style={styles.iconBtn}>
+              <X size={15} color={LIQUID_COLORS.inkSecondary} />
+            </Pressable>
+          )}
+        </View>
       </View>
     </View>
   );
 
-  return (
-    <DraggableBottomSheet visible={visible} initialSnap="half" onClose={onClose} header={headerNode}>
-      <ScrollView style={styles.scroll} contentContainerStyle={styles.bodyContent}>
+  const nearbyBody = (
+      <ScrollView
+        style={styles.scroll}
+        contentContainerStyle={[
+          styles.bodyContent,
+          fullPage && { paddingBottom: Math.max(96, bottomInset + 86) },
+        ]}
+      >
         {loading && !data ? (
           <ActivityIndicator size="small" color={LIQUID_COLORS.accent} style={{ marginTop: 20 }} />
         ) : (
@@ -2186,70 +2316,92 @@ export function NearbyHubSheet({
             <Text style={styles.sectionTitle}>
               Fermate vicine ({data?.stops.length ?? 0})
             </Text>
-            {(data?.stops ?? []).map((s) => (
-              <Pressable
-                key={`${s.feedId}-${s.stopId}`}
-                style={styles.suggestRow}
-                onPress={() =>
-                  onSelectStop({
-                    stopId: s.stopId,
-                    stopName: s.stopName,
-                    stopCode: s.stopCode,
-                    lat: s.lat,
-                    lon: s.lon,
-                    feedId: s.feedId,
-                  })
-                }
-              >
-                <NearbyStopModeBadge
-                  vehicleType={s.vehicleType}
-                  vehicleTypes={s.vehicleTypes}
-                />
-                <View style={{ flex: 1, minWidth: 0, gap: 4 }}>
-                  <View style={styles.rowBetween}>
-                    <Text numberOfLines={1} style={[styles.suggestTitle, { flex: 1 }]}>
-                      {s.stopName}
-                    </Text>
-                    <Text style={styles.suggestSub}>{Math.round(s.distanceMeters)} m</Text>
-                  </View>
-                  {(s.nextArrivals?.length ?? 0) > 0 && (
-                    <View style={styles.wrapRowInline}>
-                      {s.nextArrivals!.slice(0, 3).map((arr, aIdx) => {
-                        const rc = resolveRoadmapColor({
-                          line: arr.line,
-                          vehicleType: arr.vehicleType,
-                          operator: arr.operator,
-                          source: arr.source,
-                          feedId: s.feedId,
-                          lat: s.lat,
-                          lon: s.lon,
-                        });
-                        const eta = formatCompactMinutes(
-                          arr.realTimeMs ?? arr.scheduledTimeMs,
-                        );
-                        return (
-                          <View
-                            key={`${arr.tripId || arr.line}-${aIdx}`}
-                            style={[styles.nearbyArrChip, { backgroundColor: rc.hex }]}
-                          >
-                            <Text style={[styles.nearbyArrText, { color: rc.fgHex }]}>
-                              {arr.line}
-                              {eta ? ` · ${eta}` : ''}
-                            </Text>
-                          </View>
-                        );
-                      })}
+            <FlatList
+              data={data?.stops ?? []}
+              scrollEnabled={false}
+              initialNumToRender={14}
+              maxToRenderPerBatch={14}
+              windowSize={5}
+              keyExtractor={(s) => `${s.feedId}-${s.stopId}`}
+              ItemSeparatorComponent={() => <View style={{ height: 6 }} />}
+              renderItem={({ item: s }) => (
+                <Pressable
+                  style={styles.suggestRow}
+                  onPress={() =>
+                    onSelectStop({
+                      stopId: s.stopId,
+                      stopName: s.stopName,
+                      stopCode: s.stopCode,
+                      lat: s.lat,
+                      lon: s.lon,
+                      feedId: s.feedId,
+                    })
+                  }
+                >
+                  <NearbyStopModeBadge
+                    vehicleType={s.vehicleType}
+                    vehicleTypes={s.vehicleTypes}
+                  />
+                  <View style={{ flex: 1, minWidth: 0, gap: 4 }}>
+                    <View style={styles.rowBetween}>
+                      <Text numberOfLines={1} style={[styles.suggestTitle, { flex: 1 }]}>
+                        {s.stopName}
+                      </Text>
+                      <Text style={styles.suggestSub}>{Math.round(s.distanceMeters)} m</Text>
                     </View>
-                  )}
-                </View>
-              </Pressable>
-            ))}
+                    {(s.nextArrivals?.length ?? 0) > 0 && (
+                      <View style={styles.wrapRowInline}>
+                        {s.nextArrivals!.slice(0, 3).map((arr, aIdx) => {
+                          const rc = resolveRoadmapColor({
+                            line: arr.line,
+                            vehicleType: arr.vehicleType,
+                            operator: arr.operator,
+                            source: arr.source,
+                            feedId: s.feedId,
+                            lat: s.lat,
+                            lon: s.lon,
+                          });
+                          const eta = formatCompactMinutes(
+                            arr.realTimeMs ?? arr.scheduledTimeMs,
+                          );
+                          return (
+                            <View
+                              key={`${arr.tripId || arr.line}-${aIdx}`}
+                              style={[styles.nearbyArrChip, { backgroundColor: rc.hex }]}
+                            >
+                              <Text style={[styles.nearbyArrText, { color: rc.fgHex }]}>
+                                {arr.line}
+                                {eta ? ` · ${eta}` : ''}
+                              </Text>
+                            </View>
+                          );
+                        })}
+                      </View>
+                    )}
+                  </View>
+                </Pressable>
+              )}
+            />
           </View>
         )}
       </ScrollView>
+  );
+
+  if (fullPage) {
+    return (
+      <View style={[styles.fullPageContainer, { paddingTop: Math.max(12, topInset + 8) }]}>
+        <View style={styles.fullPageHeader}>{headerNode}</View>
+        {nearbyBody}
+      </View>
+    );
+  }
+
+  return (
+    <DraggableBottomSheet visible={visible} initialSnap="half" onClose={onClose} header={headerNode}>
+      {nearbyBody}
     </DraggableBottomSheet>
   );
-}
+});
 
 // ---------------------------------------------------------------------------
 // 4. Unified POI / Place / Airport / Parking / Fuel / Sharing / Webcam Detail Sheet
@@ -2264,7 +2416,7 @@ export type SelectedMobilePoi =
   | { kind: 'everyday'; item: EverydayPoiRecord }
   | { kind: 'place'; item: PlaceSearchResult };
 
-export function PoiDetailSheet({
+export const PoiDetailSheet = React.memo(function PoiDetailSheet({
   poi,
   onNavigateHere,
   onSelectVehicleById,
@@ -2497,7 +2649,7 @@ export function PoiDetailSheet({
       </ScrollView>
     </DraggableBottomSheet>
   );
-}
+});
 
 const styles = StyleSheet.create({
   sheetHead: {
@@ -3535,5 +3687,35 @@ const styles = StyleSheet.create({
     fontSize: 10.5,
     fontWeight: '700',
     fontVariant: ['tabular-nums'],
+  },
+  fullPageContainer: {
+    position: 'absolute',
+    top: 0,
+    left: 0,
+    right: 0,
+    bottom: 0,
+    backgroundColor: 'rgba(248,250,252,0.97)',
+    zIndex: 35,
+  },
+  fullPageHeader: {
+    paddingHorizontal: 16,
+    paddingBottom: 10,
+    borderBottomWidth: StyleSheet.hairlineWidth,
+    borderBottomColor: LIQUID_COLORS.borderLight,
+    backgroundColor: 'rgba(255,255,255,0.92)',
+  },
+  mapActionChip: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 5,
+    backgroundColor: '#1D1D1F',
+    paddingHorizontal: 11,
+    paddingVertical: 6,
+    borderRadius: 999,
+  },
+  mapActionChipText: {
+    fontSize: 11.5,
+    fontWeight: '700',
+    color: '#FFFFFF',
   },
 });

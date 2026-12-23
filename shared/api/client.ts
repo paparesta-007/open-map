@@ -317,7 +317,7 @@ export function createLiveTrackingClient(getBaseUrl: () => string) {
         ...snapped.params,
         max: String(opts?.max ?? 240),
       });
-      if (opts?.fuelType) params.set('fuel', opts.fuelType);
+      if (opts?.fuelType) params.set('fuelType', opts.fuelType);
       if (opts?.selfOnly) params.set('selfOnly', 'true');
       return fetchJson<FuelStationsResponse>(
         `${base()}/api/fuel/bbox?${params.toString()}`,

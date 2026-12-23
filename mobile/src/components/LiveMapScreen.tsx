@@ -2,7 +2,7 @@ import React, { useCallback, useMemo, useRef, useState } from 'react';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
 import * as Location from 'expo-location';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import { LocateFixed } from 'lucide-react-native';
+import { LocateFixed, X } from 'lucide-react-native';
 import {
   ALL_VEHICLE_TYPES,
   CATEGORY_THEMES,
@@ -49,6 +49,7 @@ import {
   type ScheduledTripSelection,
 } from './StopArrivalsSheet';
 import { TopSearchHud } from './TopSearchHud';
+import { BottomTabBar, type MobileNavTab } from './BottomTabBar';
 import { VehicleDetailSheet } from './VehicleDetailSheet';
 import { LIQUID_COLORS, liquidStyles } from '../theme/liquidGlass';
 
@@ -118,23 +119,33 @@ export function LiveMapScreen() {
     essentials: false,
   });
 
+  const [activeTab, setActiveTab] = useState<MobileNavTab>('map');
   const [selectedVehicleId, setSelectedVehicleId] = useState<string | null>(null);
   const [selectedTripFallback, setSelectedTripFallback] =
     useState<ScheduledTripSelection | null>(null);
   const [selectedStop, setSelectedStop] = useState<StopSelection | null>(null);
   const [sourceStop, setSourceStop] = useState<StopSelection | null>(null);
   const [selectedPoi, setSelectedPoi] = useState<SelectedMobilePoi | null>(null);
-  const [nearbyOpen, setNearbyOpen] = useState(false);
 
-  const [tripOpen, setTripOpen] = useState(false);
   const [tripFrom, setTripFrom] = useState<TripPlannerPoint | null>(null);
   const [tripTo, setTripTo] = useState<TripPlannerPoint | null>(null);
   const [activeTripOption, setActiveTripOption] = useState<TripOption | null>(null);
   const [mapPickTarget, setMapPickTarget] = useState<'from' | 'to' | null>(null);
 
-  const [timetableOpen, setTimetableOpen] = useState(false);
   const [timetableTarget, setTimetableTarget] = useState<TimetableTarget | null>(null);
   const [lineFocus, setLineFocus] = useState<LineMapFocus | null>(null);
+
+  type CachedPinMeta = {
+    metaKey: string;
+    label: string;
+    bg: string;
+    fg: string;
+    isPriority: boolean;
+    operatorKey?: string;
+    operatorShort?: string;
+    ringColor?: string;
+  };
+  const vehicleMetaCacheRef = useRef<Map<string, CachedPinMeta>>(new Map());
 
   const altitudeM = useMemo(
     () => zoomAndLatToAltitudeM(viewport.zoom, viewport.center.lat),
@@ -174,10 +185,24 @@ export function LiveMapScreen() {
     setSelectedStop(null);
     setSourceStop(null);
     setSelectedPoi(null);
-    setNearbyOpen(false);
-    setTripOpen(false);
-    setTimetableOpen(false);
   }, []);
+
+  const openTab = useCallback(
+    (tab: MobileNavTab) => {
+      if (tab === 'routes' && !tripFrom) {
+        setTripFrom({
+          lat: viewport.center.lat,
+          lon: viewport.center.lon,
+          name: 'Centro mappa',
+        });
+      }
+      if (tab !== 'map') {
+        clearSheets();
+      }
+      setActiveTab(tab);
+    },
+    [clearSheets, tripFrom, viewport.center.lat, viewport.center.lon],
+  );
 
   const animateTo = useCallback((lat: number, lon: number, delta = 0.035) => {
     mapRef.current?.flyTo(lat, lon, deltaToZoom(delta));
@@ -228,58 +253,75 @@ export function LiveMapScreen() {
   }, [selectedVehicle]);
 
   const vehiclePins = useMemo<MapVehiclePinData[]>(() => {
+    const cache = vehicleMetaCacheRef.current;
     return vehicles.map((v) => {
       const line = v.meta?.routeId || v.callsign || '';
-      const metro = resolveMetroLineVisual({
-        line,
-        vehicleType: v.type,
-        operator: v.meta?.operator,
-        source: v.meta?.source,
-        city: v.meta?.city,
-        lat: v.lat,
-        lon: v.lon,
-      });
-      const theme = CATEGORY_THEMES[v.type] ?? CATEGORY_THEMES.bus;
-      const roadColor = resolveRoadmapColor({
-        line,
-        callsign: v.callsign,
-        vehicleType: v.type,
-        operator: v.meta?.operator,
-        source: v.meta?.source,
-        city: v.meta?.city,
-        lat: v.lat,
-        lon: v.lon,
-      });
-      const opLogo = resolveOperatorLogo({
-        vehicleType: v.type,
-        operator: v.meta?.operator,
-        callsign: v.callsign,
-        line,
-        source: v.meta?.source,
-      });
-      const isOperatorMedallion = Boolean(
-        opLogo && (v.type === 'train' || opLogo.key === 'flixbus' || opLogo.isRailOrCoach),
-      );
-      const bg = metro?.hex ?? roadColor.hex ?? theme.hex;
-      const fg = metro?.fgHex ?? roadColor.fgHex ?? '#FFFFFF';
-      const label =
-        metro?.code ??
-        (line.length > 5 ? line.slice(0, 5) : line || theme.label.slice(0, 3));
+      const metaKey = `${v.type}|${line}|${v.meta?.operator || ''}|${v.meta?.source || ''}|${v.meta?.city || ''}`;
+      let cached = cache.get(v.id);
+      if (!cached || cached.metaKey !== metaKey) {
+        const metro = resolveMetroLineVisual({
+          line,
+          vehicleType: v.type,
+          operator: v.meta?.operator,
+          source: v.meta?.source,
+          city: v.meta?.city,
+          lat: v.lat,
+          lon: v.lon,
+        });
+        const theme = CATEGORY_THEMES[v.type] ?? CATEGORY_THEMES.bus;
+        const roadColor = resolveRoadmapColor({
+          line,
+          callsign: v.callsign,
+          vehicleType: v.type,
+          operator: v.meta?.operator,
+          source: v.meta?.source,
+          city: v.meta?.city,
+          lat: v.lat,
+          lon: v.lon,
+        });
+        const opLogo = resolveOperatorLogo({
+          vehicleType: v.type,
+          operator: v.meta?.operator,
+          callsign: v.callsign,
+          line,
+          source: v.meta?.source,
+        });
+        const isOperatorMedallion = Boolean(
+          opLogo && (v.type === 'train' || opLogo.key === 'flixbus' || opLogo.isRailOrCoach),
+        );
+        const bg = metro?.hex ?? roadColor.hex ?? theme.hex;
+        const fg = metro?.fgHex ?? roadColor.fgHex ?? '#FFFFFF';
+        const label =
+          metro?.code ??
+          (line.length > 5 ? line.slice(0, 5) : line || theme.label.slice(0, 3));
+        cached = {
+          metaKey,
+          label,
+          bg,
+          fg,
+          isPriority: v.type === 'aircraft' || v.type === 'train',
+          operatorKey: isOperatorMedallion ? opLogo!.key : undefined,
+          operatorShort: isOperatorMedallion ? opLogo!.shortCode : undefined,
+          ringColor: isOperatorMedallion ? opLogo!.ringColor : undefined,
+        };
+        if (cache.size > 1200) cache.clear();
+        cache.set(v.id, cached);
+      }
       return {
         id: v.id,
         lat: v.lat,
         lon: v.lon,
         heading: v.heading,
         speed: v.speed,
-        label,
-        bg,
-        fg,
+        label: cached.label,
+        bg: cached.bg,
+        fg: cached.fg,
         isSelected: selectedVehicleId === v.id,
-        isPriority: v.type === 'aircraft' || v.type === 'train',
+        isPriority: cached.isPriority,
         vehicleType: v.type,
-        operatorKey: isOperatorMedallion ? opLogo!.key : undefined,
-        operatorShort: isOperatorMedallion ? opLogo!.shortCode : undefined,
-        ringColor: isOperatorMedallion ? opLogo!.ringColor : undefined,
+        operatorKey: cached.operatorKey,
+        operatorShort: cached.operatorShort,
+        ringColor: cached.ringColor,
       };
     });
   }, [selectedVehicleId, vehicles]);
@@ -387,7 +429,7 @@ export function LiveMapScreen() {
         };
         if (pickedTarget === 'from') setTripFrom(initialPt);
         else setTripTo(initialPt);
-        setTripOpen(true);
+        setActiveTab('routes');
         void apiClient
           .reverseGeocode(coords.lat, coords.lon)
           .then((place) => {
@@ -403,11 +445,11 @@ export function LiveMapScreen() {
           .catch(() => {});
         return;
       }
-      if (selectedVehicleId || selectedTripFallback || selectedStop || selectedPoi || nearbyOpen) {
+      if (selectedVehicleId || selectedTripFallback || selectedStop || selectedPoi) {
         clearSheets();
       }
     },
-    [clearSheets, mapPickTarget, nearbyOpen, selectedPoi, selectedStop, selectedTripFallback, selectedVehicleId],
+    [clearSheets, mapPickTarget, selectedPoi, selectedStop, selectedTripFallback, selectedVehicleId],
   );
 
   const selectedPlacePin = useMemo<MapSelectedPlaceData | null>(() => {
@@ -418,26 +460,20 @@ export function LiveMapScreen() {
         name: selectedPoi.item.name,
       };
     }
-    if (tripOpen && tripTo) {
+    if (activeTripOption && tripTo) {
       return {
         lat: tripTo.lat,
         lon: tripTo.lon,
         name: tripTo.name || 'Destinazione',
       };
     }
-    if (tripOpen && tripFrom) {
-      return {
-        lat: tripFrom.lat,
-        lon: tripFrom.lon,
-        name: tripFrom.name || 'Partenza',
-      };
-    }
     return null;
-  }, [selectedPoi, tripFrom, tripOpen, tripTo]);
+  }, [activeTripOption, selectedPoi, tripTo]);
 
   const handleSelectFavorite = useCallback(
     (fav: FavoriteItem) => {
       clearSheets();
+      setActiveTab('map');
       if (fav.kind === 'stop' && fav.stopId) {
         setSelectedStop({
           stopId: fav.stopId,
@@ -458,7 +494,7 @@ export function LiveMapScreen() {
           lat: fav.lat,
           lon: fav.lon,
         });
-        setTimetableOpen(true);
+        setActiveTab('timetables');
         animateTo(fav.lat, fav.lon, 0.045);
       } else {
         setSelectedPoi({
@@ -477,6 +513,54 @@ export function LiveMapScreen() {
     },
     [animateTo, clearSheets],
   );
+
+  const handleShowOptionOnMap = useCallback((opt: TripOption) => {
+    setActiveTripOption(opt);
+    setActiveTab('map');
+    const pts: Array<[number, number]> = [];
+    for (const leg of opt.legs) {
+      if (leg.shape && leg.shape.length > 0) {
+        for (const pt of leg.shape) pts.push(pt);
+      } else {
+        pts.push([leg.fromLat, leg.fromLon], [leg.toLat, leg.toLon]);
+      }
+    }
+    if (pts.length >= 2) {
+      let minLat = Infinity,
+        maxLat = -Infinity,
+        minLon = Infinity,
+        maxLon = -Infinity;
+      for (const [lat, lon] of pts) {
+        if (lat < minLat) minLat = lat;
+        if (lat > maxLat) maxLat = lat;
+        if (lon < minLon) minLon = lon;
+        if (lon > maxLon) maxLon = lon;
+      }
+      setTimeout(() => {
+        mapRef.current?.fitBounds(minLat, minLon, maxLat, maxLon);
+      }, 80);
+    }
+  }, []);
+
+  const handleShowLineOnMap = useCallback(() => {
+    setActiveTab('map');
+    const pts = (lineFocus?.shapes ?? []).flatMap((s) => s.shape);
+    if (pts.length >= 2) {
+      let minLat = Infinity,
+        maxLat = -Infinity,
+        minLon = Infinity,
+        maxLon = -Infinity;
+      for (const [lat, lon] of pts) {
+        if (lat < minLat) minLat = lat;
+        if (lat > maxLat) maxLat = lat;
+        if (lon < minLon) minLon = lon;
+        if (lon > maxLon) maxLon = lon;
+      }
+      setTimeout(() => {
+        mapRef.current?.fitBounds(minLat, minLon, maxLat, maxLon);
+      }, 80);
+    }
+  }, [lineFocus?.shapes]);
 
   const handleFitRoute = useCallback(() => {
     const pts: Array<[number, number]> =
@@ -502,9 +586,8 @@ export function LiveMapScreen() {
     }
   }, [animateTo, selectedRoute, selectedVehicle]);
 
-  const anySheetOpen = Boolean(
-    selectedVehicle || selectedStop || selectedPoi || nearbyOpen || tripOpen || timetableOpen,
-  );
+  const anyDetailSheetOpen = Boolean(selectedVehicle || selectedStop || selectedPoi);
+  const showBottomTabBar = activeTab !== 'map' || (!anyDetailSheetOpen && !mapPickTarget);
 
   return (
     <View style={styles.root}>
@@ -530,109 +613,91 @@ export function LiveMapScreen() {
         onTapEmpty={handleTapEmptyFromMap}
       />
 
-      {/* Top Search + Category Filter HUD */}
-      <TopSearchHud
-        topInset={insets.top}
-        viewportCenter={viewport.center}
-        enabledTypes={enabledTypes}
-        onToggleType={(t) => {
-          setEnabledTypes((prev) => {
-            const next = new Set(prev);
-            if (next.has(t)) next.delete(t);
-            else next.add(t);
-            return next;
-          });
-        }}
-        overlays={overlays}
-        onToggleOverlay={(key) => {
-          setOverlays((prev) => ({ ...prev, [key]: !prev[key] }));
-        }}
-        trackingMode={trackingMode}
-        onChangeTrackingMode={setTrackingMode}
-        connected={connected}
-        reconnecting={reconnecting}
-        totalInViewport={vehicles.length}
-        recentSearches={recentSearches}
-        favorites={favorites}
-        homePlace={homePlace}
-        workPlace={workPlace}
-        reminders={reminders}
-        onSelectFavorite={handleSelectFavorite}
-        onRemoveFavorite={(fav) => toggleFavorite(fav)}
-        onRemoveReminder={(rem) => toggleReminder(rem)}
-        onSelectTrainResult={(tripFallback) => {
-          clearSheets();
-          setSelectedVehicleId(`trip:${tripFallback.feedId}:${tripFallback.tripId}`);
-          setSelectedTripFallback(tripFallback);
-        }}
-        onSelectRegion={(r: RegionPreset) => {
-          const delta = Math.max(0.02, Math.min(18, r.altitude / 150_000));
-          animateTo(r.lat, r.lon, delta);
-        }}
-        onSelectVehicleResult={(v: VehicleRecord) => {
-          clearSheets();
-          setSelectedVehicleId(v.id);
-          animateTo(v.lat, v.lon, 0.025);
-        }}
-        onSelectStopResult={(s: MapStopPin) => {
-          clearSheets();
-          setSelectedStop({
-            stopId: s.stopId,
-            stopName: s.stopName,
-            stopCode: s.stopCode,
-            feedId: s.feedId,
-            lat: s.lat,
-            lon: s.lon,
-          });
-          animateTo(s.lat, s.lon, 0.015);
-        }}
-        onSelectLineResult={(l: LineSearchResult) => {
-          clearSheets();
-          setTimetableTarget({
-            feedId: l.feedId,
-            line: l.line,
-            label: l.longName,
-            lat: l.center?.lat ?? viewport.center.lat,
-            lon: l.center?.lon ?? viewport.center.lon,
-          });
-          setTimetableOpen(true);
-          if (l.center) animateTo(l.center.lat, l.center.lon, 0.045);
-        }}
-        onSelectPlaceResult={(p: PlaceSearchResult) => {
-          pushRecentSearch(p);
-          clearSheets();
-          setSelectedPoi({ kind: 'place', item: p });
-          animateTo(p.lat, p.lon, 0.025);
-        }}
-        onOpenTripPlanner={() => {
-          clearSheets();
-          if (!tripFrom) {
-            setTripFrom({
-              lat: viewport.center.lat,
-              lon: viewport.center.lon,
-              name: 'Centro mappa',
+      {/* Top Search + Category Filter HUD (visible on Mappa tab) */}
+      {activeTab === 'map' && (
+        <TopSearchHud
+          topInset={insets.top}
+          viewportCenter={viewport.center}
+          enabledTypes={enabledTypes}
+          onToggleType={(t) => {
+            setEnabledTypes((prev) => {
+              const next = new Set(prev);
+              if (next.has(t)) next.delete(t);
+              else next.add(t);
+              return next;
             });
-          }
-          setTripOpen(true);
-        }}
-        onOpenTimetable={() => {
-          clearSheets();
-          setTimetableTarget(null);
-          setTimetableOpen(true);
-        }}
-        onOpenNearby={() => {
-          clearSheets();
-          setNearbyOpen(true);
-        }}
-      />
+          }}
+          overlays={overlays}
+          onToggleOverlay={(key) => {
+            setOverlays((prev) => ({ ...prev, [key]: !prev[key] }));
+          }}
+          trackingMode={trackingMode}
+          onChangeTrackingMode={setTrackingMode}
+          connected={connected}
+          reconnecting={reconnecting}
+          totalInViewport={vehicles.length}
+          recentSearches={recentSearches}
+          favorites={favorites}
+          homePlace={homePlace}
+          workPlace={workPlace}
+          reminders={reminders}
+          onSelectFavorite={handleSelectFavorite}
+          onRemoveFavorite={(fav) => toggleFavorite(fav)}
+          onRemoveReminder={(rem) => toggleReminder(rem)}
+          onSelectTrainResult={(tripFallback) => {
+            clearSheets();
+            setSelectedVehicleId(`trip:${tripFallback.feedId}:${tripFallback.tripId}`);
+            setSelectedTripFallback(tripFallback);
+          }}
+          onSelectRegion={(r: RegionPreset) => {
+            const delta = Math.max(0.02, Math.min(18, r.altitude / 150_000));
+            animateTo(r.lat, r.lon, delta);
+          }}
+          onSelectVehicleResult={(v: VehicleRecord) => {
+            clearSheets();
+            setSelectedVehicleId(v.id);
+            animateTo(v.lat, v.lon, 0.025);
+          }}
+          onSelectStopResult={(s: MapStopPin) => {
+            clearSheets();
+            setSelectedStop({
+              stopId: s.stopId,
+              stopName: s.stopName,
+              stopCode: s.stopCode,
+              feedId: s.feedId,
+              lat: s.lat,
+              lon: s.lon,
+            });
+            animateTo(s.lat, s.lon, 0.015);
+          }}
+          onSelectLineResult={(l: LineSearchResult) => {
+            clearSheets();
+            setTimetableTarget({
+              feedId: l.feedId,
+              line: l.line,
+              label: l.longName,
+              lat: l.center?.lat ?? viewport.center.lat,
+              lon: l.center?.lon ?? viewport.center.lon,
+            });
+            setActiveTab('timetables');
+            if (l.center) animateTo(l.center.lat, l.center.lon, 0.045);
+          }}
+          onSelectPlaceResult={(p: PlaceSearchResult) => {
+            pushRecentSearch(p);
+            clearSheets();
+            setSelectedPoi({ kind: 'place', item: p });
+            animateTo(p.lat, p.lon, 0.025);
+          }}
+        />
+      )}
 
       {/* Floating banner while picking a point directly on the map */}
-      {mapPickTarget && (
+      {activeTab === 'map' && mapPickTarget && (
         <View
           style={[
             styles.mapPickBanner,
             liquidStyles.floatingIsland,
-            { top: Math.max(108, insets.top + 100) },
+            { top: Math.max(66, insets.top + 56) },
           ]}
         >
           <Text style={styles.mapPickText}>
@@ -641,7 +706,7 @@ export function LiveMapScreen() {
           <Pressable
             onPress={() => {
               setMapPickTarget(null);
-              setTripOpen(true);
+              setActiveTab('routes');
             }}
             hitSlop={8}
           >
@@ -650,12 +715,64 @@ export function LiveMapScreen() {
         </View>
       )}
 
-      {/* Browser-Identical Bottom Floating Liquid Glass Bar: Normale | Satellite | 3D + GPS */}
-      {!anySheetOpen && (
+      {/* Active Trip / Focused Line return chip on Mappa */}
+      {activeTab === 'map' && !anyDetailSheetOpen && !mapPickTarget && activeTripOption && (
+        <View
+          style={[
+            styles.activeOverlayChip,
+            liquidStyles.floatingIsland,
+            { bottom: Math.max(128, insets.bottom + 122) },
+          ]}
+        >
+          <Pressable
+            onPress={() => setActiveTab('routes')}
+            style={{ flex: 1, flexDirection: 'row', alignItems: 'center', gap: 6 }}
+          >
+            <Text numberOfLines={1} style={styles.activeOverlayText}>
+              Percorso · {Math.max(1, Math.round(activeTripOption.totalDurationSec / 60))} min (
+              {activeTripOption.transfers})
+            </Text>
+            <Text style={styles.mapPickCancel}>Dettagli</Text>
+          </Pressable>
+          <Pressable onPress={() => setActiveTripOption(null)} hitSlop={8}>
+            <X size={14} color={LIQUID_COLORS.inkMuted} />
+          </Pressable>
+        </View>
+      )}
+
+      {activeTab === 'map' &&
+        !anyDetailSheetOpen &&
+        !mapPickTarget &&
+        !activeTripOption &&
+        lineFocus && (
+          <View
+            style={[
+              styles.activeOverlayChip,
+              liquidStyles.floatingIsland,
+              { bottom: Math.max(128, insets.bottom + 122) },
+            ]}
+          >
+            <Pressable
+              onPress={() => setActiveTab('timetables')}
+              style={{ flex: 1, flexDirection: 'row', alignItems: 'center', gap: 6 }}
+            >
+              <Text numberOfLines={1} style={styles.activeOverlayText}>
+                Linea {lineFocus.line} in mappa
+              </Text>
+              <Text style={styles.mapPickCancel}>Orari</Text>
+            </Pressable>
+            <Pressable onPress={() => setLineFocus(null)} hitSlop={8}>
+              <X size={14} color={LIQUID_COLORS.inkMuted} />
+            </Pressable>
+          </View>
+        )}
+
+      {/* Browser-Identical Style Selector + GPS above BottomTabBar on Mappa */}
+      {activeTab === 'map' && !anyDetailSheetOpen && (
         <View
           style={[
             styles.bottomBar,
-            { bottom: Math.max(18, insets.bottom + 12) },
+            { bottom: Math.max(76, insets.bottom + 70) },
           ]}
           pointerEvents="box-none"
         >
@@ -697,112 +814,12 @@ export function LiveMapScreen() {
         </View>
       )}
 
-      {/* Bottom Sheets */}
-      <VehicleDetailSheet
-        vehicle={selectedVehicle}
-        route={selectedRoute}
-        routeLoading={routeLoading}
-        isFavorite={selectedVehicle ? isFavorite(`veh:${selectedVehicle.id}`) : false}
-        sourceStopName={sourceStop?.stopName}
-        onBackToStop={
-          sourceStop
-            ? () => {
-                const back = sourceStop;
-                clearSheets();
-                setSelectedStop(back);
-              }
-            : undefined
-        }
-        onToggleFavorite={() => {
-          if (!selectedVehicle) return;
-          toggleFavorite({
-            id: `veh:${selectedVehicle.id}`,
-            kind: 'vehicle',
-            title: selectedVehicle.meta?.routeId || selectedVehicle.callsign,
-            subtitle: selectedVehicle.meta?.destination,
-            lat: selectedVehicle.lat,
-            lon: selectedVehicle.lon,
-            vehicleId: selectedVehicle.id,
-            vehicleType: selectedVehicle.type,
-            line: selectedVehicle.meta?.routeId,
-          });
-        }}
-        onCenterVehicle={(v) => animateTo(v.lat, v.lon, 0.02)}
-        onFitRoute={handleFitRoute}
-        onSelectStop={(stop) => {
-          clearSheets();
-          setSelectedStop(stop);
-          if (stop.lat && stop.lon) animateTo(stop.lat, stop.lon, 0.015);
-        }}
-        onOpenTimetable={(t) => {
-          clearSheets();
-          setTimetableTarget(t);
-          setTimetableOpen(true);
-        }}
-        onClose={() => {
-          setSelectedVehicleId(null);
-          setSelectedTripFallback(null);
-        }}
-      />
-
-      <StopArrivalsSheet
-        selection={selectedStop}
-        isFavorite={selectedStop ? isFavorite(`stop:${selectedStop.stopId}`) : false}
-        onToggleFavorite={() => {
-          if (!selectedStop) return;
-          toggleFavorite({
-            id: `stop:${selectedStop.stopId}`,
-            kind: 'stop',
-            title: selectedStop.stopName,
-            subtitle: selectedStop.stopCode ? `#${selectedStop.stopCode}` : undefined,
-            lat: selectedStop.lat ?? viewport.center.lat,
-            lon: selectedStop.lon ?? viewport.center.lon,
-            feedId: selectedStop.feedId,
-            stopId: selectedStop.stopId,
-            stopCode: selectedStop.stopCode,
-          });
-        }}
-        onNavigateToStop={(stop) => {
-          clearSheets();
-          if (!tripFrom) {
-            setTripFrom({
-              lat: viewport.center.lat,
-              lon: viewport.center.lon,
-              name: 'Centro mappa',
-            });
-          }
-          setTripTo({
-            lat: stop.lat ?? viewport.center.lat,
-            lon: stop.lon ?? viewport.center.lon,
-            name: stop.stopName,
-            stopId: stop.stopId,
-            feedId: stop.feedId,
-          });
-          setTripOpen(true);
-        }}
-        onOpenTimetable={(t) => {
-          clearSheets();
-          setTimetableTarget(t);
-          setTimetableOpen(true);
-        }}
-        onSelectVehicleById={(id, tripFallback) => {
-          const prevStop = selectedStop;
-          clearSheets();
-          setSourceStop(prevStop);
-          if (id) {
-            setSelectedVehicleId(id);
-          } else if (tripFallback) {
-            setSelectedVehicleId(`trip:${tripFallback.feedId}:${tripFallback.tripId}`);
-          }
-          if (tripFallback) {
-            setSelectedTripFallback(tripFallback);
-          }
-        }}
-        onClose={() => setSelectedStop(null)}
-      />
-
+      {/* 3 Dedicated Full-Page Views: Percorsi | Vicino | Orari */}
       <TripPlannerSheet
-        visible={tripOpen}
+        visible={activeTab === 'routes'}
+        fullPage
+        topInset={insets.top}
+        bottomInset={insets.bottom}
         from={tripFrom}
         to={tripTo}
         viewportCenter={viewport.center}
@@ -815,43 +832,92 @@ export function LiveMapScreen() {
         onPushRecentTrip={pushRecentTrip}
         onToggleReminder={toggleReminder}
         onRequestMapPick={(target) => {
-          setTripOpen(false);
+          setActiveTab('map');
           setMapPickTarget(target);
         }}
         onSelectParking={(p) => {
           clearSheets();
+          setActiveTab('map');
           setSelectedPoi({ kind: 'parking', item: p });
           animateTo(p.lat, p.lon, 0.018);
         }}
+        onShowOptionOnMap={handleShowOptionOnMap}
         onChangeFrom={setTripFrom}
         onChangeTo={setTripTo}
         onSelectedOptionChange={setActiveTripOption}
         onRequestCurrentLocation={handleLocateMe}
         onSelectVehicleById={(id) => {
           clearSheets();
+          setActiveTab('map');
           setSelectedVehicleId(id);
         }}
         onClose={() => {
-          setTripOpen(false);
-          setActiveTripOption(null);
+          setActiveTab('map');
         }}
       />
 
+      <NearbyHubSheet
+        visible={activeTab === 'nearby'}
+        fullPage
+        topInset={insets.top}
+        bottomInset={insets.bottom}
+        lat={viewport.center.lat}
+        lon={viewport.center.lon}
+        onRecenterGps={() => void handleLocateMe()}
+        onSelectStop={(stop) => {
+          clearSheets();
+          setActiveTab('map');
+          setSelectedStop(stop);
+          if (stop.lat && stop.lon) animateTo(stop.lat, stop.lon, 0.015);
+        }}
+        onSelectParking={(p) => {
+          clearSheets();
+          setActiveTab('map');
+          setSelectedPoi({ kind: 'parking', item: p });
+          animateTo(p.lat, p.lon, 0.018);
+        }}
+        onSelectFuel={(f) => {
+          clearSheets();
+          setActiveTab('map');
+          setSelectedPoi({ kind: 'fuel', item: f });
+          animateTo(f.lat, f.lon, 0.018);
+        }}
+        onSelectMicromobility={(m) => {
+          clearSheets();
+          setActiveTab('map');
+          setSelectedPoi({ kind: 'micromobility', item: m });
+          animateTo(m.lat, m.lon, 0.015);
+        }}
+        onSelectAirport={(a) => {
+          clearSheets();
+          setActiveTab('map');
+          setSelectedPoi({ kind: 'airport', item: a });
+          animateTo(a.lat, a.lon, 0.08);
+        }}
+        onClose={() => setActiveTab('map')}
+      />
+
       <LineTimetableSheet
-        visible={timetableOpen}
+        visible={activeTab === 'timetables'}
+        fullPage
+        topInset={insets.top}
+        bottomInset={insets.bottom}
         target={timetableTarget}
         viewportCenter={viewport.center}
         reminders={reminders}
         onToggleReminder={toggleReminder}
+        onShowLineOnMap={handleShowLineOnMap}
         onSelectTarget={setTimetableTarget}
         onLineMapFocusChange={setLineFocus}
         onSelectStop={(stop) => {
           clearSheets();
+          setActiveTab('map');
           setSelectedStop(stop);
           if (stop.lat && stop.lon) animateTo(stop.lat, stop.lon, 0.015);
         }}
         onSelectVehicleById={(id, tripFallback) => {
           clearSheets();
+          setActiveTab('map');
           if (id) {
             setSelectedVehicleId(id);
           } else if (tripFallback) {
@@ -862,63 +928,147 @@ export function LiveMapScreen() {
           }
         }}
         onClose={() => {
-          setTimetableOpen(false);
-          setLineFocus(null);
+          setActiveTab('map');
         }}
       />
 
-      <NearbyHubSheet
-        visible={nearbyOpen}
-        lat={viewport.center.lat}
-        lon={viewport.center.lon}
-        onSelectStop={(stop) => {
-          clearSheets();
-          setSelectedStop(stop);
-          if (stop.lat && stop.lon) animateTo(stop.lat, stop.lon, 0.015);
-        }}
-        onSelectParking={(p) => {
-          clearSheets();
-          setSelectedPoi({ kind: 'parking', item: p });
-          animateTo(p.lat, p.lon, 0.018);
-        }}
-        onSelectFuel={(f) => {
-          clearSheets();
-          setSelectedPoi({ kind: 'fuel', item: f });
-          animateTo(f.lat, f.lon, 0.018);
-        }}
-        onSelectMicromobility={(m) => {
-          clearSheets();
-          setSelectedPoi({ kind: 'micromobility', item: m });
-          animateTo(m.lat, m.lon, 0.015);
-        }}
-        onSelectAirport={(a) => {
-          clearSheets();
-          setSelectedPoi({ kind: 'airport', item: a });
-          animateTo(a.lat, a.lon, 0.08);
-        }}
-        onClose={() => setNearbyOpen(false)}
-      />
-
-      <PoiDetailSheet
-        poi={selectedPoi}
-        onNavigateHere={(pt) => {
-          clearSheets();
-          if (!tripFrom) {
-            setTripFrom({
-              lat: viewport.center.lat,
-              lon: viewport.center.lon,
-              name: 'Centro mappa',
-            });
+      {/* Detail Bottom Sheets (conditionally mounted only when selected on Mappa) */}
+      {selectedVehicle && (
+        <VehicleDetailSheet
+          vehicle={selectedVehicle}
+          route={selectedRoute}
+          routeLoading={routeLoading}
+          isFavorite={isFavorite(`veh:${selectedVehicle.id}`)}
+          sourceStopName={sourceStop?.stopName}
+          onBackToStop={
+            sourceStop
+              ? () => {
+                  const back = sourceStop;
+                  clearSheets();
+                  setSelectedStop(back);
+                }
+              : undefined
           }
-          setTripTo(pt);
-          setTripOpen(true);
-        }}
-        onSelectVehicleById={(id) => {
-          clearSheets();
-          setSelectedVehicleId(id);
-        }}
-        onClose={() => setSelectedPoi(null)}
-      />
+          onToggleFavorite={() => {
+            toggleFavorite({
+              id: `veh:${selectedVehicle.id}`,
+              kind: 'vehicle',
+              title: selectedVehicle.meta?.routeId || selectedVehicle.callsign,
+              subtitle: selectedVehicle.meta?.destination,
+              lat: selectedVehicle.lat,
+              lon: selectedVehicle.lon,
+              vehicleId: selectedVehicle.id,
+              vehicleType: selectedVehicle.type,
+              line: selectedVehicle.meta?.routeId,
+            });
+          }}
+          onCenterVehicle={(v) => animateTo(v.lat, v.lon, 0.02)}
+          onFitRoute={handleFitRoute}
+          onSelectStop={(stop) => {
+            clearSheets();
+            setSelectedStop(stop);
+            if (stop.lat && stop.lon) animateTo(stop.lat, stop.lon, 0.015);
+          }}
+          onOpenTimetable={(t) => {
+            clearSheets();
+            setTimetableTarget(t);
+            setActiveTab('timetables');
+          }}
+          onClose={() => {
+            setSelectedVehicleId(null);
+            setSelectedTripFallback(null);
+          }}
+        />
+      )}
+
+      {selectedStop && (
+        <StopArrivalsSheet
+          selection={selectedStop}
+          isFavorite={isFavorite(`stop:${selectedStop.stopId}`)}
+          onToggleFavorite={() => {
+            toggleFavorite({
+              id: `stop:${selectedStop.stopId}`,
+              kind: 'stop',
+              title: selectedStop.stopName,
+              subtitle: selectedStop.stopCode ? `#${selectedStop.stopCode}` : undefined,
+              lat: selectedStop.lat ?? viewport.center.lat,
+              lon: selectedStop.lon ?? viewport.center.lon,
+              feedId: selectedStop.feedId,
+              stopId: selectedStop.stopId,
+              stopCode: selectedStop.stopCode,
+            });
+          }}
+          onNavigateToStop={(stop) => {
+            clearSheets();
+            if (!tripFrom) {
+              setTripFrom({
+                lat: viewport.center.lat,
+                lon: viewport.center.lon,
+                name: 'Centro mappa',
+              });
+            }
+            setTripTo({
+              lat: stop.lat ?? viewport.center.lat,
+              lon: stop.lon ?? viewport.center.lon,
+              name: stop.stopName,
+              stopId: stop.stopId,
+              feedId: stop.feedId,
+            });
+            setActiveTab('routes');
+          }}
+          onOpenTimetable={(t) => {
+            clearSheets();
+            setTimetableTarget(t);
+            setActiveTab('timetables');
+          }}
+          onSelectVehicleById={(id, tripFallback) => {
+            const prevStop = selectedStop;
+            clearSheets();
+            setSourceStop(prevStop);
+            if (id) {
+              setSelectedVehicleId(id);
+            } else if (tripFallback) {
+              setSelectedVehicleId(`trip:${tripFallback.feedId}:${tripFallback.tripId}`);
+            }
+            if (tripFallback) {
+              setSelectedTripFallback(tripFallback);
+            }
+          }}
+          onClose={() => setSelectedStop(null)}
+        />
+      )}
+
+      {selectedPoi && (
+        <PoiDetailSheet
+          poi={selectedPoi}
+          onNavigateHere={(pt) => {
+            clearSheets();
+            if (!tripFrom) {
+              setTripFrom({
+                lat: viewport.center.lat,
+                lon: viewport.center.lon,
+                name: 'Centro mappa',
+              });
+            }
+            setTripTo(pt);
+            setActiveTab('routes');
+          }}
+          onSelectVehicleById={(id) => {
+            clearSheets();
+            setSelectedVehicleId(id);
+          }}
+          onClose={() => setSelectedPoi(null)}
+        />
+      )}
+
+      {/* Floating Bottom Liquid Glass Navigation Bar: Mappa | Percorsi | Vicino | Orari */}
+      {showBottomTabBar && (
+        <BottomTabBar
+          activeTab={activeTab}
+          bottomInset={insets.bottom}
+          onSelectTab={openTab}
+        />
+      )}
     </View>
   );
 }
@@ -988,5 +1138,23 @@ const styles = StyleSheet.create({
     fontSize: 12.5,
     fontWeight: '700',
     color: LIQUID_COLORS.accent,
+  },
+  activeOverlayChip: {
+    position: 'absolute',
+    left: 14,
+    right: 14,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: 10,
+    paddingHorizontal: 14,
+    paddingVertical: 9,
+    zIndex: 25,
+  },
+  activeOverlayText: {
+    flex: 1,
+    fontSize: 12.5,
+    fontWeight: '600',
+    color: LIQUID_COLORS.inkPrimary,
   },
 });

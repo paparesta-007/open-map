@@ -86,9 +86,9 @@ interface TopSearchHudProps {
   onSelectStopResult: (s: MapStopPin) => void;
   onSelectLineResult: (l: LineSearchResult) => void;
   onSelectPlaceResult: (p: PlaceSearchResult) => void;
-  onOpenTripPlanner: () => void;
-  onOpenTimetable: () => void;
-  onOpenNearby: () => void;
+  onOpenTripPlanner?: () => void;
+  onOpenTimetable?: () => void;
+  onOpenNearby?: () => void;
 }
 
 const OVERLAY_CHIPS: Array<{ key: keyof MobileOverlaysState; label: string }> = [
@@ -105,7 +105,7 @@ const OVERLAY_CHIPS: Array<{ key: keyof MobileOverlaysState; label: string }> = 
   { key: 'locker', label: 'Locker' },
 ];
 
-export function TopSearchHud({
+export const TopSearchHud = React.memo(function TopSearchHud({
   topInset,
   viewportCenter,
   enabledTypes,
@@ -131,9 +131,6 @@ export function TopSearchHud({
   onSelectStopResult,
   onSelectLineResult,
   onSelectPlaceResult,
-  onOpenTripPlanner,
-  onOpenTimetable,
-  onOpenNearby,
 }: TopSearchHudProps) {
   const [query, setQuery] = useState('');
   const [focused, setFocused] = useState(false);
@@ -264,26 +261,6 @@ export function TopSearchHud({
           <Layers size={15} color={LIQUID_COLORS.inkPrimary} />
           <Text style={styles.layersCount}>{activeCount}</Text>
         </Pressable>
-      </View>
-
-      {/* Row 2: Browser-identical compact floating pills — Percorsi | Vicino | Orari */}
-      <View style={styles.quickPillRow} pointerEvents="box-none">
-        <View style={[styles.quickGroup, liquidStyles.floatingIsland]}>
-          <Pressable style={styles.quickBtn} onPress={onOpenTripPlanner}>
-            <Route size={14} color={LIQUID_COLORS.inkPrimary} />
-            <Text style={styles.quickBtnText}>Percorsi</Text>
-          </Pressable>
-          <View style={styles.quickDivider} />
-          <Pressable style={styles.quickBtn} onPress={onOpenNearby}>
-            <Compass size={14} color={LIQUID_COLORS.inkPrimary} />
-            <Text style={styles.quickBtnText}>Vicino</Text>
-          </Pressable>
-          <View style={styles.quickDivider} />
-          <Pressable style={styles.quickBtn} onPress={onOpenTimetable}>
-            <CalendarClock size={14} color={LIQUID_COLORS.inkPrimary} />
-            <Text style={styles.quickBtnText}>Orari</Text>
-          </Pressable>
-        </View>
       </View>
 
       {/* Search Results Dropdown */}
@@ -755,7 +732,7 @@ export function TopSearchHud({
       </Modal>
     </View>
   );
-}
+});
 
 const styles = StyleSheet.create({
   container: {

@@ -20,6 +20,7 @@ import type {
   StopSelection,
   WebcamRecord,
 } from '@livetracking/shared';
+import { OPERATOR_MAP_DATA_URIS } from '../assets/operatorDataUris';
 
 export interface MapVehiclePinData {
   id: string;
@@ -91,6 +92,7 @@ function buildMapLibreHtml(
   initLon: number,
   initZoom: number,
 ): string {
+  const opLogosJson = JSON.stringify(OPERATOR_MAP_DATA_URIS);
   return `<!DOCTYPE html>
 <html>
 <head>
@@ -98,7 +100,7 @@ function buildMapLibreHtml(
 <meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no" />
 <link rel="stylesheet" href="https://unpkg.com/maplibre-gl@5.24.1/dist/maplibre-gl.css" />
 <style>
-  html, body, #map { margin: 0; padding: 0; width: 100%; height: 100%; background: #f8fafc; overflow: hidden; }
+  html, body, #map { margin: 0; padding: 0; width: 100%; height: 100%; background: #f8fafc; overflow: hidden; transform: translateZ(0); backface-visibility: hidden; }
   .maplibregl-ctrl-attrib { display: none !important; }
 </style>
 </head>
@@ -107,6 +109,7 @@ function buildMapLibreHtml(
 <script src="https://unpkg.com/maplibre-gl@5.24.1/dist/maplibre-gl.js"></script>
 <script>
 (function() {
+  var OP_LOGOS = ${opLogosJson};
   var post = function(obj) {
     if (window.ReactNativeWebView && window.ReactNativeWebView.postMessage) {
       window.ReactNativeWebView.postMessage(JSON.stringify(obj));
@@ -122,18 +125,24 @@ function buildMapLibreHtml(
     pitchWithRotate: true,
     dragRotate: false,
     fadeDuration: 0,
+    maxTileCacheSize: 40,
     cancelPendingTileRequestsWhileZooming: true,
     refreshExpiredTiles: false,
-    pixelRatio: Math.min(window.devicePixelRatio || 2, 2.25)
+    pixelRatio: Math.min(window.devicePixelRatio || 2, 1.75)
   });
 
   var mapReady = false;
   var layersReady = false;
+  var isMoving = false;
+  var deferredPatch = null;
   var pendingQueue = { mapStyle: null, vehicles: null, stops: null, pois: null, polylines: null, selectedPlace: null };
   var badgeCache = {};
+  var badgeImgLoading = {};
   var coneCache = {};
   var stopIconCache = {};
   var poiIconCache = {};
+  var vehicleFeaturesById = {};
+  var coneFeaturesById = {};
 
   function getSpriteDpr() {
     return Math.max(2, Math.min(3, Math.ceil(window.devicePixelRatio || 2)));
@@ -649,104 +658,158 @@ function buildMapLibreHtml(
     return key;
   }
 
-  function ensureVehicleBadge(v) {
-    var dpr = Math.max(2, Math.min(3, Math.ceil(window.devicePixelRatio || 2)));
-    var vType = v.vehicleType || 'bus';
-    var isDir = vType === 'aircraft' || vType === 'ship';
-    if (isDir) {
-      var dKey = 'dir_' + vType + '_' + v.bg + '_' + (v.isSelected ? '1' : '0');
-      if (badgeCache[dKey]) return dKey;
-      if (map.hasImage(dKey)) { badgeCache[dKey] = true; return dKey; }
-      var sz = 28 * dpr;
-      var c0 = document.createElement('canvas');
-      c0.width = sz; c0.height = sz;
-      var ctx0 = c0.getContext('2d');
-      ctx0.scale(dpr, dpr);
-      ctx0.translate(14, 14);
-      ctx0.fillStyle = v.bg || (vType === 'aircraft' ? '#0284C7' : '#0F766E');
-      ctx0.strokeStyle = v.isSelected ? '#0F172A' : '#FFFFFF';
-      ctx0.lineWidth = v.isSelected ? 2 : 1.4;
-      ctx0.beginPath();
-      if (vType === 'aircraft') {
-        ctx0.moveTo(0, -10);
-        ctx0.lineTo(2.4, -2.5);
-        ctx0.lineTo(10, 2);
-        ctx0.lineTo(10, 4.2);
-        ctx0.lineTo(2.4, 2.2);
-        ctx0.lineTo(1.8, 7);
-        ctx0.lineTo(4.6, 9);
-        ctx0.lineTo(4.6, 10.6);
-        ctx0.lineTo(0, 9.2);
-        ctx0.lineTo(-4.6, 10.6);
-        ctx0.lineTo(-4.6, 9);
-        ctx0.lineTo(-1.8, 7);
-        ctx0.lineTo(-2.4, 2.2);
-        ctx0.lineTo(-10, 4.2);
-        ctx0.lineTo(-10, 2);
-        ctx0.lineTo(-2.4, -2.5);
-        ctx0.closePath();
-      } else {
-        ctx0.moveTo(0, -10);
-        ctx0.lineTo(6.5, 8);
-        ctx0.lineTo(0, 4.5);
-        ctx0.lineTo(-6.5, 8);
-        ctx0.closePath();
-      }
-      ctx0.fill();
-      ctx0.stroke();
-      var dImg = ctx0.getImageData(0, 0, sz, sz);
-      map.addImage(dKey, { width: sz, height: sz, data: dImg.data }, { pixelRatio: dpr });
-      badgeCache[dKey] = true;
-      return dKey;
+  function ensureDirectionalSprite(vType, bg, isSelected) {
+    var dpr = getSpriteDpr();
+    var dKey = 'dir_' + vType + '_' + bg + '_' + (isSelected ? '1' : '0');
+    if (badgeCache[dKey]) return dKey;
+    if (map.hasImage(dKey)) { badgeCache[dKey] = true; return dKey; }
+    var sz = 28 * dpr;
+    var c0 = document.createElement('canvas');
+    c0.width = sz; c0.height = sz;
+    var ctx0 = c0.getContext('2d');
+    ctx0.scale(dpr, dpr);
+    ctx0.translate(14, 14);
+    ctx0.fillStyle = bg || (vType === 'aircraft' ? '#0284C7' : '#0F766E');
+    ctx0.strokeStyle = isSelected ? '#1D1D1F' : '#FFFFFF';
+    ctx0.lineWidth = isSelected ? 2 : 1.4;
+    ctx0.beginPath();
+    if (vType === 'aircraft') {
+      ctx0.moveTo(0, -10);
+      ctx0.lineTo(2.4, -2.5);
+      ctx0.lineTo(10, 2);
+      ctx0.lineTo(10, 4.2);
+      ctx0.lineTo(2.4, 2.2);
+      ctx0.lineTo(1.8, 7);
+      ctx0.lineTo(4.6, 9);
+      ctx0.lineTo(4.6, 10.6);
+      ctx0.lineTo(0, 9.2);
+      ctx0.lineTo(-4.6, 10.6);
+      ctx0.lineTo(-4.6, 9);
+      ctx0.lineTo(-1.8, 7);
+      ctx0.lineTo(-2.4, 2.2);
+      ctx0.lineTo(-10, 4.2);
+      ctx0.lineTo(-10, 2);
+      ctx0.lineTo(-2.4, -2.5);
+      ctx0.closePath();
+    } else {
+      ctx0.moveTo(0, -10);
+      ctx0.lineTo(6.5, 8);
+      ctx0.lineTo(0, 4.5);
+      ctx0.lineTo(-6.5, 8);
+      ctx0.closePath();
     }
+    ctx0.fill();
+    ctx0.stroke();
+    var dImg = ctx0.getImageData(0, 0, sz, sz);
+    map.addImage(dKey, { width: sz, height: sz, data: dImg.data }, { pixelRatio: dpr });
+    badgeCache[dKey] = true;
+    return dKey;
+  }
 
-    var isOp = Boolean(v.operatorKey);
-    var text = String((isOp ? (v.operatorShort || v.label) : v.label) || '•').slice(0, 5);
-    var key = 'circ_' + (isOp ? 'op_' : '') + v.bg + '_' + v.fg + '_' + (v.ringColor || '') + '_' + text + '_' + (v.isSelected ? '1' : '0');
-    if (badgeCache[key]) return key;
-    if (map.hasImage(key)) { badgeCache[key] = true; return key; }
-
-    var outerDia = (isOp ? 28 : 24) + (v.isSelected ? 4 : 0);
-    var boxCss = outerDia + 6;
-    var sizePx = boxCss * dpr;
-    var c = document.createElement('canvas');
-    c.width = sizePx;
-    c.height = sizePx;
-    var ctx = c.getContext('2d');
-    ctx.scale(dpr, dpr);
+  function paintMedallionCanvas(ctx, boxCss, r, ringCol, isSelected, logoImg, fallbackText, fallbackBg) {
     var cx = boxCss / 2;
     var cy = boxCss / 2;
-    var r = outerDia / 2;
 
-    // Soft outer halo for crisp legibility over roads & buildings
-    ctx.fillStyle = 'rgba(15, 23, 42, 0.16)';
+    // Soft drop shadow
+    ctx.fillStyle = 'rgba(15, 23, 42, 0.22)';
     ctx.beginPath();
     ctx.arc(cx, cy + 1, r + 1.4, 0, Math.PI * 2);
     ctx.fill();
 
-    // Outer ring (dark when selected, crisp white otherwise)
-    ctx.fillStyle = v.isSelected ? '#0F172A' : '#FFFFFF';
+    // Colored outer ring (or dark halo when selected)
+    ctx.fillStyle = isSelected ? '#1D1D1F' : (ringCol || '#1D1D1F');
     ctx.beginPath();
-    ctx.arc(cx, cy, r + (isOp ? 1.8 : 1.5), 0, Math.PI * 2);
+    ctx.arc(cx, cy, r + 1.8, 0, Math.PI * 2);
     ctx.fill();
 
-    // Inner circle disc
-    ctx.fillStyle = isOp ? (v.ringColor || v.bg || '#1D1D1F') : (v.bg || '#1959EE');
+    // Crisp white inner ring
+    ctx.fillStyle = '#FFFFFF';
     ctx.beginPath();
-    ctx.arc(cx, cy, r - (v.isSelected ? 0.6 : 0.4), 0, Math.PI * 2);
+    ctx.arc(cx, cy, r - 0.5, 0, Math.PI * 2);
     ctx.fill();
 
-    // Centered bold label fitted cleanly inside circle
-    var fSize = text.length >= 4 ? 7.4 : text.length === 3 ? 8.6 : 10;
-    ctx.font = '800 ' + fSize + 'px -apple-system, Roboto, "Segoe UI", sans-serif';
-    ctx.fillStyle = isOp ? '#FFFFFF' : (v.fg || '#FFFFFF');
-    ctx.textAlign = 'center';
-    ctx.textBaseline = 'middle';
-    ctx.fillText(text, cx, cy + 0.4);
+    if (logoImg) {
+      ctx.save();
+      ctx.beginPath();
+      ctx.arc(cx, cy, r - 2.2, 0, Math.PI * 2);
+      ctx.clip();
+      var pad = 4.2;
+      var maxBox = (r - 2.2) * 2 - pad;
+      var sc = Math.min(maxBox / (logoImg.width || 56), maxBox / (logoImg.height || 56));
+      var dw = (logoImg.width || 56) * sc;
+      var dh = (logoImg.height || 56) * sc;
+      ctx.drawImage(logoImg, cx - dw / 2, cy - dh / 2, dw, dh);
+      ctx.restore();
+    } else {
+      ctx.fillStyle = fallbackBg || ringCol || '#1D1D1F';
+      ctx.beginPath();
+      ctx.arc(cx, cy, r - 1.6, 0, Math.PI * 2);
+      ctx.fill();
+      var txt = String(fallbackText || '•').slice(0, 4);
+      ctx.font = '800 ' + (txt.length >= 3 ? '8' : '9.5') + 'px -apple-system, Roboto, sans-serif';
+      ctx.fillStyle = '#FFFFFF';
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillText(txt, cx, cy + 0.4);
+    }
+  }
 
-    var imgData = ctx.getImageData(0, 0, sizePx, sizePx);
-    map.addImage(key, { width: sizePx, height: sizePx, data: imgData.data }, { pixelRatio: dpr });
-    badgeCache[key] = true;
+  function ensureOperatorMedallion(opKey, ringColor, bg, shortText, isSelected) {
+    var ring = ringColor || bg || '#1D1D1F';
+    var key = 'op_' + opKey + '_' + ring + '_' + (isSelected ? '1' : '0');
+    if (badgeCache[key] && !badgeImgLoading[key]) return key;
+
+    var dpr = getSpriteDpr();
+    var outerDia = 26 + (isSelected ? 4 : 0);
+    var boxCss = outerDia + 6;
+    var sizePx = boxCss * dpr;
+
+    if (!map.hasImage(key)) {
+      var c = document.createElement('canvas');
+      c.width = sizePx;
+      c.height = sizePx;
+      var ctx = c.getContext('2d');
+      ctx.scale(dpr, dpr);
+      paintMedallionCanvas(ctx, boxCss, outerDia / 2, ring, isSelected, null, shortText, ring);
+      var imgData = ctx.getImageData(0, 0, sizePx, sizePx);
+      map.addImage(key, { width: sizePx, height: sizePx, data: imgData.data }, { pixelRatio: dpr });
+      badgeCache[key] = true;
+    }
+
+    var uri = OP_LOGOS && OP_LOGOS[opKey];
+    if (uri && !badgeImgLoading[key]) {
+      badgeImgLoading[key] = 'loading';
+      var img = new Image();
+      img.onload = function() {
+        try {
+          var c2 = document.createElement('canvas');
+          c2.width = sizePx;
+          c2.height = sizePx;
+          var ctx2 = c2.getContext('2d');
+          ctx2.scale(dpr, dpr);
+          paintMedallionCanvas(ctx2, boxCss, outerDia / 2, ring, isSelected, img, shortText, ring);
+          var id2 = ctx2.getImageData(0, 0, sizePx, sizePx);
+          var payload = { width: sizePx, height: sizePx, data: id2.data };
+          if (map.hasImage(key)) {
+            try {
+              map.updateImage(key, payload);
+            } catch (err) {
+              map.removeImage(key);
+              map.addImage(key, payload, { pixelRatio: dpr });
+            }
+          } else {
+            map.addImage(key, payload, { pixelRatio: dpr });
+          }
+          badgeImgLoading[key] = 'done';
+          map.triggerRepaint();
+        } catch (e) {}
+      };
+      img.onerror = function() {
+        badgeImgLoading[key] = 'err';
+      };
+      img.src = uri;
+    }
+
     return key;
   }
 
@@ -915,7 +978,7 @@ function buildMapLibreHtml(
     }
 
     if (!map.getSource('vehicles-cones-src')) {
-      map.addSource('vehicles-cones-src', { type: 'geojson', data: { type: 'FeatureCollection', features: [] }, maxzoom: 14, buffer: 32 });
+      map.addSource('vehicles-cones-src', { type: 'geojson', data: { type: 'FeatureCollection', features: [] }, promoteId: 'id', maxzoom: 14, buffer: 32 });
       map.addLayer({
         id: 'vehicles-cones-layer',
         type: 'symbol',
@@ -932,13 +995,43 @@ function buildMapLibreHtml(
     }
 
     if (!map.getSource('vehicles-src')) {
-      map.addSource('vehicles-src', { type: 'geojson', data: { type: 'FeatureCollection', features: [] }, maxzoom: 14, buffer: 32 });
-      // Split into two layers because MapLibre v5 icon-rotation-alignment is a constant (not data-driven).
+      map.addSource('vehicles-src', { type: 'geojson', data: { type: 'FeatureCollection', features: [] }, promoteId: 'id', maxzoom: 14, buffer: 32 });
+      // 1. GPU-native circles + SDF labels for urban vehicles (0 Canvas/getImageData overhead)
       map.addLayer({
-        id: 'vehicles-layer',
+        id: 'vehicles-urban-circle',
+        type: 'circle',
+        source: 'vehicles-src',
+        filter: ['==', ['get', 'kind'], 'urban'],
+        paint: {
+          'circle-color': ['get', 'bg'],
+          'circle-radius': ['case', ['==', ['get', 'sel'], 1], 14, 11.5],
+          'circle-stroke-width': ['case', ['==', ['get', 'sel'], 1], 2.6, 2.0],
+          'circle-stroke-color': ['case', ['==', ['get', 'sel'], 1], '#1D1D1F', '#FFFFFF']
+        }
+      });
+      map.addLayer({
+        id: 'vehicles-urban-label',
         type: 'symbol',
         source: 'vehicles-src',
-        filter: ['!=', ['get', 'isDir'], true],
+        filter: ['==', ['get', 'kind'], 'urban'],
+        layout: {
+          'text-field': ['get', 'label'],
+          'text-font': ['Noto Sans Bold'],
+          'text-size': ['case', ['>=', ['length', ['get', 'label']], 4], 8.2, ['>=', ['length', ['get', 'label']], 3], 9.0, 10.2],
+          'text-allow-overlap': true,
+          'text-ignore-placement': true,
+          'symbol-sort-key': ['get', 'sortKey']
+        },
+        paint: {
+          'text-color': ['get', 'fg']
+        }
+      });
+      // 2. Crisp operator logo medallions for trains/FlixBus/etc.
+      map.addLayer({
+        id: 'vehicles-op-layer',
+        type: 'symbol',
+        source: 'vehicles-src',
+        filter: ['==', ['get', 'kind'], 'op'],
         layout: {
           'icon-image': ['get', 'icon'],
           'icon-rotation-alignment': 'viewport',
@@ -947,11 +1040,12 @@ function buildMapLibreHtml(
           'symbol-sort-key': ['get', 'sortKey']
         }
       });
+      // 3. Directional chevrons for aircraft & ships
       map.addLayer({
         id: 'vehicles-dir-layer',
         type: 'symbol',
         source: 'vehicles-src',
-        filter: ['==', ['get', 'isDir'], true],
+        filter: ['==', ['get', 'kind'], 'dir'],
         layout: {
           'icon-image': ['get', 'icon'],
           'icon-rotate': ['get', 'rotate'],
@@ -988,7 +1082,10 @@ function buildMapLibreHtml(
       map.setLayoutProperty('satellite-layer', 'visibility', mapStyle === 'satellite' ? 'visible' : 'none');
     }
     if (map.getLayer('building-3d')) {
-      map.setLayoutProperty('building-3d', 'visibility', mapStyle === 'satellite' ? 'none' : 'visible');
+      map.setLayoutProperty('building-3d', 'visibility', mapStyle === '3d' ? 'visible' : 'none');
+      if (mapStyle === '3d') {
+        try { map.setLayerZoomRange('building-3d', 15.2, 24); } catch (e) {}
+      }
     }
     if (mapStyle === '3d') {
       map.dragRotate.enable();
@@ -1155,40 +1252,179 @@ function buildMapLibreHtml(
     map.getSource('pois-src').setData({ type: 'FeatureCollection', features: pFeatures });
   }
 
+  function buildVehicleFeature(v) {
+    var vType = v.vehicleType || 'bus';
+    var isDir = vType === 'aircraft' || vType === 'ship';
+    var isOp = !isDir && Boolean(v.operatorKey);
+    var kind = isDir ? 'dir' : isOp ? 'op' : 'urban';
+    var icon = isDir
+      ? ensureDirectionalSprite(vType, v.bg, v.isSelected)
+      : isOp
+        ? ensureOperatorMedallion(v.operatorKey, v.ringColor, v.bg, v.operatorShort || v.label, v.isSelected)
+        : '';
+    return {
+      type: 'Feature',
+      id: v.id,
+      properties: {
+        id: v.id,
+        kind: kind,
+        bg: v.bg || '#1959EE',
+        fg: v.fg || '#FFFFFF',
+        label: String(v.label || '•').slice(0, 5),
+        sel: v.isSelected ? 1 : 0,
+        icon: icon,
+        rotate: isDir ? Math.round(v.heading || 0) : 0,
+        sortKey: v.isSelected ? 0 : v.isPriority ? 10 : 30
+      },
+      geometry: { type: 'Point', coordinates: [v.lon, v.lat] }
+    };
+  }
+
+  function buildConeFeature(v) {
+    var vType = v.vehicleType || 'bus';
+    var isDir = vType === 'aircraft' || vType === 'ship';
+    if (isDir || typeof v.heading !== 'number' || !isFinite(v.heading) || (v.speed != null && v.speed <= 0.25)) {
+      return null;
+    }
+    return {
+      type: 'Feature',
+      id: v.id,
+      properties: {
+        id: v.id,
+        cone: ensureHeadingCone(v.ringColor || v.bg),
+        heading: Math.round(v.heading)
+      },
+      geometry: { type: 'Point', coordinates: [v.lon, v.lat] }
+    };
+  }
+
   function setVehicles(vehicles) {
     if (!mapReady) { pendingQueue.vehicles = vehicles; return; }
     ensureSourcesAndLayers();
+    vehicleFeaturesById = {};
+    coneFeaturesById = {};
     var vFeatures = [];
     var coneFeatures = [];
     var list = vehicles || [];
     for (var i = 0; i < list.length; i++) {
       var v = list[i];
-      var isDir = v.vehicleType === 'aircraft' || v.vehicleType === 'ship';
-      var icon = ensureVehicleBadge(v);
-      vFeatures.push({
-        type: 'Feature',
-        properties: {
-          id: v.id,
-          icon: icon,
-          isDir: isDir,
-          rotate: isDir ? Math.round(v.heading || 0) : 0,
-          sortKey: v.isSelected ? 0 : v.isPriority ? 10 : 30
-        },
-        geometry: { type: 'Point', coordinates: [v.lon, v.lat] }
-      });
-      if (!isDir && typeof v.heading === 'number' && isFinite(v.heading) && (v.speed == null || v.speed > 0.25)) {
-        coneFeatures.push({
-          type: 'Feature',
-          properties: {
-            cone: ensureHeadingCone(v.ringColor || v.bg),
-            heading: Math.round(v.heading)
-          },
-          geometry: { type: 'Point', coordinates: [v.lon, v.lat] }
-        });
+      var vf = buildVehicleFeature(v);
+      vehicleFeaturesById[v.id] = vf;
+      vFeatures.push(vf);
+      var cf = buildConeFeature(v);
+      if (cf) {
+        coneFeaturesById[v.id] = cf;
+        coneFeatures.push(cf);
       }
     }
     map.getSource('vehicles-cones-src').setData({ type: 'FeatureCollection', features: coneFeatures });
     map.getSource('vehicles-src').setData({ type: 'FeatureCollection', features: vFeatures });
+  }
+
+  function patchVehicles(diff) {
+    if (!diff) return;
+    if (!mapReady) return;
+    if (isMoving) {
+      deferredPatch = deferredPatch
+        ? {
+            add: (deferredPatch.add || []).concat(diff.add || []),
+            update: (deferredPatch.update || []).concat(diff.update || []),
+            remove: (deferredPatch.remove || []).concat(diff.remove || [])
+          }
+        : diff;
+      return;
+    }
+    ensureSourcesAndLayers();
+    var vSrc = map.getSource('vehicles-src');
+    var cSrc = map.getSource('vehicles-cones-src');
+    var vRemove = diff.remove || [];
+    var cRemove = [];
+    var vAdd = [];
+    var vUpd = [];
+    var cAdd = [];
+    var cUpd = [];
+
+    for (var i = 0; i < vRemove.length; i++) {
+      var rid = vRemove[i];
+      delete vehicleFeaturesById[rid];
+      if (coneFeaturesById[rid]) {
+        delete coneFeaturesById[rid];
+        cRemove.push(rid);
+      }
+    }
+    var adds = diff.add || [];
+    for (var j = 0; j < adds.length; j++) {
+      var va = adds[j];
+      var vf = buildVehicleFeature(va);
+      vehicleFeaturesById[va.id] = vf;
+      vAdd.push(vf);
+      var cf = buildConeFeature(va);
+      if (cf) {
+        coneFeaturesById[va.id] = cf;
+        cAdd.push(cf);
+      }
+    }
+    var updates = diff.update || [];
+    for (var k = 0; k < updates.length; k++) {
+      var vu = updates[k];
+      var vf2 = buildVehicleFeature(vu);
+      var existedV = Boolean(vehicleFeaturesById[vu.id]);
+      vehicleFeaturesById[vu.id] = vf2;
+      if (existedV) vUpd.push(vf2); else vAdd.push(vf2);
+      var cf2 = buildConeFeature(vu);
+      var existedC = Boolean(coneFeaturesById[vu.id]);
+      if (cf2) {
+        coneFeaturesById[vu.id] = cf2;
+        if (existedC) cUpd.push(cf2); else cAdd.push(cf2);
+      } else if (existedC) {
+        delete coneFeaturesById[vu.id];
+        cRemove.push(vu.id);
+      }
+    }
+
+    if (vSrc && typeof vSrc.updateData === 'function') {
+      try {
+        vSrc.updateData({
+          remove: vRemove,
+          add: vAdd,
+          update: vUpd.map(function(f) {
+            return {
+              id: f.id,
+              newGeometry: f.geometry,
+              addOrUpdateProperties: Object.keys(f.properties).map(function(pk) {
+                return { key: pk, value: f.properties[pk] };
+              })
+            };
+          })
+        });
+      } catch (err) {
+        vSrc.setData({ type: 'FeatureCollection', features: Object.values(vehicleFeaturesById) });
+      }
+    } else if (vSrc) {
+      vSrc.setData({ type: 'FeatureCollection', features: Object.values(vehicleFeaturesById) });
+    }
+
+    if (cSrc && typeof cSrc.updateData === 'function') {
+      try {
+        cSrc.updateData({
+          remove: cRemove,
+          add: cAdd,
+          update: cUpd.map(function(f) {
+            return {
+              id: f.id,
+              newGeometry: f.geometry,
+              addOrUpdateProperties: Object.keys(f.properties).map(function(pk) {
+                return { key: pk, value: f.properties[pk] };
+              })
+            };
+          })
+        });
+      } catch (err) {
+        cSrc.setData({ type: 'FeatureCollection', features: Object.values(coneFeaturesById) });
+      }
+    } else if (cSrc) {
+      cSrc.setData({ type: 'FeatureCollection', features: Object.values(coneFeaturesById) });
+    }
   }
 
   function emitRegion() {
@@ -1230,6 +1466,7 @@ function buildMapLibreHtml(
     mapReady = true;
     try { suppressBaseTransitPois(); } catch (e) {}
     try { ensureSourcesAndLayers(); } catch (e) {}
+    try { if (map.getLayer('building-3d')) map.setLayoutProperty('building-3d', 'visibility', 'none'); } catch (e) {}
     try { if (pendingQueue.mapStyle !== null) { setMapStyle(pendingQueue.mapStyle); pendingQueue.mapStyle = null; } } catch (e) {}
     try { if (pendingQueue.polylines !== null) { setPolylines(pendingQueue.polylines); pendingQueue.polylines = null; } } catch (e) {}
     try { if (pendingQueue.stops !== null) { setStops(pendingQueue.stops); pendingQueue.stops = null; } } catch (e) {}
@@ -1240,15 +1477,29 @@ function buildMapLibreHtml(
     post({ type: 'ready' });
   });
 
-  map.on('moveend', emitRegion);
+  map.on('movestart', function() {
+    isMoving = true;
+  });
+
+  map.on('moveend', function() {
+    isMoving = false;
+    emitRegion();
+    if (deferredPatch) {
+      var p = deferredPatch;
+      deferredPatch = null;
+      patchVehicles(p);
+    }
+  });
 
   map.on('click', function(e) {
     var pt = e.point;
     var box = [[pt.x - 14, pt.y - 14], [pt.x + 14, pt.y + 14]];
 
     var vehicleLayers = [];
-    if (map.getLayer('vehicles-layer')) vehicleLayers.push('vehicles-layer');
+    if (map.getLayer('vehicles-op-layer')) vehicleLayers.push('vehicles-op-layer');
     if (map.getLayer('vehicles-dir-layer')) vehicleLayers.push('vehicles-dir-layer');
+    if (map.getLayer('vehicles-urban-circle')) vehicleLayers.push('vehicles-urban-circle');
+    if (map.getLayer('vehicles-urban-label')) vehicleLayers.push('vehicles-urban-label');
     var vHits = vehicleLayers.length > 0 ? map.queryRenderedFeatures(box, { layers: vehicleLayers }) : [];
     if (vHits.length > 0) {
       post({ type: 'tapVehicle', id: vHits[0].properties.id });
@@ -1293,6 +1544,7 @@ function buildMapLibreHtml(
   window.__ltSetStops = setStops;
   window.__ltSetPois = setPois;
   window.__ltSetVehicles = setVehicles;
+  window.__ltPatchVehicles = patchVehicles;
   window.__ltSetSelectedPlace = setSelectedPlace;
   window.__ltFlyTo = function(lat, lon, zoom) {
     map.flyTo({ center: [lon, lat], zoom: zoom || map.getZoom(), duration: 420 });
@@ -1343,6 +1595,7 @@ export const MapLibreWebView = React.memo(
   ) {
     const webViewRef = useRef<WebView | null>(null);
     const readyRef = useRef(false);
+    const prevVehiclesRef = useRef<Map<string, { sig: string; pin: MapVehiclePinData }>>(new Map());
 
     const html = useMemo(
       () => buildMapLibreHtml(initialCenter.lat, initialCenter.lon, initialZoom),
@@ -1364,6 +1617,12 @@ export const MapLibreWebView = React.memo(
 
     const pushAll = () => {
       if (!webViewRef.current) return;
+      const nextMap = new Map<string, { sig: string; pin: MapVehiclePinData }>();
+      for (const v of vehicles) {
+        const sig = `${v.lat.toFixed(5)}|${v.lon.toFixed(5)}|${Math.round(v.heading ?? 0)}|${v.bg}|${v.label}|${v.isSelected ? 1 : 0}|${v.operatorKey || ''}`;
+        nextMap.set(v.id, { sig, pin: v });
+      }
+      prevVehiclesRef.current = nextMap;
       webViewRef.current.injectJavaScript(
         `window.__ltSetMapStyle && window.__ltSetMapStyle(${JSON.stringify(mapStyle)});` +
           `window.__ltSetPolylines && window.__ltSetPolylines(${JSON.stringify(polylines)});` +
@@ -1405,9 +1664,36 @@ export const MapLibreWebView = React.memo(
 
     useEffect(() => {
       if (!readyRef.current || !webViewRef.current) return;
-      webViewRef.current.injectJavaScript(
-        `window.__ltSetVehicles && window.__ltSetVehicles(${JSON.stringify(vehicles)});true;`,
-      );
+      const prevMap = prevVehiclesRef.current;
+      const nextMap = new Map<string, { sig: string; pin: MapVehiclePinData }>();
+      const add: MapVehiclePinData[] = [];
+      const update: MapVehiclePinData[] = [];
+      const remove: string[] = [];
+
+      for (const v of vehicles) {
+        const sig = `${v.lat.toFixed(5)}|${v.lon.toFixed(5)}|${Math.round(v.heading ?? 0)}|${v.bg}|${v.label}|${v.isSelected ? 1 : 0}|${v.operatorKey || ''}`;
+        nextMap.set(v.id, { sig, pin: v });
+        const prev = prevMap.get(v.id);
+        if (!prev) add.push(v);
+        else if (prev.sig !== sig) update.push(v);
+      }
+      for (const oldId of prevMap.keys()) {
+        if (!nextMap.has(oldId)) remove.push(oldId);
+      }
+      prevVehiclesRef.current = nextMap;
+
+      if (add.length === 0 && update.length === 0 && remove.length === 0) return;
+
+      // Full reset only when initial populate or massive turnover
+      if (prevMap.size === 0 || add.length + remove.length > Math.max(80, vehicles.length * 0.7)) {
+        webViewRef.current.injectJavaScript(
+          `window.__ltSetVehicles && window.__ltSetVehicles(${JSON.stringify(vehicles)});true;`,
+        );
+      } else {
+        webViewRef.current.injectJavaScript(
+          `window.__ltPatchVehicles && window.__ltPatchVehicles(${JSON.stringify({ add, update, remove })});true;`,
+        );
+      }
     }, [vehicles]);
 
     useEffect(() => {

@@ -485,10 +485,11 @@ export async function createServerApp(options?: {
       minLon?: string;
       maxLon?: string;
       fuelType?: string;
+      fuel?: string;
       selfOnly?: string;
       max?: string;
     };
-  }>('/api/fuel/bbox', async (req) => {
+  }>('/api/fuel/bbox', async (req, reply) => {
     const minLat = Number(req.query.minLat);
     const maxLat = Number(req.query.maxLat);
     const minLon = Number(req.query.minLon);
@@ -500,16 +501,24 @@ export async function createServerApp(options?: {
       !Number.isFinite(minLon) ||
       !Number.isFinite(maxLon)
     ) {
+      reply.header('cache-control', 'no-store');
       return { extractedAt: fuelPriceService.getExtractedAt(), totalStations: 0, stations: [] };
     }
-    return fuelPriceService.getStationsInBounds(
+    if (fuelPriceService.getTotalStationsCount() === 0) {
+      await fuelPriceService.ensureLoaded();
+    }
+    const res = fuelPriceService.getStationsInBounds(
       { minLat, maxLat, minLon, maxLon },
       {
         maxStations: Number.isFinite(maxStations) ? maxStations : 240,
-        fuelType: req.query.fuelType,
+        fuelType: req.query.fuelType ?? req.query.fuel,
         selfOnly: req.query.selfOnly === 'true' || req.query.selfOnly === '1',
       },
     );
+    if (res.totalStations === 0 || res.stations.length === 0) {
+      reply.header('cache-control', 'no-store');
+    }
+    return res;
   });
 
   fastify.get<{
@@ -519,10 +528,11 @@ export async function createServerApp(options?: {
       minLon?: string;
       maxLon?: string;
       fuelType?: string;
+      fuel?: string;
       selfOnly?: string;
       max?: string;
     };
-  }>('/api/fuel/geojson', async (req) => {
+  }>('/api/fuel/geojson', async (req, reply) => {
     const minLat = Number(req.query.minLat);
     const maxLat = Number(req.query.maxLat);
     const minLon = Number(req.query.minLon);
@@ -534,13 +544,17 @@ export async function createServerApp(options?: {
       !Number.isFinite(minLon) ||
       !Number.isFinite(maxLon)
     ) {
+      reply.header('cache-control', 'no-store');
       return { type: 'FeatureCollection', features: [] };
+    }
+    if (fuelPriceService.getTotalStationsCount() === 0) {
+      await fuelPriceService.ensureLoaded();
     }
     const res = fuelPriceService.getStationsInBounds(
       { minLat, maxLat, minLon, maxLon },
       {
         maxStations: Number.isFinite(maxStations) ? maxStations : 240,
-        fuelType: req.query.fuelType,
+        fuelType: req.query.fuelType ?? req.query.fuel,
         selfOnly: req.query.selfOnly === 'true' || req.query.selfOnly === '1',
       },
     );
@@ -571,6 +585,9 @@ export async function createServerApp(options?: {
     const q = req.query.q ?? '';
     const lat = req.query.lat !== undefined ? Number(req.query.lat) : undefined;
     const lon = req.query.lon !== undefined ? Number(req.query.lon) : undefined;
+    if (fuelPriceService.getTotalStationsCount() === 0) {
+      await fuelPriceService.ensureLoaded();
+    }
     return {
       stations: fuelPriceService.searchStations(
         q,
@@ -589,6 +606,9 @@ export async function createServerApp(options?: {
     const radius = req.query.radius !== undefined ? Number(req.query.radius) : 140;
     if (!Number.isFinite(lat) || !Number.isFinite(lon)) {
       return reply.code(400).send({ error: 'Coordinate non valide' });
+    }
+    if (fuelPriceService.getTotalStationsCount() === 0) {
+      await fuelPriceService.ensureLoaded();
     }
     const station = fuelPriceService.findNearestStation(
       lat,
