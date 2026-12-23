@@ -9,6 +9,7 @@ import {
   ChevronUp,
   Crosshair,
   ExternalLink,
+  Info,
   Maximize2,
   PlaneLanding,
   PlaneTakeoff,
@@ -303,6 +304,7 @@ export function TelemetryCard({
   const scrollBodyRef = useRef<HTMLDivElement | null>(null);
   const compactActions = useScrollCompact(scrollBodyRef);
   const [smartCaringOpen, setSmartCaringOpen] = useState(false);
+  const viaggiatrenoUrl = route?.viaggiatrenoUrl ?? vehicle.meta?.viaggiatrenoUrl;
 
   useEffect(() => {
     setSmartCaringOpen(false);
@@ -605,7 +607,6 @@ export function TelemetryCard({
                         route.lastDetectedStopName ?? vehicle.meta?.lastDetectedStopName;
                       const lastDetectedTimeMs =
                         route.lastDetectedTimeMs ?? vehicle.meta?.lastDetectedTimeMs;
-                      const viaggiatrenoUrl = route.viaggiatrenoUrl ?? vehicle.meta?.viaggiatrenoUrl;
                       const smartCaringNotices =
                         route.smartCaringNotices ?? vehicle.meta?.smartCaringNotices ?? [];
                       const hasMetaLine = Boolean(
@@ -613,9 +614,7 @@ export function TelemetryCard({
                           (lastDetectedStopName && !isCompletedTrip) ||
                           (officialNotice && !anomalyType),
                       );
-                      const hasActionRow = Boolean(
-                        smartCaringNotices.length > 0 || viaggiatrenoUrl,
-                      );
+                      const hasActionRow = smartCaringNotices.length > 0;
                       if (!hasMetaLine && !hasActionRow) return null;
 
                       return (
@@ -659,32 +658,18 @@ export function TelemetryCard({
 
                           {hasActionRow && (
                             <div className="flex flex-wrap items-center gap-1.5 text-[11.5px]">
-                              {smartCaringNotices.length > 0 && (
-                                <button
-                                  type="button"
-                                  onClick={() => setSmartCaringOpen((o) => !o)}
-                                  aria-expanded={smartCaringOpen}
-                                  className="inline-flex h-7 items-center gap-1.5 rounded-full bg-[#B91C1C] px-2.5 font-semibold text-white shadow-xs transition hover:bg-[#991B1B] active:scale-95 cursor-pointer"
-                                >
-                                  <Bell className="h-3 w-3 shrink-0" />
-                                  <span>Smart Caring</span>
-                                  <span className="rounded-full bg-white/25 px-1.5 text-[10px] font-bold leading-tight tnum">
-                                    {smartCaringNotices.length}
-                                  </span>
-                                </button>
-                              )}
-                              {viaggiatrenoUrl && (
-                                <a
-                                  href={viaggiatrenoUrl}
-                                  target="_blank"
-                                  rel="noopener noreferrer"
-                                  className="inline-flex h-7 items-center gap-1.5 rounded-full border border-black/[0.08] bg-white/85 backdrop-blur-md px-2.5 font-semibold text-[#1D1D1F] shadow-2xs transition hover:bg-white active:scale-95"
-                                  title="Apri scheda ufficiale su ViaggiaTreno"
-                                >
-                                  <span>ViaggiaTreno</span>
-                                  <ExternalLink className="h-3 w-3 shrink-0 text-[#636366]" />
-                                </a>
-                              )}
+                              <button
+                                type="button"
+                                onClick={() => setSmartCaringOpen((o) => !o)}
+                                aria-expanded={smartCaringOpen}
+                                className="inline-flex h-7 items-center gap-1.5 rounded-full bg-[#B91C1C] px-2.5 font-semibold text-white shadow-xs transition hover:bg-[#991B1B] active:scale-95 cursor-pointer"
+                              >
+                                <Bell className="h-3 w-3 shrink-0" />
+                                <span>Smart Caring</span>
+                                <span className="rounded-full bg-white/25 px-1.5 text-[10px] font-bold leading-tight tnum">
+                                  {smartCaringNotices.length}
+                                </span>
+                              </button>
                             </div>
                           )}
 
@@ -1244,6 +1229,18 @@ export function TelemetryCard({
           }
           trailing={
             <>
+              {viaggiatrenoUrl && (
+                <a
+                  href={viaggiatrenoUrl}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  title="Apri info treno su ViaggiaTreno"
+                  aria-label="Apri info treno su ViaggiaTreno"
+                  className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full text-[#B91C1C] transition hover:bg-rose-500/12 active:scale-95 cursor-pointer"
+                >
+                  <Info className="h-4 w-4" />
+                </a>
+              )}
               <button
                 type="button"
                 onClick={onToggleFollow}

@@ -27,22 +27,43 @@ export function computeScrollCompactState({
 
 export function useScrollCompact(scrollRef: RefObject<HTMLElement | null>): boolean {
   const [compact, setCompact] = useState(false);
-  const lastTopRef = useRef(0);
+  const compactRef = useRef(false);
+  const anchorTopRef = useRef(0);
+  const prevTopRef = useRef(0);
 
   useEffect(() => {
     const el = scrollRef.current;
     if (!el) return;
-    lastTopRef.current = el.scrollTop;
+    const initTop = el.scrollTop;
+    anchorTopRef.current = initTop;
+    prevTopRef.current = initTop;
+    const initialCompact = initTop > 36;
+    compactRef.current = initialCompact;
+    setCompact(initialCompact);
+
     const onScroll = () => {
       const nextTop = el.scrollTop;
-      setCompact((prev) =>
-        computeScrollCompactState({
-          scrollTop: nextTop,
-          lastScrollTop: lastTopRef.current,
-          currentCompact: prev,
-        }),
-      );
-      lastTopRef.current = nextTop;
+      const step = nextTop - prevTopRef.current;
+      // Reset anchor whenever scroll direction reverses so smooth trackpad/touch
+      // scrolling (2-4px per frame) accumulates reliably across frames.
+      if ((step > 0 && nextTop < anchorTopRef.current) || (step < 0 && nextTop > anchorTopRef.current)) {
+        anchorTopRef.current = prevTopRef.current;
+      }
+      prevTopRef.current = nextTop;
+
+      const nextCompact = computeScrollCompactState({
+        scrollTop: nextTop,
+        lastScrollTop: anchorTopRef.current,
+        currentCompact: compactRef.current,
+      });
+
+      if (nextCompact !== compactRef.current) {
+        compactRef.current = nextCompact;
+        anchorTopRef.current = nextTop;
+        setCompact(nextCompact);
+      } else if (nextTop <= 18) {
+        anchorTopRef.current = nextTop;
+      }
     };
     el.addEventListener('scroll', onScroll, { passive: true });
     return () => el.removeEventListener('scroll', onScroll);
