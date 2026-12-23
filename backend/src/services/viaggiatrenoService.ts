@@ -475,38 +475,83 @@ export class ViaggiatrenoService {
         this.trainStatusCache.set(cacheKey, { status: null, expiresAt: Date.now() + BOARD_CACHE_TTL_MS });
         return null;
       }
-      let chosenLine = lines[0];
+      let candidates = lines;
       if (normOrigin && lines.length > 1) {
-        const matchedLine = lines.find((l) => {
+        const matchedLines = lines.filter((l) => {
           const lhs = normalizeStationKey(l.split('|')[0] || '');
           return lhs.includes(normOrigin);
         });
-        if (matchedLine) chosenLine = matchedLine;
+        if (matchedLines.length > 0) candidates = matchedLines;
       }
-      const rhs = chosenLine.split('|')[1]?.trim() || '';
-      const parts = rhs.split('-');
-      const originCode = parts[1];
-      const depEpoch = parts[2];
-      if (!originCode) return null;
 
-      const depEpochNum = depEpoch && /^\d{10,}$/.test(depEpoch) ? Number(depEpoch) : undefined;
+      const parsedCandidates = candidates
+        .map((line) => {
+          const rhs = line.split('|')[1]?.trim() || '';
+          const parts = rhs.split('-');
+          const originCode = parts[1];
+          const depEpoch = parts[2];
+          const depEpochNum = depEpoch && /^\d{10,}$/.test(depEpoch) ? Number(depEpoch) : 0;
+          return { originCode, depEpoch, depEpochNum };
+        })
+        .filter((c) => Boolean(c.originCode))
+        .slice(0, 3);
+
+      if (parsedCandidates.length === 0) return null;
+
+      const fetchCandidateDetail = async (c: {
+        originCode: string;
+        depEpoch?: string;
+        depEpochNum: number;
+      }) => {
+        const pathSuffix = c.depEpoch
+          ? `${encodeURIComponent(c.originCode)}/${encodeURIComponent(cleanNum)}/${encodeURIComponent(c.depEpoch)}`
+          : `${encodeURIComponent(c.originCode)}/${encodeURIComponent(cleanNum)}`;
+        const detailUrl = `${VIAGGIATRENO_BASE}/andamentoTreno/${pathSuffix}`;
+        try {
+          const detailRes = await this.fetchImpl(detailUrl, {
+            headers: { Accept: 'application/json', 'User-Agent': 'Mozilla/5.0' },
+            signal: AbortSignal.timeout(DETAIL_TIMEOUT_MS),
+          });
+          if (!detailRes.ok) return null;
+          const json = (await detailRes.json()) as Record<string, unknown> | null;
+          return json ? { ...c, data: json } : null;
+        } catch {
+          return null;
+        }
+      };
+
+      const fetchedList = (await Promise.all(parsedCandidates.map(fetchCandidateDetail))).filter(
+        (x): x is NonNullable<typeof x> => x !== null,
+      );
+      if (fetchedList.length === 0) return null;
+
+      // Prefer active/upcoming runs (!arrivato) over already-arrived yesterday overnight runs,
+      // and among active runs prefer one already in progress, else latest departure epoch.
+      fetchedList.sort((a, b) => {
+        const aArrived = Boolean(a.data.arrivato);
+        const bArrived = Boolean(b.data.arrivato);
+        if (aArrived !== bArrived) return aArrived ? 1 : -1;
+        const aStarted =
+          typeof a.data.stazioneUltimoRilevamento === 'string' &&
+          a.data.stazioneUltimoRilevamento.trim().length > 0 &&
+          !/--/.test(a.data.stazioneUltimoRilevamento);
+        const bStarted =
+          typeof b.data.stazioneUltimoRilevamento === 'string' &&
+          b.data.stazioneUltimoRilevamento.trim().length > 0 &&
+          !/--/.test(b.data.stazioneUltimoRilevamento);
+        if (aStarted !== bStarted) return aStarted ? -1 : 1;
+        return b.depEpochNum - a.depEpochNum;
+      });
+
+      const chosen = fetchedList[0];
+      const originCode = chosen.originCode;
+      const depEpochNum = chosen.depEpochNum > 0 ? chosen.depEpochNum : undefined;
+      const data = chosen.data;
       const viaggiatrenoUrl = `${VIAGGIATRENO_WEB_BASE}?treno=${encodeURIComponent(cleanNum)}&origine=${encodeURIComponent(originCode)}${
         depEpochNum ? `&datapartenza=${depEpochNum}` : ''
       }`;
-      const pathSuffix = depEpoch
-        ? `${encodeURIComponent(originCode)}/${encodeURIComponent(cleanNum)}/${encodeURIComponent(depEpoch)}`
-        : `${encodeURIComponent(originCode)}/${encodeURIComponent(cleanNum)}`;
-      const detailUrl = `${VIAGGIATRENO_BASE}/andamentoTreno/${pathSuffix}`;
-      // Start Smart Caring in parallel but NEVER block fast train clicks on on-time runs
-      // (ViaggiaTreno's Smart Caring JSON is ~165 KB and often takes ~1.8 s).
+      // Start Smart Caring for the chosen run
       const scPromise = this.getSmartCaringNotices(cleanNum, originCode, depEpochNum).catch(() => []);
-      const detailRes = await this.fetchImpl(detailUrl, {
-        headers: { Accept: 'application/json', 'User-Agent': 'Mozilla/5.0' },
-        signal: AbortSignal.timeout(DETAIL_TIMEOUT_MS),
-      });
-      if (!detailRes.ok) return null;
-      const data = (await detailRes.json()) as Record<string, unknown> | null;
-      if (!data) return null;
 
       const ritardo =
         typeof data.ritardo === 'number' && Number.isFinite(data.ritardo)
