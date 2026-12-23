@@ -737,21 +737,16 @@ export function LineTimetablePanel({
       .slice(0, 12);
   }, [stopMatchedTrips]);
 
-  // Default to a single clear direction so opposing directions are never mixed together
+  // Default to ALL directions ("Tutte") so live vehicles in every direction are visible immediately
   useEffect(() => {
     if (destinationPills.length === 0) return;
-    if (selectedDestFilter === 'ALL') {
-      if (!explicitAllRef.current) {
-        setSelectedDestFilter(destinationPills[0].label);
-      }
-      return;
-    }
+    if (selectedDestFilter === 'ALL') return;
     const stillValid = destinationPills.some(
       (dp) => normStopKey(dp.label) === normStopKey(selectedDestFilter),
     );
     if (!stillValid) {
-      explicitAllRef.current = false;
-      setSelectedDestFilter(destinationPills[0].label);
+      explicitAllRef.current = true;
+      setSelectedDestFilter('ALL');
     }
   }, [destinationPills, selectedDestFilter]);
 
@@ -1057,37 +1052,23 @@ export function LineTimetablePanel({
 
             {timetable && (
               <div className="mt-3 space-y-2.5">
-                {/* Single-Direction Switcher (never mixes opposing directions by default) */}
-                {destinationPills.length === 2 ? (
-                  <div className="liquid-glass-well grid grid-cols-2 gap-1 rounded-2xl p-1">
-                    {destinationPills.map((dp) => {
-                      const isActive =
-                        normStopKey(selectedDestFilter) === normStopKey(dp.label);
-                      return (
-                        <button
-                          key={dp.label}
-                          type="button"
-                          title={`Verso ${dp.label}`}
-                          onClick={() => {
-                            explicitAllRef.current = false;
-                            setSelectedDestFilter(dp.label);
-                            if (dp.shape.length >= 2) {
-                              onHighlightShape?.(dp.shape, false);
-                            }
-                          }}
-                          className={`min-w-0 truncate rounded-xl px-2.5 py-1.5 text-[12.5px] transition cursor-pointer ${
-                            isActive
-                              ? 'liquid-glass-active-seg font-semibold text-[#1D1D1F]'
-                              : 'font-medium text-[#6E6E73] hover:text-[#1D1D1F]'
-                          }`}
-                        >
-                          → {dp.label}
-                        </button>
-                      );
-                    })}
-                  </div>
-                ) : destinationPills.length > 2 ? (
+                {/* Direction Switcher: "Tutte" first so live vehicles in both directions are immediately visible */}
+                {destinationPills.length >= 2 ? (
                   <div className="liquid-glass-well flex items-center gap-1 overflow-x-auto no-scrollbar rounded-2xl p-1">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        explicitAllRef.current = true;
+                        setSelectedDestFilter('ALL');
+                      }}
+                      className={`shrink-0 rounded-xl px-2.5 py-1.5 text-[12px] transition cursor-pointer ${
+                        selectedDestFilter === 'ALL'
+                          ? 'liquid-glass-active-seg font-semibold text-[#1D1D1F]'
+                          : 'font-medium text-[#6E6E73] hover:text-[#1D1D1F]'
+                      }`}
+                    >
+                      Tutte
+                    </button>
                     {destinationPills.map((dp) => {
                       const isActive =
                         normStopKey(selectedDestFilter) === normStopKey(dp.label);
@@ -1113,20 +1094,6 @@ export function LineTimetablePanel({
                         </button>
                       );
                     })}
-                    <button
-                      type="button"
-                      onClick={() => {
-                        explicitAllRef.current = true;
-                        setSelectedDestFilter('ALL');
-                      }}
-                      className={`shrink-0 rounded-xl px-2.5 py-1.5 text-[12px] transition cursor-pointer ${
-                        selectedDestFilter === 'ALL'
-                          ? 'liquid-glass-active-seg font-semibold text-[#1D1D1F]'
-                          : 'font-medium text-[#6E6E73] hover:text-[#1D1D1F]'
-                      }`}
-                    >
-                      Tutte
-                    </button>
                   </div>
                 ) : destinationPills.length === 1 ? (
                   <div className="truncate px-1 text-[12.5px] font-medium text-[#6E6E73]">
@@ -1530,8 +1497,12 @@ export function LineTimetablePanel({
                   const liveClock = formatClockTime(displayMs);
                   const delayInfo = formatDelayBadge(trip.delaySec, trip.isCancelled);
                   const diffMs = displayMs - nowMs;
-                  const countdown =
+                  const rawCountdown =
                     !isPassed && diffMs <= 90 * 60_000 ? formatCompactMinutes(displayMs) : null;
+                  const countdown =
+                    rawCountdown && rawCountdown !== schedClock && rawCountdown !== liveClock
+                      ? rawCountdown
+                      : null;
                   const showShift = Boolean(
                     schedClock &&
                       liveClock &&
@@ -1607,9 +1578,12 @@ export function LineTimetablePanel({
                           <div className="flex items-center gap-1.5 min-w-0">
                             {trip.isLive && !isPassed && (
                               <span
-                                className="h-1.5 w-1.5 shrink-0 rounded-full bg-[#15803D]"
+                                className="inline-flex shrink-0 items-center gap-1 rounded-full bg-emerald-50 px-1.5 py-0.5 text-[10px] font-bold uppercase tracking-wide text-[#15803D]"
                                 title="In tempo reale"
-                              />
+                              >
+                                <span className="h-1.5 w-1.5 rounded-full bg-[#16A34A]" />
+                                Live
+                              </span>
                             )}
                             {isPassed ? (
                               <span className="truncate text-[12.5px] font-medium text-[#6E6E73]">
