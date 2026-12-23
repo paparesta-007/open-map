@@ -1,21 +1,29 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   ActivityIndicator,
   Image,
+  Linking,
   Pressable,
   ScrollView,
+  Share,
   StyleSheet,
   Text,
   View,
+  type NativeScrollEvent,
+  type NativeSyntheticEvent,
 } from 'react-native';
 import {
   ArrowRight,
+  Bell,
   Bus,
   ChevronDown,
   ChevronLeft,
   ChevronUp,
-  Clock,
+  ExternalLink,
+  Info,
+  Maximize2,
   Plane,
+  Share2,
   Ship,
   TrainFront,
   X,
@@ -25,6 +33,7 @@ import {
   formatClockTime,
   formatDelayStatus,
   resolveOperatorLogo,
+  resolveRailServiceLabel,
   resolveRoadmapColor,
   type RouteStopInfo,
   type StopSelection,
@@ -46,6 +55,7 @@ interface VehicleDetailSheetProps {
   onBackToStop?: () => void;
   onToggleFavorite?: () => void;
   onCenterVehicle?: (v: VehicleRecord) => void;
+  onFitRoute?: () => void;
   onSelectStop: (stop: StopSelection) => void;
   onOpenTimetable: (target: TimetableTarget) => void;
   onClose: () => void;
@@ -102,7 +112,7 @@ function StopLeftClock({
   isCancelled?: boolean;
   routeDelaySec?: number;
 }) {
-  const { scheduledStr, actualStr, isDelayed, showStruckScheduled } = computeStopTiming(
+  const { scheduledStr, actualStr, isDelayed, isEarly, showStruckScheduled } = computeStopTiming(
     stop,
     isCancelled,
     routeDelaySec,
@@ -118,7 +128,9 @@ function StopLeftClock({
             ? styles.leftClockPassed
             : isDelayed
               ? styles.leftClockDelayed
-              : styles.leftClockUpcoming,
+              : isEarly
+                ? styles.leftClockEarly
+                : styles.leftClockUpcoming,
         ]}
       >
         {primaryTime}
@@ -171,27 +183,74 @@ function StopDelayBadge({
   );
 }
 
+function VehicleMarkerIcon({ type, color }: { type: VehicleRecord['type']; color: string }) {
+  if (type === 'aircraft') return <Plane size={14} color={color} />;
+  if (type === 'ship') return <Ship size={14} color={color} />;
+  if (type === 'train' || type === 'metro') return <TrainFront size={14} color={color} />;
+  return <Bus size={14} color={color} />;
+}
+
 export function VehicleDetailSheet({
   vehicle,
   route,
   routeLoading,
   sourceStopName,
   onBackToStop,
+  onFitRoute,
+  onCenterVehicle,
   onSelectStop,
-  onOpenTimetable,
   onClose,
 }: VehicleDetailSheetProps) {
   const [showAllPrevious, setShowAllPrevious] = useState(false);
+  const [infoPopoverOpen, setInfoPopoverOpen] = useState(false);
+  const [compactActions, setCompactActions] = useState(false);
   const [nowMs, setNowMs] = useState(() => Date.now());
+
+  const compactRef = useRef(false);
+  const anchorTopRef = useRef(0);
+  const prevTopRef = useRef(0);
 
   useEffect(() => {
     setShowAllPrevious(false);
+    setInfoPopoverOpen(false);
+    setCompactActions(false);
+    compactRef.current = false;
+    anchorTopRef.current = 0;
+    prevTopRef.current = 0;
   }, [vehicle?.id]);
 
   useEffect(() => {
     const id = setInterval(() => setNowMs(Date.now()), 5_000);
     return () => clearInterval(id);
   }, []);
+
+  const handleScroll = (e: NativeSyntheticEvent<NativeScrollEvent>) => {
+    const nextTop = e.nativeEvent.contentOffset.y;
+    const step = nextTop - prevTopRef.current;
+    if (
+      (step > 0 && nextTop < anchorTopRef.current) ||
+      (step < 0 && nextTop > anchorTopRef.current)
+    ) {
+      anchorTopRef.current = prevTopRef.current;
+    }
+    prevTopRef.current = nextTop;
+
+    let nextCompact = compactRef.current;
+    if (nextTop <= 18) {
+      nextCompact = false;
+      anchorTopRef.current = nextTop;
+    } else if (nextTop - anchorTopRef.current > 10 && nextTop > 36) {
+      nextCompact = true;
+    } else if (nextTop - anchorTopRef.current < -14) {
+      nextCompact = false;
+    }
+
+    if (nextCompact !== compactRef.current) {
+      compactRef.current = nextCompact;
+      anchorTopRef.current = nextTop;
+      setCompactActions(nextCompact);
+    }
+  };
 
   const theme = vehicle
     ? CATEGORY_THEMES[vehicle.type] ?? CATEGORY_THEMES.bus
@@ -210,9 +269,42 @@ export function VehicleDetailSheet({
     };
   }, [route?.allStops, route?.previousStops, route?.upcomingStops]);
 
-  const nextStop = useMemo(() => {
-    return route?.nextStop ?? upcomingPreview[0] ?? null;
-  }, [route?.nextStop, upcomingPreview]);
+  const unifiedNotices = useMemo(() => {
+    const list: Array<{
+      source: string;
+      title?: string;
+      text: string;
+      url?: string;
+      timestampMs?: number;
+      priority?: 'high' | 'normal';
+    }> = [];
+    const seen = new Set<string>();
+    for (const sc of route?.smartCaringNotices ?? vehicle?.meta?.smartCaringNotices ?? []) {
+      const k = sc.text.trim().toLowerCase();
+      if (!k || seen.has(k)) continue;
+      seen.add(k);
+      list.push({
+        source: 'Smart Caring',
+        text: sc.text,
+        timestampMs: sc.timestampMs,
+        priority: 'high',
+      });
+    }
+    for (const al of route?.serviceAlerts ?? []) {
+      const k = `${al.title}|${al.text}`.trim().toLowerCase();
+      if (!k || seen.has(k)) continue;
+      seen.add(k);
+      list.push({
+        source: al.source,
+        title: al.title,
+        text: al.text,
+        url: al.url,
+        timestampMs: al.timestampMs,
+        priority: al.priority,
+      });
+    }
+    return list;
+  }, [route?.serviceAlerts, route?.smartCaringNotices, vehicle?.meta?.smartCaringNotices]);
 
   if (!vehicle) return null;
 
@@ -236,6 +328,15 @@ export function VehicleDetailSheet({
     vehicleType: vehicle.type,
   });
 
+  const railServiceLabel = resolveRailServiceLabel({
+    vehicleType: vehicle.type,
+    operator: vehicle.meta?.operator,
+    callsign: vehicle.callsign,
+    line: route?.routeShortName || vehicle.meta?.routeId,
+    routeId: vehicle.meta?.rawRouteId,
+    source: vehicle.meta?.source,
+  });
+
   const remotePhotoUrl =
     route?.flightInfo?.photoThumbUrl ||
     route?.flightInfo?.photoUrl ||
@@ -243,12 +344,6 @@ export function VehicleDetailSheet({
     route?.shipInfo?.photoUrl ||
     null;
   const bundledOpIcon = getBundledOperatorIcon(opLogo?.key);
-
-  const feedId = vehicle.meta?.source;
-  const canOpenTimetable =
-    Boolean(feedId) &&
-    vehicle.type !== 'aircraft' &&
-    vehicle.type !== 'ship';
 
   const headerTitle =
     route?.destination ||
@@ -278,12 +373,12 @@ export function VehicleDetailSheet({
   const delayColor = !delayStatus
     ? LIQUID_COLORS.inkMuted
     : delayStatus.tone === 'cancelled' || delayStatus.tone === 'late'
-      ? '#DC2626'
+      ? LIQUID_COLORS.dangerBright
       : delayStatus.tone === 'early'
         ? '#0284C7'
         : delayStatus.tone === 'scheduled'
           ? LIQUID_COLORS.inkMuted
-          : '#15803D';
+          : LIQUID_COLORS.success;
 
   const hiddenPreviousCount = previousStops.length > 1 ? previousStops.length - 1 : 0;
   const visiblePreviousStops =
@@ -298,15 +393,23 @@ export function VehicleDetailSheet({
       upcomingPreview.length === 0 &&
       previousStops.length > 0);
 
-  const statusBannerText = route?.isCancelled
-    ? 'Corsa annullata / soppressa'
-    : isCompletedTrip
-      ? 'Corsa conclusa · Arrivato al capolinea'
-      : tripStatus === 'passed_stop'
-        ? vehicle.meta?.lastDetectedStopName
-          ? `Ultimo rilevamento: ${vehicle.meta.lastDetectedStopName}`
-          : 'Corsa in viaggio (dato da orario)'
-        : 'Posizione attuale';
+  const anomalyType = route?.anomalyType ?? vehicle.meta?.anomalyType;
+  const rawOfficialNotice = route?.officialNotice ?? vehicle.meta?.officialNotice;
+  const isRedundantDelayNotice = Boolean(
+    rawOfficialNotice &&
+      /^(?:in orario|ritardo|anticipo|in ritardo|in anticipo)\b/i.test(
+        rawOfficialNotice.trim(),
+      ),
+  );
+  const officialNotice = isRedundantDelayNotice ? undefined : rawOfficialNotice;
+  const lastDetectedStopName =
+    route?.lastDetectedStopName ?? vehicle.meta?.lastDetectedStopName;
+  const lastDetectedTimeMs =
+    route?.lastDetectedTimeMs ?? vehicle.meta?.lastDetectedTimeMs;
+  const viaggiatrenoUrl = route?.viaggiatrenoUrl ?? vehicle.meta?.viaggiatrenoUrl;
+  const isProblem = Boolean(
+    unifiedNotices.length > 0 || route?.isCancelled || anomalyType,
+  );
 
   const totalStopsCount = previousStops.length + upcomingPreview.length;
 
@@ -321,12 +424,17 @@ export function VehicleDetailSheet({
     });
   };
 
-  const titlePrefix =
-    vehicle.type === 'bus' || vehicle.type === 'tram'
-      ? `Linea ${lineLabel}`
-      : lineLabel;
+  const handleShare = () => {
+    const mapsUrl = `https://www.google.com/maps/search/?api=1&query=${vehicle.lat.toFixed(6)},${vehicle.lon.toFixed(6)}`;
+    void Share.share({
+      message: `${vehicle.callsign} — ${headerTitle}\n${mapsUrl}`,
+    }).catch(() => {});
+  };
 
-  // Web TelemetryCard-style Header
+  const canFitRoute = Boolean(
+    onFitRoute || (route && (route.shape.length >= 2 || route.allStops.length >= 2)),
+  );
+
   const headerNode = (
     <View style={styles.headerContainer}>
       {onBackToStop && (
@@ -366,34 +474,47 @@ export function VehicleDetailSheet({
             />
           ) : (
             <View style={[styles.typeAvatar, { backgroundColor: `${theme.hex}18` }]}>
-              {vehicle.type === 'aircraft' ? (
-                <Plane size={16} color={theme.hex} />
-              ) : vehicle.type === 'ship' ? (
-                <Ship size={16} color={theme.hex} />
-              ) : vehicle.type === 'train' || vehicle.type === 'metro' ? (
-                <TrainFront size={16} color={theme.hex} />
-              ) : (
-                <Bus size={16} color={theme.hex} />
-              )}
+              <VehicleMarkerIcon type={vehicle.type} color={theme.hex} />
             </View>
           )}
 
           <View style={styles.headerTextWrap}>
             <View style={styles.titleLineRow}>
               <Text numberOfLines={1} style={styles.headerTitle}>
-                {titlePrefix}
+                {vehicle.callsign}
               </Text>
-              {hasRealTime && <View style={styles.liveDot} />}
+              <View
+                style={[
+                  styles.liveDot,
+                  {
+                    backgroundColor: hasRealTime
+                      ? LIQUID_COLORS.successBright
+                      : LIQUID_COLORS.inkSubtle,
+                  },
+                ]}
+              />
             </View>
-            {delayStatus ? (
-              <Text numberOfLines={1} style={[styles.delayHeadline, { color: delayColor }]}>
-                {delayStatus.label}
-              </Text>
-            ) : vehicle.meta?.city ? (
-              <Text numberOfLines={1} style={styles.headerMeta}>
-                {vehicle.meta.city}
-              </Text>
-            ) : null}
+            {(railServiceLabel || delayStatus || isCompletedTrip) && (
+              <View style={styles.subtitleRow}>
+                {railServiceLabel && (
+                  <Text style={styles.headerMeta}>{railServiceLabel}</Text>
+                )}
+                {railServiceLabel && (delayStatus || isCompletedTrip) && (
+                  <Text style={styles.metaSep}>·</Text>
+                )}
+                {isCompletedTrip && (
+                  <Text style={styles.headerMeta}>Corsa conclusa</Text>
+                )}
+                {isCompletedTrip && delayStatus && (
+                  <Text style={styles.metaSep}>·</Text>
+                )}
+                {delayStatus && (
+                  <Text numberOfLines={1} style={[styles.delayHeadline, { color: delayColor }]}>
+                    {delayStatus.label}
+                  </Text>
+                )}
+              </View>
+            )}
           </View>
         </View>
 
@@ -402,41 +523,46 @@ export function VehicleDetailSheet({
         </Pressable>
       </View>
 
-      {/* Direction + Last Updated row (matches web TelemetryCard) */}
-      <View style={styles.directionRow}>
-        <View style={styles.directionLeft}>
+      {/* Direction + Last Updated + Clean 1-line status/beacon metadata row */}
+      <View style={styles.directionBlock}>
+        <View style={styles.directionHeadRow}>
           <Text style={styles.directionLabel}>DIREZIONE</Text>
-          <View style={styles.directionValueRow}>
-            <ArrowRight size={13} color={LIQUID_COLORS.accent} />
-            <Text numberOfLines={1} style={styles.directionValue}>
-              {headerTitle}
-            </Text>
-          </View>
-        </View>
-        <View style={styles.directionRight}>
           <Text style={styles.updatedAgoText}>
             Ultimo agg. {formatUpdatedAgo(vehicle.updatedAt || nowMs, nowMs)}
           </Text>
-          {canOpenTimetable && feedId && (
-            <Pressable
-              onPress={() =>
-                onOpenTimetable({
-                  feedId,
-                  line: lineLabel,
-                  label: lineLabel,
-                  stopId: nextStop?.id,
-                  stopName: nextStop?.name,
-                  lat: vehicle.lat,
-                  lon: vehicle.lon,
-                })
-              }
-              style={styles.miniPillBtn}
-            >
-              <Clock size={11} color={LIQUID_COLORS.accent} />
-              <Text style={styles.miniPillBtnText}>Orari</Text>
-            </Pressable>
-          )}
         </View>
+        <View style={styles.directionValueRow}>
+          <ArrowRight size={14} color={roadmapColor.hex} />
+          <Text numberOfLines={1} style={styles.directionValue}>
+            {headerTitle}
+          </Text>
+        </View>
+
+        {(anomalyType || (lastDetectedStopName && !isCompletedTrip) || (officialNotice && !anomalyType)) && (
+          <View style={styles.metaStatusRow}>
+            {anomalyType && (
+              <View style={styles.anomalyInline}>
+                <View style={styles.anomalyDot} />
+                <Text style={styles.anomalyText}>{anomalyType}</Text>
+              </View>
+            )}
+            {anomalyType && lastDetectedStopName && !isCompletedTrip && (
+              <Text style={styles.metaSep}>·</Text>
+            )}
+            {lastDetectedStopName && !isCompletedTrip && (
+              <Text numberOfLines={1} style={styles.beaconText}>
+                Ultima boa:{' '}
+                <Text style={styles.beaconStrong}>{lastDetectedStopName}</Text>
+                {lastDetectedTimeMs ? ` (${formatClockTime(lastDetectedTimeMs)})` : ''}
+              </Text>
+            )}
+            {officialNotice && !anomalyType && (
+              <Text numberOfLines={1} style={styles.officialNoticeText}>
+                {officialNotice}
+              </Text>
+            )}
+          </View>
+        )}
       </View>
     </View>
   );
@@ -453,58 +579,9 @@ export function VehicleDetailSheet({
           style={styles.bodyScroll}
           contentContainerStyle={styles.bodyContent}
           showsVerticalScrollIndicator
+          onScroll={handleScroll}
+          scrollEventThrottle={16}
         >
-          {/* Flight / Ship / Official Notice box (only when applicable) */}
-          {(route?.flightInfo ||
-            route?.shipInfo ||
-            vehicle.meta?.origin ||
-            vehicle.meta?.officialNotice) && (
-            <View style={[styles.metaBox, liquidStyles.glassCard]}>
-              {(vehicle.meta?.origin || route?.flightInfo?.originAirport) && (
-                <Text style={styles.metaLine}>
-                  <Text style={styles.metaBold}>Tratta: </Text>
-                  {route?.flightInfo?.originAirport?.iata || vehicle.meta?.origin || '---'}{' '}
-                  →{' '}
-                  {route?.flightInfo?.destinationAirport?.iata ||
-                    vehicle.meta?.destination ||
-                    '---'}
-                </Text>
-              )}
-              {route?.flightInfo && (
-                <Text style={styles.metaLine}>
-                  <Text style={styles.metaBold}>Volo: </Text>
-                  {[
-                    route.flightInfo.airline,
-                    route.flightInfo.registration,
-                    route.flightInfo.country,
-                    route.flightInfo.totalDistanceKm
-                      ? `${Math.round(route.flightInfo.totalDistanceKm)} km`
-                      : '',
-                  ]
-                    .filter(Boolean)
-                    .join(' · ')}
-                </Text>
-              )}
-              {route?.shipInfo && (
-                <Text style={styles.metaLine}>
-                  <Text style={styles.metaBold}>Nave: </Text>
-                  {[
-                    route.shipInfo.shipTypeName,
-                    route.shipInfo.flag,
-                    route.shipInfo.lengthM ? `${route.shipInfo.lengthM}m` : '',
-                    route.shipInfo.draughtM ? `Pesc. ${route.shipInfo.draughtM}m` : '',
-                    route.shipInfo.eta ? `ETA ${route.shipInfo.eta}` : '',
-                  ]
-                    .filter(Boolean)
-                    .join(' · ')}
-                </Text>
-              )}
-              {vehicle.meta?.officialNotice && (
-                <Text style={styles.noticeLine}>{vehicle.meta.officialNotice}</Text>
-              )}
-            </View>
-          )}
-
           {/* Stops / Roadmap */}
           <View style={styles.sectionHead}>
             <Text style={styles.sectionTitle}>
@@ -535,7 +612,7 @@ export function VehicleDetailSheet({
           ) : totalStopsCount === 0 ? (
             <View style={[styles.emptyBox, liquidStyles.glassCard]}>
               <Text style={styles.emptyText}>
-                Telemetria live attiva · Nessuna lista fermate disponibile per questa corsa.
+                {route?.routeLongName || 'Telemetria live attiva · Nessuna lista fermate disponibile.'}
               </Text>
             </View>
           ) : (
@@ -546,7 +623,7 @@ export function VehicleDetailSheet({
                   <View style={styles.timelineColSpacer} />
                   <Pressable
                     onPress={() => setShowAllPrevious((v) => !v)}
-                    style={[styles.prevToggleBtn, liquidStyles.glassCard]}
+                    style={[styles.prevToggleBtn, liquidStyles.glassPill]}
                   >
                     {showAllPrevious ? (
                       <ChevronUp size={13} color={LIQUID_COLORS.inkMuted} />
@@ -601,16 +678,15 @@ export function VehicleDetailSheet({
                         {st.name}
                       </Text>
                       {st.platformLabel ? (
-                        <View style={styles.stopSubRow}>
-                          <Text
-                            style={[
-                              styles.platformTag,
-                              st.isPlatformConfirmed && styles.platformConfirmed,
-                            ]}
-                          >
-                            {st.platformLabel}
-                          </Text>
-                        </View>
+                        <Text
+                          style={[
+                            styles.platformTag,
+                            st.isPlatformConfirmed && styles.platformConfirmed,
+                          ]}
+                        >
+                          {st.isPlatformConfirmed ? '✓ ' : '🕒 '}
+                          {st.platformLabel}
+                        </Text>
                       ) : null}
                     </View>
                     <StopDelayBadge
@@ -622,8 +698,8 @@ export function VehicleDetailSheet({
                 </View>
               ))}
 
-              {/* Unified Position / Status Row */}
-              <View style={styles.roadmapRow}>
+              {/* Browser-identical Live Vehicle Circular Marker directly on vertical rail */}
+              <View style={styles.markerRow}>
                 <View style={styles.leftClockSpacer} />
                 <View style={styles.railCol}>
                   {visiblePreviousStops.length > 0 && (
@@ -646,36 +722,27 @@ export function VehicleDetailSheet({
                       ]}
                     />
                   )}
-                  <View
-                    style={[
-                      styles.railDotLive,
-                      {
-                        backgroundColor: isCompletedTrip
-                          ? '#6B7280'
-                          : roadmapColor.hex,
-                      },
-                    ]}
-                  />
+                  {route?.isCancelled ? (
+                    <View style={styles.cancelledDot} />
+                  ) : isCompletedTrip ? (
+                    <View style={styles.completedDot} />
+                  ) : (
+                    <View style={styles.vehicleRailCircle}>
+                      <VehicleMarkerIcon type={vehicle.type} color={LIQUID_COLORS.inkPrimary} />
+                    </View>
+                  )}
                 </View>
-                <View
-                  style={[
-                    styles.statusBanner,
-                    isCompletedTrip
-                      ? styles.statusBannerCompleted
-                      : { backgroundColor: roadmapColor.hex },
-                  ]}
-                >
-                  <Text
-                    numberOfLines={1}
-                    style={[
-                      styles.statusBannerText,
-                      {
-                        color: isCompletedTrip ? '#1F2937' : roadmapColor.fgHex,
-                      },
-                    ]}
-                  >
-                    {statusBannerText}
-                  </Text>
+                <View style={styles.markerTextWrap}>
+                  {route?.isCancelled && (
+                    <View style={styles.cancelledBadge}>
+                      <Text style={styles.cancelledBadgeText}>Corsa annullata</Text>
+                    </View>
+                  )}
+                  {!route?.isCancelled && isCompletedTrip && (
+                    <View style={styles.completedBadge}>
+                      <Text style={styles.completedBadgeText}>Arrivato al capolinea</Text>
+                    </View>
+                  )}
                 </View>
               </View>
 
@@ -710,10 +777,7 @@ export function VehicleDetailSheet({
                     </View>
                     <Pressable
                       onPress={() => handleStopPress(st)}
-                      style={[
-                        styles.stopCardUpcoming,
-                        isNext && liquidStyles.glassCardActive,
-                      ]}
+                      style={styles.stopCardUpcoming}
                     >
                       <View style={styles.stopInfo}>
                         <Text
@@ -725,23 +789,17 @@ export function VehicleDetailSheet({
                         >
                           {st.name}
                         </Text>
-                        {(st.platformLabel || st.atPlatform) && (
-                          <View style={styles.stopSubRow}>
-                            {st.platformLabel ? (
-                              <Text
-                                style={[
-                                  styles.platformTag,
-                                  st.isPlatformConfirmed && styles.platformConfirmed,
-                                ]}
-                              >
-                                {st.platformLabel}
-                              </Text>
-                            ) : null}
-                            {st.atPlatform ? (
-                              <Text style={styles.atPlatform}>Al binario</Text>
-                            ) : null}
-                          </View>
-                        )}
+                        {st.platformLabel ? (
+                          <Text
+                            style={[
+                              styles.platformTag,
+                              st.isPlatformConfirmed && styles.platformConfirmed,
+                            ]}
+                          >
+                            {st.isPlatformConfirmed ? '✓ ' : '🕒 '}
+                            {st.platformLabel}
+                          </Text>
+                        ) : null}
                       </View>
                       <StopDelayBadge
                         stop={st}
@@ -755,15 +813,166 @@ export function VehicleDetailSheet({
             </View>
           )}
         </ScrollView>
+
+        {/* Browser-identical Floating Liquid Glass Infomobility & Smart Caring Popover */}
+        {infoPopoverOpen && (unifiedNotices.length > 0 || viaggiatrenoUrl) && (
+          <View style={styles.infoPopover}>
+            <View style={styles.popoverHeader}>
+              <View style={styles.popoverTitleRow}>
+                <Bell size={14} color={LIQUID_COLORS.danger} />
+                <Text style={styles.popoverTitle}>INFOMOBILITÀ E AVVISI</Text>
+                {unifiedNotices.length > 0 && (
+                  <View style={styles.popoverCountPill}>
+                    <Text style={styles.popoverCountText}>{unifiedNotices.length}</Text>
+                  </View>
+                )}
+              </View>
+              <Pressable
+                onPress={() => setInfoPopoverOpen(false)}
+                style={styles.popoverCloseBtn}
+                hitSlop={8}
+              >
+                <X size={13} color={LIQUID_COLORS.inkMuted} />
+              </Pressable>
+            </View>
+            <ScrollView style={styles.popoverScroll} showsVerticalScrollIndicator>
+              {unifiedNotices.map((n, idx) => (
+                <View
+                  key={`${n.source}-${n.timestampMs ?? idx}-${idx}`}
+                  style={[
+                    styles.noticeCard,
+                    n.priority === 'high' ? styles.noticeCardHigh : styles.noticeCardNormal,
+                  ]}
+                >
+                  <View style={styles.noticeMetaRow}>
+                    <Text
+                      style={[
+                        styles.noticeSource,
+                        n.priority === 'high' && { color: LIQUID_COLORS.danger },
+                      ]}
+                    >
+                      {n.source}
+                    </Text>
+                    {n.timestampMs && (
+                      <Text style={styles.noticeTime}>
+                        {formatClockTime(n.timestampMs)}
+                      </Text>
+                    )}
+                  </View>
+                  {n.title && n.title !== n.text && (
+                    <Text style={styles.noticeTitle}>{n.title}</Text>
+                  )}
+                  <Text style={styles.noticeBody}>{n.text}</Text>
+                  {n.url && (
+                    <Pressable
+                      onPress={() => void Linking.openURL(n.url!)}
+                      style={styles.noticeLinkRow}
+                    >
+                      <Text style={styles.noticeLinkText}>Dettagli</Text>
+                      <ExternalLink size={11} color={LIQUID_COLORS.accent} />
+                    </Pressable>
+                  )}
+                </View>
+              ))}
+              {viaggiatrenoUrl && (
+                <Pressable
+                  onPress={() => void Linking.openURL(viaggiatrenoUrl)}
+                  style={styles.vtFullBtn}
+                >
+                  <Text style={styles.vtFullBtnText}>Apri scheda ufficiale su ViaggiaTreno</Text>
+                  <ExternalLink size={14} color={LIQUID_COLORS.danger} />
+                </Pressable>
+              )}
+            </ScrollView>
+          </View>
+        )}
+
+        {/* Browser-identical Floating Liquid Glass Bottom Action Bar */}
+        <View style={styles.floatingBar} pointerEvents="box-none">
+          {canFitRoute ? (
+            <Pressable
+              onPress={() => {
+                if (onFitRoute) onFitRoute();
+                else onCenterVehicle?.(vehicle);
+              }}
+              style={[
+                styles.inquadraPill,
+                liquidStyles.floatingIsland,
+                compactActions && styles.inquadraPillCompact,
+              ]}
+              accessibilityLabel="Inquadra linea"
+            >
+              <Maximize2 size={16} color={LIQUID_COLORS.accent} />
+              {!compactActions && <Text style={styles.inquadraText}>Inquadra</Text>}
+            </Pressable>
+          ) : (
+            <View />
+          )}
+
+          <View style={[styles.trailingIsland, liquidStyles.floatingIsland]}>
+            {(unifiedNotices.length > 0 || viaggiatrenoUrl) &&
+              (unifiedNotices.length === 0 && viaggiatrenoUrl ? (
+                <Pressable
+                  onPress={() => void Linking.openURL(viaggiatrenoUrl)}
+                  style={styles.trailingBtn}
+                  accessibilityLabel="Apri info treno su ViaggiaTreno"
+                >
+                  <Info
+                    size={17}
+                    color={
+                      isProblem ? LIQUID_COLORS.danger : LIQUID_COLORS.success
+                    }
+                  />
+                </Pressable>
+              ) : (
+                <Pressable
+                  onPress={() => setInfoPopoverOpen((o) => !o)}
+                  style={[
+                    styles.trailingBtn,
+                    infoPopoverOpen && styles.trailingBtnActiveDanger,
+                  ]}
+                  accessibilityLabel={`Avvisi e infomobilità (${unifiedNotices.length})`}
+                >
+                  <Info
+                    size={17}
+                    color={infoPopoverOpen ? '#FFFFFF' : LIQUID_COLORS.danger}
+                  />
+                  {unifiedNotices.length > 0 && (
+                    <View
+                      style={[
+                        styles.infoBadge,
+                        infoPopoverOpen && { backgroundColor: '#FFFFFF' },
+                      ]}
+                    >
+                      <Text
+                        style={[
+                          styles.infoBadgeText,
+                          infoPopoverOpen && { color: LIQUID_COLORS.danger },
+                        ]}
+                      >
+                        {unifiedNotices.length > 9 ? '9+' : unifiedNotices.length}
+                      </Text>
+                    </View>
+                  )}
+                </Pressable>
+              ))}
+
+            <Pressable
+              onPress={handleShare}
+              style={styles.trailingBtn}
+              accessibilityLabel="Condividi posizione"
+            >
+              <Share2 size={16} color={LIQUID_COLORS.inkSecondary} />
+            </Pressable>
+          </View>
+        </View>
       </View>
     </DraggableBottomSheet>
   );
 }
 
 const styles = StyleSheet.create({
-  headerContainer: {
-    gap: 8,
-  },
+  headerContainer: { gap: 8 },
   backPill: {
     alignSelf: 'flex-start',
     flexDirection: 'row',
@@ -772,9 +981,7 @@ const styles = StyleSheet.create({
     paddingHorizontal: 10,
     paddingVertical: 5,
     borderRadius: 999,
-    backgroundColor: 'rgba(15, 23, 42, 0.05)',
-    borderWidth: StyleSheet.hairlineWidth,
-    borderColor: LIQUID_COLORS.borderSubtle,
+    backgroundColor: 'rgba(15,23,42,0.05)',
   },
   backPillText: {
     fontSize: 12,
@@ -796,454 +1003,376 @@ const styles = StyleSheet.create({
     gap: 10,
   },
   logoCard: {
-    width: 56,
-    height: 36,
+    width: 48,
+    height: 40,
     borderRadius: 10,
     backgroundColor: '#FFFFFF',
-    borderWidth: StyleSheet.hairlineWidth,
-    borderColor: LIQUID_COLORS.borderSubtle,
+    borderWidth: 1,
+    borderColor: '#E5E7EB',
     alignItems: 'center',
     justifyContent: 'center',
     paddingHorizontal: 4,
   },
-  headerLogo: {
-    width: 46,
-    height: 26,
-  },
+  headerLogo: { width: 38, height: 28 },
   typeAvatar: {
-    width: 36,
-    height: 36,
-    borderRadius: 10,
+    width: 40,
+    height: 40,
+    borderRadius: 999,
     alignItems: 'center',
     justifyContent: 'center',
   },
-  headerTextWrap: {
-    flex: 1,
-    minWidth: 0,
+  headerTextWrap: { flex: 1, minWidth: 0 },
+  titleLineRow: { flexDirection: 'row', alignItems: 'center', gap: 7 },
+  headerTitle: {
+    fontSize: 18,
+    fontWeight: '700',
+    color: LIQUID_COLORS.inkPrimary,
+    flexShrink: 1,
   },
-  titleLineRow: {
+  liveDot: { width: 9, height: 9, borderRadius: 999 },
+  subtitleRow: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: 6,
-  },
-  headerTitle: {
-    fontSize: 16,
-    fontWeight: '800',
-    color: LIQUID_COLORS.inkPrimary,
-  },
-  liveDot: {
-    width: 8,
-    height: 8,
-    borderRadius: 999,
-    backgroundColor: '#16A34A',
-  },
-  delayHeadline: {
-    fontSize: 12.5,
-    fontWeight: '700',
     marginTop: 1,
+    flexWrap: 'wrap',
   },
-  headerMeta: {
-    fontSize: 11.5,
-    color: LIQUID_COLORS.inkMuted,
-    fontWeight: '600',
-  },
+  headerMeta: { fontSize: 12.5, fontWeight: '500', color: LIQUID_COLORS.inkMuted },
+  metaSep: { color: '#CBD5E1', fontSize: 12 },
+  delayHeadline: { fontSize: 12.5, fontWeight: '600' },
   closeBtn: {
-    width: 30,
-    height: 30,
+    width: 32,
+    height: 32,
     borderRadius: 999,
-    backgroundColor: 'rgba(15, 23, 42, 0.06)',
+    backgroundColor: 'rgba(15,23,42,0.06)',
     alignItems: 'center',
     justifyContent: 'center',
   },
-  directionRow: {
+  directionBlock: { gap: 2 },
+  directionHeadRow: {
     flexDirection: 'row',
-    alignItems: 'flex-end',
+    alignItems: 'center',
     justifyContent: 'space-between',
-    gap: 8,
-    paddingTop: 4,
-    borderTopWidth: StyleSheet.hairlineWidth,
-    borderTopColor: 'rgba(15, 23, 42, 0.07)',
-  },
-  directionLeft: {
-    flex: 1,
-    minWidth: 0,
   },
   directionLabel: {
-    fontSize: 10,
+    fontSize: 10.5,
     fontWeight: '700',
-    color: LIQUID_COLORS.inkMuted,
     letterSpacing: 0.5,
+    color: LIQUID_COLORS.inkMuted,
+  },
+  updatedAgoText: {
+    fontSize: 11,
+    fontWeight: '500',
+    color: LIQUID_COLORS.inkSubtle,
+    fontVariant: ['tabular-nums'],
   },
   directionValueRow: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 5,
-    marginTop: 2,
+    gap: 6,
   },
   directionValue: {
-    fontSize: 13.5,
-    fontWeight: '700',
+    fontSize: 15,
+    fontWeight: '600',
     color: LIQUID_COLORS.inkPrimary,
     flex: 1,
   },
-  directionRight: {
-    alignItems: 'flex-end',
-    gap: 4,
-  },
-  updatedAgoText: {
-    fontSize: 10.5,
-    color: LIQUID_COLORS.inkMuted,
-    fontWeight: '500',
-  },
-  miniPillBtn: {
+  metaStatusRow: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 4,
-    paddingHorizontal: 9,
-    paddingVertical: 3,
-    borderRadius: 999,
-    backgroundColor: LIQUID_COLORS.accentSoft,
-    borderWidth: 1,
-    borderColor: LIQUID_COLORS.accentBorder,
+    flexWrap: 'wrap',
+    gap: 6,
+    marginTop: 4,
   },
-  miniPillBtnText: {
-    fontSize: 11,
-    fontWeight: '700',
-    color: LIQUID_COLORS.accent,
-  },
-  sheetInner: {
-    flex: 1,
-  },
-  bodyScroll: {
-    flex: 1,
-  },
-  bodyContent: {
-    paddingHorizontal: 14,
-    paddingTop: 10,
-    paddingBottom: 16,
-    gap: 8,
-  },
-  metaBox: {
-    padding: 9,
-    gap: 3,
-  },
-  metaLine: {
-    fontSize: 11.5,
-    color: LIQUID_COLORS.inkSecondary,
-  },
-  metaBold: {
-    fontWeight: '700',
-    color: LIQUID_COLORS.inkPrimary,
-  },
-  noticeLine: {
-    fontSize: 11,
-    color: '#B45309',
-    fontWeight: '600',
-  },
+  anomalyInline: { flexDirection: 'row', alignItems: 'center', gap: 5 },
+  anomalyDot: { width: 6, height: 6, borderRadius: 999, backgroundColor: LIQUID_COLORS.dangerBright },
+  anomalyText: { fontSize: 11.5, fontWeight: '700', color: LIQUID_COLORS.danger },
+  beaconText: { fontSize: 11.5, color: LIQUID_COLORS.inkMuted },
+  beaconStrong: { fontWeight: '600', color: LIQUID_COLORS.inkPrimary },
+  officialNoticeText: { fontSize: 11.5, fontWeight: '600', color: '#92400E' },
+  sheetInner: { flex: 1, position: 'relative' },
+  bodyScroll: { flex: 1 },
+  bodyContent: { paddingHorizontal: 14, paddingTop: 12, paddingBottom: 82 },
   sectionHead: {
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
-    marginTop: 2,
-    marginBottom: 2,
+    marginBottom: 10,
   },
   sectionTitle: {
-    fontSize: 11.5,
+    fontSize: 11,
     fontWeight: '700',
-    color: LIQUID_COLORS.inkMuted,
-    letterSpacing: 0.4,
-  },
-  emptyBox: {
-    padding: 12,
-  },
-  emptyText: {
-    fontSize: 12,
+    letterSpacing: 0.5,
     color: LIQUID_COLORS.inkMuted,
   },
-  roadmapContainer: {
-    paddingTop: 2,
-  },
-  prevToggleRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    marginBottom: 8,
-  },
+  skeletonWrap: { gap: 12, paddingVertical: 8 },
+  skeletonRow: { flexDirection: 'row', alignItems: 'center', gap: 12 },
+  skeletonTime: { width: 42, height: 14, borderRadius: 6, backgroundColor: 'rgba(15,23,42,0.06)' },
+  skeletonDot: { width: 10, height: 10, borderRadius: 999, backgroundColor: 'rgba(15,23,42,0.10)' },
+  skeletonBar: { height: 14, borderRadius: 6, backgroundColor: 'rgba(15,23,42,0.06)' },
+  emptyBox: { padding: 14 },
+  emptyText: { fontSize: 13, color: LIQUID_COLORS.inkMuted },
+  roadmapContainer: { gap: 0 },
+  prevToggleRow: { flexDirection: 'row', alignItems: 'center', marginBottom: 8 },
+  leftClockSpacer: { width: 48 },
+  timelineColSpacer: { width: 32 },
   prevToggleBtn: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: 5,
     paddingHorizontal: 12,
     paddingVertical: 6,
-    borderRadius: 999,
   },
-  prevToggleText: {
-    fontSize: 12,
-    fontWeight: '600',
-    color: LIQUID_COLORS.inkPrimary,
-  },
-  roadmapRow: {
-    flexDirection: 'row',
-    alignItems: 'stretch',
-    minHeight: 40,
-  },
-  leftClockCol: {
-    width: 46,
-    paddingRight: 8,
-    alignItems: 'flex-end',
-    justifyContent: 'center',
-  },
-  leftClockSpacer: {
-    width: 46,
-    paddingRight: 8,
-  },
-  leftClockPrimary: {
-    fontSize: 11.5,
-    fontVariant: ['tabular-nums'],
-  },
-  leftClockUpcoming: {
-    fontWeight: '700',
-    color: LIQUID_COLORS.inkPrimary,
-  },
-  leftClockDelayed: {
-    fontWeight: '800',
-    color: '#DC2626',
-  },
-  leftClockPassed: {
-    fontWeight: '500',
-    color: '#94A3B8',
-  },
+  prevToggleText: { fontSize: 12, fontWeight: '500', color: LIQUID_COLORS.inkPrimary },
+  roadmapRow: { flexDirection: 'row', alignItems: 'center', minHeight: 42 },
+  markerRow: { flexDirection: 'row', alignItems: 'center', minHeight: 36 },
+  leftClockCol: { width: 48, alignItems: 'flex-end', paddingRight: 6 },
+  leftClockPrimary: { fontSize: 12.5, fontWeight: '600', fontVariant: ['tabular-nums'] },
+  leftClockPassed: { color: LIQUID_COLORS.inkSubtle },
+  leftClockUpcoming: { color: LIQUID_COLORS.inkPrimary },
+  leftClockDelayed: { color: LIQUID_COLORS.dangerBright },
+  leftClockEarly: { color: '#7C3AED' },
   leftClockStruck: {
-    fontSize: 9.5,
-    color: '#94A3B8',
+    fontSize: 10.5,
+    color: LIQUID_COLORS.inkSubtle,
     textDecorationLine: 'line-through',
     fontVariant: ['tabular-nums'],
   },
   railCol: {
-    width: 16,
+    width: 32,
+    alignSelf: 'stretch',
     alignItems: 'center',
     justifyContent: 'center',
     position: 'relative',
   },
-  timelineColSpacer: {
-    width: 16,
-  },
-  railLine: {
-    position: 'absolute',
-    top: 0,
-    bottom: 0,
-    width: 3,
-    borderRadius: 2,
-  },
-  railLineTopHalf: {
-    position: 'absolute',
-    top: 0,
-    height: '50%',
-    width: 3,
-  },
-  railLineBottomHalf: {
-    position: 'absolute',
-    top: '50%',
-    bottom: 0,
-    width: 3,
-  },
+  railLine: { position: 'absolute', top: 0, bottom: 0, width: 3 },
+  railLineTopHalf: { position: 'absolute', top: 0, bottom: '50%', width: 3 },
+  railLineBottomHalf: { position: 'absolute', top: '50%', bottom: 0, width: 3 },
   railDotPassed: {
     width: 10,
     height: 10,
     borderRadius: 999,
     borderWidth: 2,
     backgroundColor: '#FFFFFF',
-    zIndex: 2,
   },
-  railDotLive: {
+  railDotUpcoming: {
+    width: 11,
+    height: 11,
+    borderRadius: 999,
+    borderWidth: 2.5,
+  },
+  vehicleRailCircle: {
+    width: 28,
+    height: 28,
+    borderRadius: 999,
+    borderWidth: 2,
+    borderColor: '#1D1D1F',
+    backgroundColor: '#FFFFFF',
+    alignItems: 'center',
+    justifyContent: 'center',
+    shadowColor: '#0F172A',
+    shadowOpacity: 0.14,
+    shadowRadius: 4,
+    shadowOffset: { width: 0, height: 1 },
+    elevation: 3,
+  },
+  cancelledDot: {
     width: 14,
     height: 14,
     borderRadius: 999,
     borderWidth: 2,
     borderColor: '#FFFFFF',
-    zIndex: 3,
+    backgroundColor: LIQUID_COLORS.dangerBright,
   },
-  railDotUpcoming: {
-    width: 10,
-    height: 10,
+  completedDot: {
+    width: 14,
+    height: 14,
     borderRadius: 999,
     borderWidth: 2,
-    zIndex: 2,
+    borderColor: '#FFFFFF',
+    backgroundColor: '#6B7280',
   },
-  statusBanner: {
-    flex: 1,
-    marginLeft: 8,
-    marginVertical: 5,
-    paddingHorizontal: 12,
-    paddingVertical: 8,
-    borderRadius: 12,
-    justifyContent: 'center',
+  markerTextWrap: { flex: 1, paddingLeft: 6 },
+  cancelledBadge: {
+    alignSelf: 'flex-start',
+    borderRadius: 999,
+    backgroundColor: '#FEF2F2',
+    paddingHorizontal: 10,
+    paddingVertical: 4,
   },
-  statusBannerCompleted: {
-    backgroundColor: 'rgba(241, 245, 249, 0.9)',
+  cancelledBadgeText: { fontSize: 11.5, fontWeight: '600', color: LIQUID_COLORS.danger },
+  completedBadge: {
+    alignSelf: 'flex-start',
+    borderRadius: 999,
+    backgroundColor: 'rgba(15,23,42,0.06)',
+    paddingHorizontal: 10,
+    paddingVertical: 4,
   },
-  statusBannerText: {
-    fontSize: 12,
-    fontWeight: '700',
-  },
+  completedBadgeText: { fontSize: 11.5, fontWeight: '600', color: LIQUID_COLORS.inkSecondary },
   stopCardPassed: {
     flex: 1,
-    marginLeft: 8,
-    marginVertical: 2,
-    paddingHorizontal: 10,
-    paddingVertical: 6,
-    borderRadius: 12,
     flexDirection: 'row',
     alignItems: 'center',
+    justifyContent: 'space-between',
     gap: 8,
-    opacity: 0.65,
+    paddingHorizontal: 8,
+    paddingVertical: 7,
+    opacity: 0.55,
   },
   stopCardUpcoming: {
     flex: 1,
-    marginLeft: 8,
-    marginVertical: 2,
-    paddingHorizontal: 10,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: 8,
+    paddingHorizontal: 8,
     paddingVertical: 7,
     borderRadius: 12,
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 8,
   },
-  stopInfo: {
-    flex: 1,
-    minWidth: 0,
-  },
-  stopName: {
-    fontSize: 13,
-    fontWeight: '600',
-    color: LIQUID_COLORS.inkSecondary,
-  },
-  stopNameNext: {
-    fontWeight: '800',
-    color: LIQUID_COLORS.inkPrimary,
-  },
-  stopNamePassed: {
-    fontSize: 12.5,
-    fontWeight: '500',
-    color: LIQUID_COLORS.inkMuted,
-  },
-  stopSubRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 6,
-    marginTop: 2,
-  },
+  stopInfo: { flex: 1, minWidth: 0, flexDirection: 'row', alignItems: 'center', gap: 6, flexWrap: 'wrap' },
+  stopNamePassed: { fontSize: 13, fontWeight: '500', color: LIQUID_COLORS.inkMuted, flexShrink: 1 },
+  stopName: { fontSize: 13.5, fontWeight: '500', color: LIQUID_COLORS.inkPrimary, flexShrink: 1 },
+  stopNameNext: { fontWeight: '700', color: LIQUID_COLORS.inkPrimary },
   platformTag: {
-    fontSize: 10,
-    fontWeight: '800',
-    color: '#475569',
-    backgroundColor: 'rgba(15, 23, 42, 0.06)',
-    paddingHorizontal: 5,
-    paddingVertical: 1,
-    borderRadius: 5,
-  },
-  platformConfirmed: {
-    color: '#0F766E',
-    backgroundColor: '#CCFBF1',
-  },
-  atPlatform: {
-    fontSize: 10,
-    fontWeight: '700',
-    color: '#15803D',
-  },
-  stopMeta: {
-    fontSize: 10.5,
+    fontSize: 11,
+    fontWeight: '600',
     color: LIQUID_COLORS.inkMuted,
-  },
-  delayPill: {
+    backgroundColor: 'rgba(15,23,42,0.055)',
     paddingHorizontal: 6,
     paddingVertical: 2,
     borderRadius: 6,
+  },
+  platformConfirmed: { color: LIQUID_COLORS.success, backgroundColor: '#ECFDF5' },
+  delayPill: { borderRadius: 6, paddingHorizontal: 6, paddingVertical: 2 },
+  delayPillLate: { backgroundColor: '#FEF2F2' },
+  delayPillEarly: { backgroundColor: '#F5F3FF' },
+  delayPillText: { fontSize: 11, fontWeight: '700', fontVariant: ['tabular-nums'] },
+  delayPillTextLate: { color: LIQUID_COLORS.dangerBright },
+  delayPillTextEarly: { color: '#7C3AED' },
+  infoPopover: {
+    position: 'absolute',
+    left: 12,
+    right: 12,
+    bottom: 66,
+    maxHeight: 280,
+    backgroundColor: 'rgba(255,255,255,0.97)',
+    borderRadius: 20,
     borderWidth: 1,
+    borderColor: 'rgba(15,23,42,0.08)',
+    padding: 13,
+    shadowColor: '#0F172A',
+    shadowOpacity: 0.16,
+    shadowRadius: 18,
+    shadowOffset: { width: 0, height: 8 },
+    elevation: 14,
+    zIndex: 30,
   },
-  delayPillLate: {
-    backgroundColor: 'rgba(220, 38, 38, 0.10)',
-    borderColor: 'rgba(220, 38, 38, 0.25)',
-  },
-  delayPillEarly: {
-    backgroundColor: 'rgba(124, 58, 237, 0.10)',
-    borderColor: 'rgba(124, 58, 237, 0.25)',
-  },
-  delayPillText: {
-    fontSize: 10.5,
-    fontWeight: '700',
-    fontVariant: ['tabular-nums'],
-  },
-  delayPillTextLate: {
-    color: '#DC2626',
-  },
-  delayPillTextEarly: {
-    color: '#7C3AED',
-  },
-  bottomBar: {
+  popoverHeader: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 8,
-    paddingHorizontal: 14,
-    paddingVertical: 10,
-    borderTopWidth: StyleSheet.hairlineWidth,
-    borderTopColor: 'rgba(15, 23, 42, 0.08)',
-    backgroundColor: 'rgba(255, 255, 255, 0.5)',
+    justifyContent: 'space-between',
+    marginBottom: 8,
   },
-  bottomMainPill: {
-    flex: 1,
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'center',
-    gap: 7,
-    height: 38,
-    borderRadius: 999,
-    backgroundColor: LIQUID_COLORS.surfaceStrong,
-    borderWidth: 1,
-    borderColor: LIQUID_COLORS.borderSubtle,
-  },
-  bottomMainPillText: {
-    fontSize: 13,
+  popoverTitleRow: { flexDirection: 'row', alignItems: 'center', gap: 6 },
+  popoverTitle: {
+    fontSize: 11,
     fontWeight: '700',
+    letterSpacing: 0.4,
     color: LIQUID_COLORS.inkPrimary,
   },
-  bottomCircleBtn: {
-    width: 38,
-    height: 38,
+  popoverCountPill: {
     borderRadius: 999,
-    backgroundColor: LIQUID_COLORS.surfaceStrong,
-    borderWidth: 1,
-    borderColor: LIQUID_COLORS.borderSubtle,
+    backgroundColor: '#FEE2E2',
+    paddingHorizontal: 6,
+    paddingVertical: 1,
+  },
+  popoverCountText: { fontSize: 10, fontWeight: '700', color: LIQUID_COLORS.danger },
+  popoverCloseBtn: {
+    width: 24,
+    height: 24,
+    borderRadius: 999,
+    backgroundColor: 'rgba(15,23,42,0.06)',
     alignItems: 'center',
     justifyContent: 'center',
   },
-  bottomCircleBtnFav: {
-    backgroundColor: 'rgba(254, 249, 195, 0.85)',
-    borderColor: 'rgba(234, 179, 8, 0.4)',
-  },
-  skeletonWrap: {
-    gap: 10,
-    paddingVertical: 6,
-  },
-  skeletonRow: {
+  popoverScroll: { maxHeight: 220 },
+  noticeCard: { borderRadius: 12, padding: 10, marginBottom: 8, borderWidth: 1 },
+  noticeCardHigh: { backgroundColor: '#FEF2F2', borderColor: '#FECACA' },
+  noticeCardNormal: { backgroundColor: 'rgba(15,23,42,0.03)', borderColor: 'rgba(15,23,42,0.06)' },
+  noticeMetaRow: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 10,
+    justifyContent: 'space-between',
+    marginBottom: 2,
   },
-  skeletonTime: {
-    width: 38,
-    height: 12,
-    borderRadius: 6,
-    backgroundColor: 'rgba(15,23,42,0.08)',
+  noticeSource: { fontSize: 10.5, fontWeight: '700', color: LIQUID_COLORS.inkMuted },
+  noticeTime: { fontSize: 10.5, color: LIQUID_COLORS.inkSubtle, fontVariant: ['tabular-nums'] },
+  noticeTitle: { fontSize: 12.5, fontWeight: '700', color: LIQUID_COLORS.inkPrimary, marginBottom: 2 },
+  noticeBody: { fontSize: 12, lineHeight: 16, color: LIQUID_COLORS.inkSecondary },
+  noticeLinkRow: { flexDirection: 'row', alignItems: 'center', gap: 4, marginTop: 5 },
+  noticeLinkText: { fontSize: 11.5, fontWeight: '600', color: LIQUID_COLORS.accent },
+  vtFullBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    borderRadius: 12,
+    borderWidth: 1,
+    borderColor: 'rgba(15,23,42,0.08)',
+    backgroundColor: 'rgba(15,23,42,0.03)',
+    paddingHorizontal: 12,
+    paddingVertical: 10,
+    marginTop: 2,
   },
-  skeletonDot: {
-    width: 10,
-    height: 10,
+  vtFullBtnText: { fontSize: 12.5, fontWeight: '600', color: LIQUID_COLORS.inkPrimary },
+  floatingBar: {
+    position: 'absolute',
+    left: 12,
+    right: 12,
+    bottom: 12,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    zIndex: 25,
+  },
+  inquadraPill: {
+    height: 44,
+    paddingHorizontal: 14,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 7,
+  },
+  inquadraPillCompact: {
+    width: 44,
+    paddingHorizontal: 0,
+    justifyContent: 'center',
+  },
+  inquadraText: { fontSize: 13, fontWeight: '600', color: LIQUID_COLORS.inkPrimary },
+  trailingIsland: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    padding: 4,
+    gap: 2,
+  },
+  trailingBtn: {
+    width: 36,
+    height: 36,
     borderRadius: 999,
-    backgroundColor: 'rgba(15,23,42,0.12)',
+    alignItems: 'center',
+    justifyContent: 'center',
+    position: 'relative',
   },
-  skeletonBar: {
-    height: 28,
-    borderRadius: 10,
-    backgroundColor: 'rgba(15,23,42,0.06)',
+  trailingBtnActiveDanger: { backgroundColor: LIQUID_COLORS.danger },
+  infoBadge: {
+    position: 'absolute',
+    right: -1,
+    top: -1,
+    minWidth: 16,
+    height: 16,
+    borderRadius: 999,
+    backgroundColor: LIQUID_COLORS.dangerBright,
+    alignItems: 'center',
+    justifyContent: 'center',
+    paddingHorizontal: 3,
   },
+  infoBadgeText: { fontSize: 9.5, fontWeight: '700', color: '#FFFFFF' },
 });

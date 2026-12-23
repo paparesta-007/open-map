@@ -32,6 +32,10 @@ export interface MapVehiclePinData {
   fg: string;
   isSelected: boolean;
   isPriority: boolean;
+  vehicleType?: string;
+  operatorKey?: string;
+  operatorShort?: string;
+  ringColor?: string;
 }
 
 export interface MapPolylineData {
@@ -43,6 +47,7 @@ export interface MapPolylineData {
 
 export interface MapLibreHandle {
   flyTo: (lat: number, lon: number, zoom?: number) => void;
+  fitBounds: (minLat: number, minLon: number, maxLat: number, maxLon: number) => void;
   setUserLocation: (lat: number, lon: number) => void;
 }
 
@@ -52,10 +57,12 @@ export interface MapLibreRegionEvent {
   zoom: number;
 }
 
+export type MobileMapStyle = 'normal' | 'satellite' | '3d';
+
 interface MapLibreWebViewProps {
   initialCenter: { lat: number; lon: number };
   initialZoom: number;
-  mapType: 'standard' | 'hybrid';
+  mapStyle: MobileMapStyle;
   vehicles: MapVehiclePinData[];
   stops: MapStopPin[];
   airports: AirportPin[];
@@ -82,7 +89,7 @@ function buildMapLibreHtml(
 <head>
 <meta charset="utf-8" />
 <meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no" />
-<link rel="stylesheet" href="https://unpkg.com/maplibre-gl@4.7.1/dist/maplibre-gl.css" />
+<link rel="stylesheet" href="https://unpkg.com/maplibre-gl@5.24.1/dist/maplibre-gl.css" />
 <style>
   html, body, #map { margin: 0; padding: 0; width: 100%; height: 100%; background: #f8fafc; overflow: hidden; }
   .maplibregl-ctrl-attrib { display: none !important; }
@@ -90,7 +97,7 @@ function buildMapLibreHtml(
 </head>
 <body>
 <div id="map"></div>
-<script src="https://unpkg.com/maplibre-gl@4.7.1/dist/maplibre-gl.js"></script>
+<script src="https://unpkg.com/maplibre-gl@5.24.1/dist/maplibre-gl.js"></script>
 <script>
 (function() {
   var post = function(obj) {
@@ -101,21 +108,21 @@ function buildMapLibreHtml(
 
   var map = new maplibregl.Map({
     container: 'map',
-    style: 'https://tiles.openfreemap.org/styles/positron',
+    style: 'https://tiles.openfreemap.org/styles/liberty',
     center: [${initLon}, ${initLat}],
     zoom: ${initZoom},
     attributionControl: false,
-    pitchWithRotate: false,
+    pitchWithRotate: true,
     dragRotate: false,
     fadeDuration: 0,
     cancelPendingTileRequestsWhileZooming: true,
     refreshExpiredTiles: false,
-    pixelRatio: Math.min(window.devicePixelRatio || 2, 2.5)
+    pixelRatio: Math.min(window.devicePixelRatio || 2, 2.25)
   });
 
   var mapReady = false;
   var layersReady = false;
-  var pendingQueue = { mapType: null, vehicles: null, stops: null, pois: null, polylines: null };
+  var pendingQueue = { mapStyle: null, vehicles: null, stops: null, pois: null, polylines: null };
   var badgeCache = {};
   var coneCache = {};
   var stopIconCache = {};
@@ -441,53 +448,103 @@ function buildMapLibreHtml(
     return key;
   }
 
-  function ensureBadge(bg, fg, label, selected) {
-    var key = 'b_' + bg + '_' + fg + '_' + label + '_' + (selected ? '1' : '0');
+  function ensureVehicleBadge(v) {
+    var dpr = Math.max(2, Math.min(3, Math.ceil(window.devicePixelRatio || 2)));
+    var vType = v.vehicleType || 'bus';
+    var isDir = vType === 'aircraft' || vType === 'ship';
+    if (isDir) {
+      var dKey = 'dir_' + vType + '_' + v.bg + '_' + (v.isSelected ? '1' : '0');
+      if (badgeCache[dKey]) return dKey;
+      if (map.hasImage(dKey)) { badgeCache[dKey] = true; return dKey; }
+      var sz = 28 * dpr;
+      var c0 = document.createElement('canvas');
+      c0.width = sz; c0.height = sz;
+      var ctx0 = c0.getContext('2d');
+      ctx0.scale(dpr, dpr);
+      ctx0.translate(14, 14);
+      ctx0.fillStyle = v.bg || (vType === 'aircraft' ? '#0284C7' : '#0F766E');
+      ctx0.strokeStyle = v.isSelected ? '#0F172A' : '#FFFFFF';
+      ctx0.lineWidth = v.isSelected ? 2 : 1.4;
+      ctx0.beginPath();
+      if (vType === 'aircraft') {
+        ctx0.moveTo(0, -10);
+        ctx0.lineTo(2.4, -2.5);
+        ctx0.lineTo(10, 2);
+        ctx0.lineTo(10, 4.2);
+        ctx0.lineTo(2.4, 2.2);
+        ctx0.lineTo(1.8, 7);
+        ctx0.lineTo(4.6, 9);
+        ctx0.lineTo(4.6, 10.6);
+        ctx0.lineTo(0, 9.2);
+        ctx0.lineTo(-4.6, 10.6);
+        ctx0.lineTo(-4.6, 9);
+        ctx0.lineTo(-1.8, 7);
+        ctx0.lineTo(-2.4, 2.2);
+        ctx0.lineTo(-10, 4.2);
+        ctx0.lineTo(-10, 2);
+        ctx0.lineTo(-2.4, -2.5);
+        ctx0.closePath();
+      } else {
+        ctx0.moveTo(0, -10);
+        ctx0.lineTo(6.5, 8);
+        ctx0.lineTo(0, 4.5);
+        ctx0.lineTo(-6.5, 8);
+        ctx0.closePath();
+      }
+      ctx0.fill();
+      ctx0.stroke();
+      var dImg = ctx0.getImageData(0, 0, sz, sz);
+      map.addImage(dKey, { width: sz, height: sz, data: dImg.data }, { pixelRatio: dpr });
+      badgeCache[dKey] = true;
+      return dKey;
+    }
+
+    var isOp = Boolean(v.operatorKey);
+    var text = String((isOp ? (v.operatorShort || v.label) : v.label) || '•').slice(0, 5);
+    var key = 'circ_' + (isOp ? 'op_' : '') + v.bg + '_' + v.fg + '_' + (v.ringColor || '') + '_' + text + '_' + (v.isSelected ? '1' : '0');
     if (badgeCache[key]) return key;
     if (map.hasImage(key)) { badgeCache[key] = true; return key; }
 
-    var dpr = Math.min(3, Math.ceil(window.devicePixelRatio || 2));
-    var text = String(label || '•').slice(0, 6);
+    var outerDia = (isOp ? 28 : 24) + (v.isSelected ? 4 : 0);
+    var boxCss = outerDia + 6;
+    var sizePx = boxCss * dpr;
     var c = document.createElement('canvas');
+    c.width = sizePx;
+    c.height = sizePx;
     var ctx = c.getContext('2d');
-    ctx.font = '800 ' + (10 * dpr) + 'px -apple-system, Roboto, sans-serif';
-    var tw = Math.ceil(ctx.measureText(text).width);
-    var w = Math.max(22 * dpr, tw + 11 * dpr);
-    var h = 17 * dpr;
-    var pad = selected ? 3 * dpr : 1.5 * dpr;
-    c.width = w + pad * 2;
-    c.height = h + pad * 2;
+    ctx.scale(dpr, dpr);
+    var cx = boxCss / 2;
+    var cy = boxCss / 2;
+    var r = outerDia / 2;
 
-    ctx = c.getContext('2d');
-    var r = 6 * dpr;
-    var x = pad, y = pad;
-
+    // Soft outer halo for crisp legibility over roads & buildings
+    ctx.fillStyle = 'rgba(15, 23, 42, 0.16)';
     ctx.beginPath();
-    ctx.moveTo(x + r, y);
-    ctx.lineTo(x + w - r, y);
-    ctx.quadraticCurveTo(x + w, y, x + w, y + r);
-    ctx.lineTo(x + w, y + h - r);
-    ctx.quadraticCurveTo(x + w, y + h, x + w - r, y + h);
-    ctx.lineTo(x + r, y + h);
-    ctx.quadraticCurveTo(x, y + h, x, y + h - r);
-    ctx.lineTo(x, y + r);
-    ctx.quadraticCurveTo(x, y, x + r, y);
-    ctx.closePath();
-
-    ctx.fillStyle = bg || '#007AFF';
+    ctx.arc(cx, cy + 1, r + 1.4, 0, Math.PI * 2);
     ctx.fill();
-    ctx.lineWidth = selected ? 2 * dpr : 1.25 * dpr;
-    ctx.strokeStyle = selected ? '#0F172A' : '#FFFFFF';
-    ctx.stroke();
 
-    ctx.font = '800 ' + (10 * dpr) + 'px -apple-system, Roboto, sans-serif';
-    ctx.fillStyle = fg || '#FFFFFF';
+    // Outer ring (dark when selected, crisp white otherwise)
+    ctx.fillStyle = v.isSelected ? '#0F172A' : '#FFFFFF';
+    ctx.beginPath();
+    ctx.arc(cx, cy, r + (isOp ? 1.8 : 1.5), 0, Math.PI * 2);
+    ctx.fill();
+
+    // Inner circle disc
+    ctx.fillStyle = isOp ? (v.ringColor || v.bg || '#1D1D1F') : (v.bg || '#1959EE');
+    ctx.beginPath();
+    ctx.arc(cx, cy, r - (v.isSelected ? 0.6 : 0.4), 0, Math.PI * 2);
+    ctx.fill();
+
+    // Centered bold label fitted cleanly inside circle
+    var fSize = text.length >= 4 ? 7.4 : text.length === 3 ? 8.6 : 10;
+    ctx.font = '800 ' + fSize + 'px -apple-system, Roboto, "Segoe UI", sans-serif';
+    ctx.fillStyle = isOp ? '#FFFFFF' : (v.fg || '#FFFFFF');
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
-    ctx.fillText(text, x + w / 2, y + h / 2 + 0.5 * dpr);
+    ctx.fillText(text, cx, cy + 0.4);
 
-    var imgData = ctx.getImageData(0, 0, c.width, c.height);
-    map.addImage(key, { width: c.width, height: c.height, data: imgData.data }, { pixelRatio: dpr });
+    var imgData = ctx.getImageData(0, 0, sizePx, sizePx);
+    map.addImage(key, { width: sizePx, height: sizePx, data: imgData.data }, { pixelRatio: dpr });
     badgeCache[key] = true;
     return key;
   }
@@ -625,6 +682,8 @@ function buildMapLibreHtml(
         source: 'vehicles-src',
         layout: {
           'icon-image': ['get', 'icon'],
+          'icon-rotate': ['get', 'rotate'],
+          'icon-rotation-alignment': ['case', ['==', ['get', 'isDir'], true], 'map', 'viewport'],
           'icon-allow-overlap': true,
           'icon-ignore-placement': true,
           'symbol-sort-key': ['get', 'sortKey']
@@ -649,11 +708,15 @@ function buildMapLibreHtml(
     }
   }
 
-  function setMapType(mapType) {
-    if (!mapReady) { pendingQueue.mapType = mapType; return; }
+  function setMapStyle(mapStyle) {
+    if (!mapReady) { pendingQueue.mapStyle = mapStyle; return; }
     ensureSourcesAndLayers();
     if (map.getLayer('satellite-layer')) {
-      map.setLayoutProperty('satellite-layer', 'visibility', mapType === 'hybrid' ? 'visible' : 'none');
+      map.setLayoutProperty('satellite-layer', 'visibility', mapStyle === 'satellite' ? 'visible' : 'none');
+    }
+    var targetPitch = mapStyle === '3d' ? 50 : 0;
+    if (Math.abs((map.getPitch() || 0) - targetPitch) > 1) {
+      map.easeTo({ pitch: targetPitch, duration: 380 });
     }
   }
 
@@ -736,21 +799,24 @@ function buildMapLibreHtml(
     var list = vehicles || [];
     for (var i = 0; i < list.length; i++) {
       var v = list[i];
-      var icon = ensureBadge(v.bg, v.fg, v.label, v.isSelected);
+      var isDir = v.vehicleType === 'aircraft' || v.vehicleType === 'ship';
+      var icon = ensureVehicleBadge(v);
       vFeatures.push({
         type: 'Feature',
         properties: {
           id: v.id,
           icon: icon,
+          isDir: isDir,
+          rotate: isDir ? Math.round(v.heading || 0) : 0,
           sortKey: v.isSelected ? 0 : v.isPriority ? 10 : 30
         },
         geometry: { type: 'Point', coordinates: [v.lon, v.lat] }
       });
-      if (typeof v.heading === 'number' && isFinite(v.heading) && (v.speed == null || v.speed > 0.25)) {
+      if (!isDir && typeof v.heading === 'number' && isFinite(v.heading) && (v.speed == null || v.speed > 0.25)) {
         coneFeatures.push({
           type: 'Feature',
           properties: {
-            cone: ensureHeadingCone(v.bg),
+            cone: ensureHeadingCone(v.ringColor || v.bg),
             heading: Math.round(v.heading)
           },
           geometry: { type: 'Point', coordinates: [v.lon, v.lat] }
@@ -800,7 +866,7 @@ function buildMapLibreHtml(
     mapReady = true;
     suppressBaseTransitPois();
     ensureSourcesAndLayers();
-    if (pendingQueue.mapType !== null) { setMapType(pendingQueue.mapType); pendingQueue.mapType = null; }
+    if (pendingQueue.mapStyle !== null) { setMapStyle(pendingQueue.mapStyle); pendingQueue.mapStyle = null; }
     if (pendingQueue.polylines !== null) { setPolylines(pendingQueue.polylines); pendingQueue.polylines = null; }
     if (pendingQueue.stops !== null) { setStops(pendingQueue.stops); pendingQueue.stops = null; }
     if (pendingQueue.pois !== null) { setPois(pendingQueue.pois); pendingQueue.pois = null; }
@@ -850,13 +916,20 @@ function buildMapLibreHtml(
     post({ type: 'tapEmpty' });
   });
 
-  window.__ltSetMapType = setMapType;
+  window.__ltSetMapStyle = setMapStyle;
   window.__ltSetPolylines = setPolylines;
   window.__ltSetStops = setStops;
   window.__ltSetPois = setPois;
   window.__ltSetVehicles = setVehicles;
   window.__ltFlyTo = function(lat, lon, zoom) {
     map.flyTo({ center: [lon, lat], zoom: zoom || map.getZoom(), duration: 420 });
+  };
+  window.__ltFitBounds = function(minLat, minLon, maxLat, maxLon) {
+    map.fitBounds([[minLon, minLat], [maxLon, maxLat]], {
+      padding: { top: 100, right: 36, bottom: 290, left: 36 },
+      maxZoom: 15.5,
+      duration: 550
+    });
   };
   window.__ltUserLoc = function(lat, lon) {
     if (!mapReady || !map.getSource('user-loc-src')) return;
@@ -876,7 +949,7 @@ export const MapLibreWebView = React.memo(
     {
       initialCenter,
       initialZoom,
-      mapType,
+      mapStyle,
       vehicles,
       stops,
       airports,
@@ -918,7 +991,7 @@ export const MapLibreWebView = React.memo(
     const pushAll = () => {
       if (!webViewRef.current) return;
       webViewRef.current.injectJavaScript(
-        `window.__ltSetMapType && window.__ltSetMapType(${JSON.stringify(mapType)});` +
+        `window.__ltSetMapStyle && window.__ltSetMapStyle(${JSON.stringify(mapStyle)});` +
           `window.__ltSetPolylines && window.__ltSetPolylines(${JSON.stringify(polylines)});` +
           `window.__ltSetStops && window.__ltSetStops(${JSON.stringify(stops)});` +
           `window.__ltSetPois && window.__ltSetPois(${JSON.stringify(poisPayload)});` +
@@ -930,9 +1003,9 @@ export const MapLibreWebView = React.memo(
     useEffect(() => {
       if (!readyRef.current || !webViewRef.current) return;
       webViewRef.current.injectJavaScript(
-        `window.__ltSetMapType && window.__ltSetMapType(${JSON.stringify(mapType)});true;`,
+        `window.__ltSetMapStyle && window.__ltSetMapStyle(${JSON.stringify(mapStyle)});true;`,
       );
-    }, [mapType]);
+    }, [mapStyle]);
 
     useEffect(() => {
       if (!readyRef.current || !webViewRef.current) return;
@@ -968,6 +1041,11 @@ export const MapLibreWebView = React.memo(
         flyTo: (lat: number, lon: number, zoom?: number) => {
           webViewRef.current?.injectJavaScript(
             `window.__ltFlyTo && window.__ltFlyTo(${lat},${lon},${zoom ?? 'undefined'});true;`,
+          );
+        },
+        fitBounds: (minLat: number, minLon: number, maxLat: number, maxLon: number) => {
+          webViewRef.current?.injectJavaScript(
+            `window.__ltFitBounds && window.__ltFitBounds(${minLat},${minLon},${maxLat},${maxLon});true;`,
           );
         },
         setUserLocation: (lat: number, lon: number) => {

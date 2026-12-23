@@ -122,11 +122,27 @@ export function StopArrivalsSheet({
 
   const resolveDisplayLine = useCallback((arr: StopArrivalInfo): string => {
     const raw = (arr.line || '').trim();
-    if (raw && raw !== '?') return raw;
-    if (arr.vehicleType === 'train') return 'TRENO';
-    if (arr.vehicleType === 'metro') return 'M';
-    if (arr.vehicleType === 'tram') return 'TRAM';
-    return 'BUS';
+    const base =
+      raw && raw !== '?'
+        ? raw
+        : arr.vehicleType === 'train'
+          ? 'TRENO'
+          : arr.vehicleType === 'metro'
+            ? 'M'
+            : arr.vehicleType === 'tram'
+              ? 'TRAM'
+              : 'BUS';
+    if (arr.vehicleType === 'train' && !/\d/.test(base)) {
+      const tripStr = (arr.tripId || '').trim();
+      const destStr = (arr.destination || '').trim();
+      const numFromTrip = tripStr.match(
+        /(?:^|[:_\-\s])(?:IT|FR|FA|FB|ICN?|EC|EN|RV|REG|SFM|TGV|SNCF)?\s*(\d{3,5})(?=$|[:_\-\s])/i,
+      )?.[1];
+      const numFromDest = /^\d{3,5}$/.test(destStr) ? destStr : undefined;
+      const num = numFromTrip || numFromDest;
+      if (num) return base === 'TRENO' ? num : `${base} ${num}`;
+    }
+    return base;
   }, []);
 
   const distinctLines = useMemo(() => {
@@ -174,9 +190,10 @@ export function StopArrivalsSheet({
       });
       const bundledIcon = getBundledOperatorIcon(opLogo?.key);
 
+      const isCancelled = Boolean(arr.isCancelled);
       return (
         <Pressable
-          style={styles.arrivalRow}
+          style={[styles.arrivalRow, isCancelled && styles.arrivalRowCancelled]}
           onPress={() => {
             const tripFallback: ScheduledTripSelection | undefined =
               feedId && arr.tripId
@@ -235,38 +252,50 @@ export function StopArrivalsSheet({
           </View>
 
           <View style={styles.arrivalRight}>
-            <View style={styles.etaTopRow}>
-              {arr.isLive && <View style={styles.liveDot} />}
-              <Text style={styles.etaMain}>
-                {formatCompactMinutes(effMs) ?? '--'}
-              </Text>
-              {delayMin !== 0 && (
-                <Text
-                  style={[
-                    styles.delayInline,
-                    isLate ? styles.delayLate : styles.delayEarly,
-                  ]}
-                >
-                  ({delayMin > 0 ? `+${delayMin}` : delayMin})
+            {isCancelled ? (
+              <View style={styles.cancelledPill}>
+                <Text style={styles.cancelledPillText}>Soppresso</Text>
+              </View>
+            ) : (
+              <View style={styles.etaTopRow}>
+                {arr.isLive && <View style={styles.liveDot} />}
+                <Text style={styles.etaMain}>
+                  {formatCompactMinutes(effMs) ?? '--'}
                 </Text>
-              )}
-            </View>
+                {delayMin !== 0 && (
+                  <Text
+                    style={[
+                      styles.delayInline,
+                      isLate ? styles.delayLate : styles.delayEarly,
+                    ]}
+                  >
+                    ({delayMin > 0 ? `+${delayMin}` : delayMin})
+                  </Text>
+                )}
+              </View>
+            )}
             <View style={styles.clockRow}>
-              {showStruck && (
-                <Text style={styles.clockStruck}>{scheduledStr}</Text>
+              {isCancelled ? (
+                <Text style={styles.clockStruck}>{scheduledStr ?? actualStr ?? '--:--'}</Text>
+              ) : (
+                <>
+                  {showStruck && (
+                    <Text style={styles.clockStruck}>{scheduledStr}</Text>
+                  )}
+                  <Text
+                    style={[
+                      styles.clockMain,
+                      isLate
+                        ? styles.delayLate
+                        : isEarly
+                          ? styles.delayEarly
+                          : undefined,
+                    ]}
+                  >
+                    {actualStr ?? '--:--'}
+                  </Text>
+                </>
               )}
-              <Text
-                style={[
-                  styles.clockMain,
-                  isLate
-                    ? styles.delayLate
-                    : isEarly
-                      ? styles.delayEarly
-                      : undefined,
-                ]}
-              >
-                {actualStr ?? '--:--'}
-              </Text>
             </View>
           </View>
         </Pressable>
@@ -279,7 +308,7 @@ export function StopArrivalsSheet({
 
   const headerNode = (
     <View style={styles.header}>
-      {/* Title + Close X row (without redundant MapPin #stopCode) */}
+      {/* Header: title + close X (action pills moved to floating bottom bar matching browser) */}
       <View style={styles.topMicroRow}>
         <View style={{ flex: 1, minWidth: 0 }}>
           <Text numberOfLines={2} style={styles.title}>
@@ -291,33 +320,14 @@ export function StopArrivalsSheet({
             </Text>
           ) : null}
         </View>
-        <Pressable onPress={onClose} style={styles.closeBtn} hitSlop={10}>
-          <X size={16} color={LIQUID_COLORS.inkSecondary} />
-        </Pressable>
-      </View>
-
-      {/* Action Bar: Blue Vai pill + Star + Refresh */}
-      <View style={styles.actionsRow}>
-        <Pressable
-          onPress={() => onNavigateToStop(selection)}
-          style={styles.vaiPill}
-        >
-          <Send size={13} color="#FFFFFF" />
-          <Text style={styles.vaiPillText}>Vai</Text>
-        </Pressable>
-        <Pressable
-          onPress={onToggleFavorite}
-          style={[styles.circleBtn, isFavorite && styles.circleBtnFav]}
-        >
-          <Star
-            size={15}
-            color={isFavorite ? '#EAB308' : LIQUID_COLORS.inkSecondary}
-            fill={isFavorite ? '#EAB308' : 'transparent'}
-          />
-        </Pressable>
-        <Pressable onPress={() => void load()} style={styles.circleBtn}>
-          <RefreshCw size={14} color={LIQUID_COLORS.inkSecondary} />
-        </Pressable>
+        <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
+          <Pressable onPress={() => void load()} style={styles.closeBtn} hitSlop={8}>
+            <RefreshCw size={14} color={LIQUID_COLORS.inkSecondary} />
+          </Pressable>
+          <Pressable onPress={onClose} style={styles.closeBtn} hitSlop={10}>
+            <X size={16} color={LIQUID_COLORS.inkSecondary} />
+          </Pressable>
+        </View>
       </View>
 
       {/* Line Filter Pills */}
@@ -361,30 +371,53 @@ export function StopArrivalsSheet({
       onClose={onClose}
       header={headerNode}
     >
-      {loading && !data ? (
-        <View style={styles.loadingWrap}>
-          <ActivityIndicator size="small" color={LIQUID_COLORS.accent} />
-          <Text style={styles.loadingText}>Caricamento arrivi...</Text>
+      <View style={{ flex: 1, position: 'relative' }}>
+        {loading && !data ? (
+          <View style={styles.loadingWrap}>
+            <ActivityIndicator size="small" color={LIQUID_COLORS.accent} />
+            <Text style={styles.loadingText}>Caricamento arrivi...</Text>
+          </View>
+        ) : filtered.length === 0 ? (
+          <View style={styles.emptyWrap}>
+            <Text style={styles.emptyText}>
+              Nessun passaggio live o programmato trovato per questa fermata.
+            </Text>
+          </View>
+        ) : (
+          <FlatList
+            data={filtered}
+            renderItem={renderArrivalItem}
+            keyExtractor={(item, idx) => `${item.tripId || item.line}-${idx}`}
+            style={styles.scroll}
+            contentContainerStyle={[styles.listContent, { paddingBottom: 78 }]}
+            initialNumToRender={14}
+            maxToRenderPerBatch={14}
+            windowSize={5}
+            removeClippedSubviews
+          />
+        )}
+
+        {/* Browser-identical Floating Bottom Liquid Glass Bar: Vai + Star */}
+        <View style={styles.floatingBar} pointerEvents="box-none">
+          <Pressable
+            onPress={() => onNavigateToStop(selection)}
+            style={styles.vaiFloatingPill}
+          >
+            <Send size={14} color="#FFFFFF" />
+            <Text style={styles.vaiPillText}>Vai</Text>
+          </Pressable>
+          <Pressable
+            onPress={onToggleFavorite}
+            style={[styles.favFloatingBtn, isFavorite && styles.circleBtnFav]}
+          >
+            <Star
+              size={16}
+              color={isFavorite ? '#EAB308' : LIQUID_COLORS.inkSecondary}
+              fill={isFavorite ? '#EAB308' : 'transparent'}
+            />
+          </Pressable>
         </View>
-      ) : filtered.length === 0 ? (
-        <View style={styles.emptyWrap}>
-          <Text style={styles.emptyText}>
-            Nessun passaggio live o programmato trovato per questa fermata.
-          </Text>
-        </View>
-      ) : (
-        <FlatList
-          data={filtered}
-          renderItem={renderArrivalItem}
-          keyExtractor={(item, idx) => `${item.tripId || item.line}-${idx}`}
-          style={styles.scroll}
-          contentContainerStyle={styles.listContent}
-          initialNumToRender={14}
-          maxToRenderPerBatch={14}
-          windowSize={5}
-          removeClippedSubviews
-        />
-      )}
+      </View>
     </DraggableBottomSheet>
   );
 }
@@ -421,6 +454,60 @@ const styles = StyleSheet.create({
     fontWeight: '800',
     color: LIQUID_COLORS.inkPrimary,
     letterSpacing: -0.2,
+  },
+  arrivalRowCancelled: {
+    opacity: 0.5,
+    backgroundColor: 'rgba(254,242,242,0.55)',
+  },
+  cancelledPill: {
+    borderRadius: 6,
+    backgroundColor: '#FEE2E2',
+    paddingHorizontal: 6,
+    paddingVertical: 2,
+  },
+  cancelledPillText: {
+    fontSize: 10.5,
+    fontWeight: '700',
+    color: '#DC2626',
+  },
+  floatingBar: {
+    position: 'absolute',
+    left: 12,
+    right: 12,
+    bottom: 12,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    zIndex: 20,
+  },
+  vaiFloatingPill: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 7,
+    height: 44,
+    backgroundColor: '#007AFF',
+    paddingHorizontal: 18,
+    borderRadius: 999,
+    shadowColor: '#007AFF',
+    shadowOpacity: 0.28,
+    shadowRadius: 10,
+    shadowOffset: { width: 0, height: 4 },
+    elevation: 6,
+  },
+  favFloatingBtn: {
+    width: 44,
+    height: 44,
+    borderRadius: 999,
+    backgroundColor: 'rgba(255,255,255,0.95)',
+    borderWidth: 1,
+    borderColor: 'rgba(15,23,42,0.08)',
+    alignItems: 'center',
+    justifyContent: 'center',
+    shadowColor: '#0F172A',
+    shadowOpacity: 0.12,
+    shadowRadius: 10,
+    shadowOffset: { width: 0, height: 4 },
+    elevation: 6,
   },
   actionsRow: {
     flexDirection: 'row',

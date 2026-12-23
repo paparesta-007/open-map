@@ -1187,7 +1187,7 @@ export function TelemetryCard({
 
         {/* Floating Liquid Glass Info & Infomobility Popover anchored above bottom toolbar */}
         {infoPopoverOpen && (unifiedNotices.length > 0 || viaggiatrenoUrl) && (
-          <div className="pointer-events-auto absolute inset-x-3 bottom-[64px] z-30 max-h-[55%] overflow-y-auto rounded-2xl border border-black/[0.08] bg-white/95 backdrop-blur-2xl p-3.5 text-[12px] text-[#1D1D1F] shadow-[0_12px_36px_rgba(15,23,42,0.16)] space-y-2.5">
+          <div className="pointer-events-auto absolute inset-x-3 bottom-[64px] z-30 max-h-[min(380px,calc(100%-78px))] overflow-y-auto rounded-2xl border border-black/[0.08] bg-white/95 backdrop-blur-2xl p-3.5 text-[12px] text-[#1D1D1F] shadow-[0_12px_36px_rgba(15,23,42,0.16)] space-y-2.5">
             <div className="flex items-center justify-between gap-2">
               <span className="inline-flex items-center gap-1.5 text-[11px] font-bold uppercase tracking-wide text-[#1D1D1F]">
                 <Bell className="h-3.5 w-3.5 text-[#B91C1C]" />

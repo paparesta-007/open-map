@@ -30,6 +30,7 @@ import {
   formatClockTime,
   formatCompactMinutes,
   groupTimetableStops,
+  resolveOperatorLogo,
   resolveTripLegVisual,
   type AirportBoardResponse,
   type AirportPin,
@@ -52,10 +53,12 @@ import {
   type TripSortMode,
   type WebcamRecord,
 } from '@livetracking/shared';
-import { apiClient } from '../api';
+import { API_HTTP_BASE, apiClient } from '../api';
+import { getBundledOperatorIcon } from '../assets/operatorIcons';
 import { planTripLocally } from '../utils/localTripPlanner';
 import { CompactLineBadge } from './CompactBadges';
 import { DraggableBottomSheet } from './DraggableBottomSheet';
+import type { ScheduledTripSelection } from './StopArrivalsSheet';
 
 // ---------------------------------------------------------------------------
 // 1. Compact Multimodal A -> B Trip Planner Sheet
@@ -390,7 +393,7 @@ export function TripPlannerSheet({
               <View style={styles.appleOptionTop}>
                 <View style={styles.appleOptionLeft}>
                   <Text style={styles.appleDuration}>
-                    {durMin} <Text style={styles.appleDurationUnit}>min</Text>
+                    {durMin} <Text style={styles.appleDurationUnit}>min ({opt.transfers})</Text>
                   </Text>
                   <Text style={styles.appleClockRange}>
                     {formatClockTime(opt.departureMs)} – {formatClockTime(opt.arrivalMs)}
@@ -438,6 +441,13 @@ export function TripPlannerSheet({
                   {opt.legs.map((leg, idx) => {
                     const vis = resolveTripLegVisual(leg);
                     const isTransit = leg.mode === 'transit';
+                    const prevLeg = idx > 0 ? opt.legs[idx - 1] : null;
+                    const waitMin =
+                      isTransit && prevLeg?.arrivalMs && leg.departureMs
+                        ? Math.max(0, Math.round((leg.departureMs - prevLeg.arrivalMs) / 60_000))
+                        : 0;
+                    const legOpIcon =
+                      isTransit && vis.logo?.key ? getBundledOperatorIcon(vis.logo.key) : null;
                     return (
                       <Pressable
                         key={idx}
@@ -453,7 +463,14 @@ export function TripPlannerSheet({
                           ]}
                         />
                         <View style={{ flex: 1, minWidth: 0 }}>
-                          <View style={styles.rowBetween}>
+                          <View style={[styles.rowBetween, { alignItems: 'center', gap: 6 }]}>
+                            {legOpIcon && (
+                              <Image
+                                source={legOpIcon}
+                                style={{ width: 20, height: 14 }}
+                                resizeMode="contain"
+                              />
+                            )}
                             <Text numberOfLines={1} style={styles.appleStepTitle}>
                               {leg.mode === 'walk'
                                 ? `Cammina ${Math.round(leg.distanceMeters)} m`
@@ -463,6 +480,11 @@ export function TripPlannerSheet({
                                     ? `Pedala ${(leg.distanceMeters / 1000).toFixed(1)} km`
                                     : `${vis.lineCode || leg.line} → ${leg.headsign || leg.toName}`}
                             </Text>
+                            {waitMin >= 1 && (
+                              <View style={styles.waitBadge}>
+                                <Text style={styles.waitBadgeText}>Attesa {waitMin}m</Text>
+                              </View>
+                            )}
                             <Text style={styles.appleStepTime}>
                               {formatClockTime(leg.departureMs) ??
                                 `${Math.max(1, Math.round(leg.durationSec / 60))}m`}
@@ -497,8 +519,22 @@ interface LineTimetableSheetProps {
   onSelectTarget: (t: TimetableTarget | null) => void;
   onLineMapFocusChange: (focus: LineMapFocus | null) => void;
   onSelectStop: (stop: StopSelection) => void;
-  onSelectVehicleById: (vehicleId: string) => void;
+  onSelectVehicleById: (vehicleId: string | null, tripFallback?: ScheduledTripSelection) => void;
   onClose: () => void;
+}
+
+interface MobileTrainSearchResult {
+  trainNumber: string;
+  category?: string;
+  line: string;
+  origin?: string;
+  destination?: string;
+  delaySec?: number;
+  cancelled?: boolean;
+  arrived?: boolean;
+  anomalyType?: string;
+  feedId: string;
+  tripId: string;
 }
 
 export function LineTimetableSheet({
@@ -513,29 +549,47 @@ export function LineTimetableSheet({
 }: LineTimetableSheetProps) {
   const [lineQuery, setLineQuery] = useState('');
   const [lineResults, setLineResults] = useState<LineSearchResult[]>([]);
+  const [trainResults, setTrainResults] = useState<MobileTrainSearchResult[]>([]);
   const [searching, setSearching] = useState(false);
 
   const [timetable, setTimetable] = useState<LineTimetableResponse | null>(null);
   const [loading, setLoading] = useState(false);
-  const [dirIdx, setDirIdx] = useState(0);
+  // -1 means "Tutte" (default) so live runs in both directions appear immediately
+  const [dirIdx, setDirIdx] = useState(-1);
 
   useEffect(() => {
     if (!visible || target) return;
     const q = lineQuery.trim();
     if (q.length < 1) {
       setLineResults([]);
+      setTrainResults([]);
       return;
     }
     const ctrl = new AbortController();
     setSearching(true);
+    const looksLikeTrainNumber =
+      /^(?:REG|RV|SFM\d*|FR|FA|FB|ICN?|EC|EN|TGV|IT|ITALO|TRENO)?\s*\d{1,6}$/i.test(q);
     const t = setTimeout(async () => {
       try {
-        const res = await apiClient.searchUnified(
-          q,
-          { lat: viewportCenter.lat, lon: viewportCenter.lon, limit: 12 },
-          ctrl.signal,
-        );
+        const [res, trainRes] = await Promise.all([
+          apiClient.searchUnified(
+            q,
+            { lat: viewportCenter.lat, lon: viewportCenter.lon, limit: 12 },
+            ctrl.signal,
+          ),
+          looksLikeTrainNumber
+            ? fetch(`${API_HTTP_BASE}/api/trains/search?q=${encodeURIComponent(q)}`, {
+                signal: ctrl.signal,
+              }).catch(() => null)
+            : Promise.resolve(null),
+        ]);
         setLineResults(res.routes ?? []);
+        if (trainRes && trainRes.ok) {
+          const json = (await trainRes.json()) as { trains?: MobileTrainSearchResult[] };
+          setTrainResults(Array.isArray(json.trains) ? json.trains : []);
+        } else {
+          setTrainResults([]);
+        }
       } catch {
         // ignore abort
       } finally {
@@ -556,7 +610,7 @@ export function LineTimetableSheet({
     }
     const ctrl = new AbortController();
     setLoading(true);
-    setDirIdx(0);
+    setDirIdx(-1);
     apiClient
       .getLineTimetable(
         {
@@ -598,11 +652,24 @@ export function LineTimetableSheet({
     return () => ctrl.abort();
   }, [visible, target, onLineMapFocusChange]);
 
-  const activeDirection = timetable?.directions[dirIdx] ?? timetable?.directions[0] ?? null;
+  const activeDirection =
+    dirIdx >= 0 ? (timetable?.directions[dirIdx] ?? timetable?.directions[0] ?? null) : null;
+  const visibleTrips = useMemo(() => {
+    if (!timetable) return [];
+    const dirs = activeDirection ? [activeDirection] : timetable.directions;
+    const list = dirs.flatMap((d) =>
+      d.trips
+        .filter((tr) => !tr.isPassed)
+        .map((tr) => ({ ...tr, headsign: tr.headsign || d.headsign })),
+    );
+    list.sort((a, b) => a.realTimeDepartureMs - b.realTimeDepartureMs);
+    return list;
+  }, [activeDirection, timetable]);
   const groupedStops = useMemo(() => {
-    if (!activeDirection) return [];
-    return groupTimetableStops([activeDirection]);
-  }, [activeDirection]);
+    if (!timetable) return [];
+    const dirs = activeDirection ? [activeDirection] : timetable.directions.slice(0, 1);
+    return dirs.length > 0 ? groupTimetableStops(dirs) : [];
+  }, [activeDirection, timetable]);
 
   if (!visible) return null;
 
@@ -652,6 +719,14 @@ export function LineTimetableSheet({
           showsHorizontalScrollIndicator={false}
           contentContainerStyle={styles.chipsScroll}
         >
+          <Pressable
+            onPress={() => setDirIdx(-1)}
+            style={[styles.filterPill, dirIdx === -1 && styles.filterPillActive]}
+          >
+            <Text style={[styles.filterText, dirIdx === -1 && styles.filterTextActive]}>
+              Tutte
+            </Text>
+          </Pressable>
           {timetable.directions.map((d, idx) => (
             <Pressable
               key={`${d.directionId}-${idx}`}
@@ -662,7 +737,7 @@ export function LineTimetableSheet({
                 numberOfLines={1}
                 style={[styles.filterText, dirIdx === idx && styles.filterTextActive]}
               >
-                Dir. {d.headsign || idx + 1}
+                → {d.headsign || idx + 1}
               </Text>
             </Pressable>
           ))}
@@ -680,12 +755,79 @@ export function LineTimetableSheet({
               <TextInput
                 value={lineQuery}
                 onChangeText={setLineQuery}
-                placeholder="Cerca linea (es. M1, 4, SFM2, 19...)"
+                placeholder="Cerca linea, n. treno (es. 26973) o SFM2…"
                 placeholderTextColor="#94A3B8"
                 style={styles.pickerInput}
               />
               {searching && <ActivityIndicator size="small" color="#007AFF" />}
             </View>
+            {trainResults.length > 0 && (
+              <View style={{ gap: 6 }}>
+                <Text style={styles.sectionTitle}>Treni</Text>
+                {trainResults.map((tr) => {
+                  const opLogo = resolveOperatorLogo({
+                    vehicleType: 'train',
+                    line: tr.line,
+                    feedId: tr.feedId,
+                  });
+                  const opIcon = getBundledOperatorIcon(opLogo?.key);
+                  return (
+                    <Pressable
+                      key={`${tr.feedId}-${tr.trainNumber}`}
+                      style={styles.suggestRow}
+                      onPress={() =>
+                        onSelectVehicleById(null, {
+                          feedId: tr.feedId,
+                          tripId: tr.tripId,
+                          line: tr.line,
+                          destination: tr.destination,
+                          vehicleType: 'train',
+                          delaySec: tr.delaySec,
+                        })
+                      }
+                    >
+                      {opIcon && (
+                        <Image
+                          source={opIcon}
+                          style={{ width: 28, height: 20 }}
+                          resizeMode="contain"
+                        />
+                      )}
+                      <View style={{ flex: 1, minWidth: 0 }}>
+                        <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
+                          <View
+                            style={[
+                              styles.miniLineChip,
+                              { backgroundColor: tr.cancelled ? '#DC2626' : '#00695C' },
+                            ]}
+                          >
+                            <Text style={[styles.miniLineText, { color: '#FFFFFF' }]}>
+                              {tr.line}
+                            </Text>
+                          </View>
+                          <Text
+                            style={[
+                              styles.suggestSub,
+                              tr.cancelled && { color: '#B91C1C', fontWeight: '700' },
+                            ]}
+                          >
+                            {tr.cancelled
+                              ? tr.anomalyType || 'Soppresso'
+                              : tr.arrived
+                                ? 'Arrivato'
+                                : 'Orario live'}
+                          </Text>
+                        </View>
+                        <Text numberOfLines={1} style={[styles.suggestTitle, { marginTop: 2 }]}>
+                          {[tr.origin, tr.destination].filter(Boolean).join(' → ') ||
+                            'Treno Trenitalia'}
+                        </Text>
+                      </View>
+                    </Pressable>
+                  );
+                })}
+              </View>
+            )}
             {lineResults.map((l) => (
               <Pressable
                 key={`${l.feedId}-${l.routeId}-${l.line}`}
@@ -721,36 +863,48 @@ export function LineTimetableSheet({
           </View>
         ) : loading && !timetable ? (
           <ActivityIndicator size="small" color="#007AFF" style={{ marginTop: 20 }} />
-        ) : activeDirection ? (
+        ) : visibleTrips.length > 0 || groupedStops.length > 0 ? (
           <View style={{ gap: 10 }}>
             <Text style={styles.sectionTitle}>
-              Prossime partenze ({activeDirection.trips.filter((t) => !t.isPassed).length})
+              Prossime partenze ({visibleTrips.length})
             </Text>
             <ScrollView
               horizontal
               showsHorizontalScrollIndicator={false}
               contentContainerStyle={styles.chipsScroll}
             >
-              {activeDirection.trips
-                .filter((t) => !t.isPassed)
-                .slice(0, 14)
-                .map((tr) => (
-                  <Pressable
-                    key={tr.tripId}
-                    style={styles.tripChip}
-                    onPress={() => {
-                      if (tr.vehicleId) onSelectVehicleById(tr.vehicleId);
-                    }}
-                  >
-                    <Text style={styles.tripChipTime}>
-                      {formatClockTime(tr.realTimeDepartureMs) ?? '--:--'}
-                    </Text>
-                    <Text numberOfLines={1} style={styles.tripChipSub}>
-                      {tr.isLive ? 'LIVE' : 'Orario'}
-                      {tr.platformLabel ? ` · ${tr.platformLabel}` : ''}
-                    </Text>
-                  </Pressable>
-                ))}
+              {visibleTrips.slice(0, 18).map((tr) => (
+                <Pressable
+                  key={tr.tripId}
+                  style={[styles.tripChip, tr.isLive && styles.tripChipLive]}
+                  onPress={() => {
+                    if (tr.vehicleId) {
+                      onSelectVehicleById(tr.vehicleId);
+                    } else if (timetable) {
+                      onSelectVehicleById(null, {
+                        feedId: timetable.feedId,
+                        tripId: tr.tripId,
+                        line: timetable.line,
+                        destination: tr.headsign,
+                        vehicleType: timetable.vehicleType,
+                        scheduledTimeMs: tr.departureMs,
+                        realTimeMs: tr.realTimeDepartureMs,
+                        delaySec: tr.delaySec,
+                        platformLabel: tr.platformLabel,
+                      });
+                    }
+                  }}
+                >
+                  <Text style={styles.tripChipTime}>
+                    {formatClockTime(tr.realTimeDepartureMs) ?? '--:--'}
+                  </Text>
+                  <Text numberOfLines={1} style={styles.tripChipSub}>
+                    {tr.isLive ? '● LIVE' : 'Orario'}
+                    {dirIdx === -1 && tr.headsign ? ` · ${tr.headsign}` : ''}
+                    {tr.platformLabel ? ` · ${tr.platformLabel}` : ''}
+                  </Text>
+                </Pressable>
+              ))}
             </ScrollView>
 
             <Text style={styles.sectionTitle}>Fermate del percorso ({groupedStops.length})</Text>
@@ -1854,5 +2008,22 @@ const styles = StyleSheet.create({
   appleSecondaryText: {
     fontSize: 11.5,
     color: '#636366',
+  },
+  waitBadge: {
+    borderRadius: 999,
+    backgroundColor: '#FFFBEB',
+    borderWidth: 1,
+    borderColor: '#FDE68A',
+    paddingHorizontal: 6,
+    paddingVertical: 1,
+  },
+  waitBadgeText: {
+    fontSize: 10,
+    fontWeight: '700',
+    color: '#92400E',
+  },
+  tripChipLive: {
+    borderColor: '#16A34A',
+    backgroundColor: '#F0FDF4',
   },
 });

@@ -1,12 +1,13 @@
 import React, { useCallback, useMemo, useRef, useState } from 'react';
-import { Pressable, StyleSheet, View } from 'react-native';
+import { Pressable, StyleSheet, Text, View } from 'react-native';
 import * as Location from 'expo-location';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import { Layers, LocateFixed } from 'lucide-react-native';
+import { LocateFixed } from 'lucide-react-native';
 import {
   ALL_VEHICLE_TYPES,
   CATEGORY_THEMES,
   resolveMetroLineVisual,
+  resolveOperatorLogo,
   resolveRoadmapColor,
   resolveTripLegVisual,
   splitRouteAtVehicle,
@@ -31,6 +32,7 @@ import {
   type MapLibreRegionEvent,
   type MapPolylineData,
   type MapVehiclePinData,
+  type MobileMapStyle,
 } from './MapLibreWebView';
 import {
   LineTimetableSheet,
@@ -45,7 +47,7 @@ import {
 } from './StopArrivalsSheet';
 import { TopSearchHud } from './TopSearchHud';
 import { VehicleDetailSheet } from './VehicleDetailSheet';
-import { liquidStyles } from '../theme/liquidGlass';
+import { LIQUID_COLORS, liquidStyles } from '../theme/liquidGlass';
 
 const INITIAL_CENTER = { lat: 45.0703, lon: 7.6869 };
 const INITIAL_ZOOM = 12.6;
@@ -86,7 +88,7 @@ export function LiveMapScreen() {
     bounds: INITIAL_BOUNDS,
     zoom: INITIAL_ZOOM,
   });
-  const [mapType, setMapType] = useState<'standard' | 'hybrid'>('standard');
+  const [mapStyle, setMapStyle] = useState<MobileMapStyle>('normal');
   const [enabledTypes, setEnabledTypes] = useState<Set<VehicleType>>(
     () => new Set(ALL_VEHICLE_TYPES),
   );
@@ -235,11 +237,21 @@ export function LiveMapScreen() {
         lat: v.lat,
         lon: v.lon,
       });
+      const opLogo = resolveOperatorLogo({
+        vehicleType: v.type,
+        operator: v.meta?.operator,
+        callsign: v.callsign,
+        line,
+        source: v.meta?.source,
+      });
+      const isOperatorMedallion = Boolean(
+        opLogo && (v.type === 'train' || opLogo.key === 'flixbus' || opLogo.isRailOrCoach),
+      );
       const bg = metro?.hex ?? roadColor.hex ?? theme.hex;
       const fg = metro?.fgHex ?? roadColor.fgHex ?? '#FFFFFF';
       const label =
         metro?.code ??
-        (line.length > 6 ? line.slice(0, 5) : line || theme.label.slice(0, 3));
+        (line.length > 5 ? line.slice(0, 5) : line || theme.label.slice(0, 3));
       return {
         id: v.id,
         lat: v.lat,
@@ -251,6 +263,10 @@ export function LiveMapScreen() {
         fg,
         isSelected: selectedVehicleId === v.id,
         isPriority: v.type === 'aircraft' || v.type === 'train',
+        vehicleType: v.type,
+        operatorKey: isOperatorMedallion ? opLogo!.key : undefined,
+        operatorShort: isOperatorMedallion ? opLogo!.shortCode : undefined,
+        ringColor: isOperatorMedallion ? opLogo!.ringColor : undefined,
       };
     });
   }, [selectedVehicleId, vehicles]);
@@ -351,13 +367,41 @@ export function LiveMapScreen() {
     }
   }, [clearSheets, nearbyOpen, selectedPoi, selectedStop, selectedTripFallback, selectedVehicleId]);
 
+  const handleFitRoute = useCallback(() => {
+    const pts: Array<[number, number]> =
+      selectedRoute?.shape && selectedRoute.shape.length >= 2
+        ? selectedRoute.shape
+        : (selectedRoute?.allStops ?? [])
+            .filter((s) => Number.isFinite(s.lat) && Number.isFinite(s.lon))
+            .map((s) => [s.lat!, s.lon!]);
+    if (pts.length >= 2) {
+      let minLat = Infinity;
+      let maxLat = -Infinity;
+      let minLon = Infinity;
+      let maxLon = -Infinity;
+      for (const [lat, lon] of pts) {
+        if (lat < minLat) minLat = lat;
+        if (lat > maxLat) maxLat = lat;
+        if (lon < minLon) minLon = lon;
+        if (lon > maxLon) maxLon = lon;
+      }
+      mapRef.current?.fitBounds(minLat, minLon, maxLat, maxLon);
+    } else if (selectedVehicle) {
+      animateTo(selectedVehicle.lat, selectedVehicle.lon, 0.02);
+    }
+  }, [animateTo, selectedRoute, selectedVehicle]);
+
+  const anySheetOpen = Boolean(
+    selectedVehicle || selectedStop || selectedPoi || nearbyOpen || tripOpen || timetableOpen,
+  );
+
   return (
     <View style={styles.root}>
       <MapLibreWebView
         ref={mapRef}
         initialCenter={INITIAL_CENTER}
         initialZoom={INITIAL_ZOOM}
-        mapType={mapType}
+        mapStyle={mapStyle}
         vehicles={vehiclePins}
         stops={visibleStops}
         airports={airports}
@@ -458,30 +502,52 @@ export function LiveMapScreen() {
         }}
       />
 
-      {/* Compact Right Floating Map Controls */}
-      <View
-        style={[
-          styles.mapControls,
-          { bottom: Math.max(24, insets.bottom + 18) },
-        ]}
-      >
-        <Pressable
-          onPress={() =>
-            setMapType((prev) => (prev === 'standard' ? 'hybrid' : 'standard'))
-          }
-          style={[styles.fabBtn, liquidStyles.glassPill]}
-          accessibilityLabel="Cambia stile mappa"
+      {/* Browser-Identical Bottom Floating Liquid Glass Bar: Normale | Satellite | 3D + GPS */}
+      {!anySheetOpen && (
+        <View
+          style={[
+            styles.bottomBar,
+            { bottom: Math.max(18, insets.bottom + 12) },
+          ]}
+          pointerEvents="box-none"
         >
-          <Layers size={18} color="#0F172A" />
-        </Pressable>
-        <Pressable
-          onPress={() => void handleLocateMe()}
-          style={[styles.fabBtn, liquidStyles.glassPill]}
-          accessibilityLabel="La mia posizione"
-        >
-          <LocateFixed size={18} color="#007AFF" />
-        </Pressable>
-      </View>
+          <View style={[styles.stylePill, liquidStyles.floatingIsland]}>
+            {(
+              [
+                { id: 'normal', label: 'Normale' },
+                { id: 'satellite', label: 'Satellite' },
+                { id: '3d', label: '3D' },
+              ] as Array<{ id: MobileMapStyle; label: string }>
+            ).map((opt) => {
+              const active = mapStyle === opt.id;
+              return (
+                <Pressable
+                  key={opt.id}
+                  onPress={() => setMapStyle(opt.id)}
+                  style={[styles.styleSegBtn, active && styles.styleSegBtnActive]}
+                >
+                  <Text
+                    style={[
+                      styles.styleSegText,
+                      active && styles.styleSegTextActive,
+                    ]}
+                  >
+                    {opt.label}
+                  </Text>
+                </Pressable>
+              );
+            })}
+          </View>
+
+          <Pressable
+            onPress={() => void handleLocateMe()}
+            style={[styles.gpsFabBtn, liquidStyles.floatingIsland]}
+            accessibilityLabel="La mia posizione"
+          >
+            <LocateFixed size={18} color={LIQUID_COLORS.accent} />
+          </Pressable>
+        </View>
+      )}
 
       {/* Bottom Sheets */}
       <VehicleDetailSheet
@@ -514,6 +580,7 @@ export function LiveMapScreen() {
           });
         }}
         onCenterVehicle={(v) => animateTo(v.lat, v.lon, 0.02)}
+        onFitRoute={handleFitRoute}
         onSelectStop={(stop) => {
           clearSheets();
           setSelectedStop(stop);
@@ -616,9 +683,16 @@ export function LiveMapScreen() {
           setSelectedStop(stop);
           if (stop.lat && stop.lon) animateTo(stop.lat, stop.lon, 0.015);
         }}
-        onSelectVehicleById={(id) => {
+        onSelectVehicleById={(id, tripFallback) => {
           clearSheets();
-          setSelectedVehicleId(id);
+          if (id) {
+            setSelectedVehicleId(id);
+          } else if (tripFallback) {
+            setSelectedVehicleId(`trip:${tripFallback.feedId}:${tripFallback.tripId}`);
+          }
+          if (tripFallback) {
+            setSelectedTripFallback(tripFallback);
+          }
         }}
         onClose={() => {
           setTimetableOpen(false);
@@ -687,20 +761,42 @@ const styles = StyleSheet.create({
     flex: 1,
     backgroundColor: '#FFFFFF',
   },
-  mapControls: {
+  bottomBar: {
     position: 'absolute',
+    left: 12,
     right: 12,
-    gap: 8,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
     zIndex: 20,
   },
-  fabBtn: {
-    width: 42,
-    height: 42,
+  stylePill: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    padding: 3,
+    gap: 2,
+  },
+  styleSegBtn: {
+    paddingHorizontal: 11,
+    paddingVertical: 7,
     borderRadius: 999,
-    backgroundColor: '#FFFFFF',
+  },
+  styleSegBtnActive: {
+    backgroundColor: '#1D1D1F',
+  },
+  styleSegText: {
+    fontSize: 12,
+    fontWeight: '600',
+    color: '#636366',
+  },
+  styleSegTextActive: {
+    color: '#FFFFFF',
+  },
+  gpsFabBtn: {
+    width: 40,
+    height: 40,
+    borderRadius: 999,
     alignItems: 'center',
     justifyContent: 'center',
-    borderWidth: 1,
-    borderColor: '#E2E8F0',
   },
 });

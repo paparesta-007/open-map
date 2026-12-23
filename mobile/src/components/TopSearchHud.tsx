@@ -10,14 +10,12 @@ import {
   View,
 } from 'react-native';
 import {
-  Clock,
+  CalendarClock,
   Compass,
-  Filter,
-  Globe2,
+  Layers,
   Navigation2,
   Route,
   Search,
-  Sparkles,
   X,
 } from 'lucide-react-native';
 import {
@@ -35,7 +33,7 @@ import {
 } from '@livetracking/shared';
 import { apiClient } from '../api';
 import type { MobileOverlaysState } from '../hooks/useLiveStream';
-import { LIQUID_COLORS } from '../theme/liquidGlass';
+import { LIQUID_COLORS, liquidStyles } from '../theme/liquidGlass';
 import { CompactLineBadge, CompactOperatorBadge } from './CompactBadges';
 
 interface TopSearchHudProps {
@@ -102,7 +100,6 @@ export function TopSearchHud({
   const [loading, setLoading] = useState(false);
   const [results, setResults] = useState<UnifiedSearchResponse | null>(null);
   const [filtersOpen, setFiltersOpen] = useState(false);
-  const [citiesOpen, setCitiesOpen] = useState(false);
 
   useEffect(() => {
     const trimmed = query.trim();
@@ -135,124 +132,90 @@ export function TopSearchHud({
   }, [query, viewportCenter.lat, viewportCenter.lon]);
 
   const showDropdown = focused && (query.trim().length >= 2 || recentSearches.length > 0);
+  const activeCount = enabledTypes.size;
 
   return (
-    <View style={[styles.container, { top: Math.max(8, topInset + 4) }]} pointerEvents="box-none">
-      {/* Compact Search Bar */}
-      <View style={styles.searchCard}>
-        <Search size={16} color="#64748B" />
-        <TextInput
-          value={query}
-          onChangeText={setQuery}
-          onFocus={() => setFocused(true)}
-          placeholder="Cerca fermata, linea, volo, luogo..."
-          placeholderTextColor="#94A3B8"
-          returnKeyType="search"
-          style={styles.searchInput}
-        />
-        {loading && <ActivityIndicator size="small" color="#007AFF" />}
-        {query.length > 0 && (
-          <Pressable
-            onPress={() => {
-              setQuery('');
-              setResults(null);
-            }}
-            hitSlop={8}
-          >
-            <X size={16} color="#64748B" />
-          </Pressable>
-        )}
-
-        <View style={styles.divider} />
+    <View style={[styles.container, { top: Math.max(8, topInset + 6) }]} pointerEvents="box-none">
+      {/* Row 1: Browser-identical full-pill Search Bar + [Layers] {count} Pill */}
+      <View style={styles.topRow} pointerEvents="box-none">
+        <View style={[styles.searchCard, liquidStyles.floatingIsland]}>
+          <Search size={16} color={LIQUID_COLORS.inkMuted} />
+          <TextInput
+            value={query}
+            onChangeText={setQuery}
+            onFocus={() => setFocused(true)}
+            placeholder="Cerca fermate, linee…"
+            placeholderTextColor={LIQUID_COLORS.inkSubtle}
+            returnKeyType="search"
+            style={styles.searchInput}
+          />
+          {loading ? (
+            <ActivityIndicator size="small" color={LIQUID_COLORS.accent} />
+          ) : query.length > 0 ? (
+            <Pressable
+              onPress={() => {
+                setQuery('');
+                setResults(null);
+              }}
+              hitSlop={8}
+              style={styles.clearBtn}
+            >
+              <X size={12} color={LIQUID_COLORS.inkMuted} />
+            </Pressable>
+          ) : (
+            <View style={styles.liveCountWrap}>
+              <View
+                style={[
+                  styles.liveDot,
+                  {
+                    backgroundColor: connected
+                      ? LIQUID_COLORS.successBright
+                      : reconnecting
+                        ? '#F59E0B'
+                        : LIQUID_COLORS.inkSubtle,
+                  },
+                ]}
+              />
+              <Text style={styles.liveCountText}>
+                {connected ? `${totalInViewport}` : reconnecting ? '…' : 'off'}
+              </Text>
+            </View>
+          )}
+        </View>
 
         <Pressable
           onPress={() => setFiltersOpen(true)}
-          style={styles.iconBtn}
+          style={[styles.layersPill, liquidStyles.floatingIsland]}
           accessibilityLabel="Filtri mezzi e layer"
         >
-          <Filter size={16} color="#1E293B" />
-        </Pressable>
-
-        <Pressable
-          onPress={() => setCitiesOpen(true)}
-          style={styles.iconBtn}
-          accessibilityLabel="Cambia città"
-        >
-          <Globe2 size={16} color="#007AFF" />
+          <Layers size={15} color={LIQUID_COLORS.inkPrimary} />
+          <Text style={styles.layersCount}>{activeCount}</Text>
         </Pressable>
       </View>
 
-      {/* Compact Quick Action + Category Strip */}
-      <ScrollView
-        horizontal
-        showsHorizontalScrollIndicator={false}
-        contentContainerStyle={styles.quickStrip}
-      >
-        <View style={styles.statusChip}>
-          <View
-            style={[
-              styles.dot,
-              {
-                backgroundColor: connected
-                  ? '#16A34A'
-                  : reconnecting
-                    ? '#F59E0B'
-                    : '#94A3B8',
-              },
-            ]}
-          />
-          <Text style={styles.statusText}>
-            {connected ? `${totalInViewport} live` : reconnecting ? 'Riconn...' : 'Offline'}
-          </Text>
+      {/* Row 2: Browser-identical compact floating pills — Percorsi | Vicino | Orari */}
+      <View style={styles.quickPillRow} pointerEvents="box-none">
+        <View style={[styles.quickGroup, liquidStyles.floatingIsland]}>
+          <Pressable style={styles.quickBtn} onPress={onOpenTripPlanner}>
+            <Route size={14} color={LIQUID_COLORS.inkPrimary} />
+            <Text style={styles.quickBtnText}>Percorsi</Text>
+          </Pressable>
+          <View style={styles.quickDivider} />
+          <Pressable style={styles.quickBtn} onPress={onOpenNearby}>
+            <Compass size={14} color={LIQUID_COLORS.inkPrimary} />
+            <Text style={styles.quickBtnText}>Vicino</Text>
+          </Pressable>
+          <View style={styles.quickDivider} />
+          <Pressable style={styles.quickBtn} onPress={onOpenTimetable}>
+            <CalendarClock size={14} color={LIQUID_COLORS.inkPrimary} />
+            <Text style={styles.quickBtnText}>Orari</Text>
+          </Pressable>
         </View>
-
-        <Pressable style={styles.actionChip} onPress={onOpenTripPlanner}>
-          <Route size={13} color="#007AFF" />
-          <Text style={styles.actionChipText}>Percorso A→B</Text>
-        </Pressable>
-
-        <Pressable style={styles.actionChip} onPress={onOpenTimetable}>
-          <Clock size={13} color="#0F766E" />
-          <Text style={styles.actionChipText}>Orari</Text>
-        </Pressable>
-
-        <Pressable style={styles.actionChip} onPress={onOpenNearby}>
-          <Compass size={13} color="#7C3AED" />
-          <Text style={styles.actionChipText}>Vicino a te</Text>
-        </Pressable>
-
-        {ALL_VEHICLE_TYPES.map((t) => {
-          const active = enabledTypes.has(t);
-          const theme = CATEGORY_THEMES[t];
-          return (
-            <Pressable
-              key={t}
-              onPress={() => onToggleType(t)}
-              style={[
-                styles.catChip,
-                active && {
-                  backgroundColor: `${theme.hex}18`,
-                  borderColor: theme.hex,
-                },
-              ]}
-            >
-              <View style={[styles.dot, { backgroundColor: active ? theme.hex : '#CBD5E1' }]} />
-              <Text
-                style={[
-                  styles.catChipText,
-                  active && { color: '#0F172A', fontWeight: '700' },
-                ]}
-              >
-                {theme.label}
-              </Text>
-            </Pressable>
-          );
-        })}
-      </ScrollView>
+      </View>
 
       {/* Search Results Dropdown */}
       {showDropdown && (
-        <View style={styles.dropdown}>
+        <View style={[styles.dropdown, liquidStyles.glassCard]}>
           <View style={styles.dropdownHeader}>
             <Text style={styles.dropdownTitle}>
               {query.trim().length >= 2 ? 'Risultati' : 'Ricerche recenti'}
@@ -272,7 +235,7 @@ export function TopSearchHud({
                     onSelectPlaceResult(rec);
                   }}
                 >
-                  <Navigation2 size={15} color="#64748B" />
+                  <Navigation2 size={15} color={LIQUID_COLORS.inkMuted} />
                   <View style={styles.resultMain}>
                     <Text numberOfLines={1} style={styles.resultTitle}>
                       {rec.name}
@@ -348,49 +311,36 @@ export function TopSearchHud({
                   onSelectVehicleResult(v);
                 }}
               >
-                <CompactLineBadge
-                  line={v.meta?.routeId || v.callsign}
-                  callsign={v.callsign}
-                  vehicleType={v.type}
+                <CompactOperatorBadge
                   operator={v.meta?.operator}
-                  city={v.meta?.city}
+                  callsign={v.callsign}
+                  line={v.meta?.routeId}
                   source={v.meta?.source}
-                  lat={v.lat}
-                  lon={v.lon}
-                  compact
+                  vehicleType={v.type}
                 />
                 <View style={styles.resultMain}>
                   <Text numberOfLines={1} style={styles.resultTitle}>
-                    {v.meta?.destination || v.callsign}
+                    {v.callsign}
                   </Text>
-                  <View style={styles.inlineMeta}>
-                    <CompactOperatorBadge
-                      operator={v.meta?.operator}
-                      callsign={v.callsign}
-                      line={v.meta?.routeId}
-                      source={v.meta?.source}
-                      vehicleType={v.type}
-                    />
-                    {v.meta?.city ? (
-                      <Text numberOfLines={1} style={styles.resultSub}>
-                        {v.meta.city}
-                      </Text>
-                    ) : null}
-                  </View>
+                  <Text numberOfLines={1} style={styles.resultSub}>
+                    {[v.meta?.operator, v.meta?.destination || v.meta?.city]
+                      .filter(Boolean)
+                      .join(' · ')}
+                  </Text>
                 </View>
               </Pressable>
             ))}
 
-            {results?.places?.map((p, idx) => (
+            {results?.places?.map((p) => (
               <Pressable
-                key={`place-${idx}-${p.lat}-${p.lon}`}
+                key={`place-${p.id}`}
                 style={styles.resultRow}
                 onPress={() => {
                   setFocused(false);
                   onSelectPlaceResult(p);
                 }}
               >
-                <Sparkles size={15} color="#007AFF" />
+                <Navigation2 size={15} color={LIQUID_COLORS.accent} />
                 <View style={styles.resultMain}>
                   <Text numberOfLines={1} style={styles.resultTitle}>
                     {p.name}
@@ -407,7 +357,7 @@ export function TopSearchHud({
         </View>
       )}
 
-      {/* Filters & Tracking Mode Modal */}
+      {/* Filtri, Layer, Tracking & Città Modal */}
       <Modal
         visible={filtersOpen}
         transparent
@@ -417,107 +367,94 @@ export function TopSearchHud({
         <Pressable style={styles.modalBackdrop} onPress={() => setFiltersOpen(false)}>
           <Pressable style={styles.modalCard} onPress={() => {}}>
             <View style={styles.modalHeader}>
-              <Text style={styles.modalTitle}>Filtri, Layer e Tracking</Text>
-              <Pressable onPress={() => setFiltersOpen(false)}>
-                <X size={18} color="#475569" />
+              <Text style={styles.modalTitle}>Mezzi, Layer e Città</Text>
+              <Pressable
+                onPress={() => setFiltersOpen(false)}
+                style={styles.modalCloseBtn}
+                hitSlop={8}
+              >
+                <X size={16} color={LIQUID_COLORS.inkSecondary} />
               </Pressable>
             </View>
 
-            <Text style={styles.sectionLabel}>Frequenza & Simulazione</Text>
-            <View style={styles.wrapRow}>
-              {(['normal', 'fast', 'livesim'] as VehicleTrackingMode[]).map((mode) => (
-                <Pressable
-                  key={mode}
-                  onPress={() => onChangeTrackingMode(mode)}
-                  style={[styles.pillChoice, trackingMode === mode && styles.pillChoiceActive]}
-                >
-                  <Text
-                    style={[
-                      styles.pillChoiceText,
-                      trackingMode === mode && styles.pillChoiceTextActive,
-                    ]}
-                  >
-                    {mode === 'normal'
-                      ? 'Normale'
-                      : mode === 'fast'
-                        ? 'Veloce'
-                        : 'LiveSim GTFS'}
-                  </Text>
-                </Pressable>
-              ))}
-            </View>
+            <ScrollView style={{ maxHeight: 460 }} showsVerticalScrollIndicator={false}>
+              <Text style={styles.sectionLabel}>Mezzi in mappa</Text>
+              <View style={styles.wrapRow}>
+                {ALL_VEHICLE_TYPES.map((t) => {
+                  const active = enabledTypes.has(t);
+                  const theme = CATEGORY_THEMES[t];
+                  return (
+                    <Pressable
+                      key={t}
+                      onPress={() => onToggleType(t)}
+                      style={[
+                        styles.pillChoice,
+                        active && { backgroundColor: theme.hex, borderColor: theme.hex },
+                      ]}
+                    >
+                      <Text style={[styles.pillChoiceText, active && { color: '#FFFFFF' }]}>
+                        {theme.label}
+                      </Text>
+                    </Pressable>
+                  );
+                })}
+              </View>
 
-            <Text style={styles.sectionLabel}>Mezzi in mappa</Text>
-            <View style={styles.wrapRow}>
-              {ALL_VEHICLE_TYPES.map((t) => {
-                const active = enabledTypes.has(t);
-                const theme = CATEGORY_THEMES[t];
-                return (
-                  <Pressable
-                    key={t}
-                    onPress={() => onToggleType(t)}
-                    style={[
-                      styles.pillChoice,
-                      active && { backgroundColor: theme.hex, borderColor: theme.hex },
-                    ]}
-                  >
-                    <Text style={[styles.pillChoiceText, active && { color: '#FFFFFF' }]}>
-                      {theme.label}
-                    </Text>
-                  </Pressable>
-                );
-              })}
-            </View>
+              <Text style={styles.sectionLabel}>Punti & Layer extra</Text>
+              <View style={styles.wrapRow}>
+                {OVERLAY_CHIPS.map((o) => {
+                  const active = overlays[o.key];
+                  return (
+                    <Pressable
+                      key={o.key}
+                      onPress={() => onToggleOverlay(o.key)}
+                      style={[styles.pillChoice, active && styles.pillChoiceActive]}
+                    >
+                      <Text
+                        style={[
+                          styles.pillChoiceText,
+                          active && styles.pillChoiceTextActive,
+                        ]}
+                      >
+                        {o.label}
+                      </Text>
+                    </Pressable>
+                  );
+                })}
+              </View>
 
-            <Text style={styles.sectionLabel}>Punti & Layer extra</Text>
-            <View style={styles.wrapRow}>
-              {OVERLAY_CHIPS.map((o) => {
-                const active = overlays[o.key];
-                return (
+              <Text style={styles.sectionLabel}>Frequenza & Simulazione</Text>
+              <View style={styles.wrapRow}>
+                {(['normal', 'fast', 'livesim'] as VehicleTrackingMode[]).map((mode) => (
                   <Pressable
-                    key={o.key}
-                    onPress={() => onToggleOverlay(o.key)}
-                    style={[styles.pillChoice, active && styles.pillChoiceActive]}
+                    key={mode}
+                    onPress={() => onChangeTrackingMode(mode)}
+                    style={[styles.pillChoice, trackingMode === mode && styles.pillChoiceActive]}
                   >
                     <Text
                       style={[
                         styles.pillChoiceText,
-                        active && styles.pillChoiceTextActive,
+                        trackingMode === mode && styles.pillChoiceTextActive,
                       ]}
                     >
-                      {o.label}
+                      {mode === 'normal'
+                        ? 'Normale'
+                        : mode === 'fast'
+                          ? 'Veloce'
+                          : 'LiveSim GTFS'}
                     </Text>
                   </Pressable>
-                );
-              })}
-            </View>
-          </Pressable>
-        </Pressable>
-      </Modal>
+                ))}
+              </View>
 
-      {/* City / Region Picker Modal */}
-      <Modal
-        visible={citiesOpen}
-        transparent
-        animationType="fade"
-        onRequestClose={() => setCitiesOpen(false)}
-      >
-        <Pressable style={styles.modalBackdrop} onPress={() => setCitiesOpen(false)}>
-          <Pressable style={styles.modalCard} onPress={() => {}}>
-            <View style={styles.modalHeader}>
-              <Text style={styles.modalTitle}>Vai alla città o regione</Text>
-              <Pressable onPress={() => setCitiesOpen(false)}>
-                <X size={18} color="#475569" />
-              </Pressable>
-            </View>
-            <ScrollView style={{ maxHeight: 360 }}>
+              <Text style={styles.sectionLabel}>Vai alla città o regione</Text>
               <View style={styles.wrapRow}>
                 {REGION_PRESETS.map((r) => (
                   <Pressable
                     key={r.label}
                     style={styles.cityChip}
                     onPress={() => {
-                      setCitiesOpen(false);
+                      setFiltersOpen(false);
                       onSelectRegion(r);
                     }}
                   >
@@ -536,166 +473,159 @@ export function TopSearchHud({
 const styles = StyleSheet.create({
   container: {
     position: 'absolute',
-    left: 10,
-    right: 10,
+    left: 12,
+    right: 12,
     zIndex: 30,
+    gap: 8,
   },
-  searchCard: {
+  topRow: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: 8,
-    backgroundColor: '#FFFFFF',
-    borderRadius: 16,
-    paddingHorizontal: 13,
-    paddingVertical: 8,
-    borderWidth: 1,
-    borderColor: '#E2E8F0',
+  },
+  searchCard: {
+    flex: 1,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+    height: 44,
+    paddingHorizontal: 14,
   },
   searchInput: {
     flex: 1,
-    fontSize: 13.5,
-    color: '#0F172A',
-    paddingVertical: 2,
-  },
-  divider: {
-    width: 1,
-    height: 18,
-    backgroundColor: '#E2E8F0',
-  },
-  iconBtn: {
-    padding: 4,
-    borderRadius: 8,
-  },
-  quickStrip: {
-    paddingTop: 6,
-    gap: 6,
-    paddingRight: 16,
-  },
-  statusChip: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 5,
-    backgroundColor: '#FFFFFF',
-    borderRadius: 999,
-    paddingHorizontal: 10,
-    paddingVertical: 5,
-    borderWidth: 1,
-    borderColor: '#E2E8F0',
-  },
-  statusText: {
-    fontSize: 11,
-    fontWeight: '700',
-    color: LIQUID_COLORS.inkSecondary,
-  },
-  actionChip: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 4,
-    backgroundColor: '#FFFFFF',
-    borderRadius: 999,
-    paddingHorizontal: 10,
-    paddingVertical: 5,
-    borderWidth: 1,
-    borderColor: '#E2E8F0',
-  },
-  actionChipText: {
-    fontSize: 11.5,
-    fontWeight: '700',
+    fontSize: 14,
     color: LIQUID_COLORS.inkPrimary,
+    paddingVertical: 0,
   },
-  catChip: {
+  clearBtn: {
+    width: 20,
+    height: 20,
+    borderRadius: 999,
+    backgroundColor: 'rgba(15,23,42,0.08)',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  liveCountWrap: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: 5,
-    backgroundColor: '#FFFFFF',
-    borderRadius: 999,
-    paddingHorizontal: 9,
-    paddingVertical: 5,
-    borderWidth: 1,
-    borderColor: '#E2E8F0',
+    paddingLeft: 4,
   },
-  catChipText: {
-    fontSize: 11,
-    fontWeight: '600',
-    color: '#64748B',
-  },
-  dot: {
+  liveDot: {
     width: 7,
     height: 7,
     borderRadius: 999,
   },
+  liveCountText: {
+    fontSize: 12,
+    fontWeight: '700',
+    color: LIQUID_COLORS.inkSecondary,
+    fontVariant: ['tabular-nums'],
+  },
+  layersPill: {
+    height: 44,
+    paddingHorizontal: 13,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+  },
+  layersCount: {
+    fontSize: 13,
+    fontWeight: '700',
+    color: LIQUID_COLORS.inkPrimary,
+    fontVariant: ['tabular-nums'],
+  },
+  quickPillRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+  },
+  quickGroup: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    paddingHorizontal: 4,
+    height: 36,
+  },
+  quickBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    paddingHorizontal: 12,
+    height: '100%',
+  },
+  quickBtnText: {
+    fontSize: 12.5,
+    fontWeight: '600',
+    color: LIQUID_COLORS.inkPrimary,
+  },
+  quickDivider: {
+    width: StyleSheet.hairlineWidth,
+    height: 16,
+    backgroundColor: 'rgba(15,23,42,0.12)',
+  },
   dropdown: {
-    marginTop: 6,
-    backgroundColor: '#FFFFFF',
-    borderRadius: 16,
-    borderWidth: 1,
-    borderColor: '#E2E8F0',
-    maxHeight: 300,
+    maxHeight: 320,
     overflow: 'hidden',
+    backgroundColor: 'rgba(255,255,255,0.97)',
   },
   dropdownHeader: {
     flexDirection: 'row',
     justifyContent: 'space-between',
     alignItems: 'center',
-    paddingHorizontal: 12,
-    paddingVertical: 8,
+    paddingHorizontal: 14,
+    paddingVertical: 9,
     borderBottomWidth: StyleSheet.hairlineWidth,
-    borderBottomColor: '#E2E8F0',
+    borderBottomColor: LIQUID_COLORS.borderSubtle,
   },
   dropdownTitle: {
-    fontSize: 11.5,
+    fontSize: 11,
     fontWeight: '700',
-    color: '#64748B',
+    color: LIQUID_COLORS.inkMuted,
     textTransform: 'uppercase',
+    letterSpacing: 0.4,
   },
   closeLink: {
-    fontSize: 12,
-    fontWeight: '700',
-    color: '#007AFF',
+    fontSize: 12.5,
+    fontWeight: '600',
+    color: LIQUID_COLORS.accent,
   },
   dropdownScroll: {
-    maxHeight: 255,
+    maxHeight: 272,
   },
   resultRow: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: 10,
-    paddingHorizontal: 12,
-    paddingVertical: 8,
+    paddingHorizontal: 14,
+    paddingVertical: 9,
     borderBottomWidth: StyleSheet.hairlineWidth,
-    borderBottomColor: '#F1F5F9',
+    borderBottomColor: 'rgba(15,23,42,0.05)',
   },
   resultMain: {
     flex: 1,
     minWidth: 0,
   },
   resultTitle: {
-    fontSize: 13,
-    fontWeight: '700',
-    color: '#0F172A',
+    fontSize: 13.5,
+    fontWeight: '600',
+    color: LIQUID_COLORS.inkPrimary,
   },
   resultSub: {
     fontSize: 11.5,
-    color: '#64748B',
-  },
-  inlineMeta: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 6,
-    marginTop: 2,
+    color: LIQUID_COLORS.inkMuted,
+    marginTop: 1,
   },
   modalBackdrop: {
     flex: 1,
-    backgroundColor: 'rgba(15,23,42,0.42)',
+    backgroundColor: 'rgba(15,23,42,0.38)',
     justifyContent: 'center',
     padding: 18,
   },
   modalCard: {
-    backgroundColor: '#FFFFFF',
-    borderRadius: 20,
-    padding: 16,
+    backgroundColor: 'rgba(255,255,255,0.97)',
+    borderRadius: 24,
+    padding: 18,
     borderWidth: 1,
-    borderColor: '#E2E8F0',
+    borderColor: 'rgba(15,23,42,0.08)',
   },
   modalHeader: {
     flexDirection: 'row',
@@ -704,17 +634,26 @@ const styles = StyleSheet.create({
     marginBottom: 8,
   },
   modalTitle: {
-    fontSize: 16,
-    fontWeight: '800',
-    color: '#0F172A',
+    fontSize: 17,
+    fontWeight: '700',
+    color: LIQUID_COLORS.inkPrimary,
+  },
+  modalCloseBtn: {
+    width: 30,
+    height: 30,
+    borderRadius: 999,
+    backgroundColor: 'rgba(15,23,42,0.06)',
+    alignItems: 'center',
+    justifyContent: 'center',
   },
   sectionLabel: {
-    fontSize: 11.5,
+    fontSize: 11,
     fontWeight: '700',
-    color: '#64748B',
-    marginTop: 10,
-    marginBottom: 6,
+    color: LIQUID_COLORS.inkMuted,
+    marginTop: 12,
+    marginBottom: 7,
     textTransform: 'uppercase',
+    letterSpacing: 0.4,
   },
   wrapRow: {
     flexDirection: 'row',
@@ -722,36 +661,36 @@ const styles = StyleSheet.create({
     gap: 7,
   },
   pillChoice: {
-    paddingHorizontal: 11,
-    paddingVertical: 6,
+    paddingHorizontal: 12,
+    paddingVertical: 7,
     borderRadius: 999,
-    backgroundColor: '#F1F5F9',
+    backgroundColor: 'rgba(15,23,42,0.055)',
     borderWidth: 1,
-    borderColor: '#E2E8F0',
+    borderColor: 'rgba(15,23,42,0.07)',
   },
   pillChoiceActive: {
-    backgroundColor: '#007AFF',
-    borderColor: '#007AFF',
+    backgroundColor: '#1D1D1F',
+    borderColor: '#1D1D1F',
   },
   pillChoiceText: {
-    fontSize: 12,
-    fontWeight: '700',
-    color: '#334155',
+    fontSize: 12.5,
+    fontWeight: '600',
+    color: LIQUID_COLORS.inkSecondary,
   },
   pillChoiceTextActive: {
     color: '#FFFFFF',
   },
   cityChip: {
-    paddingHorizontal: 10,
+    paddingHorizontal: 11,
     paddingVertical: 7,
     borderRadius: 12,
-    backgroundColor: '#F8FAFC',
+    backgroundColor: 'rgba(15,23,42,0.045)',
     borderWidth: 1,
-    borderColor: '#E2E8F0',
+    borderColor: 'rgba(15,23,42,0.07)',
   },
   cityChipLabel: {
     fontSize: 12.5,
-    fontWeight: '700',
-    color: '#0F172A',
+    fontWeight: '600',
+    color: LIQUID_COLORS.inkPrimary,
   },
 });
