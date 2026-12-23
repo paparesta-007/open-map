@@ -395,11 +395,23 @@ export function LiveMapScreen() {
       });
     }
     for (const leg of activeTripOption?.legs ?? []) {
-      if (!leg.shape || leg.shape.length < 2) continue;
+      const coords: Array<[number, number]> =
+        leg.shape && leg.shape.length >= 2
+          ? leg.shape
+          : Number.isFinite(leg.fromLat) &&
+              Number.isFinite(leg.fromLon) &&
+              Number.isFinite(leg.toLat) &&
+              Number.isFinite(leg.toLon)
+            ? [
+                [leg.fromLat, leg.fromLon],
+                [leg.toLat, leg.toLon],
+              ]
+            : [];
+      if (coords.length < 2) continue;
       const vis = resolveTripLegVisual(leg);
       out.push({
-        coordinates: leg.shape,
-        color: leg.mode === 'walk' ? '#475569' : vis.lineBg || '#007AFF',
+        coordinates: coords,
+        color: leg.mode === 'walk' ? '#475569' : vis.lineBg || '#0066CC',
         width: leg.mode === 'walk' ? 3 : 5,
         dashed: leg.mode === 'walk',
       });

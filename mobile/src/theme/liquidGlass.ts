@@ -30,9 +30,9 @@ export const LIQUID_GLASS_CONFIG = {
    * Su Android teniamo un leggero tint in piu' solo dove serve leggibilita'.
    */
   overlay: {
-    sheet: IS_ANDROID ? 'rgba(244, 247, 252, 0.56)' : 'rgba(255, 255, 255, 0.34)',
-    fullPage: IS_ANDROID ? 'rgba(240, 244, 250, 0.52)' : 'rgba(244, 248, 255, 0.28)',
-    floating: IS_ANDROID ? 'rgba(255, 255, 255, 0.36)' : 'rgba(255, 255, 255, 0.22)',
+    sheet: IS_ANDROID ? 'rgba(255, 255, 255, 0.94)' : 'rgba(255, 255, 255, 0.62)',
+    fullPage: IS_ANDROID ? 'rgba(255, 255, 255, 0.92)' : 'rgba(255, 255, 255, 0.58)',
+    floating: IS_ANDROID ? 'rgba(255, 255, 255, 0.94)' : 'rgba(255, 255, 255, 0.64)',
   },
   /** Parametri ottici per shader / librerie che supportano refraction & rim */
   optics: {
@@ -53,17 +53,17 @@ export const LIQUID_GLASS_CONFIG = {
 } as const;
 
 export const LIQUID_COLORS = {
-  sheetBg: IS_ANDROID ? 'rgba(248, 251, 255, 0.82)' : LIQUID_GLASS_CONFIG.overlay.sheet,
+  sheetBg: IS_ANDROID ? 'rgba(255, 255, 255, 0.94)' : LIQUID_GLASS_CONFIG.overlay.sheet,
   sheetHeaderBg: 'rgba(255, 255, 255, 0.0)',
-  fullPageBg: IS_ANDROID ? 'rgba(244, 248, 255, 0.78)' : LIQUID_GLASS_CONFIG.overlay.fullPage,
+  fullPageBg: IS_ANDROID ? 'rgba(255, 255, 255, 0.92)' : LIQUID_GLASS_CONFIG.overlay.fullPage,
   fullPageHeaderBg: 'transparent',
-  floatingBg: IS_ANDROID ? 'rgba(255, 255, 255, 0.84)' : LIQUID_GLASS_CONFIG.overlay.floating,
+  floatingBg: IS_ANDROID ? 'rgba(255, 255, 255, 0.94)' : LIQUID_GLASS_CONFIG.overlay.floating,
 
-  surface: IS_ANDROID ? 'rgba(255, 255, 255, 0.62)' : 'rgba(255, 255, 255, 0.48)',
-  surfaceStrong: IS_ANDROID ? 'rgba(255, 255, 255, 0.76)' : 'rgba(255, 255, 255, 0.68)',
-  card: IS_ANDROID ? 'rgba(255, 255, 255, 0.34)' : 'rgba(255, 255, 255, 0.22)',
-  cardGlass: IS_ANDROID ? 'rgba(235, 242, 255, 0.28)' : 'rgba(255, 255, 255, 0.18)',
-  cardActive: IS_ANDROID ? 'rgba(255, 255, 255, 0.58)' : 'rgba(255, 255, 255, 0.44)',
+  surface: IS_ANDROID ? 'rgba(255, 255, 255, 0.88)' : 'rgba(255, 255, 255, 0.64)',
+  surfaceStrong: IS_ANDROID ? 'rgba(255, 255, 255, 0.96)' : 'rgba(255, 255, 255, 0.82)',
+  card: IS_ANDROID ? 'rgba(255, 255, 255, 0.84)' : 'rgba(255, 255, 255, 0.52)',
+  cardGlass: IS_ANDROID ? 'rgba(255, 255, 255, 0.84)' : 'rgba(255, 255, 255, 0.52)',
+  cardActive: IS_ANDROID ? 'rgba(255, 255, 255, 0.96)' : 'rgba(255, 255, 255, 0.78)',
   activeSegBg: IS_ANDROID ? '#FFFFFF' : 'rgba(255, 255, 255, 0.58)',
   well: IS_ANDROID ? 'rgba(15, 23, 42, 0.08)' : 'rgba(15, 23, 42, 0.06)',
   pill: IS_ANDROID ? '#F8FAFC' : 'rgba(255, 255, 255, 0.24)',

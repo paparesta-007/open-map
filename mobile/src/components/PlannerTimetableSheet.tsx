@@ -35,6 +35,7 @@ import {
   Navigation,
   ParkingSquare,
   Plane,
+  Radio,
   RefreshCw,
   Route,
   Search,
@@ -444,11 +445,14 @@ export const TripPlannerSheet = React.memo(function TripPlannerSheet({
   }, [timingMode, dayOffset, timeInput]);
 
   useEffect(() => {
-    if (!visible || !from || !to) {
+    if (!from || !to) {
       setPlanData(null);
       setSelectedId(null);
       setDetailOptionId(null);
       onSelectedOptionChange(null);
+      return;
+    }
+    if (!visible) {
       return;
     }
     const ctrl = new AbortController();
@@ -693,87 +697,145 @@ export const TripPlannerSheet = React.memo(function TripPlannerSheet({
             <View style={styles.appleRouteCard}>
               <View style={styles.appleRouteCol}>
                 <View style={styles.appleRouteRow}>
-                  <Pressable
-                    onPress={() => {
-                      setEditingField('from');
-                      setSearchQuery(from?.name || '');
-                    }}
-                    style={styles.routeTapFlex}
-                  >
-                    <View style={styles.dotOrigin} />
-                    <Text
-                      numberOfLines={1}
-                      style={[styles.appleRouteText, !from?.name && styles.appleRoutePlaceholder]}
-                    >
-                      {from?.name || 'Origine'}
-                    </Text>
-                  </Pressable>
-                  <View style={styles.routeInlineActions}>
-                    <Pressable
-                      onPress={async () => {
-                        const pt = await onRequestCurrentLocation();
-                        if (pt) onChangeFrom(pt);
-                      }}
-                      hitSlop={6}
-                      style={({ pressed }) => [styles.routeInlineBtn, pressed && { opacity: 0.65 }]}
-                      accessibilityLabel="Usa posizione attuale come origine"
-                    >
-                      <LocateFixed size={15} color={LIQUID_COLORS.inkMuted} />
-                    </Pressable>
-                    {onRequestMapPick && (
+                  {editingField === 'from' ? (
+                    <View style={styles.routeTapFlex}>
+                      <View style={styles.dotOrigin} />
+                      <TextInput
+                        autoFocus
+                        value={searchQuery}
+                        onChangeText={setSearchQuery}
+                        placeholder="Cerca origine…"
+                        placeholderTextColor={LIQUID_COLORS.inkSubtle}
+                        returnKeyType="search"
+                        style={styles.appleRouteInput}
+                      />
+                      {searching && <ActivityIndicator size="small" color={LIQUID_COLORS.accent} />}
                       <Pressable
-                        onPress={() => onRequestMapPick('from')}
-                        hitSlop={6}
-                        style={({ pressed }) => [styles.routeInlineBtn, pressed && { opacity: 0.65 }]}
-                        accessibilityLabel="Scegli origine su mappa"
+                        onPress={() => {
+                          setEditingField(null);
+                          setSearchQuery('');
+                        }}
+                        hitSlop={8}
+                        style={styles.routeInlineBtn}
+                        accessibilityLabel="Chiudi ricerca origine"
                       >
-                        <MapPin size={15} color={LIQUID_COLORS.inkMuted} />
+                        <X size={15} color={LIQUID_COLORS.inkMuted} />
                       </Pressable>
-                    )}
-                  </View>
+                    </View>
+                  ) : (
+                    <>
+                      <Pressable
+                        onPress={() => {
+                          setEditingField('from');
+                          setSearchQuery(from?.name === 'Centro mappa' ? '' : from?.name || '');
+                        }}
+                        style={styles.routeTapFlex}
+                      >
+                        <View style={styles.dotOrigin} />
+                        <Text
+                          numberOfLines={1}
+                          style={[styles.appleRouteText, !from?.name && styles.appleRoutePlaceholder]}
+                        >
+                          {from?.name || 'Origine'}
+                        </Text>
+                      </Pressable>
+                      <View style={styles.routeInlineActions}>
+                        <Pressable
+                          onPress={async () => {
+                            const pt = await onRequestCurrentLocation();
+                            if (pt) onChangeFrom(pt);
+                          }}
+                          hitSlop={6}
+                          style={({ pressed }) => [styles.routeInlineBtn, pressed && { opacity: 0.65 }]}
+                          accessibilityLabel="Usa posizione attuale come origine"
+                        >
+                          <LocateFixed size={15} color={LIQUID_COLORS.inkMuted} />
+                        </Pressable>
+                        {onRequestMapPick && (
+                          <Pressable
+                            onPress={() => onRequestMapPick('from')}
+                            hitSlop={6}
+                            style={({ pressed }) => [styles.routeInlineBtn, pressed && { opacity: 0.65 }]}
+                            accessibilityLabel="Scegli origine su mappa"
+                          >
+                            <MapPin size={15} color={LIQUID_COLORS.inkMuted} />
+                          </Pressable>
+                        )}
+                      </View>
+                    </>
+                  )}
                 </View>
 
                 <View style={styles.appleHairline} />
 
                 <View style={styles.appleRouteRow}>
-                  <Pressable
-                    onPress={() => {
-                      setEditingField('to');
-                      setSearchQuery(to?.name || '');
-                    }}
-                    style={styles.routeTapFlex}
-                  >
-                    <View style={styles.dotDest} />
-                    <Text
-                      numberOfLines={1}
-                      style={[styles.appleRouteText, !to?.name && styles.appleRoutePlaceholder]}
-                    >
-                      {to?.name || 'Destinazione'}
-                    </Text>
-                  </Pressable>
-                  <View style={styles.routeInlineActions}>
-                    <Pressable
-                      onPress={async () => {
-                        const pt = await onRequestCurrentLocation();
-                        if (pt) onChangeTo(pt);
-                      }}
-                      hitSlop={6}
-                      style={({ pressed }) => [styles.routeInlineBtn, pressed && { opacity: 0.65 }]}
-                      accessibilityLabel="Usa posizione attuale come destinazione"
-                    >
-                      <LocateFixed size={15} color={LIQUID_COLORS.inkMuted} />
-                    </Pressable>
-                    {onRequestMapPick && (
+                  {editingField === 'to' ? (
+                    <View style={styles.routeTapFlex}>
+                      <View style={styles.dotDest} />
+                      <TextInput
+                        autoFocus
+                        value={searchQuery}
+                        onChangeText={setSearchQuery}
+                        placeholder="Cerca destinazione…"
+                        placeholderTextColor={LIQUID_COLORS.inkSubtle}
+                        returnKeyType="search"
+                        style={styles.appleRouteInput}
+                      />
+                      {searching && <ActivityIndicator size="small" color={LIQUID_COLORS.accent} />}
                       <Pressable
-                        onPress={() => onRequestMapPick('to')}
-                        hitSlop={6}
-                        style={({ pressed }) => [styles.routeInlineBtn, pressed && { opacity: 0.65 }]}
-                        accessibilityLabel="Scegli destinazione su mappa"
+                        onPress={() => {
+                          setEditingField(null);
+                          setSearchQuery('');
+                        }}
+                        hitSlop={8}
+                        style={styles.routeInlineBtn}
+                        accessibilityLabel="Chiudi ricerca destinazione"
                       >
-                        <MapPin size={15} color={LIQUID_COLORS.inkMuted} />
+                        <X size={15} color={LIQUID_COLORS.inkMuted} />
                       </Pressable>
-                    )}
-                  </View>
+                    </View>
+                  ) : (
+                    <>
+                      <Pressable
+                        onPress={() => {
+                          setEditingField('to');
+                          setSearchQuery(to?.name || '');
+                        }}
+                        style={styles.routeTapFlex}
+                      >
+                        <View style={styles.dotDest} />
+                        <Text
+                          numberOfLines={1}
+                          style={[styles.appleRouteText, !to?.name && styles.appleRoutePlaceholder]}
+                        >
+                          {to?.name || 'Destinazione'}
+                        </Text>
+                      </Pressable>
+                      <View style={styles.routeInlineActions}>
+                        <Pressable
+                          onPress={async () => {
+                            const pt = await onRequestCurrentLocation();
+                            if (pt) onChangeTo(pt);
+                          }}
+                          hitSlop={6}
+                          style={({ pressed }) => [styles.routeInlineBtn, pressed && { opacity: 0.65 }]}
+                          accessibilityLabel="Usa posizione attuale come destinazione"
+                        >
+                          <LocateFixed size={15} color={LIQUID_COLORS.inkMuted} />
+                        </Pressable>
+                        {onRequestMapPick && (
+                          <Pressable
+                            onPress={() => onRequestMapPick('to')}
+                            hitSlop={6}
+                            style={({ pressed }) => [styles.routeInlineBtn, pressed && { opacity: 0.65 }]}
+                            accessibilityLabel="Scegli destinazione su mappa"
+                          >
+                            <MapPin size={15} color={LIQUID_COLORS.inkMuted} />
+                          </Pressable>
+                        )}
+                      </View>
+                    </>
+                  )}
                 </View>
               </View>
             </View>
@@ -953,7 +1015,8 @@ export const TripPlannerSheet = React.memo(function TripPlannerSheet({
           </Pressable>
         )}
 
-        <View style={styles.detailTimelineWrap}>
+        {/* Web-matched Walkthrough Vertical Timeline */}
+        <View style={styles.wtCard}>
           {opt.legs.map((leg, idx) => {
             const vis = resolveTripLegVisual(leg);
             const isTransit = leg.mode === 'transit';
@@ -965,65 +1028,159 @@ export const TripPlannerSheet = React.memo(function TripPlannerSheet({
             const legOpIcon =
               isTransit && vis.logo?.key ? getBundledOperatorIcon(vis.logo.key) : null;
             const stopCnt = leg.stopCount ?? leg.intermediateStops?.length ?? 0;
+            const depClock = formatClockTime(leg.departureMs);
+            const arrClock = formatClockTime(leg.arrivalMs);
+            const durMin = Math.max(1, Math.round(leg.durationSec / 60));
+            const delayMin =
+              typeof leg.delaySec === 'number' && Math.abs(leg.delaySec) >= 45
+                ? Math.round(leg.delaySec / 60)
+                : 0;
+            const legRemId = `leg:${opt.id}:${idx}:${leg.departureMs ?? 0}`;
+            const legRemSaved = reminders.some((r) => r.id === legRemId);
+
             return (
-              <View key={idx} style={{ gap: 4 }}>
-                {waitMin >= 1 && (
-                  <View style={[styles.waitBadge, { alignSelf: 'flex-start', marginLeft: 18 }]}>
-                    <Text style={styles.waitBadgeText}>Attesa {waitMin} min</Text>
-                  </View>
-                )}
-                <Pressable
-                  style={styles.detailLegCard}
-                  onPress={() => {
-                    if (leg.vehicleId) onSelectVehicleById(leg.vehicleId);
-                  }}
-                >
+              <View key={idx} style={styles.wtRow}>
+                <View style={styles.wtRailCol}>
+                  <View style={styles.wtRailLine} />
                   <View
                     style={[
-                      styles.detailLegBar,
-                      { backgroundColor: isTransit ? vis.lineBg : '#CBD5E1' },
+                      styles.wtDot,
+                      { borderColor: isTransit ? vis.lineBg || LIQUID_COLORS.accent : '#2563EB' },
                     ]}
                   />
-                  <View style={{ flex: 1, minWidth: 0, gap: 3 }}>
-                    <View style={[styles.rowBetween, { alignItems: 'center' }]}>
-                      <View style={{ flex: 1, flexDirection: 'row', alignItems: 'center', gap: 6, minWidth: 0 }}>
+                </View>
+
+                <View style={[styles.wtContent, idx < opt.legs.length - 1 && styles.wtContentBorder]}>
+                  {/* Row 1: Clock + Mode/Line + Platform/Wait + Delay/On-time */}
+                  <View style={styles.wtMetaRow}>
+                    {depClock ? <Text style={styles.wtClock}>{depClock}</Text> : null}
+
+                    {isTransit ? (
+                      <>
                         {legOpIcon && (
-                          <Image
-                            source={legOpIcon}
-                            style={{ width: 24, height: 16 }}
-                            resizeMode="contain"
-                          />
+                          <View style={styles.wtOpLogoBox}>
+                            <Image
+                              source={legOpIcon}
+                              style={{ width: 22, height: 15 }}
+                              resizeMode="contain"
+                            />
+                          </View>
                         )}
-                        <Text numberOfLines={1} style={styles.detailLegTitle}>
-                          {leg.mode === 'walk'
-                            ? `A piedi · ${Math.round(leg.distanceMeters)} m`
-                            : leg.mode === 'car'
-                              ? `Auto · ${(leg.distanceMeters / 1000).toFixed(1)} km`
-                              : leg.mode === 'bike'
-                                ? `Bici · ${(leg.distanceMeters / 1000).toFixed(1)} km`
-                                : `${vis.lineCode || leg.line} → ${leg.headsign || leg.toName}`}
-                        </Text>
-                      </View>
-                      <Text style={styles.appleStepTime}>
-                        {Math.max(1, Math.round(leg.durationSec / 60))} min
+                        <View style={[styles.wtLinePill, { backgroundColor: vis.lineBg }]}>
+                          <Text style={[styles.wtLinePillText, { color: vis.lineFg }]}>
+                            {vis.lineCode || leg.line}
+                          </Text>
+                        </View>
+                        {leg.platformLabel ? (
+                          <View style={styles.wtPlatformPill}>
+                            <Clock size={11} color={LIQUID_COLORS.inkMuted} />
+                            <Text style={styles.wtPlatformText}>{leg.platformLabel}</Text>
+                          </View>
+                        ) : null}
+                        {waitMin >= 1 && (
+                          <View style={styles.wtWaitPill}>
+                            <Text style={styles.wtWaitText}>Attesa {waitMin} min</Text>
+                          </View>
+                        )}
+                        {delayMin > 0 ? (
+                          <Text style={styles.wtDelayLate}>+{delayMin} min ritardo</Text>
+                        ) : delayMin < 0 ? (
+                          <Text style={styles.wtDelayEarly}>{delayMin} min anticipo</Text>
+                        ) : leg.vehicleId || typeof leg.delaySec === 'number' ? (
+                          <Text style={styles.wtOnTime}>In orario</Text>
+                        ) : null}
+                      </>
+                    ) : (
+                      <Text style={styles.wtWalkDur}>
+                        {leg.mode === 'walk'
+                          ? `${durMin} min a piedi`
+                          : leg.mode === 'car'
+                            ? `${durMin} min in auto`
+                            : `${durMin} min in bici`}
                       </Text>
-                    </View>
-                    <Text style={styles.appleSecondaryText}>
-                      {formatClockTime(leg.departureMs) ?? ''} {leg.fromName}
-                      {leg.platformLabel ? ` · ${leg.platformLabel}` : ''}
-                    </Text>
-                    <Text style={styles.appleSecondaryText}>
-                      {formatClockTime(leg.arrivalMs) ?? ''} {leg.toName}
-                      {stopCnt > 0 ? ` · ${stopCnt} fermate` : ''}
-                    </Text>
-                    {leg.vehicleId ? (
-                      <Text style={styles.liveTapHint}>● Mezzo live · Tocca per seguire</Text>
-                    ) : null}
+                    )}
                   </View>
-                </Pressable>
+
+                  {/* Row 2: Prominent Station/Stop Name */}
+                  <Text style={styles.wtStopTitle}>{leg.fromName}</Text>
+
+                  {/* Row 3: Plain Walkthrough Sentence */}
+                  <Text style={styles.wtDesc}>
+                    {isTransit
+                      ? `Direzione ${leg.headsign || leg.toName}. Arrivo a ${leg.toName}${arrClock ? ` alle ${arrClock}` : ''}${stopCnt > 0 ? ` (${stopCnt} fermate)` : ''}.`
+                      : leg.mode === 'walk'
+                        ? `Raggiungi ${leg.toName}${leg.distanceMeters ? ` (${Math.round(leg.distanceMeters)} m)` : ''}.`
+                        : leg.mode === 'car'
+                          ? `Guida ${(leg.distanceMeters / 1000).toFixed(1)} km fino a ${leg.toName}.`
+                          : `Pedala ${(leg.distanceMeters / 1000).toFixed(1)} km fino a ${leg.toName}.`}
+                  </Text>
+
+                  {/* Row 4: Transit Action Pills (Segui live + Avvisa) */}
+                  {isTransit && (
+                    <View style={styles.wtActionRow}>
+                      {leg.vehicleId ? (
+                        <Pressable
+                          onPress={() => onSelectVehicleById(leg.vehicleId!)}
+                          style={({ pressed }) => [styles.wtLiveBtn, pressed && { opacity: 0.8 }]}
+                        >
+                          <Radio size={13} color="#FFFFFF" />
+                          <Text style={styles.wtLiveBtnText}>Segui live</Text>
+                        </Pressable>
+                      ) : null}
+                      {onToggleReminder && leg.departureMs ? (
+                        <Pressable
+                          onPress={() => {
+                            onToggleReminder({
+                              id: legRemId,
+                              line: vis.lineCode || leg.line || 'Mezzo',
+                              destination: leg.headsign || leg.toName,
+                              stopName: leg.fromName,
+                              targetMs: leg.departureMs!,
+                              notifyBeforeMin: 10,
+                            });
+                            setToastMsg(legRemSaved ? 'Avviso rimosso' : 'Avviso impostato');
+                          }}
+                          style={({ pressed }) => [
+                            styles.wtAlertBtn,
+                            legRemSaved && styles.wtAlertBtnActive,
+                            pressed && { opacity: 0.75 },
+                          ]}
+                        >
+                          <Bell
+                            size={13}
+                            color={legRemSaved ? LIQUID_COLORS.accent : '#D97706'}
+                          />
+                          <Text
+                            style={[
+                              styles.wtAlertBtnText,
+                              legRemSaved && { color: LIQUID_COLORS.accent },
+                            ]}
+                          >
+                            {legRemSaved ? 'Avviso attivo' : 'Avvisa'}
+                          </Text>
+                        </Pressable>
+                      ) : null}
+                    </View>
+                  )}
+                </View>
               </View>
             );
           })}
+
+          {/* Final Arrival Row */}
+          <View style={styles.wtRow}>
+            <View style={styles.wtRailCol}>
+              <View style={styles.wtRailLineTop} />
+              <View style={styles.wtDotEnd} />
+            </View>
+            <View style={[styles.wtContent, { paddingBottom: 4 }]}>
+              {opt.arrivalMs ? (
+                <Text style={styles.wtClock}>{formatClockTime(opt.arrivalMs)}</Text>
+              ) : null}
+              <Text style={styles.wtStopTitle}>{to?.name || 'Destinazione'}</Text>
+              <Text style={styles.wtDesc}>Arrivo a destinazione.</Text>
+            </View>
+          </View>
         </View>
       </View>
     );
@@ -1050,23 +1207,6 @@ export const TripPlannerSheet = React.memo(function TripPlannerSheet({
           <>
             {editingField && (
               <View style={styles.applePickerBox}>
-                <View style={styles.appleSearchRow}>
-                  <TextInput
-                    autoFocus
-                    value={searchQuery}
-                    onChangeText={setSearchQuery}
-                    placeholder={
-                      editingField === 'from' ? 'Cerca partenza...' : 'Cerca destinazione...'
-                    }
-                    placeholderTextColor={LIQUID_COLORS.inkSubtle}
-                    style={styles.appleSearchInput}
-                  />
-                  {searching && <ActivityIndicator size="small" color={LIQUID_COLORS.inkSubtle} />}
-                  <Pressable onPress={() => setEditingField(null)} hitSlop={8}>
-                    <Text style={styles.appleActionText}>Fine</Text>
-                  </Pressable>
-                </View>
-
                 <View style={styles.pickerQuickRow}>
                   {onRequestMapPick && (
                     <Pressable
@@ -2074,7 +2214,7 @@ export const LineTimetableSheet = React.memo(function LineTimetableSheet({
         </View>
       )}
 
-      {timetable && timetable.directions.length > 1 && (
+      {timetable && !wizardActive && timetable.directions.length > 1 && (
         <ScrollView
           horizontal
           showsHorizontalScrollIndicator={false}
@@ -2277,11 +2417,43 @@ export const LineTimetableSheet = React.memo(function LineTimetableSheet({
           <ActivityIndicator size="small" color={LIQUID_COLORS.accent} style={{ marginTop: 20 }} />
         ) : wizardActive && timetable ? (
           <View style={{ gap: 12 }}>
+            {timetable.directions.length > 1 && (
+              <View style={styles.wizardCard}>
+                <Text style={styles.wizardStepBadge}>Passaggio 1 · Direzione</Text>
+                <View style={{ gap: 7, marginTop: 6 }}>
+                  {timetable.directions.map((d, idx) => {
+                    const active = dirIdx === idx || (dirIdx === -1 && idx === 0);
+                    return (
+                      <Pressable
+                        key={`wiz-dir-${d.directionId}-${idx}`}
+                        onPress={() => setDirIdx(idx)}
+                        style={({ pressed }) => [
+                          styles.wizardDirBtn,
+                          active && styles.wizardDirBtnActive,
+                          pressed && { opacity: 0.78 },
+                        ]}
+                      >
+                        <Text
+                          numberOfLines={1}
+                          style={[
+                            styles.wizardDirText,
+                            active && styles.wizardDirTextActive,
+                          ]}
+                        >
+                          → {d.headsign || `Direzione ${idx + 1}`}
+                        </Text>
+                      </Pressable>
+                    );
+                  })}
+                </View>
+              </View>
+            )}
+
             <View style={styles.wizardCard}>
-              <Text style={styles.wizardTitle}>Da quale fermata parti?</Text>
-              <Text style={styles.wizardSub}>
-                Scegli una fermata per vedere le partenze della linea {target!.line}.
+              <Text style={styles.wizardStepBadge}>
+                {timetable.directions.length > 1 ? 'Passaggio 2 · Fermata' : 'Scegli fermata'}
               </Text>
+              <Text style={styles.wizardTitle}>Da quale fermata parti?</Text>
               <View style={[styles.webSearchBar, { marginTop: 8 }]}>
                 <Search size={15} color={LIQUID_COLORS.inkSubtle} />
                 <TextInput
@@ -2302,7 +2474,7 @@ export const LineTimetableSheet = React.memo(function LineTimetableSheet({
                 style={({ pressed }) => [styles.wizardAllBtn, pressed && { opacity: 0.78 }]}
               >
                 <Text style={styles.wizardAllBtnText}>
-                  Mostra tutte le corse (da Capolinea)
+                  Mostra tutte le corse dal capolinea
                 </Text>
                 <ChevronRight size={15} color={LIQUID_COLORS.accent} />
               </Pressable>
@@ -2327,7 +2499,7 @@ export const LineTimetableSheet = React.memo(function LineTimetableSheet({
                     });
                   }}
                 >
-                  <View style={styles.stopDotSmall} />
+                  <Text style={styles.wizardStopNum}>{idx + 1}</Text>
                   <Text numberOfLines={1} style={[styles.webRowTitle, { flex: 1 }]}>
                     {gs.displayName}
                   </Text>
@@ -3910,6 +4082,13 @@ const styles = StyleSheet.create({
     fontWeight: '600',
     color: LIQUID_COLORS.inkPrimary,
   },
+  appleRouteInput: {
+    flex: 1,
+    fontSize: 14.5,
+    fontWeight: '600',
+    color: LIQUID_COLORS.inkPrimary,
+    paddingVertical: 0,
+  },
   appleRoutePlaceholder: {
     color: LIQUID_COLORS.inkSubtle,
     fontWeight: '500',
@@ -3985,12 +4164,233 @@ const styles = StyleSheet.create({
     color: LIQUID_COLORS.inkPrimary,
   },
   wizardCard: {
-    backgroundColor: 'rgba(255,255,255,0.78)',
+    backgroundColor: 'rgba(255,255,255,0.88)',
     borderRadius: 22,
     borderWidth: StyleSheet.hairlineWidth,
     borderColor: 'rgba(15,23,42,0.08)',
     padding: 16,
     gap: 4,
+  },
+  wizardStepBadge: {
+    fontSize: 12,
+    fontWeight: '600',
+    color: LIQUID_COLORS.accent,
+  },
+  wizardDirBtn: {
+    minHeight: 44,
+    justifyContent: 'center',
+    paddingHorizontal: 14,
+    paddingVertical: 10,
+    borderRadius: 14,
+    backgroundColor: LIQUID_COLORS.well,
+    borderWidth: 1,
+    borderColor: 'transparent',
+  },
+  wizardDirBtnActive: {
+    backgroundColor: '#FFFFFF',
+    borderColor: LIQUID_COLORS.accent,
+  },
+  wizardDirText: {
+    fontSize: 14,
+    fontWeight: '600',
+    color: LIQUID_COLORS.inkSecondary,
+  },
+  wizardDirTextActive: {
+    color: LIQUID_COLORS.accent,
+  },
+  wizardStopNum: {
+    width: 24,
+    fontSize: 12,
+    fontWeight: '700',
+    color: LIQUID_COLORS.inkSubtle,
+    fontVariant: ['tabular-nums'],
+    textAlign: 'center',
+  },
+  wtCard: {
+    backgroundColor: 'rgba(255,255,255,0.92)',
+    borderRadius: 22,
+    borderWidth: StyleSheet.hairlineWidth,
+    borderColor: 'rgba(15,23,42,0.08)',
+    paddingHorizontal: 14,
+    paddingVertical: 16,
+  },
+  wtRow: {
+    flexDirection: 'row',
+    gap: 10,
+  },
+  wtRailCol: {
+    width: 20,
+    alignItems: 'center',
+    position: 'relative',
+  },
+  wtRailLine: {
+    position: 'absolute',
+    top: 10,
+    bottom: -10,
+    width: 2.5,
+    backgroundColor: 'rgba(37,99,235,0.28)',
+  },
+  wtRailLineTop: {
+    position: 'absolute',
+    top: 0,
+    height: 12,
+    width: 2.5,
+    backgroundColor: 'rgba(37,99,235,0.28)',
+  },
+  wtDot: {
+    marginTop: 5,
+    width: 11,
+    height: 11,
+    borderRadius: 999,
+    borderWidth: 2.5,
+    backgroundColor: '#FFFFFF',
+    zIndex: 2,
+  },
+  wtDotEnd: {
+    marginTop: 5,
+    width: 11,
+    height: 11,
+    borderRadius: 999,
+    backgroundColor: '#DC2626',
+    zIndex: 2,
+  },
+  wtContent: {
+    flex: 1,
+    minWidth: 0,
+    paddingBottom: 18,
+    gap: 5,
+  },
+  wtContentBorder: {
+    borderBottomWidth: StyleSheet.hairlineWidth,
+    borderBottomColor: 'rgba(15,23,42,0.08)',
+    marginBottom: 14,
+  },
+  wtMetaRow: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    alignItems: 'center',
+    gap: 7,
+  },
+  wtClock: {
+    fontSize: 15,
+    fontWeight: '700',
+    color: LIQUID_COLORS.inkPrimary,
+    fontVariant: ['tabular-nums'],
+  },
+  wtOpLogoBox: {
+    paddingHorizontal: 5,
+    paddingVertical: 2,
+    borderRadius: 6,
+    backgroundColor: '#FFFFFF',
+    borderWidth: StyleSheet.hairlineWidth,
+    borderColor: 'rgba(15,23,42,0.10)',
+  },
+  wtLinePill: {
+    paddingHorizontal: 10,
+    paddingVertical: 3,
+    borderRadius: 8,
+  },
+  wtLinePillText: {
+    fontSize: 12.5,
+    fontWeight: '700',
+  },
+  wtPlatformPill: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+    paddingHorizontal: 8,
+    paddingVertical: 3,
+    borderRadius: 8,
+    backgroundColor: 'rgba(15,23,42,0.05)',
+  },
+  wtPlatformText: {
+    fontSize: 12,
+    fontWeight: '600',
+    color: LIQUID_COLORS.inkSecondary,
+  },
+  wtWaitPill: {
+    paddingHorizontal: 9,
+    paddingVertical: 3,
+    borderRadius: 999,
+    backgroundColor: '#FFFBEB',
+    borderWidth: 1,
+    borderColor: '#FDE68A',
+  },
+  wtWaitText: {
+    fontSize: 12,
+    fontWeight: '600',
+    color: '#92400E',
+  },
+  wtDelayLate: {
+    fontSize: 12.5,
+    fontWeight: '700',
+    color: LIQUID_COLORS.danger,
+  },
+  wtDelayEarly: {
+    fontSize: 12.5,
+    fontWeight: '700',
+    color: '#6D28D9',
+  },
+  wtOnTime: {
+    fontSize: 12.5,
+    fontWeight: '700',
+    color: LIQUID_COLORS.success,
+  },
+  wtWalkDur: {
+    fontSize: 13.5,
+    fontWeight: '500',
+    color: LIQUID_COLORS.inkMuted,
+  },
+  wtStopTitle: {
+    fontSize: 16.5,
+    fontWeight: '700',
+    color: LIQUID_COLORS.inkPrimary,
+    letterSpacing: -0.2,
+  },
+  wtDesc: {
+    fontSize: 13.5,
+    lineHeight: 19,
+    color: LIQUID_COLORS.inkMuted,
+  },
+  wtActionRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+    marginTop: 4,
+  },
+  wtLiveBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    minHeight: 36,
+    paddingHorizontal: 14,
+    borderRadius: 999,
+    backgroundColor: '#1D4ED8',
+  },
+  wtLiveBtnText: {
+    fontSize: 13,
+    fontWeight: '700',
+    color: '#FFFFFF',
+  },
+  wtAlertBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    minHeight: 36,
+    paddingHorizontal: 14,
+    borderRadius: 999,
+    backgroundColor: '#FFFFFF',
+    borderWidth: 1,
+    borderColor: 'rgba(15,23,42,0.12)',
+  },
+  wtAlertBtnActive: {
+    backgroundColor: LIQUID_COLORS.accentSoft,
+    borderColor: LIQUID_COLORS.accentBorder,
+  },
+  wtAlertBtnText: {
+    fontSize: 13,
+    fontWeight: '600',
+    color: LIQUID_COLORS.inkPrimary,
   },
   wizardTitle: {
     fontSize: 18,
