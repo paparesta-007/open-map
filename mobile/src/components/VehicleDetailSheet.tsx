@@ -5,6 +5,7 @@ import {
   Easing,
   Image,
   Linking,
+  Modal,
   Platform,
   Pressable,
   ScrollView,
@@ -569,7 +570,7 @@ export const VehicleDetailSheet = React.memo(function VehicleDetailSheet({
       <View style={styles.directionBlock}>
         <View style={styles.directionValueRow}>
           <ArrowRight size={15} color={roadmapColor.hex} />
-          <Text numberOfLines={1} style={styles.directionValue}>
+          <Text numberOfLines={2} ellipsizeMode="tail" style={styles.directionValue}>
             {headerTitle}
           </Text>
           {isNotDeparted ? (
@@ -642,83 +643,137 @@ export const VehicleDetailSheet = React.memo(function VehicleDetailSheet({
     outputRange: [44, -2],
   });
 
+  const highPriorityNotices = useMemo(
+    () => unifiedNotices.filter((n) => n.priority === 'high'),
+    [unifiedNotices],
+  );
+  const normalNotices = useMemo(
+    () => unifiedNotices.filter((n) => n.priority !== 'high'),
+    [unifiedNotices],
+  );
+
   const floatingFooterNode = (
     <>
-      {/* Browser-identical Floating Liquid Glass Infomobility & Smart Caring Popover */}
-      {infoPopoverOpen && (unifiedNotices.length > 0 || viaggiatrenoUrl) && (
-        <View style={styles.infoPopover}>
-          <LiquidGlassBackdrop variant="sheet" borderRadius={22} />
-          <View style={styles.popoverHeader}>
-            <View style={styles.popoverTitleRow}>
-              <Bell size={15} color={LIQUID_COLORS.danger} />
-              <Text style={styles.popoverTitle}>Avvisi e infomobilità</Text>
-              {unifiedNotices.length > 0 && (
-                <View style={styles.popoverCountPill}>
-                  <Text style={styles.popoverCountText}>{unifiedNotices.length}</Text>
-                </View>
-              )}
-            </View>
-            <Pressable
-              onPress={() => setInfoPopoverOpen(false)}
-              style={({ pressed }) => [styles.popoverCloseBtn, pressed && { opacity: 0.72 }]}
-              hitSlop={8}
-              accessibilityRole="button"
-              accessibilityLabel="Chiudi avvisi"
-            >
-              <X size={14} color={LIQUID_COLORS.inkMuted} />
-            </Pressable>
-          </View>
-          <ScrollView style={styles.popoverScroll} showsVerticalScrollIndicator>
-            {unifiedNotices.map((n, idx) => (
-              <View
-                key={`${n.source}-${n.timestampMs ?? idx}-${idx}`}
-                style={[
-                  styles.noticeCard,
-                  n.priority === 'high' ? styles.noticeCardHigh : styles.noticeCardNormal,
-                ]}
-              >
-                <View style={styles.noticeMetaRow}>
-                  <Text
-                    style={[
-                      styles.noticeSource,
-                      n.priority === 'high' && { color: LIQUID_COLORS.danger },
-                    ]}
-                  >
-                    {n.source}
-                  </Text>
-                  {n.timestampMs && (
-                    <Text style={styles.noticeTime}>
-                      {formatClockTime(n.timestampMs)}
-                    </Text>
-                  )}
-                </View>
-                {n.title && n.title !== n.text && (
-                  <Text style={styles.noticeTitle}>{n.title}</Text>
-                )}
-                <Text style={styles.noticeBody}>{n.text}</Text>
-                {n.url && (
-                  <Pressable
-                    onPress={() => void Linking.openURL(n.url!)}
-                    style={styles.noticeLinkRow}
-                  >
-                    <Text style={styles.noticeLinkText}>Dettagli</Text>
-                    <ExternalLink size={11} color={LIQUID_COLORS.accent} />
-                  </Pressable>
+      {/* Full-Height Scrollable Liquid Glass Infomobility & Smart Caring Modal */}
+      <Modal
+        visible={Boolean(infoPopoverOpen && (unifiedNotices.length > 0 || viaggiatrenoUrl))}
+        transparent
+        animationType="fade"
+        onRequestClose={() => setInfoPopoverOpen(false)}
+      >
+        <View style={styles.infoModalBackdrop}>
+          <Pressable
+            style={StyleSheet.absoluteFill}
+            onPress={() => setInfoPopoverOpen(false)}
+          />
+          <View style={styles.infoModalCard}>
+            <View style={styles.popoverHeader}>
+              <View style={styles.popoverTitleRow}>
+                <Bell size={16} color={LIQUID_COLORS.danger} />
+                <Text style={styles.popoverTitle}>Avvisi e infomobilità</Text>
+                {unifiedNotices.length > 0 && (
+                  <View style={styles.popoverCountPill}>
+                    <Text style={styles.popoverCountText}>{unifiedNotices.length}</Text>
+                  </View>
                 )}
               </View>
-            ))}
-            {viaggiatrenoUrl && (
               <Pressable
-                onPress={() => void Linking.openURL(viaggiatrenoUrl)}
-                style={styles.vtFullBtn}
+                onPress={() => setInfoPopoverOpen(false)}
+                style={({ pressed }) => [styles.popoverCloseBtn, pressed && { opacity: 0.72 }]}
+                hitSlop={8}
+                accessibilityRole="button"
+                accessibilityLabel="Chiudi avvisi"
               >
-                <Text style={styles.vtFullBtnText}>Apri scheda ufficiale su ViaggiaTreno</Text>
-                <ExternalLink size={14} color={LIQUID_COLORS.danger} />
+                <X size={16} color={LIQUID_COLORS.inkMuted} />
               </Pressable>
-            )}
-          </ScrollView>
+            </View>
+
+            <ScrollView
+              style={styles.infoModalScroll}
+              contentContainerStyle={styles.infoModalContent}
+              showsVerticalScrollIndicator
+            >
+              {highPriorityNotices.length > 0 && (
+                <View style={styles.noticeGroup}>
+                  <Text style={styles.noticeGroupTitle}>Avvisi prioritari</Text>
+                  {highPriorityNotices.map((n, idx) => (
+                    <View
+                      key={`hi-${n.source}-${n.timestampMs ?? idx}-${idx}`}
+                      style={[styles.noticeCard, styles.noticeCardHigh]}
+                    >
+                      <View style={styles.noticeMetaRow}>
+                        <Text style={[styles.noticeSource, { color: LIQUID_COLORS.danger }]}>
+                          {n.source}
+                        </Text>
+                        {n.timestampMs ? (
+                          <Text style={styles.noticeTime}>{formatClockTime(n.timestampMs)}</Text>
+                        ) : null}
+                      </View>
+                      {n.title && n.title !== n.text ? (
+                        <Text style={styles.noticeTitle}>{n.title}</Text>
+                      ) : null}
+                      <Text style={styles.noticeBody}>{n.text}</Text>
+                      {n.url ? (
+                        <Pressable
+                          onPress={() => void Linking.openURL(n.url!)}
+                          style={styles.noticeLinkRow}
+                        >
+                          <Text style={styles.noticeLinkText}>Apri dettagli</Text>
+                          <ExternalLink size={12} color={LIQUID_COLORS.accent} />
+                        </Pressable>
+                      ) : null}
+                    </View>
+                  ))}
+                </View>
+              )}
+
+              {normalNotices.length > 0 && (
+                <View style={styles.noticeGroup}>
+                  <Text style={styles.noticeGroupTitle}>
+                    {highPriorityNotices.length > 0 ? 'Altri aggiornamenti' : 'Aggiornamenti'}
+                  </Text>
+                  {normalNotices.map((n, idx) => (
+                    <View
+                      key={`norm-${n.source}-${n.timestampMs ?? idx}-${idx}`}
+                      style={[styles.noticeCard, styles.noticeCardNormal]}
+                    >
+                      <View style={styles.noticeMetaRow}>
+                        <Text style={styles.noticeSource}>{n.source}</Text>
+                        {n.timestampMs ? (
+                          <Text style={styles.noticeTime}>{formatClockTime(n.timestampMs)}</Text>
+                        ) : null}
+                      </View>
+                      {n.title && n.title !== n.text ? (
+                        <Text style={styles.noticeTitle}>{n.title}</Text>
+                      ) : null}
+                      <Text style={styles.noticeBody}>{n.text}</Text>
+                      {n.url ? (
+                        <Pressable
+                          onPress={() => void Linking.openURL(n.url!)}
+                          style={styles.noticeLinkRow}
+                        >
+                          <Text style={styles.noticeLinkText}>Apri dettagli</Text>
+                          <ExternalLink size={12} color={LIQUID_COLORS.accent} />
+                        </Pressable>
+                      ) : null}
+                    </View>
+                  ))}
+                </View>
+              )}
+
+              {viaggiatrenoUrl && (
+                <Pressable
+                  onPress={() => void Linking.openURL(viaggiatrenoUrl)}
+                  style={({ pressed }) => [styles.vtFullBtn, pressed && { opacity: 0.78 }]}
+                >
+                  <Text style={styles.vtFullBtnText}>Apri scheda ufficiale su ViaggiaTreno</Text>
+                  <ExternalLink size={15} color={LIQUID_COLORS.danger} />
+                </Pressable>
+              )}
+            </ScrollView>
+          </View>
         </View>
-      )}
+      </Modal>
 
       {/* Single-pill Floating Bottom Action Bar (280ms width morph, zero re-render during animation) */}
       <View style={styles.floatingBar} pointerEvents="box-none">
@@ -987,7 +1042,7 @@ export const VehicleDetailSheet = React.memo(function VehicleDetailSheet({
                     style={styles.stopCardPassed}
                   >
                     <View style={styles.stopInfo}>
-                      <Text numberOfLines={1} style={styles.stopNamePassed}>
+                      <Text numberOfLines={2} ellipsizeMode="tail" style={styles.stopNamePassed}>
                         {st.name}
                       </Text>
                       {st.platformLabel ? (
@@ -1094,7 +1149,8 @@ export const VehicleDetailSheet = React.memo(function VehicleDetailSheet({
                     >
                       <View style={styles.stopInfo}>
                         <Text
-                          numberOfLines={1}
+                          numberOfLines={2}
+                          ellipsizeMode="tail"
                           style={[
                             styles.stopName,
                             isNext && styles.stopNameNext,
@@ -1420,66 +1476,82 @@ const styles = StyleSheet.create({
   delayPillText: { fontSize: 11.5, fontWeight: '700', fontVariant: ['tabular-nums'] },
   delayPillTextLate: { color: LIQUID_COLORS.dangerBright },
   delayPillTextEarly: { color: '#6D28D9' },
-  infoPopover: {
-    position: 'absolute',
-    left: 12,
-    right: 12,
-    bottom: 66,
-    maxHeight: 280,
-    backgroundColor: Platform.OS === 'android' ? '#FFFFFF' : 'rgba(255,255,255,0.93)',
-    borderRadius: 22,
+  infoModalBackdrop: {
+    flex: 1,
+    backgroundColor: 'rgba(15, 23, 42, 0.36)',
+    justifyContent: 'flex-end',
+    paddingHorizontal: 12,
+    paddingBottom: 16,
+    paddingTop: 48,
+  },
+  infoModalCard: {
+    maxHeight: '85%',
+    backgroundColor: '#FFFFFF',
+    borderRadius: 26,
     borderWidth: 1,
-    borderColor: 'rgba(255,255,255,0.88)',
-    padding: 13,
+    borderColor: 'rgba(15, 23, 42, 0.08)',
+    paddingTop: 16,
+    paddingHorizontal: 16,
+    paddingBottom: 14,
     shadowColor: '#0F172A',
-    shadowOpacity: 0.16,
-    shadowRadius: 20,
-    shadowOffset: { width: 0, height: 8 },
-    elevation: 14,
-    zIndex: 30,
+    shadowOpacity: 0.22,
+    shadowRadius: 24,
+    shadowOffset: { width: 0, height: 10 },
+    elevation: 16,
   },
   popoverHeader: {
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
-    marginBottom: 8,
+    marginBottom: 12,
   },
-  popoverTitleRow: { flexDirection: 'row', alignItems: 'center', gap: 6 },
+  popoverTitleRow: { flexDirection: 'row', alignItems: 'center', gap: 7 },
   popoverTitle: {
-    fontSize: 13,
-    fontWeight: '600',
-    letterSpacing: -0.1,
+    fontSize: 16,
+    fontWeight: '700',
+    letterSpacing: -0.2,
     color: LIQUID_COLORS.inkPrimary,
   },
   popoverCountPill: {
     borderRadius: 999,
     backgroundColor: '#FEE2E2',
     paddingHorizontal: 7,
-    paddingVertical: 1.5,
+    paddingVertical: 2,
   },
-  popoverCountText: { fontSize: 11, fontWeight: '700', color: LIQUID_COLORS.danger },
+  popoverCountText: { fontSize: 11.5, fontWeight: '700', color: LIQUID_COLORS.danger },
   popoverCloseBtn: {
-    width: 32,
-    height: 32,
+    width: 36,
+    height: 36,
     borderRadius: 999,
     backgroundColor: 'rgba(15,23,42,0.06)',
     alignItems: 'center',
     justifyContent: 'center',
   },
-  popoverScroll: { maxHeight: 220 },
-  noticeCard: { borderRadius: 12, padding: 10, marginBottom: 8, borderWidth: 1 },
-  noticeCardHigh: { backgroundColor: '#FEF2F2', borderColor: '#FECACA' },
-  noticeCardNormal: { backgroundColor: 'rgba(15,23,42,0.03)', borderColor: 'rgba(15,23,42,0.06)' },
+  infoModalScroll: { flexGrow: 0 },
+  infoModalContent: { gap: 14, paddingBottom: 8 },
+  noticeGroup: { gap: 8 },
+  noticeGroupTitle: {
+    fontSize: 13,
+    fontWeight: '600',
+    color: LIQUID_COLORS.inkMuted,
+  },
+  noticeCard: { borderRadius: 14, padding: 13, borderWidth: 1, gap: 4 },
+  noticeCardHigh: {
+    backgroundColor: '#FEF2F2',
+    borderColor: '#FECACA',
+    borderLeftWidth: 3.5,
+    borderLeftColor: LIQUID_COLORS.danger,
+  },
+  noticeCardNormal: { backgroundColor: 'rgba(15,23,42,0.035)', borderColor: 'rgba(15,23,42,0.08)' },
   noticeMetaRow: {
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
-    marginBottom: 2,
   },
-  noticeSource: { fontSize: 10.5, fontWeight: '700', color: LIQUID_COLORS.inkMuted },
-  noticeTime: { fontSize: 10.5, color: LIQUID_COLORS.inkSubtle, fontVariant: ['tabular-nums'] },
-  noticeTitle: { fontSize: 12.5, fontWeight: '700', color: LIQUID_COLORS.inkPrimary, marginBottom: 2 },
-  noticeBody: { fontSize: 12, lineHeight: 16, color: LIQUID_COLORS.inkSecondary },
+  noticeSource: { fontSize: 12, fontWeight: '700', color: LIQUID_COLORS.inkMuted },
+  noticeTime: { fontSize: 11.5, color: LIQUID_COLORS.inkSubtle, fontVariant: ['tabular-nums'] },
+  noticeTitle: { fontSize: 14.5, fontWeight: '700', color: LIQUID_COLORS.inkPrimary },
+  noticeBody: { fontSize: 13.5, lineHeight: 19, color: LIQUID_COLORS.inkSecondary },
   noticeLinkRow: { flexDirection: 'row', alignItems: 'center', gap: 4, marginTop: 5 },
   noticeLinkText: { fontSize: 11.5, fontWeight: '600', color: LIQUID_COLORS.accent },
   vtFullBtn: {

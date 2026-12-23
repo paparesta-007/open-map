@@ -14,9 +14,9 @@ import { LIQUID_GLASS_CONFIG } from '../theme/liquidGlass';
 export type LiquidGlassVariant = 'sheet' | 'fullPage' | 'floating';
 
 function resolveAndroidFrostedGlass(variant: LiquidGlassVariant): string {
-  if (variant === 'floating') return 'rgba(255, 255, 255, 0.94)';
-  if (variant === 'fullPage') return 'rgba(255, 255, 255, 0.92)';
-  return 'rgba(255, 255, 255, 0.94)';
+  if (variant === 'floating') return 'rgba(255, 255, 255, 0.86)';
+  if (variant === 'fullPage') return 'rgba(255, 255, 255, 0.80)';
+  return 'rgba(255, 255, 255, 0.84)';
 }
 
 export function LiquidGlassBackdrop({

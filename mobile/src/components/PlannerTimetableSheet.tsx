@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   ActivityIndicator,
   FlatList,
@@ -14,6 +14,7 @@ import {
   View,
 } from 'react-native';
 import {
+  AlertTriangle,
   ArrowLeft,
   ArrowUpDown,
   Bell,
@@ -388,6 +389,11 @@ export const TripPlannerSheet = React.memo(function TripPlannerSheet({
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [detailOptionId, setDetailOptionId] = useState<string | null>(null);
   const [toastMsg, setToastMsg] = useState<string | null>(null);
+  const plannerScrollRef = useRef<React.ComponentRef<typeof ScrollView> | null>(null);
+
+  useEffect(() => {
+    plannerScrollRef.current?.scrollTo({ y: 0, animated: false });
+  }, [detailOptionId]);
 
   useEffect(() => {
     if (!toastMsg) return;
@@ -929,44 +935,60 @@ export const TripPlannerSheet = React.memo(function TripPlannerSheet({
         <View style={styles.detailHeroCard}>
           <View style={styles.rowBetween}>
             <View style={{ flex: 1, minWidth: 0 }}>
-              <Text numberOfLines={1} style={styles.detailHeroRoute}>
+              <Text numberOfLines={2} ellipsizeMode="tail" style={styles.detailHeroRoute}>
                 {from?.name || 'Partenza'} → {to?.name || 'Destinazione'}
               </Text>
               <Text style={styles.detailHeroSub}>
                 {formatClockTime(opt.departureMs)} – {formatClockTime(opt.arrivalMs)} ·{' '}
                 {(opt.totalDistanceMeters / 1000).toFixed(1)} km
+                {opt.estimatedCostEur != null
+                  ? ` · ${opt.estimatedCostEur === 0 ? 'Gratis' : `~€${opt.estimatedCostEur.toFixed(2)}`}`
+                  : ''}
               </Text>
             </View>
             <View style={{ alignItems: 'flex-end' }}>
               <Text style={styles.appleDuration}>
                 {Math.max(1, Math.round(opt.totalDurationSec / 60))}{' '}
-                <Text style={styles.appleDurationUnit}>min ({opt.transfers})</Text>
+                <Text style={styles.appleDurationUnit}>
+                  min{opt.transfers > 0 ? ` (${opt.transfers})` : ''}
+                </Text>
               </Text>
             </View>
           </View>
-          <View style={[styles.wrapRowInline, { marginTop: 6 }]}>
-            {safety && (
-              <View
-                style={[
-                  styles.safetyPill,
-                  { backgroundColor: safety.bg, borderColor: safety.border },
-                ]}
-              >
-                <Text style={[styles.safetyPillText, { color: safety.fg }]}>{safety.label}</Text>
+
+          {(safety || opt.coincidenceSummary?.headline) && (
+            <View
+              style={[
+                styles.heroAlertBanner,
+                safety
+                  ? { backgroundColor: safety.bg, borderColor: safety.border }
+                  : { backgroundColor: '#FFFBEB', borderColor: '#FDE68A' },
+              ]}
+            >
+              <AlertTriangle size={15} color={safety?.fg ?? '#92400E'} style={{ marginTop: 1 }} />
+              <View style={{ flex: 1, minWidth: 0, gap: 2 }}>
+                {safety ? (
+                  <Text style={[styles.heroAlertTitle, { color: safety.fg }]}>
+                    {safety.label}
+                  </Text>
+                ) : null}
+                {opt.coincidenceSummary?.headline ? (
+                  <Text style={[styles.heroAlertBody, { color: safety?.fg ?? '#92400E' }]}>
+                    {opt.coincidenceSummary.headline}
+                  </Text>
+                ) : null}
               </View>
-            )}
-            {opt.estimatedCostEur != null && (
-              <View style={styles.infoMiniChip}>
-                <Text style={styles.infoMiniChipText}>~€{opt.estimatedCostEur.toFixed(2)}</Text>
-              </View>
-            )}
+            </View>
+          )}
+
+          <View style={styles.heroActionRow}>
             {onShowOptionOnMap && (
               <Pressable
                 onPress={() => onShowOptionOnMap(opt)}
-                style={[styles.infoMiniChip, { backgroundColor: '#1D1D1F', borderColor: '#1D1D1F' }]}
+                style={({ pressed }) => [styles.heroPrimaryBtn, pressed && { opacity: 0.8 }]}
               >
-                <MapIcon size={11} color="#FFFFFF" />
-                <Text style={[styles.infoMiniChipText, { color: '#FFFFFF' }]}>Mappa</Text>
+                <MapIcon size={14} color="#FFFFFF" />
+                <Text style={styles.heroPrimaryBtnText}>Mostra su mappa</Text>
               </Pressable>
             )}
             {onToggleReminder && (
@@ -982,20 +1004,19 @@ export const TripPlannerSheet = React.memo(function TripPlannerSheet({
                   });
                   setToastMsg(isRemSaved ? 'Promemoria rimosso' : 'Promemoria salvato');
                 }}
-                style={[styles.infoMiniChip, isRemSaved && { backgroundColor: '#EFF6FF', borderColor: '#93C5FD' }]}
+                style={({ pressed }) => [
+                  styles.heroSecondaryBtn,
+                  isRemSaved && { backgroundColor: LIQUID_COLORS.accentSoft, borderColor: LIQUID_COLORS.accentBorder },
+                  pressed && { opacity: 0.75 },
+                ]}
               >
-                <Bell size={12} color={isRemSaved ? LIQUID_COLORS.accent : LIQUID_COLORS.inkMuted} />
-                <Text style={[styles.infoMiniChipText, isRemSaved && { color: LIQUID_COLORS.accent }]}>
+                <Bell size={14} color={isRemSaved ? LIQUID_COLORS.accent : LIQUID_COLORS.inkSecondary} />
+                <Text style={[styles.heroSecondaryBtnText, isRemSaved && { color: LIQUID_COLORS.accent }]}>
                   {isRemSaved ? 'Avviso attivo' : 'Ricordami'}
                 </Text>
               </Pressable>
             )}
           </View>
-          {opt.coincidenceSummary?.headline ? (
-            <Text style={[styles.appleSecondaryText, { marginTop: 4 }]}>
-              {opt.coincidenceSummary.headline}
-            </Text>
-          ) : null}
         </View>
 
         {opt.selectedParking && (
@@ -1188,6 +1209,7 @@ export const TripPlannerSheet = React.memo(function TripPlannerSheet({
 
   const plannerBody = (
       <ScrollView
+        ref={plannerScrollRef}
         style={styles.scroll}
         contentContainerStyle={[
           styles.appleBodyContent,
@@ -1582,8 +1604,13 @@ export const TripPlannerSheet = React.memo(function TripPlannerSheet({
                     onPress={() => {
                       setSelectedId(opt.id);
                       onSelectedOptionChange(opt);
+                      setDetailOptionId(opt.id);
                     }}
-                    style={[styles.appleOptionRow, active && styles.appleOptionRowActive]}
+                    style={({ pressed }) => [
+                      styles.appleOptionRow,
+                      active && styles.appleOptionRowActive,
+                      pressed && { opacity: 0.82 },
+                    ]}
                   >
                     {isRecommended && <View style={styles.recommendedBar} />}
 
@@ -1653,98 +1680,6 @@ export const TripPlannerSheet = React.memo(function TripPlannerSheet({
                         <Text style={[styles.safetyPillText, { color: safety.fg }]}>
                           {safety.label}
                         </Text>
-                      </View>
-                    )}
-
-                    {/* Inline Compact Steps for Selected Option */}
-                    {active && opt.legs.length > 0 && (
-                      <View style={styles.appleStepsWrap}>
-                        {opt.coincidenceSummary?.headline ? (
-                          <Text style={styles.appleSecondaryText}>
-                            {opt.coincidenceSummary.headline}
-                          </Text>
-                        ) : null}
-                        {opt.legs.map((leg, idx) => {
-                          const vis = resolveTripLegVisual(leg);
-                          const isTransit = leg.mode === 'transit';
-                          const prevLeg = idx > 0 ? opt.legs[idx - 1] : null;
-                          const waitMin =
-                            isTransit && prevLeg?.arrivalMs && leg.departureMs
-                              ? Math.max(
-                                  0,
-                                  Math.round((leg.departureMs - prevLeg.arrivalMs) / 60_000),
-                                )
-                              : 0;
-                          const legOpIcon =
-                            isTransit && vis.logo?.key ? getBundledOperatorIcon(vis.logo.key) : null;
-                          return (
-                            <Pressable
-                              key={idx}
-                              style={styles.appleStepRow}
-                              onPress={() => {
-                                if (leg.vehicleId) onSelectVehicleById(leg.vehicleId);
-                              }}
-                            >
-                              <View
-                                style={[
-                                  styles.appleStepBar,
-                                  { backgroundColor: isTransit ? vis.lineBg : '#C7C7CC' },
-                                ]}
-                              />
-                              <View style={{ flex: 1, minWidth: 0 }}>
-                                <View style={[styles.rowBetween, { alignItems: 'center', gap: 6 }]}>
-                                  {legOpIcon && (
-                                    <Image
-                                      source={legOpIcon}
-                                      style={{ width: 20, height: 14 }}
-                                      resizeMode="contain"
-                                    />
-                                  )}
-                                  <Text numberOfLines={1} style={styles.appleStepTitle}>
-                                    {leg.mode === 'walk'
-                                      ? `Cammina ${Math.round(leg.distanceMeters)} m`
-                                      : leg.mode === 'car'
-                                        ? `Guida ${(leg.distanceMeters / 1000).toFixed(1)} km`
-                                        : leg.mode === 'bike'
-                                          ? `Pedala ${(leg.distanceMeters / 1000).toFixed(1)} km`
-                                          : `${vis.lineCode || leg.line} → ${leg.headsign || leg.toName}`}
-                                  </Text>
-                                  {waitMin >= 1 && (
-                                    <View style={styles.waitBadge}>
-                                      <Text style={styles.waitBadgeText}>Attesa {waitMin}m</Text>
-                                    </View>
-                                  )}
-                                  <Text style={styles.appleStepTime}>
-                                    {formatClockTime(leg.departureMs) ??
-                                      `${Math.max(1, Math.round(leg.durationSec / 60))}m`}
-                                  </Text>
-                                </View>
-                                <Text numberOfLines={1} style={styles.appleSecondaryText}>
-                                  {leg.fromName} → {leg.toName}
-                                  {leg.platformLabel ? ` · ${leg.platformLabel}` : ''}
-                                </Text>
-                              </View>
-                            </Pressable>
-                          );
-                        })}
-                        <View style={styles.timingRow}>
-                          <Pressable
-                            onPress={() => setDetailOptionId(opt.id)}
-                            style={[styles.detailOpenBtn, { flex: 1 }]}
-                          >
-                            <Text style={styles.detailOpenBtnText}>Dettagli viaggio</Text>
-                          </Pressable>
-                          {onShowOptionOnMap && (
-                            <Pressable
-                              onPress={() => onShowOptionOnMap(opt)}
-                              style={[styles.detailOpenBtn, { flex: 1, backgroundColor: '#1D1D1F' }]}
-                            >
-                              <Text style={[styles.detailOpenBtnText, { color: '#FFFFFF' }]}>
-                                Mostra su mappa
-                              </Text>
-                            </Pressable>
-                          )}
-                        </View>
                       </View>
                     )}
                   </Pressable>
@@ -1906,19 +1841,37 @@ export const LineTimetableSheet = React.memo(function LineTimetableSheet({
       /^(?:REG|RV|SFM\d*|FR|FA|FB|ICN?|EC|EN|TGV|IT|ITALO|TRENO)?\s*\d{1,6}$/i.test(q);
     const t = setTimeout(async () => {
       try {
-        const [res, trainRes] = await Promise.all([
-          apiClient.searchUnified(
-            q,
-            { lat: viewportCenter.lat, lon: viewportCenter.lon, limit: 12 },
-            ctrl.signal,
-          ),
+        const [routeRes, trainRes] = await Promise.all([
+          fetch(
+            `${API_HTTP_BASE}/api/routes/search?q=${encodeURIComponent(q)}&lat=${viewportCenter.lat}&lon=${viewportCenter.lon}`,
+            { signal: ctrl.signal },
+          ).catch(() => null),
           looksLikeTrainNumber
             ? fetch(`${API_HTTP_BASE}/api/trains/search?q=${encodeURIComponent(q)}`, {
                 signal: ctrl.signal,
               }).catch(() => null)
             : Promise.resolve(null),
         ]);
-        setLineResults(res.routes ?? []);
+        const ql = q.toLowerCase();
+        const localMatches = areaLines.filter(
+          (l) =>
+            l.line.toLowerCase() === ql ||
+            l.line.toLowerCase().startsWith(ql) ||
+            (l.longName || '').toLowerCase().includes(ql),
+        );
+        const remoteRoutes: LineSearchResult[] =
+          routeRes && routeRes.ok
+            ? (((await routeRes.json()) as { routes?: LineSearchResult[] }).routes ?? [])
+            : [];
+        const merged: LineSearchResult[] = [];
+        const seen = new Set<string>();
+        for (const r of [...localMatches, ...remoteRoutes]) {
+          const k = `${r.feedId}|${r.line}`;
+          if (seen.has(k)) continue;
+          seen.add(k);
+          merged.push(r);
+        }
+        setLineResults(merged);
         if (trainRes && trainRes.ok) {
           const json = (await trainRes.json()) as { trains?: MobileTrainSearchResult[] };
           setTrainResults(Array.isArray(json.trains) ? json.trains : []);
@@ -1935,7 +1888,7 @@ export const LineTimetableSheet = React.memo(function LineTimetableSheet({
       ctrl.abort();
       clearTimeout(t);
     };
-  }, [visible, target, lineQuery, viewportCenter.lat, viewportCenter.lon]);
+  }, [visible, target, lineQuery, areaLines, viewportCenter.lat, viewportCenter.lon]);
 
   useEffect(() => {
     if (!visible || !target) {
@@ -4812,10 +4765,68 @@ const styles = StyleSheet.create({
   },
   detailHeroCard: {
     backgroundColor: LIQUID_COLORS.cardGlass,
-    borderRadius: 14,
-    padding: 12,
+    borderRadius: 18,
+    padding: 14,
     borderWidth: 1,
     borderColor: LIQUID_COLORS.borderLight,
+    gap: 10,
+  },
+  heroAlertBanner: {
+    flexDirection: 'row',
+    alignItems: 'flex-start',
+    gap: 8,
+    borderRadius: 12,
+    borderWidth: 1,
+    paddingHorizontal: 11,
+    paddingVertical: 9,
+  },
+  heroAlertTitle: {
+    fontSize: 13,
+    fontWeight: '700',
+  },
+  heroAlertBody: {
+    fontSize: 12.5,
+    fontWeight: '500',
+    lineHeight: 17,
+  },
+  heroActionRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+  },
+  heroPrimaryBtn: {
+    flex: 1,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 6,
+    minHeight: 40,
+    borderRadius: 12,
+    backgroundColor: '#1D1D1F',
+    paddingHorizontal: 12,
+  },
+  heroPrimaryBtnText: {
+    fontSize: 13,
+    fontWeight: '700',
+    color: '#FFFFFF',
+  },
+  heroSecondaryBtn: {
+    flex: 1,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 6,
+    minHeight: 40,
+    borderRadius: 12,
+    backgroundColor: '#FFFFFF',
+    borderWidth: 1,
+    borderColor: LIQUID_COLORS.borderLight,
+    paddingHorizontal: 12,
+  },
+  heroSecondaryBtnText: {
+    fontSize: 13,
+    fontWeight: '600',
+    color: LIQUID_COLORS.inkPrimary,
   },
   detailHeroRoute: {
     fontSize: 14.5,

@@ -272,7 +272,7 @@ export const StopArrivalsSheet = React.memo(function StopArrivalsSheet({
             compact
           />
           <View style={styles.arrivalMid}>
-            <Text numberOfLines={1} style={styles.arrivalDest}>
+            <Text numberOfLines={2} ellipsizeMode="tail" style={styles.arrivalDest}>
               {arr.destination || arr.origin || arr.line}
             </Text>
             {arr.platformLabel ? (

@@ -30,9 +30,9 @@ export const LIQUID_GLASS_CONFIG = {
    * Su Android teniamo un leggero tint in piu' solo dove serve leggibilita'.
    */
   overlay: {
-    sheet: IS_ANDROID ? 'rgba(255, 255, 255, 0.94)' : 'rgba(255, 255, 255, 0.62)',
-    fullPage: IS_ANDROID ? 'rgba(255, 255, 255, 0.92)' : 'rgba(255, 255, 255, 0.58)',
-    floating: IS_ANDROID ? 'rgba(255, 255, 255, 0.94)' : 'rgba(255, 255, 255, 0.64)',
+    sheet: IS_ANDROID ? 'rgba(255, 255, 255, 0.84)' : 'rgba(255, 255, 255, 0.56)',
+    fullPage: IS_ANDROID ? 'rgba(255, 255, 255, 0.80)' : 'rgba(255, 255, 255, 0.52)',
+    floating: IS_ANDROID ? 'rgba(255, 255, 255, 0.86)' : 'rgba(255, 255, 255, 0.58)',
   },
   /** Parametri ottici per shader / librerie che supportano refraction & rim */
   optics: {
@@ -53,27 +53,27 @@ export const LIQUID_GLASS_CONFIG = {
 } as const;
 
 export const LIQUID_COLORS = {
-  sheetBg: IS_ANDROID ? 'rgba(255, 255, 255, 0.94)' : LIQUID_GLASS_CONFIG.overlay.sheet,
+  sheetBg: IS_ANDROID ? 'rgba(255, 255, 255, 0.84)' : LIQUID_GLASS_CONFIG.overlay.sheet,
   sheetHeaderBg: 'rgba(255, 255, 255, 0.0)',
-  fullPageBg: IS_ANDROID ? 'rgba(255, 255, 255, 0.92)' : LIQUID_GLASS_CONFIG.overlay.fullPage,
+  fullPageBg: IS_ANDROID ? 'rgba(255, 255, 255, 0.80)' : LIQUID_GLASS_CONFIG.overlay.fullPage,
   fullPageHeaderBg: 'transparent',
-  floatingBg: IS_ANDROID ? 'rgba(255, 255, 255, 0.94)' : LIQUID_GLASS_CONFIG.overlay.floating,
+  floatingBg: IS_ANDROID ? 'rgba(255, 255, 255, 0.86)' : LIQUID_GLASS_CONFIG.overlay.floating,
 
-  surface: IS_ANDROID ? 'rgba(255, 255, 255, 0.88)' : 'rgba(255, 255, 255, 0.64)',
+  surface: IS_ANDROID ? 'rgba(255, 255, 255, 0.90)' : 'rgba(255, 255, 255, 0.64)',
   surfaceStrong: IS_ANDROID ? 'rgba(255, 255, 255, 0.96)' : 'rgba(255, 255, 255, 0.82)',
-  card: IS_ANDROID ? 'rgba(255, 255, 255, 0.84)' : 'rgba(255, 255, 255, 0.52)',
-  cardGlass: IS_ANDROID ? 'rgba(255, 255, 255, 0.84)' : 'rgba(255, 255, 255, 0.52)',
-  cardActive: IS_ANDROID ? 'rgba(255, 255, 255, 0.96)' : 'rgba(255, 255, 255, 0.78)',
-  activeSegBg: IS_ANDROID ? '#FFFFFF' : 'rgba(255, 255, 255, 0.58)',
-  well: IS_ANDROID ? 'rgba(15, 23, 42, 0.08)' : 'rgba(15, 23, 42, 0.06)',
+  card: IS_ANDROID ? 'rgba(255, 255, 255, 0.88)' : 'rgba(255, 255, 255, 0.56)',
+  cardGlass: IS_ANDROID ? 'rgba(255, 255, 255, 0.88)' : 'rgba(255, 255, 255, 0.56)',
+  cardActive: IS_ANDROID ? 'rgba(255, 255, 255, 0.98)' : 'rgba(255, 255, 255, 0.80)',
+  activeSegBg: IS_ANDROID ? '#FFFFFF' : 'rgba(255, 255, 255, 0.68)',
+  well: IS_ANDROID ? 'rgba(15, 23, 42, 0.10)' : 'rgba(15, 23, 42, 0.08)',
   pill: IS_ANDROID ? '#F8FAFC' : 'rgba(255, 255, 255, 0.24)',
   pillActive: '#14161A',
 
   // Bordi specular/rim per dare "spessore" anche senza shader
-  borderLight: IS_ANDROID ? 'rgba(255, 255, 255, 0.52)' : 'rgba(255, 255, 255, 0.42)',
-  borderSubtle: IS_ANDROID ? 'rgba(255, 255, 255, 0.32)' : 'rgba(255, 255, 255, 0.24)',
+  borderLight: IS_ANDROID ? 'rgba(15, 23, 42, 0.12)' : 'rgba(255, 255, 255, 0.42)',
+  borderSubtle: IS_ANDROID ? 'rgba(15, 23, 42, 0.09)' : 'rgba(255, 255, 255, 0.24)',
   borderGlass: 'rgba(255, 255, 255, 0.72)',
-  borderRimBottom: IS_ANDROID ? 'rgba(148, 163, 184, 0.35)' : 'rgba(255, 255, 255, 0.28)',
+  borderRimBottom: IS_ANDROID ? 'rgba(15, 23, 42, 0.14)' : 'rgba(255, 255, 255, 0.28)',
 
   inkPrimary: '#111318',
   inkSecondary: '#262B34',

@@ -214,17 +214,11 @@ export const TopSearchHud = React.memo(function TopSearchHud({
     }
     const looksLikeTrainNumber =
       /^(?:REG|RV|SFM\d*|FR|FA|FB|ICN?|EC|EN|TGV|IT|ITALO|TRENO)?\s*\d{1,6}$/i.test(trimmed);
-    if (trimmed.length < 2 && !looksLikeTrainNumber) {
-      setResults(null);
-      setTrainResults([]);
-      setLoading(false);
-      return;
-    }
     const ctrl = new AbortController();
     setLoading(true);
     const timer = setTimeout(async () => {
       try {
-        const [res, trainRes] = await Promise.all([
+        const [res, routeRes, trainRes] = await Promise.all([
           trimmed.length >= 2
             ? apiClient.searchUnified(
                 trimmed,
@@ -232,14 +226,37 @@ export const TopSearchHud = React.memo(function TopSearchHud({
                 ctrl.signal,
               )
             : Promise.resolve(null),
+          trimmed.length === 1
+            ? fetch(
+                `${API_HTTP_BASE}/api/routes/search?q=${encodeURIComponent(trimmed)}&lat=${viewportCenter.lat}&lon=${viewportCenter.lon}`,
+                { signal: ctrl.signal },
+              ).catch(() => null)
+            : Promise.resolve(null),
           looksLikeTrainNumber
             ? fetch(`${API_HTTP_BASE}/api/trains/search?q=${encodeURIComponent(trimmed)}`, {
                 signal: ctrl.signal,
               }).catch(() => null)
             : Promise.resolve(null),
         ]);
-        if (res) setResults(res);
-        else setResults(null);
+        if (res) {
+          setResults(res);
+        } else if (routeRes && routeRes.ok) {
+          const rJson = (await routeRes.json()) as { routes?: LineSearchResult[] };
+          setResults({
+            query: trimmed,
+            stops: [],
+            routes: Array.isArray(rJson.routes) ? rJson.routes : [],
+            vehicles: [],
+            airports: [],
+            parkings: [],
+            fuelStations: [],
+            micromobility: [],
+            webcams: [],
+            places: [],
+          });
+        } else {
+          setResults(null);
+        }
         if (trainRes && trainRes.ok) {
           const json = (await trainRes.json()) as { trains?: TopTrainSearchResult[] };
           setTrainResults(Array.isArray(json.trains) ? json.trains : []);
