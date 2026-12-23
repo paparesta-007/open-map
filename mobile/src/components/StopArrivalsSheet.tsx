@@ -378,13 +378,42 @@ export const StopArrivalsSheet = React.memo(function StopArrivalsSheet({
     </View>
   );
 
+  const floatingFooterNode = (
+    <View style={styles.floatingBar} pointerEvents="box-none">
+      <Pressable
+        onPress={() => onNavigateToStop(selection)}
+        style={styles.vaiFloatingPill}
+      >
+        <Send size={14} color="#FFFFFF" />
+        <Text style={styles.vaiPillText}>Vai</Text>
+      </Pressable>
+      <Pressable
+        onPress={onToggleFavorite}
+        style={[
+          styles.favFloatingBtn,
+          liquidStyles.floatingIsland,
+          isFavorite && styles.circleBtnFav,
+        ]}
+      >
+        {!isFavorite && <LiquidGlassBackdrop variant="floating" borderRadius={999} />}
+        <Star
+          size={16}
+          color={isFavorite ? '#EAB308' : LIQUID_COLORS.inkSecondary}
+          fill={isFavorite ? '#EAB308' : 'transparent'}
+        />
+      </Pressable>
+    </View>
+  );
+
   return (
     <DraggableBottomSheet
       visible={Boolean(selection)}
       initialSnap="half"
       onClose={onClose}
       header={headerNode}
+      floatingFooter={floatingFooterNode}
     >
+      {({ bottomPadding }) => (
       <View style={{ flex: 1, position: 'relative' }}>
         {loading && !data ? (
           <View style={styles.loadingWrap}>
@@ -403,40 +432,15 @@ export const StopArrivalsSheet = React.memo(function StopArrivalsSheet({
             renderItem={renderArrivalItem}
             keyExtractor={(item, idx) => `${item.tripId || item.line}-${idx}`}
             style={styles.scroll}
-            contentContainerStyle={[styles.listContent, { paddingBottom: 78 }]}
+            contentContainerStyle={[styles.listContent, { paddingBottom: bottomPadding }]}
             initialNumToRender={14}
             maxToRenderPerBatch={14}
             windowSize={5}
             removeClippedSubviews
           />
         )}
-
-        {/* Browser-identical Floating Bottom Liquid Glass Bar: Vai + Star */}
-        <View style={styles.floatingBar} pointerEvents="box-none">
-          <Pressable
-            onPress={() => onNavigateToStop(selection)}
-            style={styles.vaiFloatingPill}
-          >
-            <Send size={14} color="#FFFFFF" />
-            <Text style={styles.vaiPillText}>Vai</Text>
-          </Pressable>
-          <Pressable
-            onPress={onToggleFavorite}
-            style={[
-              styles.favFloatingBtn,
-              liquidStyles.floatingIsland,
-              isFavorite && styles.circleBtnFav,
-            ]}
-          >
-            {!isFavorite && <LiquidGlassBackdrop variant="floating" borderRadius={999} />}
-            <Star
-              size={16}
-              color={isFavorite ? '#EAB308' : LIQUID_COLORS.inkSecondary}
-              fill={isFavorite ? '#EAB308' : 'transparent'}
-            />
-          </Pressable>
-        </View>
       </View>
+      )}
     </DraggableBottomSheet>
   );
 });

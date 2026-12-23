@@ -1,20 +1,50 @@
 import { Platform, StyleSheet } from 'react-native';
 
 /**
- * Apple iOS 26 Liquid Glass Design System for React Native (Android & iOS).
- * Mirrors frontend/src/index.css tokens 1:1 (palette, translucency, radii, hairlines, typography).
+ * ============================================================================
+ * GLOBAL MOBILE LIQUID GLASS STYLESHEET (Apple iOS 26 / Web index.css Parity)
+ * ============================================================================
+ * Modifica i valori qui sotto per cambiare istantaneamente trasparenze, blur,
+ * bordi, raggi e ombre di TUTTI i componenti mobile dell'app.
  */
 export const LIQUID_FONT = Platform.select({ ios: 'System', android: 'sans-serif' });
 
+export const LIQUID_GLASS_CONFIG = {
+  /** Intensita' del BlurView nativo (0 - 100) per ogni superficie */
+  blur: {
+    sheet: 45,
+    fullPage: 55,
+    floating: 38,
+  },
+  /** Colore / opacita' del velo satinato sopra il BlurView */
+  overlay: {
+    sheet: 'rgba(255, 255, 255, 0.92)',
+    fullPage: 'rgba(248, 250, 252, 0.92)',
+    floating: 'rgba(255, 255, 255, 0.84)',
+  },
+  /** Raggi standard */
+  radius: {
+    sheet: 28,
+    modal: 28,
+    card: 18,
+    optionCard: 20,
+    well: 16,
+    activeSeg: 12,
+    pill: 999,
+  },
+} as const;
+
 export const LIQUID_COLORS = {
-  sheetBg: 'rgba(255,255,255,0.93)',
+  sheetBg: LIQUID_GLASS_CONFIG.overlay.sheet,
   sheetHeaderBg: 'rgba(255,255,255,0.0)',
-  floatingBg: 'rgba(255,255,255,0.84)',
+  fullPageBg: LIQUID_GLASS_CONFIG.overlay.fullPage,
+  fullPageHeaderBg: 'rgba(255,255,255,0.90)',
+  floatingBg: LIQUID_GLASS_CONFIG.overlay.floating,
   surface: '#FFFFFF',
   surfaceStrong: 'rgba(255,255,255,0.96)',
   card: 'rgba(255,255,255,0.86)',
-  cardGlass: 'rgba(255,255,255,0.82)',
-  cardActive: 'rgba(255,255,255,0.96)',
+  cardGlass: 'rgba(255,255,255,0.84)',
+  cardActive: 'rgba(255,255,255,0.97)',
   activeSegBg: 'rgba(255,255,255,0.95)',
   well: 'rgba(15,23,42,0.055)',
   pill: 'rgba(255,255,255,0.88)',
@@ -42,9 +72,9 @@ export const LIQUID_COLORS = {
 
 export const liquidStyles = StyleSheet.create({
   sheet: {
-    backgroundColor: 'rgba(255,255,255,0.93)',
-    borderTopLeftRadius: 28,
-    borderTopRightRadius: 28,
+    backgroundColor: LIQUID_COLORS.sheetBg,
+    borderTopLeftRadius: LIQUID_GLASS_CONFIG.radius.sheet,
+    borderTopRightRadius: LIQUID_GLASS_CONFIG.radius.sheet,
     borderTopWidth: 1,
     borderLeftWidth: 1,
     borderRightWidth: 1,
@@ -58,11 +88,26 @@ export const liquidStyles = StyleSheet.create({
   sheetHeader: {
     backgroundColor: 'transparent',
     borderBottomWidth: StyleSheet.hairlineWidth,
-    borderBottomColor: 'rgba(15,23,42,0.08)',
+    borderBottomColor: LIQUID_COLORS.borderLight,
+  },
+  fullPage: {
+    position: 'absolute',
+    top: 0,
+    left: 0,
+    right: 0,
+    bottom: 0,
+    zIndex: 35,
+  },
+  fullPageHeader: {
+    paddingHorizontal: 16,
+    paddingBottom: 10,
+    borderBottomWidth: StyleSheet.hairlineWidth,
+    borderBottomColor: LIQUID_COLORS.borderLight,
+    backgroundColor: LIQUID_COLORS.fullPageHeaderBg,
   },
   floatingIsland: {
-    backgroundColor: 'rgba(255,255,255,0.84)',
-    borderRadius: 999,
+    backgroundColor: LIQUID_COLORS.floatingBg,
+    borderRadius: LIQUID_GLASS_CONFIG.radius.pill,
     borderWidth: 1,
     borderColor: 'rgba(255,255,255,0.92)',
     shadowColor: '#0C1220',
@@ -72,10 +117,10 @@ export const liquidStyles = StyleSheet.create({
     elevation: 7,
   },
   glassPill: {
-    backgroundColor: 'rgba(255,255,255,0.88)',
-    borderRadius: 999,
+    backgroundColor: LIQUID_COLORS.pill,
+    borderRadius: LIQUID_GLASS_CONFIG.radius.pill,
     borderWidth: 1,
-    borderColor: 'rgba(255,255,255,0.90)',
+    borderColor: LIQUID_COLORS.borderGlass,
     shadowColor: '#0F172A',
     shadowOpacity: 0.10,
     shadowRadius: 14,
@@ -84,14 +129,14 @@ export const liquidStyles = StyleSheet.create({
   },
   glassWell: {
     backgroundColor: LIQUID_COLORS.well,
-    borderRadius: 16,
+    borderRadius: LIQUID_GLASS_CONFIG.radius.well,
     padding: 4,
     flexDirection: 'row',
     alignItems: 'center',
   },
   activeSeg: {
-    backgroundColor: 'rgba(255,255,255,0.95)',
-    borderRadius: 12,
+    backgroundColor: LIQUID_COLORS.activeSegBg,
+    borderRadius: LIQUID_GLASS_CONFIG.radius.activeSeg,
     shadowColor: '#0F172A',
     shadowOpacity: 0.10,
     shadowRadius: 6,
@@ -100,7 +145,7 @@ export const liquidStyles = StyleSheet.create({
   },
   glassCard: {
     backgroundColor: LIQUID_COLORS.cardGlass,
-    borderRadius: 16,
+    borderRadius: LIQUID_GLASS_CONFIG.radius.card,
     borderWidth: 1,
     borderColor: LIQUID_COLORS.borderLight,
     shadowColor: '#0F172A',
@@ -111,13 +156,35 @@ export const liquidStyles = StyleSheet.create({
   },
   glassCardActive: {
     backgroundColor: LIQUID_COLORS.cardActive,
-    borderRadius: 16,
+    borderRadius: LIQUID_GLASS_CONFIG.radius.card,
     borderWidth: 1.5,
     borderColor: LIQUID_COLORS.inkPrimary,
   },
+  glassGroupCard: {
+    backgroundColor: LIQUID_COLORS.card,
+    borderRadius: LIQUID_GLASS_CONFIG.radius.card,
+    borderWidth: 1,
+    borderColor: 'rgba(15,23,42,0.07)',
+    overflow: 'hidden',
+  },
+  glassGroupRowBorder: {
+    borderBottomWidth: StyleSheet.hairlineWidth,
+    borderBottomColor: 'rgba(15,23,42,0.07)',
+  },
+  glassSearchBar: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+    backgroundColor: LIQUID_COLORS.pill,
+    borderRadius: 16,
+    borderWidth: 1,
+    borderColor: LIQUID_COLORS.borderLight,
+    paddingHorizontal: 12,
+    height: 40,
+  },
   glassIconBtn: {
     backgroundColor: LIQUID_COLORS.well,
-    borderRadius: 999,
+    borderRadius: LIQUID_GLASS_CONFIG.radius.pill,
   },
   title: {
     fontFamily: LIQUID_FONT,

@@ -8,26 +8,9 @@ import {
   type ViewStyle,
 } from 'react-native';
 import { BlurView } from 'expo-blur';
+import { LIQUID_GLASS_CONFIG } from '../theme/liquidGlass';
 
 export type LiquidGlassVariant = 'sheet' | 'fullPage' | 'floating';
-
-const VARIANT_CONFIG: Record<
-  LiquidGlassVariant,
-  { intensity: number; overlayBg: string }
-> = {
-  sheet: {
-    intensity: 45,
-    overlayBg: 'rgba(255,255,255,0.92)',
-  },
-  fullPage: {
-    intensity: 55,
-    overlayBg: 'rgba(248,250,252,0.92)',
-  },
-  floating: {
-    intensity: 38,
-    overlayBg: 'rgba(255,255,255,0.84)',
-  },
-};
 
 export function LiquidGlassBackdrop({
   variant = 'sheet',
@@ -40,7 +23,8 @@ export function LiquidGlassBackdrop({
   borderTopLeftRadius?: number;
   borderTopRightRadius?: number;
 }) {
-  const cfg = VARIANT_CONFIG[variant];
+  const intensity = LIQUID_GLASS_CONFIG.blur[variant];
+  const overlayBg = LIQUID_GLASS_CONFIG.overlay[variant];
   return (
     <View
       pointerEvents="none"
@@ -56,14 +40,14 @@ export function LiquidGlassBackdrop({
     >
       <BlurView
         tint="light"
-        intensity={cfg.intensity}
+        intensity={intensity}
         blurMethod="dimezisBlurView"
         style={StyleSheet.absoluteFill}
       />
       <View
         style={[
           StyleSheet.absoluteFill,
-          { backgroundColor: cfg.overlayBg },
+          { backgroundColor: overlayBg },
         ]}
       />
     </View>
@@ -89,10 +73,15 @@ export function LiquidGlassSurface({
   onLayout,
   children,
 }: LiquidGlassSurfaceProps) {
-  const cfg = VARIANT_CONFIG[variant];
+  const intensity = LIQUID_GLASS_CONFIG.blur[variant];
+  const overlayBg = LIQUID_GLASS_CONFIG.overlay[variant];
   const resolvedRadius =
     borderRadius ??
-    (variant === 'floating' ? 999 : variant === 'sheet' ? 28 : 0);
+    (variant === 'floating'
+      ? LIQUID_GLASS_CONFIG.radius.pill
+      : variant === 'sheet'
+        ? LIQUID_GLASS_CONFIG.radius.sheet
+        : 0);
 
   return (
     <View style={[style]} pointerEvents={pointerEvents} onLayout={onLayout}>
@@ -106,14 +95,14 @@ export function LiquidGlassSurface({
       >
         <BlurView
           tint="light"
-          intensity={cfg.intensity}
+          intensity={intensity}
           blurMethod="dimezisBlurView"
           style={StyleSheet.absoluteFill}
         />
         <View
           style={[
             StyleSheet.absoluteFill,
-            { backgroundColor: cfg.overlayBg },
+            { backgroundColor: overlayBg },
           ]}
         />
       </View>

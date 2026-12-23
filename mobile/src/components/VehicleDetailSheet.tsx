@@ -570,17 +570,179 @@ export const VehicleDetailSheet = React.memo(function VehicleDetailSheet({
     </View>
   );
 
+  const floatingFooterNode = (
+    <>
+      {/* Browser-identical Floating Liquid Glass Infomobility & Smart Caring Popover */}
+      {infoPopoverOpen && (unifiedNotices.length > 0 || viaggiatrenoUrl) && (
+        <View style={styles.infoPopover}>
+          <LiquidGlassBackdrop variant="sheet" borderRadius={22} />
+          <View style={styles.popoverHeader}>
+            <View style={styles.popoverTitleRow}>
+              <Bell size={14} color={LIQUID_COLORS.danger} />
+              <Text style={styles.popoverTitle}>INFOMOBILITÀ E AVVISI</Text>
+              {unifiedNotices.length > 0 && (
+                <View style={styles.popoverCountPill}>
+                  <Text style={styles.popoverCountText}>{unifiedNotices.length}</Text>
+                </View>
+              )}
+            </View>
+            <Pressable
+              onPress={() => setInfoPopoverOpen(false)}
+              style={styles.popoverCloseBtn}
+              hitSlop={8}
+            >
+              <X size={13} color={LIQUID_COLORS.inkMuted} />
+            </Pressable>
+          </View>
+          <ScrollView style={styles.popoverScroll} showsVerticalScrollIndicator>
+            {unifiedNotices.map((n, idx) => (
+              <View
+                key={`${n.source}-${n.timestampMs ?? idx}-${idx}`}
+                style={[
+                  styles.noticeCard,
+                  n.priority === 'high' ? styles.noticeCardHigh : styles.noticeCardNormal,
+                ]}
+              >
+                <View style={styles.noticeMetaRow}>
+                  <Text
+                    style={[
+                      styles.noticeSource,
+                      n.priority === 'high' && { color: LIQUID_COLORS.danger },
+                    ]}
+                  >
+                    {n.source}
+                  </Text>
+                  {n.timestampMs && (
+                    <Text style={styles.noticeTime}>
+                      {formatClockTime(n.timestampMs)}
+                    </Text>
+                  )}
+                </View>
+                {n.title && n.title !== n.text && (
+                  <Text style={styles.noticeTitle}>{n.title}</Text>
+                )}
+                <Text style={styles.noticeBody}>{n.text}</Text>
+                {n.url && (
+                  <Pressable
+                    onPress={() => void Linking.openURL(n.url!)}
+                    style={styles.noticeLinkRow}
+                  >
+                    <Text style={styles.noticeLinkText}>Dettagli</Text>
+                    <ExternalLink size={11} color={LIQUID_COLORS.accent} />
+                  </Pressable>
+                )}
+              </View>
+            ))}
+            {viaggiatrenoUrl && (
+              <Pressable
+                onPress={() => void Linking.openURL(viaggiatrenoUrl)}
+                style={styles.vtFullBtn}
+              >
+                <Text style={styles.vtFullBtnText}>Apri scheda ufficiale su ViaggiaTreno</Text>
+                <ExternalLink size={14} color={LIQUID_COLORS.danger} />
+              </Pressable>
+            )}
+          </ScrollView>
+        </View>
+      )}
+
+      {/* Browser-identical Floating Liquid Glass Bottom Action Bar */}
+      <View style={styles.floatingBar} pointerEvents="box-none">
+        {canFitRoute ? (
+          <Pressable
+            onPress={() => {
+              if (onFitRoute) onFitRoute();
+              else onCenterVehicle?.(vehicle);
+            }}
+            style={[
+              styles.inquadraPill,
+              liquidStyles.floatingIsland,
+              compactActions && styles.inquadraPillCompact,
+            ]}
+            accessibilityLabel="Inquadra linea"
+          >
+            <LiquidGlassBackdrop variant="floating" borderRadius={999} />
+            <Maximize2 size={16} color={LIQUID_COLORS.accent} />
+            {!compactActions && <Text style={styles.inquadraText}>Inquadra</Text>}
+          </Pressable>
+        ) : (
+          <View />
+        )}
+
+        <View style={[styles.trailingIsland, liquidStyles.floatingIsland]}>
+          <LiquidGlassBackdrop variant="floating" borderRadius={999} />
+          {(unifiedNotices.length > 0 || viaggiatrenoUrl) &&
+            (unifiedNotices.length === 0 && viaggiatrenoUrl ? (
+              <Pressable
+                onPress={() => void Linking.openURL(viaggiatrenoUrl)}
+                style={styles.trailingBtn}
+                accessibilityLabel="Apri info treno su ViaggiaTreno"
+              >
+                <Info
+                  size={17}
+                  color={
+                    isProblem ? LIQUID_COLORS.danger : LIQUID_COLORS.success
+                  }
+                />
+              </Pressable>
+            ) : (
+              <Pressable
+                onPress={() => setInfoPopoverOpen((o) => !o)}
+                style={[
+                  styles.trailingBtn,
+                  infoPopoverOpen && styles.trailingBtnActiveDanger,
+                ]}
+                accessibilityLabel={`Avvisi e infomobilità (${unifiedNotices.length})`}
+              >
+                <Info
+                  size={17}
+                  color={infoPopoverOpen ? '#FFFFFF' : LIQUID_COLORS.danger}
+                />
+                {unifiedNotices.length > 0 && (
+                  <View
+                    style={[
+                      styles.infoBadge,
+                      infoPopoverOpen && { backgroundColor: '#FFFFFF' },
+                    ]}
+                  >
+                    <Text
+                      style={[
+                        styles.infoBadgeText,
+                        infoPopoverOpen && { color: LIQUID_COLORS.danger },
+                      ]}
+                    >
+                      {unifiedNotices.length > 9 ? '9+' : unifiedNotices.length}
+                    </Text>
+                  </View>
+                )}
+              </Pressable>
+            ))}
+
+          <Pressable
+            onPress={handleShare}
+            style={styles.trailingBtn}
+            accessibilityLabel="Condividi posizione"
+          >
+            <Share2 size={16} color={LIQUID_COLORS.inkSecondary} />
+          </Pressable>
+        </View>
+      </View>
+    </>
+  );
+
   return (
     <DraggableBottomSheet
       visible={Boolean(vehicle)}
       initialSnap="half"
       onClose={onClose}
       header={headerNode}
+      floatingFooter={floatingFooterNode}
     >
+      {({ bottomPadding }) => (
       <View style={styles.sheetInner}>
         <ScrollView
           style={styles.bodyScroll}
-          contentContainerStyle={styles.bodyContent}
+          contentContainerStyle={[styles.bodyContent, { paddingBottom: bottomPadding }]}
           showsVerticalScrollIndicator
           onScroll={handleScroll}
           scrollEventThrottle={16}
@@ -816,163 +978,8 @@ export const VehicleDetailSheet = React.memo(function VehicleDetailSheet({
             </View>
           )}
         </ScrollView>
-
-        {/* Browser-identical Floating Liquid Glass Infomobility & Smart Caring Popover */}
-        {infoPopoverOpen && (unifiedNotices.length > 0 || viaggiatrenoUrl) && (
-          <View style={styles.infoPopover}>
-            <LiquidGlassBackdrop variant="sheet" borderRadius={22} />
-            <View style={styles.popoverHeader}>
-              <View style={styles.popoverTitleRow}>
-                <Bell size={14} color={LIQUID_COLORS.danger} />
-                <Text style={styles.popoverTitle}>INFOMOBILITÀ E AVVISI</Text>
-                {unifiedNotices.length > 0 && (
-                  <View style={styles.popoverCountPill}>
-                    <Text style={styles.popoverCountText}>{unifiedNotices.length}</Text>
-                  </View>
-                )}
-              </View>
-              <Pressable
-                onPress={() => setInfoPopoverOpen(false)}
-                style={styles.popoverCloseBtn}
-                hitSlop={8}
-              >
-                <X size={13} color={LIQUID_COLORS.inkMuted} />
-              </Pressable>
-            </View>
-            <ScrollView style={styles.popoverScroll} showsVerticalScrollIndicator>
-              {unifiedNotices.map((n, idx) => (
-                <View
-                  key={`${n.source}-${n.timestampMs ?? idx}-${idx}`}
-                  style={[
-                    styles.noticeCard,
-                    n.priority === 'high' ? styles.noticeCardHigh : styles.noticeCardNormal,
-                  ]}
-                >
-                  <View style={styles.noticeMetaRow}>
-                    <Text
-                      style={[
-                        styles.noticeSource,
-                        n.priority === 'high' && { color: LIQUID_COLORS.danger },
-                      ]}
-                    >
-                      {n.source}
-                    </Text>
-                    {n.timestampMs && (
-                      <Text style={styles.noticeTime}>
-                        {formatClockTime(n.timestampMs)}
-                      </Text>
-                    )}
-                  </View>
-                  {n.title && n.title !== n.text && (
-                    <Text style={styles.noticeTitle}>{n.title}</Text>
-                  )}
-                  <Text style={styles.noticeBody}>{n.text}</Text>
-                  {n.url && (
-                    <Pressable
-                      onPress={() => void Linking.openURL(n.url!)}
-                      style={styles.noticeLinkRow}
-                    >
-                      <Text style={styles.noticeLinkText}>Dettagli</Text>
-                      <ExternalLink size={11} color={LIQUID_COLORS.accent} />
-                    </Pressable>
-                  )}
-                </View>
-              ))}
-              {viaggiatrenoUrl && (
-                <Pressable
-                  onPress={() => void Linking.openURL(viaggiatrenoUrl)}
-                  style={styles.vtFullBtn}
-                >
-                  <Text style={styles.vtFullBtnText}>Apri scheda ufficiale su ViaggiaTreno</Text>
-                  <ExternalLink size={14} color={LIQUID_COLORS.danger} />
-                </Pressable>
-              )}
-            </ScrollView>
-          </View>
-        )}
-
-        {/* Browser-identical Floating Liquid Glass Bottom Action Bar */}
-        <View style={styles.floatingBar} pointerEvents="box-none">
-          {canFitRoute ? (
-            <Pressable
-              onPress={() => {
-                if (onFitRoute) onFitRoute();
-                else onCenterVehicle?.(vehicle);
-              }}
-              style={[
-                styles.inquadraPill,
-                liquidStyles.floatingIsland,
-                compactActions && styles.inquadraPillCompact,
-              ]}
-              accessibilityLabel="Inquadra linea"
-            >
-              <LiquidGlassBackdrop variant="floating" borderRadius={999} />
-              <Maximize2 size={16} color={LIQUID_COLORS.accent} />
-              {!compactActions && <Text style={styles.inquadraText}>Inquadra</Text>}
-            </Pressable>
-          ) : (
-            <View />
-          )}
-
-          <View style={[styles.trailingIsland, liquidStyles.floatingIsland]}>
-            <LiquidGlassBackdrop variant="floating" borderRadius={999} />
-            {(unifiedNotices.length > 0 || viaggiatrenoUrl) &&
-              (unifiedNotices.length === 0 && viaggiatrenoUrl ? (
-                <Pressable
-                  onPress={() => void Linking.openURL(viaggiatrenoUrl)}
-                  style={styles.trailingBtn}
-                  accessibilityLabel="Apri info treno su ViaggiaTreno"
-                >
-                  <Info
-                    size={17}
-                    color={
-                      isProblem ? LIQUID_COLORS.danger : LIQUID_COLORS.success
-                    }
-                  />
-                </Pressable>
-              ) : (
-                <Pressable
-                  onPress={() => setInfoPopoverOpen((o) => !o)}
-                  style={[
-                    styles.trailingBtn,
-                    infoPopoverOpen && styles.trailingBtnActiveDanger,
-                  ]}
-                  accessibilityLabel={`Avvisi e infomobilità (${unifiedNotices.length})`}
-                >
-                  <Info
-                    size={17}
-                    color={infoPopoverOpen ? '#FFFFFF' : LIQUID_COLORS.danger}
-                  />
-                  {unifiedNotices.length > 0 && (
-                    <View
-                      style={[
-                        styles.infoBadge,
-                        infoPopoverOpen && { backgroundColor: '#FFFFFF' },
-                      ]}
-                    >
-                      <Text
-                        style={[
-                          styles.infoBadgeText,
-                          infoPopoverOpen && { color: LIQUID_COLORS.danger },
-                        ]}
-                      >
-                        {unifiedNotices.length > 9 ? '9+' : unifiedNotices.length}
-                      </Text>
-                    </View>
-                  )}
-                </Pressable>
-              ))}
-
-            <Pressable
-              onPress={handleShare}
-              style={styles.trailingBtn}
-              accessibilityLabel="Condividi posizione"
-            >
-              <Share2 size={16} color={LIQUID_COLORS.inkSecondary} />
-            </Pressable>
-          </View>
-        </View>
       </View>
+      )}
     </DraggableBottomSheet>
   );
 });

@@ -34,7 +34,12 @@ interface DraggableBottomSheetProps {
    * scrolling inside `children` ("sotto route") never drags the sheet.
    */
   header: React.ReactNode;
-  children?: React.ReactNode;
+  /**
+   * Optional floating action bar / popover kept pinned to the visible bottom edge
+   * of the screen on the native UI thread regardless of sheet drag position.
+   */
+  floatingFooter?: React.ReactNode;
+  children?: React.ReactNode | ((ctx: { bottomPadding: number }) => React.ReactNode);
 }
 
 export function DraggableBottomSheet({
@@ -43,6 +48,7 @@ export function DraggableBottomSheet({
   forcedSnap = null,
   onClose,
   header,
+  floatingFooter,
   children,
 }: DraggableBottomSheetProps) {
   const [windowH, setWindowH] = useState(() => Dimensions.get('window').height);
@@ -173,9 +179,24 @@ export function DraggableBottomSheet({
     [animateToOffset, offsetForSnap, resolveNextSnap, snaps.full, translateYAnim],
   );
 
+  const currentBottomPad = offsetForSnap(currentSnap);
+  const peekOffset = offsetForSnap('peek');
+  const footerTranslateY = useMemo(
+    () =>
+      translateYAnim.interpolate({
+        inputRange: [0, Math.max(1, peekOffset), snaps.full + 40],
+        outputRange: [0, -Math.max(1, peekOffset), -Math.max(1, peekOffset)],
+        extrapolate: 'clamp',
+      }),
+    [peekOffset, snaps.full, translateYAnim],
+  );
+
   if (!visible) return null;
 
-  const currentBottomPad = offsetForSnap(currentSnap);
+  const renderedChildren =
+    typeof children === 'function'
+      ? children({ bottomPadding: currentBottomPad + (floatingFooter ? 86 : 24) })
+      : children;
 
   return (
     <Animated.View
@@ -212,8 +233,21 @@ export function DraggableBottomSheet({
         <View style={styles.headerWrap}>{header}</View>
       </View>
 
-      {/* Route / Arrivals / Body below header: scrolls independently within visible region */}
-      <View style={[styles.bodyWrap, { paddingBottom: currentBottomPad }]}>{children}</View>
+      {/* Full-height body: never clipped during upward drag so stops/content underneath show immediately */}
+      <View style={styles.bodyWrap}>{renderedChildren}</View>
+
+      {/* Pinned floating bar anchored to the bottom of the screen on the UI thread */}
+      {floatingFooter && (
+        <Animated.View
+          pointerEvents="box-none"
+          style={[
+            styles.floatingFooterWrap,
+            { transform: [{ translateY: footerTranslateY }] },
+          ]}
+        >
+          {floatingFooter}
+        </Animated.View>
+      )}
     </Animated.View>
   );
 }
@@ -250,5 +284,12 @@ const styles = StyleSheet.create({
   bodyWrap: {
     flex: 1,
     minHeight: 0,
+  },
+  floatingFooterWrap: {
+    position: 'absolute',
+    left: 0,
+    right: 0,
+    bottom: 0,
+    zIndex: 30,
   },
 });
