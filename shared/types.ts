@@ -11,6 +11,15 @@ export interface SmartCaringNotice {
   timestampMs?: number;
 }
 
+export interface ServiceAlertNotice {
+  source: string;
+  title: string;
+  text: string;
+  url?: string;
+  timestampMs?: number;
+  priority?: 'high' | 'normal';
+}
+
 export interface VehicleMeta {
   operator?: string;
   city?: string;
@@ -196,6 +205,7 @@ export interface VehicleRouteDetails {
   anomalyType?: string;
   viaggiatrenoUrl?: string;
   smartCaringNotices?: SmartCaringNotice[];
+  serviceAlerts?: ServiceAlertNotice[];
   flightInfo?: AircraftFlightInfo;
   shipInfo?: ShipInfo;
   source: 'gtfs' | 'trail' | 'flight';

@@ -7,7 +7,6 @@ import {
   ChevronLeft,
   ChevronRight,
   ChevronUp,
-  Crosshair,
   ExternalLink,
   Info,
   Maximize2,
@@ -286,13 +285,13 @@ export function TelemetryCard({
   vehicle,
   route,
   routeLoading,
-  followSelected,
-  onToggleFollow,
+  followSelected: _followSelected,
+  onToggleFollow: _onToggleFollow,
   onFitRoute,
   onSelectStop,
   onSelectAirport,
-  isFavorite,
-  onToggleFavorite,
+  isFavorite: _isFavorite,
+  onToggleFavorite: _onToggleFavorite,
   onShare,
   onOpenLineTimetable,
   onBackToStop,
@@ -303,11 +302,47 @@ export function TelemetryCard({
   const feedId = vehicle.meta?.source || vehicle.id.split(':')[0] || undefined;
   const scrollBodyRef = useRef<HTMLDivElement | null>(null);
   const compactActions = useScrollCompact(scrollBodyRef);
-  const [smartCaringOpen, setSmartCaringOpen] = useState(false);
+  const [infoPopoverOpen, setInfoPopoverOpen] = useState(false);
   const viaggiatrenoUrl = route?.viaggiatrenoUrl ?? vehicle.meta?.viaggiatrenoUrl;
+  const unifiedNotices = (() => {
+    const list: Array<{
+      source: string;
+      title?: string;
+      text: string;
+      url?: string;
+      timestampMs?: number;
+      priority?: 'high' | 'normal';
+    }> = [];
+    const seen = new Set<string>();
+    for (const sc of route?.smartCaringNotices ?? vehicle.meta?.smartCaringNotices ?? []) {
+      const k = sc.text.trim().toLowerCase();
+      if (!k || seen.has(k)) continue;
+      seen.add(k);
+      list.push({
+        source: 'Smart Caring',
+        text: sc.text,
+        timestampMs: sc.timestampMs,
+        priority: 'high',
+      });
+    }
+    for (const al of route?.serviceAlerts ?? []) {
+      const k = `${al.title}|${al.text}`.trim().toLowerCase();
+      if (!k || seen.has(k)) continue;
+      seen.add(k);
+      list.push({
+        source: al.source,
+        title: al.title,
+        text: al.text,
+        url: al.url,
+        timestampMs: al.timestampMs,
+        priority: al.priority,
+      });
+    }
+    return list;
+  })();
 
   useEffect(() => {
-    setSmartCaringOpen(false);
+    setInfoPopoverOpen(false);
   }, [vehicle.id]);
 
   const handleStopClick = (stop: RouteStopInfo) => {
@@ -599,7 +634,7 @@ export function TelemetryCard({
                       </span>
                     </div>
 
-                    {/* Clean 2-tier hierarchy: (1) status/location line, (2) action pills */}
+                    {/* Clean 1-line status/location metadata row */}
                     {(() => {
                       const anomalyType = route.anomalyType ?? vehicle.meta?.anomalyType;
                       const officialNotice = route.officialNotice ?? vehicle.meta?.officialNotice;
@@ -607,107 +642,46 @@ export function TelemetryCard({
                         route.lastDetectedStopName ?? vehicle.meta?.lastDetectedStopName;
                       const lastDetectedTimeMs =
                         route.lastDetectedTimeMs ?? vehicle.meta?.lastDetectedTimeMs;
-                      const smartCaringNotices =
-                        route.smartCaringNotices ?? vehicle.meta?.smartCaringNotices ?? [];
                       const hasMetaLine = Boolean(
                         anomalyType ||
                           (lastDetectedStopName && !isCompletedTrip) ||
                           (officialNotice && !anomalyType),
                       );
-                      const hasActionRow = smartCaringNotices.length > 0;
-                      if (!hasMetaLine && !hasActionRow) return null;
+                      if (!hasMetaLine) return null;
 
                       return (
-                        <div className="mt-2.5 space-y-2">
-                          {hasMetaLine && (
-                            <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-[11.5px] leading-tight">
-                              {anomalyType && (
-                                <span className="inline-flex items-center gap-1 font-semibold text-[#B91C1C]">
-                                  <span className="h-1.5 w-1.5 rounded-full bg-[#DC2626]" />
-                                  {anomalyType}
-                                </span>
-                              )}
-                              {anomalyType && lastDetectedStopName && !isCompletedTrip && (
-                                <span className="text-neutral-300">·</span>
-                              )}
-                              {lastDetectedStopName && !isCompletedTrip && (
-                                <span
-                                  className="inline-flex items-center gap-1 text-[#636366]"
-                                  title={
-                                    lastDetectedTimeMs
-                                      ? `Rilevato alle ${formatClockTime(lastDetectedTimeMs)}`
-                                      : undefined
-                                  }
-                                >
-                                  <span>Ultima boa:</span>
-                                  <span className="font-semibold text-[#1D1D1F]">
-                                    {lastDetectedStopName}
-                                  </span>
-                                  {lastDetectedTimeMs && (
-                                    <span className="tnum text-[#8E8E93]">
-                                      ({formatClockTime(lastDetectedTimeMs)})
-                                    </span>
-                                  )}
-                                </span>
-                              )}
-                              {officialNotice && !anomalyType && (
-                                <span className="font-medium text-amber-800">{officialNotice}</span>
-                              )}
-                            </div>
+                        <div className="mt-2 flex flex-wrap items-center gap-x-2 gap-y-1 text-[11.5px] leading-tight">
+                          {anomalyType && (
+                            <span className="inline-flex items-center gap-1 font-semibold text-[#B91C1C]">
+                              <span className="h-1.5 w-1.5 rounded-full bg-[#DC2626]" />
+                              {anomalyType}
+                            </span>
                           )}
-
-                          {hasActionRow && (
-                            <div className="flex flex-wrap items-center gap-1.5 text-[11.5px]">
-                              <button
-                                type="button"
-                                onClick={() => setSmartCaringOpen((o) => !o)}
-                                aria-expanded={smartCaringOpen}
-                                className="inline-flex h-7 items-center gap-1.5 rounded-full bg-[#B91C1C] px-2.5 font-semibold text-white shadow-xs transition hover:bg-[#991B1B] active:scale-95 cursor-pointer"
-                              >
-                                <Bell className="h-3 w-3 shrink-0" />
-                                <span>Smart Caring</span>
-                                <span className="rounded-full bg-white/25 px-1.5 text-[10px] font-bold leading-tight tnum">
-                                  {smartCaringNotices.length}
-                                </span>
-                              </button>
-                            </div>
+                          {anomalyType && lastDetectedStopName && !isCompletedTrip && (
+                            <span className="text-neutral-300">·</span>
                           )}
-
-                          {smartCaringOpen && smartCaringNotices.length > 0 && (
-                            <div className="liquid-glass-card rounded-2xl border border-rose-200/70 bg-white/92 backdrop-blur-xl p-3 text-[12px] text-[#1D1D1F] shadow-md space-y-2">
-                              <div className="flex items-center justify-between gap-2">
-                                <span className="inline-flex items-center gap-1.5 text-[11px] font-bold uppercase tracking-wide text-[#B91C1C]">
-                                  <Bell className="h-3 w-3" />
-                                  Avvisi Smart Caring
+                          {lastDetectedStopName && !isCompletedTrip && (
+                            <span
+                              className="inline-flex items-center gap-1 text-[#636366]"
+                              title={
+                                lastDetectedTimeMs
+                                  ? `Rilevato alle ${formatClockTime(lastDetectedTimeMs)}`
+                                  : undefined
+                              }
+                            >
+                              <span>Ultima boa:</span>
+                              <span className="font-semibold text-[#1D1D1F]">
+                                {lastDetectedStopName}
+                              </span>
+                              {lastDetectedTimeMs && (
+                                <span className="tnum text-[#8E8E93]">
+                                  ({formatClockTime(lastDetectedTimeMs)})
                                 </span>
-                                <button
-                                  type="button"
-                                  onClick={() => setSmartCaringOpen(false)}
-                                  aria-label="Chiudi Smart Caring"
-                                  className="flex h-5 w-5 items-center justify-center rounded-full bg-black/[0.06] text-[#636366] hover:bg-black/[0.12] cursor-pointer"
-                                >
-                                  <X className="h-3 w-3" />
-                                </button>
-                              </div>
-                              <div className="space-y-1.5">
-                                {smartCaringNotices.map((n, idx) => (
-                                  <div
-                                    key={`${n.timestampMs ?? idx}-${idx}`}
-                                    className="rounded-xl bg-rose-50/70 px-2.5 py-2 leading-snug ring-1 ring-rose-100"
-                                  >
-                                    {n.timestampMs && (
-                                      <div className="mb-0.5 text-[10.5px] font-semibold text-[#B91C1C] tnum">
-                                        {new Date(n.timestampMs).toLocaleTimeString('it-IT', {
-                                          hour: '2-digit',
-                                          minute: '2-digit',
-                                        })}
-                                      </div>
-                                    )}
-                                    <p className="text-[#1D1D1F]">{n.text}</p>
-                                  </div>
-                                ))}
-                              </div>
-                            </div>
+                              )}
+                            </span>
+                          )}
+                          {officialNotice && !anomalyType && (
+                            <span className="font-medium text-amber-800">{officialNotice}</span>
                           )}
                         </div>
                       );
@@ -1204,6 +1178,90 @@ export function TelemetryCard({
         )}
         </div>
 
+        {/* Floating Liquid Glass Info & Infomobility Popover anchored above bottom toolbar */}
+        {infoPopoverOpen && (unifiedNotices.length > 0 || viaggiatrenoUrl) && (
+          <div className="pointer-events-auto absolute inset-x-3 bottom-[64px] z-30 max-h-[55%] overflow-y-auto rounded-2xl border border-black/[0.08] bg-white/95 backdrop-blur-2xl p-3.5 text-[12px] text-[#1D1D1F] shadow-[0_12px_36px_rgba(15,23,42,0.16)] space-y-2.5">
+            <div className="flex items-center justify-between gap-2">
+              <span className="inline-flex items-center gap-1.5 text-[11px] font-bold uppercase tracking-wide text-[#1D1D1F]">
+                <Bell className="h-3.5 w-3.5 text-[#B91C1C]" />
+                Infomobilità e avvisi
+                {unifiedNotices.length > 0 && (
+                  <span className="rounded-full bg-rose-100 px-1.5 py-0.5 text-[10px] font-bold text-[#B91C1C] tnum">
+                    {unifiedNotices.length}
+                  </span>
+                )}
+              </span>
+              <button
+                type="button"
+                onClick={() => setInfoPopoverOpen(false)}
+                aria-label="Chiudi avvisi"
+                className="flex h-6 w-6 items-center justify-center rounded-full bg-black/[0.06] text-[#636366] hover:bg-black/[0.12] cursor-pointer"
+              >
+                <X className="h-3.5 w-3.5" />
+              </button>
+            </div>
+
+            {unifiedNotices.length > 0 && (
+              <div className="space-y-1.5">
+                {unifiedNotices.map((n, idx) => (
+                  <div
+                    key={`${n.source}-${n.timestampMs ?? idx}-${idx}`}
+                    className={`rounded-xl px-2.5 py-2 leading-snug ring-1 ${
+                      n.priority === 'high'
+                        ? 'bg-rose-50/75 ring-rose-200/70'
+                        : 'bg-black/[0.03] ring-black/[0.05]'
+                    }`}
+                  >
+                    <div className="mb-0.5 flex items-center justify-between gap-2 text-[10.5px] font-semibold">
+                      <span
+                        className={
+                          n.priority === 'high' ? 'text-[#B91C1C]' : 'text-[#636366]'
+                        }
+                      >
+                        {n.source}
+                      </span>
+                      {n.timestampMs && (
+                        <span className="text-[#8E8E93] tnum">
+                          {new Date(n.timestampMs).toLocaleTimeString('it-IT', {
+                            hour: '2-digit',
+                            minute: '2-digit',
+                          })}
+                        </span>
+                      )}
+                    </div>
+                    {n.title && n.title !== n.text && (
+                      <div className="font-semibold text-[#1D1D1F]">{n.title}</div>
+                    )}
+                    <p className="text-[#3A3A3C]">{n.text}</p>
+                    {n.url && (
+                      <a
+                        href={n.url}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="mt-1 inline-flex items-center gap-1 text-[11px] font-semibold text-[#007AFF] hover:underline"
+                      >
+                        Dettagli <ExternalLink className="h-3 w-3" />
+                      </a>
+                    )}
+                  </div>
+                ))}
+              </div>
+            )}
+
+            {viaggiatrenoUrl && (
+              <a
+                href={viaggiatrenoUrl}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="flex w-full items-center justify-between gap-2 rounded-xl border border-black/[0.08] bg-black/[0.03] px-3 py-2 text-[12px] font-semibold text-[#1D1D1F] transition hover:bg-black/[0.06]"
+              >
+                <span>Apri scheda ufficiale su ViaggiaTreno</span>
+                <ExternalLink className="h-3.5 w-3.5 text-[#B91C1C]" />
+              </a>
+            )}
+          </div>
+        )}
+
         {/* Apple iOS 26 Floating Liquid Glass Action Bar */}
         <FloatingGlassToolbar
           compact={compactActions}
@@ -1229,35 +1287,46 @@ export function TelemetryCard({
           }
           trailing={
             <>
-              {viaggiatrenoUrl && (
-                <a
-                  href={viaggiatrenoUrl}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  title="Apri info treno su ViaggiaTreno"
-                  aria-label="Apri info treno su ViaggiaTreno"
-                  className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full text-[#B91C1C] transition hover:bg-rose-500/12 active:scale-95 cursor-pointer"
-                >
-                  <Info className="h-4 w-4" />
-                </a>
-              )}
-              <button
-                type="button"
-                onClick={onToggleFollow}
-                aria-pressed={followSelected}
-                aria-label={followSelected ? 'Smetti di seguire mezzo' : 'Segui mezzo'}
-                title={followSelected ? 'Seguendo mezzo (clicca per disattivare)' : 'Segui mezzo'}
-                className={`flex h-9 w-9 shrink-0 items-center justify-center rounded-full transition active:scale-95 cursor-pointer ${
-                  followSelected
-                    ? 'bg-[#007AFF] text-white shadow-xs'
-                    : 'text-[#3A3A3C] hover:bg-black/[0.06] hover:text-[#1D1D1F]'
-                }`}
-              >
-                <Crosshair className="h-4 w-4" />
-              </button>
+              {(unifiedNotices.length > 0 || viaggiatrenoUrl) &&
+                (unifiedNotices.length === 0 && viaggiatrenoUrl ? (
+                  <a
+                    href={viaggiatrenoUrl}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    title="Apri info treno su ViaggiaTreno"
+                    aria-label="Apri info treno su ViaggiaTreno"
+                    className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full text-[#B91C1C] transition hover:bg-rose-500/12 active:scale-95 cursor-pointer"
+                  >
+                    <Info className="h-4 w-4" />
+                  </a>
+                ) : (
+                  <button
+                    type="button"
+                    onClick={() => setInfoPopoverOpen((o) => !o)}
+                    aria-expanded={infoPopoverOpen}
+                    title={`Avvisi e infomobilità (${unifiedNotices.length})`}
+                    aria-label={`Avvisi e infomobilità (${unifiedNotices.length})`}
+                    className={`relative flex h-9 w-9 shrink-0 items-center justify-center rounded-full transition active:scale-95 cursor-pointer ${
+                      infoPopoverOpen
+                        ? 'bg-[#B91C1C] text-white shadow-xs'
+                        : 'text-[#B91C1C] hover:bg-rose-500/12'
+                    }`}
+                  >
+                    <Info className="h-4 w-4" />
+                    {unifiedNotices.length > 0 && (
+                      <span
+                        className={`absolute -right-0.5 -top-0.5 flex h-4 min-w-[16px] items-center justify-center rounded-full px-1 text-[10px] font-bold leading-none tnum shadow-xs ${
+                          infoPopoverOpen
+                            ? 'bg-white text-[#B91C1C]'
+                            : 'bg-[#DC2626] text-white'
+                        }`}
+                      >
+                        {unifiedNotices.length > 9 ? '9+' : unifiedNotices.length}
+                      </span>
+                    )}
+                  </button>
+                ))}
               <FloatingUtilityButtons
-                isFavorite={isFavorite}
-                onToggleFavorite={onToggleFavorite}
                 onShare={onShare}
                 coords={{ lat: vehicle.lat, lon: vehicle.lon }}
               />

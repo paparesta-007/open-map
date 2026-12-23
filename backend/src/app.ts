@@ -749,6 +749,34 @@ export async function createServerApp(options?: {
   });
 
   fastify.get<{
+    Querystring: {
+      feedId?: string;
+      line?: string;
+      operator?: string;
+      city?: string;
+      vehicleType?: string;
+    };
+  }>('/api/infomobility', async (req) => {
+    const validTypes = new Set(['aircraft', 'ship', 'train', 'metro', 'tram', 'bus']);
+    const vt = req.query.vehicleType?.trim();
+    const alerts = await routeService.getInfomobilityAlerts({
+      feedId: req.query.feedId?.trim() || undefined,
+      line: req.query.line?.trim() || undefined,
+      operator: req.query.operator?.trim() || undefined,
+      city: req.query.city?.trim() || undefined,
+      vehicleType: vt && validTypes.has(vt) ? (vt as any) : undefined,
+    });
+    return {
+      sources: routeService.getInfomobilitySources().map((s) => ({
+        id: s.id,
+        name: s.name,
+        format: s.format,
+      })),
+      alerts,
+    };
+  });
+
+  fastify.get<{
     Querystring: { q?: string };
   }>('/api/trains/search', async (req) => {
     const q = (req.query.q ?? '').trim();

@@ -5,7 +5,7 @@
   "type": "module",
   "scripts": {
     "dev": "tsx watch src/index.ts",
-    "build": "tsc && node -e \"const fs=require('fs'),p=require('path');fs.mkdirSync('dist/config/feeds',{recursive:true});for(const f of fs.readdirSync('src/config/feeds'))if(f.endsWith('.json'))fs.copyFileSync(p.join('src/config/feeds',f),p.join('dist/config/feeds',f));\"",
+    "build": "tsc && node -e \"const fs=require('fs'),p=require('path');fs.mkdirSync('dist/config/feeds',{recursive:true});for(const f of fs.readdirSync('src/config/feeds'))if(f.endsWith('.json'))fs.copyFileSync(p.join('src/config/feeds',f),p.join('dist/config/feeds',f));if(fs.existsSync('src/config/infomobility.json'))fs.copyFileSync('src/config/infomobility.json','dist/config/infomobility.json');\"",
     "start": "node dist/index.js",
     "gtfs:batch": "node dist/scripts/nightlyGtfsBatch.js",
     "gtfs:batch:bun": "bun dist/scripts/nightlyGtfsBatch.js",

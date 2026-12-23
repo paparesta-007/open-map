@@ -55,6 +55,7 @@ import { GtfsSqliteStore } from './gtfsSqliteStore.js';
 import { RouteGeometryService } from './routeGeometryService.js';
 import { ShipEnrichmentService } from './shipEnrichmentService.js';
 import { ViaggiatrenoService, type ViaggiatrenoTrainHint } from './viaggiatrenoService.js';
+import { InfomobilityService, type InfomobilityQuery } from './infomobilityService.js';
 
 interface CachedTripUpdateEntry {
   tripId?: string;
@@ -880,6 +881,7 @@ export class RouteService {
   private readonly shipEnrichment: ShipEnrichmentService;
   private readonly routeGeometry: RouteGeometryService;
   private readonly viaggiatreno: ViaggiatrenoService;
+  private readonly infomobility: InfomobilityService;
   private readonly diskCache: GtfsDiskCache;
   private readonly sqliteStore: GtfsSqliteStore;
   private readonly allowViaggiatreno: boolean;
@@ -913,6 +915,7 @@ export class RouteService {
     this.shipEnrichment = options?.shipEnrichment ?? new ShipEnrichmentService();
     this.routeGeometry = options?.routeGeometry ?? new RouteGeometryService();
     this.viaggiatreno = options?.viaggiatreno ?? new ViaggiatrenoService();
+    this.infomobility = new InfomobilityService();
     const sqliteEnabled = process.env.GTFS_SQLITE_ENABLED !== 'false' && !process.env.VITEST;
     this.diskCache =
       options?.diskCache ?? new GtfsDiskCache({ ramBucketCacheEnabled: !sqliteEnabled });
@@ -922,6 +925,14 @@ export class RouteService {
     this.allowViaggiatreno = Boolean(options?.viaggiatreno) || !process.env.VITEST;
     this.allowNetworkGeometry = Boolean(options?.routeGeometry) || !process.env.VITEST;
     this.registerFeeds(feeds);
+  }
+
+  getInfomobilitySources() {
+    return this.infomobility.getSources();
+  }
+
+  async getInfomobilityAlerts(query: InfomobilityQuery, limit = 6) {
+    return this.infomobility.getAlertsForService(query, limit);
   }
 
   /**
@@ -1900,6 +1911,21 @@ export class RouteService {
       },
     };
 
+    const serviceAlerts = await raceWithTimeout(
+      this.infomobility.getAlertsForService(
+        {
+          feedId,
+          line: lineLabel,
+          operator: cfg.operator,
+          city: cfg.city,
+          vehicleType: resolvedType,
+        },
+        5,
+      ),
+      800,
+      [],
+    );
+
     const route: VehicleRouteDetails = {
       vehicleId: syntheticId,
       routeShortName: lineLabel,
@@ -1921,6 +1947,7 @@ export class RouteService {
       anomalyType: vtStatus?.anomalyType,
       viaggiatrenoUrl: vtStatus?.viaggiatrenoUrl,
       smartCaringNotices: vtStatus?.smartCaringNotices,
+      serviceAlerts: serviceAlerts.length > 0 ? serviceAlerts : undefined,
       source: 'gtfs',
     };
 
@@ -8607,6 +8634,21 @@ export class RouteService {
       destination = parts.length > 1 ? parts[parts.length - 1] : routeMeta.longName;
     }
 
+    const serviceAlerts1 = await raceWithTimeout(
+      this.infomobility.getAlertsForService(
+        {
+          feedId,
+          line: routeMeta?.shortName || vehicle.meta?.routeId || vehicle.callsign,
+          operator: vehicle.meta?.operator,
+          city: vehicle.meta?.city,
+          vehicleType: vehicle.type,
+        },
+        5,
+      ),
+      800,
+      [],
+    );
+
     return {
       vehicleId: vehicle.id,
       routeShortName: routeMeta?.shortName || vehicle.meta?.routeId,
@@ -8626,6 +8668,7 @@ export class RouteService {
       anomalyType: vtStatus1?.anomalyType,
       viaggiatrenoUrl: vtStatus1?.viaggiatrenoUrl,
       smartCaringNotices: vtStatus1?.smartCaringNotices,
+      serviceAlerts: serviceAlerts1.length > 0 ? serviceAlerts1 : undefined,
       source: shape.length > 0 || allStops.length > 0 || Boolean(destination) ? 'gtfs' : 'trail',
     };
   }
@@ -8950,6 +8993,21 @@ export class RouteService {
       destination = parts.length > 1 ? parts[parts.length - 1] : routeMeta.longName;
     }
 
+    const serviceAlerts2 = await raceWithTimeout(
+      this.infomobility.getAlertsForService(
+        {
+          feedId,
+          line: routeMeta?.shortName || vehicle.meta?.routeId || vehicle.callsign,
+          operator: vehicle.meta?.operator || feedCfg?.operator,
+          city: vehicle.meta?.city || feedCfg?.city,
+          vehicleType: vehicle.type,
+        },
+        5,
+      ),
+      800,
+      [],
+    );
+
     return {
       vehicleId: vehicle.id,
       routeShortName: routeMeta?.shortName || vehicle.meta?.routeId,
@@ -8969,6 +9027,7 @@ export class RouteService {
       anomalyType: vtStatus2?.anomalyType,
       viaggiatrenoUrl: vtStatus2?.viaggiatrenoUrl,
       smartCaringNotices: vtStatus2?.smartCaringNotices,
+      serviceAlerts: serviceAlerts2.length > 0 ? serviceAlerts2 : undefined,
       source: shape.length > 0 || allStops.length > 0 || Boolean(destination) ? 'gtfs' : 'trail',
     };
   }
