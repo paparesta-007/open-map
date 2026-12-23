@@ -1,14 +1,23 @@
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   ActivityIndicator,
   FlatList,
   Image,
+  LayoutAnimation,
+  Platform,
   Pressable,
   ScrollView,
   StyleSheet,
   Text,
+  UIManager,
   View,
+  type NativeScrollEvent,
+  type NativeSyntheticEvent,
 } from 'react-native';
+
+if (Platform.OS === 'android') {
+  UIManager.setLayoutAnimationEnabledExperimental?.(true);
+}
 import { RefreshCw, Send, Star, X } from 'lucide-react-native';
 import {
   formatClockTime,
@@ -63,6 +72,8 @@ export const StopArrivalsSheet = React.memo(function StopArrivalsSheet({
   const [loading, setLoading] = useState(false);
   const [lineFilter, setLineFilter] = useState<string | null>(null);
   const [includeSiblings, setIncludeSiblings] = useState(false);
+  const [compactActions, setCompactActions] = useState(false);
+  const compactRef = useRef(false);
 
   const selectionKey = selection ? `${selection.feedId ?? ''}:${selection.stopId}` : '';
 
@@ -91,7 +102,19 @@ export const StopArrivalsSheet = React.memo(function StopArrivalsSheet({
     setLineFilter(null);
     setIncludeSiblings(false);
     setData(null);
+    setCompactActions(false);
+    compactRef.current = false;
   }, [selectionKey]);
+
+  const handleScroll = useCallback((e: NativeSyntheticEvent<NativeScrollEvent>) => {
+    const nextTop = e.nativeEvent.contentOffset.y;
+    const nextCompact = nextTop > 8;
+    if (nextCompact !== compactRef.current) {
+      compactRef.current = nextCompact;
+      LayoutAnimation.configureNext(LayoutAnimation.Presets.easeInEaseOut);
+      setCompactActions(nextCompact);
+    }
+  }, []);
 
   useEffect(() => {
     if (!selectionKey) return;
@@ -382,10 +405,11 @@ export const StopArrivalsSheet = React.memo(function StopArrivalsSheet({
     <View style={styles.floatingBar} pointerEvents="box-none">
       <Pressable
         onPress={() => onNavigateToStop(selection)}
-        style={styles.vaiFloatingPill}
+        style={[styles.vaiFloatingPill, compactActions && styles.vaiFloatingPillCompact]}
+        accessibilityLabel="Vai alla fermata"
       >
         <Send size={14} color="#FFFFFF" />
-        <Text style={styles.vaiPillText}>Vai</Text>
+        {!compactActions && <Text style={styles.vaiPillText}>Vai</Text>}
       </Pressable>
       <Pressable
         onPress={onToggleFavorite}
@@ -433,6 +457,8 @@ export const StopArrivalsSheet = React.memo(function StopArrivalsSheet({
             keyExtractor={(item, idx) => `${item.tripId || item.line}-${idx}`}
             style={styles.scroll}
             contentContainerStyle={[styles.listContent, { paddingBottom: bottomPadding }]}
+            onScroll={handleScroll}
+            scrollEventThrottle={16}
             initialNumToRender={14}
             maxToRenderPerBatch={14}
             windowSize={5}
@@ -516,6 +542,11 @@ const styles = StyleSheet.create({
     shadowRadius: 10,
     shadowOffset: { width: 0, height: 4 },
     elevation: 6,
+  },
+  vaiFloatingPillCompact: {
+    width: 44,
+    paddingHorizontal: 0,
+    justifyContent: 'center',
   },
   favFloatingBtn: {
     width: 44,

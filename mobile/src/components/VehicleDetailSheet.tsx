@@ -2,12 +2,15 @@ import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   ActivityIndicator,
   Image,
+  LayoutAnimation,
   Linking,
+  Platform,
   Pressable,
   ScrollView,
   Share,
   StyleSheet,
   Text,
+  UIManager,
   View,
   type NativeScrollEvent,
   type NativeSyntheticEvent,
@@ -22,12 +25,17 @@ import {
   ExternalLink,
   Info,
   Maximize2,
+  MoreHorizontal,
   Plane,
   Share2,
   Ship,
   TrainFront,
   X,
 } from 'lucide-react-native';
+
+if (Platform.OS === 'android') {
+  UIManager.setLayoutAnimationEnabledExperimental?.(true);
+}
 import {
   CATEGORY_THEMES,
   formatClockTime,
@@ -205,19 +213,17 @@ export const VehicleDetailSheet = React.memo(function VehicleDetailSheet({
   const [showAllPrevious, setShowAllPrevious] = useState(false);
   const [infoPopoverOpen, setInfoPopoverOpen] = useState(false);
   const [compactActions, setCompactActions] = useState(false);
+  const [actionsExpanded, setActionsExpanded] = useState(false);
   const [nowMs, setNowMs] = useState(() => Date.now());
 
   const compactRef = useRef(false);
-  const anchorTopRef = useRef(0);
-  const prevTopRef = useRef(0);
 
   useEffect(() => {
     setShowAllPrevious(false);
     setInfoPopoverOpen(false);
     setCompactActions(false);
+    setActionsExpanded(false);
     compactRef.current = false;
-    anchorTopRef.current = 0;
-    prevTopRef.current = 0;
   }, [vehicle?.id]);
 
   const vehiclePresent = Boolean(vehicle);
@@ -229,29 +235,12 @@ export const VehicleDetailSheet = React.memo(function VehicleDetailSheet({
 
   const handleScroll = (e: NativeSyntheticEvent<NativeScrollEvent>) => {
     const nextTop = e.nativeEvent.contentOffset.y;
-    const step = nextTop - prevTopRef.current;
-    if (
-      (step > 0 && nextTop < anchorTopRef.current) ||
-      (step < 0 && nextTop > anchorTopRef.current)
-    ) {
-      anchorTopRef.current = prevTopRef.current;
-    }
-    prevTopRef.current = nextTop;
-
-    let nextCompact = compactRef.current;
-    if (nextTop <= 18) {
-      nextCompact = false;
-      anchorTopRef.current = nextTop;
-    } else if (nextTop - anchorTopRef.current > 10 && nextTop > 36) {
-      nextCompact = true;
-    } else if (nextTop - anchorTopRef.current < -14) {
-      nextCompact = false;
-    }
-
+    const nextCompact = nextTop > 8;
     if (nextCompact !== compactRef.current) {
       compactRef.current = nextCompact;
-      anchorTopRef.current = nextTop;
+      LayoutAnimation.configureNext(LayoutAnimation.Presets.easeInEaseOut);
       setCompactActions(nextCompact);
+      if (!nextCompact) setActionsExpanded(false);
     }
   };
 
@@ -405,6 +394,14 @@ export const VehicleDetailSheet = React.memo(function VehicleDetailSheet({
       ),
   );
   const officialNotice = isRedundantDelayNotice ? undefined : rawOfficialNotice;
+  const isNotDeparted = Boolean(
+    (officialNotice && /non\s+partito/i.test(officialNotice)) ||
+      (anomalyType && /non\s+partito/i.test(anomalyType)),
+  );
+  const visibleAnomalyType =
+    anomalyType && !/non\s+partito/i.test(anomalyType) ? anomalyType : undefined;
+  const visibleOfficialNotice =
+    officialNotice && !/non\s+partito/i.test(officialNotice) ? officialNotice : undefined;
   const lastDetectedStopName =
     route?.lastDetectedStopName ?? vehicle.meta?.lastDetectedStopName;
   const lastDetectedTimeMs =
@@ -539,17 +536,24 @@ export const VehicleDetailSheet = React.memo(function VehicleDetailSheet({
           <Text numberOfLines={1} style={styles.directionValue}>
             {headerTitle}
           </Text>
+          {isNotDeparted && (
+            <View style={styles.notDepartedPill}>
+              <Text style={styles.notDepartedText}>Non partito</Text>
+            </View>
+          )}
         </View>
 
-        {(anomalyType || (lastDetectedStopName && !isCompletedTrip) || (officialNotice && !anomalyType)) && (
+        {(visibleAnomalyType ||
+          (lastDetectedStopName && !isCompletedTrip) ||
+          (visibleOfficialNotice && !visibleAnomalyType)) && (
           <View style={styles.metaStatusRow}>
-            {anomalyType && (
+            {visibleAnomalyType && (
               <View style={styles.anomalyInline}>
                 <View style={styles.anomalyDot} />
-                <Text style={styles.anomalyText}>{anomalyType}</Text>
+                <Text style={styles.anomalyText}>{visibleAnomalyType}</Text>
               </View>
             )}
-            {anomalyType && lastDetectedStopName && !isCompletedTrip && (
+            {visibleAnomalyType && lastDetectedStopName && !isCompletedTrip && (
               <Text style={styles.metaSep}>·</Text>
             )}
             {lastDetectedStopName && !isCompletedTrip && (
@@ -559,9 +563,9 @@ export const VehicleDetailSheet = React.memo(function VehicleDetailSheet({
                 {lastDetectedTimeMs ? ` (${formatClockTime(lastDetectedTimeMs)})` : ''}
               </Text>
             )}
-            {officialNotice && !anomalyType && (
+            {visibleOfficialNotice && !visibleAnomalyType && (
               <Text numberOfLines={1} style={styles.officialNoticeText}>
-                {officialNotice}
+                {visibleOfficialNotice}
               </Text>
             )}
           </View>
@@ -669,62 +673,90 @@ export const VehicleDetailSheet = React.memo(function VehicleDetailSheet({
           <View />
         )}
 
-        <View style={[styles.trailingIsland, liquidStyles.floatingIsland]}>
+        <View
+          style={[
+            styles.trailingIsland,
+            liquidStyles.floatingIsland,
+            compactActions && !actionsExpanded && styles.trailingIslandCompact,
+          ]}
+        >
           <LiquidGlassBackdrop variant="floating" borderRadius={999} />
-          {(unifiedNotices.length > 0 || viaggiatrenoUrl) &&
-            (unifiedNotices.length === 0 && viaggiatrenoUrl ? (
-              <Pressable
-                onPress={() => void Linking.openURL(viaggiatrenoUrl)}
-                style={styles.trailingBtn}
-                accessibilityLabel="Apri info treno su ViaggiaTreno"
-              >
-                <Info
-                  size={17}
-                  color={
-                    isProblem ? LIQUID_COLORS.danger : LIQUID_COLORS.success
-                  }
-                />
-              </Pressable>
-            ) : (
-              <Pressable
-                onPress={() => setInfoPopoverOpen((o) => !o)}
-                style={[
-                  styles.trailingBtn,
-                  infoPopoverOpen && styles.trailingBtnActiveDanger,
-                ]}
-                accessibilityLabel={`Avvisi e infomobilità (${unifiedNotices.length})`}
-              >
-                <Info
-                  size={17}
-                  color={infoPopoverOpen ? '#FFFFFF' : LIQUID_COLORS.danger}
-                />
-                {unifiedNotices.length > 0 && (
-                  <View
-                    style={[
-                      styles.infoBadge,
-                      infoPopoverOpen && { backgroundColor: '#FFFFFF' },
-                    ]}
+          {compactActions && !actionsExpanded ? (
+            <Pressable
+              onPress={() => {
+                LayoutAnimation.configureNext(LayoutAnimation.Presets.easeInEaseOut);
+                setActionsExpanded(true);
+              }}
+              style={styles.trailingCompactBtn}
+              accessibilityLabel="Espandi azioni"
+            >
+              <MoreHorizontal size={18} color={LIQUID_COLORS.inkPrimary} />
+              {unifiedNotices.length > 0 && (
+                <View style={styles.infoBadge}>
+                  <Text style={styles.infoBadgeText}>
+                    {unifiedNotices.length > 9 ? '9+' : unifiedNotices.length}
+                  </Text>
+                </View>
+              )}
+            </Pressable>
+          ) : (
+            <>
+              {(unifiedNotices.length > 0 || viaggiatrenoUrl) &&
+                (unifiedNotices.length === 0 && viaggiatrenoUrl ? (
+                  <Pressable
+                    onPress={() => void Linking.openURL(viaggiatrenoUrl)}
+                    style={styles.trailingBtn}
+                    accessibilityLabel="Apri info treno su ViaggiaTreno"
                   >
-                    <Text
-                      style={[
-                        styles.infoBadgeText,
-                        infoPopoverOpen && { color: LIQUID_COLORS.danger },
-                      ]}
-                    >
-                      {unifiedNotices.length > 9 ? '9+' : unifiedNotices.length}
-                    </Text>
-                  </View>
-                )}
-              </Pressable>
-            ))}
+                    <Info
+                      size={17}
+                      color={
+                        isProblem ? LIQUID_COLORS.danger : LIQUID_COLORS.success
+                      }
+                    />
+                  </Pressable>
+                ) : (
+                  <Pressable
+                    onPress={() => setInfoPopoverOpen((o) => !o)}
+                    style={[
+                      styles.trailingBtn,
+                      infoPopoverOpen && styles.trailingBtnActiveDanger,
+                    ]}
+                    accessibilityLabel={`Avvisi e infomobilità (${unifiedNotices.length})`}
+                  >
+                    <Info
+                      size={17}
+                      color={infoPopoverOpen ? '#FFFFFF' : LIQUID_COLORS.danger}
+                    />
+                    {unifiedNotices.length > 0 && (
+                      <View
+                        style={[
+                          styles.infoBadge,
+                          infoPopoverOpen && { backgroundColor: '#FFFFFF' },
+                        ]}
+                      >
+                        <Text
+                          style={[
+                            styles.infoBadgeText,
+                            infoPopoverOpen && { color: LIQUID_COLORS.danger },
+                          ]}
+                        >
+                          {unifiedNotices.length > 9 ? '9+' : unifiedNotices.length}
+                        </Text>
+                      </View>
+                    )}
+                  </Pressable>
+                ))}
 
-          <Pressable
-            onPress={handleShare}
-            style={styles.trailingBtn}
-            accessibilityLabel="Condividi posizione"
-          >
-            <Share2 size={16} color={LIQUID_COLORS.inkSecondary} />
-          </Pressable>
+              <Pressable
+                onPress={handleShare}
+                style={styles.trailingBtn}
+                accessibilityLabel="Condividi posizione"
+              >
+                <Share2 size={16} color={LIQUID_COLORS.inkSecondary} />
+              </Pressable>
+            </>
+          )}
         </View>
       </View>
     </>
@@ -1090,6 +1122,19 @@ const styles = StyleSheet.create({
     color: LIQUID_COLORS.inkPrimary,
     flex: 1,
   },
+  notDepartedPill: {
+    borderRadius: 999,
+    backgroundColor: '#FFFBEB',
+    borderWidth: 1,
+    borderColor: '#FDE68A',
+    paddingHorizontal: 8,
+    paddingVertical: 2,
+  },
+  notDepartedText: {
+    fontSize: 11,
+    fontWeight: '700',
+    color: '#92400E',
+  },
   metaStatusRow: {
     flexDirection: 'row',
     alignItems: 'center',
@@ -1365,6 +1410,20 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     padding: 4,
     gap: 2,
+  },
+  trailingIslandCompact: {
+    padding: 0,
+    width: 44,
+    height: 44,
+    justifyContent: 'center',
+  },
+  trailingCompactBtn: {
+    width: 44,
+    height: 44,
+    borderRadius: 999,
+    alignItems: 'center',
+    justifyContent: 'center',
+    position: 'relative',
   },
   trailingBtn: {
     width: 36,
