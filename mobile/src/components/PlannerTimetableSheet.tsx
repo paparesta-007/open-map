@@ -18,9 +18,11 @@ import {
   ArrowLeft,
   ArrowUpDown,
   Bell,
+  Bike,
   Briefcase,
   Bus,
   Camera,
+  Car,
   ChevronDown,
   ChevronRight,
   ChevronUp,
@@ -78,6 +80,7 @@ import {
   type TripPlanResponse,
   type TripPlannerPoint,
   type TripSortMode,
+  type VehicleRouteDetails,
   type VehicleType,
   type WebcamRecord,
 } from '@livetracking/shared';
@@ -229,6 +232,32 @@ function renderModeGlyph(type: VehicleType, color: string, size = 15) {
   if (type === 'ship') return <Ship size={size} color={color} />;
   if (type === 'aircraft') return <Plane size={size} color={color} />;
   return <Bus size={size} color={color} />;
+}
+
+function renderLegWalkthroughIcon(leg: TripLeg, tintColor: string) {
+  if (leg.mode === 'walk') return <Footprints size={13} color="#475569" />;
+  if (leg.mode === 'car') return <Car size={13} color="#475569" />;
+  if (leg.mode === 'bike') return <Bike size={13} color="#15803D" />;
+  if (leg.vehicleType === 'metro') {
+    return (
+      <View
+        style={{
+          width: 15,
+          height: 15,
+          borderRadius: 4,
+          backgroundColor: tintColor,
+          alignItems: 'center',
+          justifyContent: 'center',
+        }}
+      >
+        <Text style={{ color: '#FFFFFF', fontSize: 9.5, fontWeight: '900' }}>M</Text>
+      </View>
+    );
+  }
+  if (leg.vehicleType === 'train') return <TrainFront size={13} color={tintColor} />;
+  if (leg.vehicleType === 'tram') return <TramFront size={13} color={tintColor} />;
+  if (leg.vehicleType === 'ship') return <Ship size={13} color={tintColor} />;
+  return <Bus size={13} color={tintColor} />;
 }
 
 function renderLegChip(leg: TripLeg, key: string) {
@@ -388,12 +417,53 @@ export const TripPlannerSheet = React.memo(function TripPlannerSheet({
   const [planData, setPlanData] = useState<TripPlanResponse | null>(null);
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [detailOptionId, setDetailOptionId] = useState<string | null>(null);
+  const [expandedLegs, setExpandedLegs] = useState<Record<string, boolean>>({});
+  const [legRoutesCache, setLegRoutesCache] = useState<Record<string, VehicleRouteDetails>>({});
+  const [legRoutesLoading, setLegRoutesLoading] = useState<Record<string, boolean>>({});
   const [toastMsg, setToastMsg] = useState<string | null>(null);
   const plannerScrollRef = useRef<React.ComponentRef<typeof ScrollView> | null>(null);
 
   useEffect(() => {
+    setExpandedLegs({});
     plannerScrollRef.current?.scrollTo({ y: 0, animated: false });
   }, [detailOptionId]);
+
+  const toggleLegStops = useCallback(
+    async (legKey: string, leg: TripLeg) => {
+      const nextOpen = !expandedLegs[legKey];
+      setExpandedLegs((prev) => ({ ...prev, [legKey]: nextOpen }));
+      if (!nextOpen || legRoutesCache[legKey] || legRoutesLoading[legKey]) return;
+      if (!leg.vehicleId && !(leg.source && leg.tripId)) return;
+
+      setLegRoutesLoading((prev) => ({ ...prev, [legKey]: true }));
+      try {
+        let details: VehicleRouteDetails | null = null;
+        if (leg.vehicleId) {
+          details = await apiClient.getVehicleRoute(leg.vehicleId);
+        } else if (leg.source && leg.tripId) {
+          const st = await apiClient.getTripStatus({
+            feedId: leg.source,
+            tripId: leg.tripId,
+            line: leg.line || '',
+            destination: leg.headsign || leg.toName,
+            scheduledTimeMs: leg.scheduledDepartureMs ?? leg.departureMs,
+            realTimeMs: leg.departureMs,
+            delaySec: leg.delaySec,
+            platformLabel: leg.platformLabel,
+          });
+          details = st.route ?? null;
+        }
+        if (details) {
+          setLegRoutesCache((prev) => ({ ...prev, [legKey]: details! }));
+        }
+      } catch {
+        // Keep intermediateStops fallback
+      } finally {
+        setLegRoutesLoading((prev) => ({ ...prev, [legKey]: false }));
+      }
+    },
+    [expandedLegs, legRoutesCache, legRoutesLoading],
+  );
 
   useEffect(() => {
     if (!toastMsg) return;
@@ -861,64 +931,69 @@ export const TripPlannerSheet = React.memo(function TripPlannerSheet({
             </Pressable>
           </View>
 
-          {/* Compact "Parti ora v" timing pill + Mode Pills */}
-          <View style={styles.timingPillRow}>
-            <Pressable
-              onPress={() => setTimingExpanded((v) => !v)}
-              style={({ pressed }) => [styles.timingPillBtn, pressed && { opacity: 0.75 }]}
-              accessibilityRole="button"
-            >
-              <Text style={styles.timingPillText}>
-                {timingMode === 'now'
-                  ? 'Parti ora'
-                  : timingMode === 'depart_at'
-                    ? `Parti ${dayOffset === 1 ? 'domani ' : dayOffset === 2 ? '+2g ' : ''}${timeInput}`
-                    : `Arriva ${dayOffset === 1 ? 'domani ' : dayOffset === 2 ? '+2g ' : ''}${timeInput}`}
-              </Text>
-              {timingExpanded ? (
-                <ChevronUp size={14} color={LIQUID_COLORS.inkPrimary} />
-              ) : (
-                <ChevronDown size={14} color={LIQUID_COLORS.inkPrimary} />
-              )}
-            </Pressable>
-          </View>
+          {/* Compact "Parti ora v" timing pill + Mode Pills (hidden while typing in autocomplete) */}
+          {!editingField && (
+            <>
+              <View style={styles.timingPillRow}>
+                <Pressable
+                  onPress={() => setTimingExpanded((v) => !v)}
+                  style={({ pressed }) => [styles.timingPillBtn, pressed && { opacity: 0.75 }]}
+                  accessibilityRole="button"
+                >
+                  <Clock size={13} color={LIQUID_COLORS.inkMuted} />
+                  <Text style={styles.timingPillText}>
+                    {timingMode === 'now'
+                      ? 'Parti ora'
+                      : timingMode === 'depart_at'
+                        ? `Parti ${dayOffset === 1 ? 'domani ' : dayOffset >= 2 ? `+${dayOffset}g ` : ''}${timeInput}`
+                        : `Arriva ${dayOffset === 1 ? 'domani ' : dayOffset >= 2 ? `+${dayOffset}g ` : ''}${timeInput}`}
+                  </Text>
+                  {timingExpanded ? (
+                    <ChevronUp size={14} color={LIQUID_COLORS.inkPrimary} />
+                  ) : (
+                    <ChevronDown size={14} color={LIQUID_COLORS.inkPrimary} />
+                  )}
+                </Pressable>
+              </View>
 
-          {to && (
-            <ScrollView
-              horizontal
-              showsHorizontalScrollIndicator={false}
-              contentContainerStyle={styles.modePillsScroll}
-            >
-              {(
-                [
-                  { id: 'all', label: 'Tutti' },
-                  { id: 'transit', label: 'Mezzi' },
-                  { id: 'train', label: 'Treni' },
-                  { id: 'car', label: 'Auto' },
-                  { id: 'bike', label: 'Bici' },
-                  { id: 'walk', label: 'Piedi' },
-                ] as Array<{ id: TripModeFilter; label: string }>
-              ).map((m) => {
-                const active = mode === m.id;
-                return (
-                  <Pressable
-                    key={m.id}
-                    onPress={() => setMode(m.id)}
-                    accessibilityRole="button"
-                    accessibilityState={{ selected: active }}
-                    style={({ pressed }) => [
-                      styles.filterPill,
-                      active && styles.filterPillActive,
-                      pressed && { opacity: 0.78 },
-                    ]}
-                  >
-                    <Text style={[styles.filterText, active && styles.filterTextActive]}>
-                      {m.label}
-                    </Text>
-                  </Pressable>
-                );
-              })}
-            </ScrollView>
+              {to && (
+                <ScrollView
+                  horizontal
+                  showsHorizontalScrollIndicator={false}
+                  contentContainerStyle={styles.modePillsScroll}
+                >
+                  {(
+                    [
+                      { id: 'all', label: 'Tutti' },
+                      { id: 'transit', label: 'Mezzi' },
+                      { id: 'train', label: 'Treni' },
+                      { id: 'car', label: 'Auto' },
+                      { id: 'bike', label: 'Bici' },
+                      { id: 'walk', label: 'Piedi' },
+                    ] as Array<{ id: TripModeFilter; label: string }>
+                  ).map((m) => {
+                    const active = mode === m.id;
+                    return (
+                      <Pressable
+                        key={m.id}
+                        onPress={() => setMode(m.id)}
+                        accessibilityRole="button"
+                        accessibilityState={{ selected: active }}
+                        style={({ pressed }) => [
+                          styles.filterPill,
+                          active && styles.filterPillActive,
+                          pressed && { opacity: 0.78 },
+                        ]}
+                      >
+                        <Text style={[styles.filterText, active && styles.filterTextActive]}>
+                          {m.label}
+                        </Text>
+                      </Pressable>
+                    );
+                  })}
+                </ScrollView>
+              )}
+            </>
           )}
         </>
       )}
@@ -931,14 +1006,15 @@ export const TripPlannerSheet = React.memo(function TripPlannerSheet({
     const isRemSaved = reminders.some((r) => r.id === remId);
     const safety = safetyBadgeMeta(opt.safetyLevel, opt.safetyBadge);
     return (
-      <View style={{ gap: 10 }}>
-        <View style={styles.detailHeroCard}>
+      <View style={{ gap: 8 }}>
+        {/* Ultra-compact Walkthrough Header Strip */}
+        <View style={styles.wtCompactSummary}>
           <View style={styles.rowBetween}>
             <View style={{ flex: 1, minWidth: 0 }}>
-              <Text numberOfLines={2} ellipsizeMode="tail" style={styles.detailHeroRoute}>
+              <Text numberOfLines={2} ellipsizeMode="tail" style={styles.wtSummaryRoute}>
                 {from?.name || 'Partenza'} → {to?.name || 'Destinazione'}
               </Text>
-              <Text style={styles.detailHeroSub}>
+              <Text style={styles.wtSummaryMeta}>
                 {formatClockTime(opt.departureMs)} – {formatClockTime(opt.arrivalMs)} ·{' '}
                 {(opt.totalDistanceMeters / 1000).toFixed(1)} km
                 {opt.estimatedCostEur != null
@@ -946,14 +1022,12 @@ export const TripPlannerSheet = React.memo(function TripPlannerSheet({
                   : ''}
               </Text>
             </View>
-            <View style={{ alignItems: 'flex-end' }}>
-              <Text style={styles.appleDuration}>
-                {Math.max(1, Math.round(opt.totalDurationSec / 60))}{' '}
-                <Text style={styles.appleDurationUnit}>
-                  min{opt.transfers > 0 ? ` (${opt.transfers})` : ''}
-                </Text>
-              </Text>
-            </View>
+            <Text style={styles.wtSummaryDur}>
+              {Math.max(1, Math.round(opt.totalDurationSec / 60))}m
+              {opt.transfers > 0 ? (
+                <Text style={styles.appleDurationUnit}> ({opt.transfers})</Text>
+              ) : null}
+            </Text>
           </View>
 
           {(safety || opt.coincidenceSummary?.headline) && (
@@ -965,18 +1039,12 @@ export const TripPlannerSheet = React.memo(function TripPlannerSheet({
                   : { backgroundColor: '#FFFBEB', borderColor: '#FDE68A' },
               ]}
             >
-              <AlertTriangle size={15} color={safety?.fg ?? '#92400E'} style={{ marginTop: 1 }} />
-              <View style={{ flex: 1, minWidth: 0, gap: 2 }}>
-                {safety ? (
-                  <Text style={[styles.heroAlertTitle, { color: safety.fg }]}>
-                    {safety.label}
-                  </Text>
-                ) : null}
-                {opt.coincidenceSummary?.headline ? (
-                  <Text style={[styles.heroAlertBody, { color: safety?.fg ?? '#92400E' }]}>
-                    {opt.coincidenceSummary.headline}
-                  </Text>
-                ) : null}
+              <AlertTriangle size={14} color={safety?.fg ?? '#92400E'} style={{ marginTop: 1 }} />
+              <View style={{ flex: 1, minWidth: 0 }}>
+                <Text style={[styles.heroAlertBody, { color: safety?.fg ?? '#92400E' }]}>
+                  {safety ? `${safety.label} · ` : ''}
+                  {opt.coincidenceSummary?.headline || ''}
+                </Text>
               </View>
             </View>
           )}
@@ -987,7 +1055,7 @@ export const TripPlannerSheet = React.memo(function TripPlannerSheet({
                 onPress={() => onShowOptionOnMap(opt)}
                 style={({ pressed }) => [styles.heroPrimaryBtn, pressed && { opacity: 0.8 }]}
               >
-                <MapIcon size={14} color="#FFFFFF" />
+                <MapIcon size={13} color="#FFFFFF" />
                 <Text style={styles.heroPrimaryBtnText}>Mostra su mappa</Text>
               </Pressable>
             )}
@@ -1010,7 +1078,7 @@ export const TripPlannerSheet = React.memo(function TripPlannerSheet({
                   pressed && { opacity: 0.75 },
                 ]}
               >
-                <Bell size={14} color={isRemSaved ? LIQUID_COLORS.accent : LIQUID_COLORS.inkSecondary} />
+                <Bell size={13} color={isRemSaved ? LIQUID_COLORS.accent : LIQUID_COLORS.inkSecondary} />
                 <Text style={[styles.heroSecondaryBtnText, isRemSaved && { color: LIQUID_COLORS.accent }]}>
                   {isRemSaved ? 'Avviso attivo' : 'Ricordami'}
                 </Text>
@@ -1019,24 +1087,7 @@ export const TripPlannerSheet = React.memo(function TripPlannerSheet({
           </View>
         </View>
 
-        {opt.selectedParking && (
-          <Pressable
-            onPress={() => onSelectParking?.(opt.selectedParking!)}
-            style={styles.hubHighlightCard}
-          >
-            <ParkingSquare size={18} color={LIQUID_COLORS.accent} />
-            <View style={{ flex: 1 }}>
-              <Text style={styles.suggestTitle}>
-                Park & Ride · {opt.selectedParking.name}
-              </Text>
-              <Text style={styles.suggestSub}>
-                {opt.selectedParking.freeSpots ?? '?'} posti liberi · Tocca per dettagli
-              </Text>
-            </View>
-          </Pressable>
-        )}
-
-        {/* Web-matched Walkthrough Vertical Timeline */}
+        {/* Compact Walkthrough Vertical Timeline with Mode Icons + Intermediate & Post-Alighting Stops */}
         <View style={styles.wtCard}>
           {opt.legs.map((leg, idx) => {
             const vis = resolveTripLegVisual(leg);
@@ -1058,6 +1109,57 @@ export const TripPlannerSheet = React.memo(function TripPlannerSheet({
                 : 0;
             const legRemId = `leg:${opt.id}:${idx}:${leg.departureMs ?? 0}`;
             const legRemSaved = reminders.some((r) => r.id === legRemId);
+            const legKey = `${opt.id}-leg-${idx}`;
+            const isStopsOpen = Boolean(expandedLegs[legKey]);
+            const cachedRoute = legRoutesCache[legKey];
+            const isStopsLoading = Boolean(legRoutesLoading[legKey]);
+            const canExpandStops =
+              isTransit &&
+              (stopCnt > 0 || Boolean(leg.vehicleId) || Boolean(leg.source && leg.tripId));
+
+            // Compute intermediate stops & post-alighting stops when route details are loaded
+            let intermediateList: Array<{
+              name: string;
+              time?: string;
+              platform?: string;
+            }> = (leg.intermediateStops ?? []).map((s) => ({ name: s.name }));
+            let afterAlightList: Array<{
+              name: string;
+              time?: string;
+              platform?: string;
+            }> = [];
+
+            if (cachedRoute?.allStops && cachedRoute.allStops.length > 0) {
+              const norm = (v?: string) => (v || '').trim().toLowerCase();
+              const fromKey = norm(leg.fromName);
+              const toKey = norm(leg.toName);
+              const all = cachedRoute.allStops;
+              const startIdx = all.findIndex((s) => {
+                const n = norm(s.name);
+                return n === fromKey || n.includes(fromKey) || fromKey.includes(n);
+              });
+              const endIdx = all.findIndex((s, i) => {
+                if (startIdx >= 0 && i <= startIdx) return false;
+                const n = norm(s.name);
+                return n === toKey || n.includes(toKey) || toKey.includes(n);
+              });
+              if (startIdx >= 0 && endIdx > startIdx) {
+                intermediateList = all.slice(startIdx + 1, endIdx).map((s) => ({
+                  name: s.name,
+                  time:
+                    formatClockTime(s.realTimeMs ?? s.arrivalTimeMs ?? s.scheduledTimeMs) ??
+                    undefined,
+                  platform: s.platformLabel,
+                }));
+                afterAlightList = all.slice(endIdx + 1).map((s) => ({
+                  name: s.name,
+                  time:
+                    formatClockTime(s.realTimeMs ?? s.arrivalTimeMs ?? s.scheduledTimeMs) ??
+                    undefined,
+                  platform: s.platformLabel,
+                }));
+              }
+            }
 
             return (
               <View key={idx} style={styles.wtRow}>
@@ -1065,14 +1167,15 @@ export const TripPlannerSheet = React.memo(function TripPlannerSheet({
                   <View style={styles.wtRailLine} />
                   <View
                     style={[
-                      styles.wtDot,
-                      { borderColor: isTransit ? vis.lineBg || LIQUID_COLORS.accent : '#2563EB' },
+                      styles.wtIconDot,
+                      { borderColor: isTransit ? vis.lineBg || LIQUID_COLORS.accent : '#94A3B8' },
                     ]}
-                  />
+                  >
+                    {renderLegWalkthroughIcon(leg, vis.lineBg || LIQUID_COLORS.accent)}
+                  </View>
                 </View>
 
                 <View style={[styles.wtContent, idx < opt.legs.length - 1 && styles.wtContentBorder]}>
-                  {/* Row 1: Clock + Mode/Line + Platform/Wait + Delay/On-time */}
                   <View style={styles.wtMetaRow}>
                     {depClock ? <Text style={styles.wtClock}>{depClock}</Text> : null}
 
@@ -1082,7 +1185,7 @@ export const TripPlannerSheet = React.memo(function TripPlannerSheet({
                           <View style={styles.wtOpLogoBox}>
                             <Image
                               source={legOpIcon}
-                              style={{ width: 22, height: 15 }}
+                              style={{ width: 20, height: 14 }}
                               resizeMode="contain"
                             />
                           </View>
@@ -1094,19 +1197,21 @@ export const TripPlannerSheet = React.memo(function TripPlannerSheet({
                         </View>
                         {leg.platformLabel ? (
                           <View style={styles.wtPlatformPill}>
-                            <Clock size={11} color={LIQUID_COLORS.inkMuted} />
-                            <Text style={styles.wtPlatformText}>{leg.platformLabel}</Text>
+                            <Text style={styles.wtPlatformText}>
+                              {leg.isPlatformConfirmed ? '✓ ' : ''}
+                              {leg.platformLabel}
+                            </Text>
                           </View>
                         ) : null}
                         {waitMin >= 1 && (
                           <View style={styles.wtWaitPill}>
-                            <Text style={styles.wtWaitText}>Attesa {waitMin} min</Text>
+                            <Text style={styles.wtWaitText}>Attesa {waitMin}m</Text>
                           </View>
                         )}
                         {delayMin > 0 ? (
-                          <Text style={styles.wtDelayLate}>+{delayMin} min ritardo</Text>
+                          <Text style={styles.wtDelayLate}>+{delayMin}m rit.</Text>
                         ) : delayMin < 0 ? (
-                          <Text style={styles.wtDelayEarly}>{delayMin} min anticipo</Text>
+                          <Text style={styles.wtDelayEarly}>{delayMin}m ant.</Text>
                         ) : leg.vehicleId || typeof leg.delaySec === 'number' ? (
                           <Text style={styles.wtOnTime}>In orario</Text>
                         ) : null}
@@ -1114,29 +1219,90 @@ export const TripPlannerSheet = React.memo(function TripPlannerSheet({
                     ) : (
                       <Text style={styles.wtWalkDur}>
                         {leg.mode === 'walk'
-                          ? `${durMin} min a piedi`
+                          ? `${durMin} min a piedi · ${Math.round(leg.distanceMeters)} m`
                           : leg.mode === 'car'
-                            ? `${durMin} min in auto`
-                            : `${durMin} min in bici`}
+                            ? `${durMin} min in auto · ${(leg.distanceMeters / 1000).toFixed(1)} km`
+                            : `${durMin} min in bici · ${(leg.distanceMeters / 1000).toFixed(1)} km`}
                       </Text>
                     )}
                   </View>
 
-                  {/* Row 2: Prominent Station/Stop Name */}
-                  <Text style={styles.wtStopTitle}>{leg.fromName}</Text>
-
-                  {/* Row 3: Plain Walkthrough Sentence */}
-                  <Text style={styles.wtDesc}>
-                    {isTransit
-                      ? `Direzione ${leg.headsign || leg.toName}. Arrivo a ${leg.toName}${arrClock ? ` alle ${arrClock}` : ''}${stopCnt > 0 ? ` (${stopCnt} fermate)` : ''}.`
-                      : leg.mode === 'walk'
-                        ? `Raggiungi ${leg.toName}${leg.distanceMeters ? ` (${Math.round(leg.distanceMeters)} m)` : ''}.`
-                        : leg.mode === 'car'
-                          ? `Guida ${(leg.distanceMeters / 1000).toFixed(1)} km fino a ${leg.toName}.`
-                          : `Pedala ${(leg.distanceMeters / 1000).toFixed(1)} km fino a ${leg.toName}.`}
+                  <Text numberOfLines={2} ellipsizeMode="tail" style={styles.wtStopTitle}>
+                    {leg.fromName}
                   </Text>
 
-                  {/* Row 4: Transit Action Pills (Segui live + Avvisa) */}
+                  <Text style={styles.wtDesc}>
+                    {isTransit
+                      ? `Direzione ${leg.headsign || leg.toName} · Scendi a ${leg.toName}${arrClock ? ` alle ${arrClock}` : ''}`
+                      : `Raggiungi ${leg.toName}${arrClock ? ` alle ${arrClock}` : ''}`}
+                  </Text>
+                  {leg.liveNote ? (
+                    <Text style={styles.wtLiveNote}>{leg.liveNote}</Text>
+                  ) : null}
+
+                  {/* Expandable Intermediate Stops + Post-Alighting Stops */}
+                  {canExpandStops && (
+                    <Pressable
+                      onPress={() => void toggleLegStops(legKey, leg)}
+                      style={({ pressed }) => [styles.wtStopsToggleBtn, pressed && { opacity: 0.72 }]}
+                    >
+                      <Text style={styles.wtStopsToggleText}>
+                        {stopCnt > 0 ? `${stopCnt} fermate` : 'Fermate'} ·{' '}
+                        {isStopsOpen ? 'Nascondi' : 'Vedi tutte'}
+                      </Text>
+                      {isStopsOpen ? (
+                        <ChevronUp size={13} color={LIQUID_COLORS.accent} />
+                      ) : (
+                        <ChevronDown size={13} color={LIQUID_COLORS.accent} />
+                      )}
+                    </Pressable>
+                  )}
+
+                  {isStopsOpen && (
+                    <View style={styles.wtStopsList}>
+                      {isStopsLoading && (
+                        <ActivityIndicator size="small" color={LIQUID_COLORS.accent} style={{ alignSelf: 'flex-start', marginBottom: 4 }} />
+                      )}
+                      {intermediateList.map((st, sIdx) => (
+                        <View key={`int-${sIdx}`} style={styles.wtSubStopRow}>
+                          <Text style={styles.wtSubStopTime}>{st.time || '·'}</Text>
+                          <Text numberOfLines={2} style={styles.wtSubStopName}>
+                            {st.name}
+                          </Text>
+                          {st.platform ? (
+                            <Text style={styles.wtSubStopPlat}>{st.platform}</Text>
+                          ) : null}
+                        </View>
+                      ))}
+                      <View style={[styles.wtSubStopRow, styles.wtSubStopAlight]}>
+                        <Text style={[styles.wtSubStopTime, { color: LIQUID_COLORS.inkPrimary }]}>
+                          {arrClock || '·'}
+                        </Text>
+                        <Text numberOfLines={2} style={[styles.wtSubStopName, { fontWeight: '700', color: LIQUID_COLORS.inkPrimary }]}>
+                          Discesa · {leg.toName}
+                        </Text>
+                      </View>
+                      {afterAlightList.length > 0 && (
+                        <View style={styles.wtAfterSection}>
+                          <Text style={styles.wtAfterHeader}>
+                            Prosegue dopo la discesa ({afterAlightList.length})
+                          </Text>
+                          {afterAlightList.map((st, aIdx) => (
+                            <View key={`aft-${aIdx}`} style={[styles.wtSubStopRow, { opacity: 0.65 }]}>
+                              <Text style={styles.wtSubStopTime}>{st.time || '·'}</Text>
+                              <Text numberOfLines={2} style={styles.wtSubStopName}>
+                                {st.name}
+                              </Text>
+                              {st.platform ? (
+                                <Text style={styles.wtSubStopPlat}>{st.platform}</Text>
+                              ) : null}
+                            </View>
+                          ))}
+                        </View>
+                      )}
+                    </View>
+                  )}
+
                   {isTransit && (
                     <View style={styles.wtActionRow}>
                       {leg.vehicleId ? (
@@ -1144,7 +1310,7 @@ export const TripPlannerSheet = React.memo(function TripPlannerSheet({
                           onPress={() => onSelectVehicleById(leg.vehicleId!)}
                           style={({ pressed }) => [styles.wtLiveBtn, pressed && { opacity: 0.8 }]}
                         >
-                          <Radio size={13} color="#FFFFFF" />
+                          <Radio size={12} color="#FFFFFF" />
                           <Text style={styles.wtLiveBtnText}>Segui live</Text>
                         </Pressable>
                       ) : null}
@@ -1168,7 +1334,7 @@ export const TripPlannerSheet = React.memo(function TripPlannerSheet({
                           ]}
                         >
                           <Bell
-                            size={13}
+                            size={12}
                             color={legRemSaved ? LIQUID_COLORS.accent : '#D97706'}
                           />
                           <Text
@@ -1194,11 +1360,13 @@ export const TripPlannerSheet = React.memo(function TripPlannerSheet({
               <View style={styles.wtRailLineTop} />
               <View style={styles.wtDotEnd} />
             </View>
-            <View style={[styles.wtContent, { paddingBottom: 4 }]}>
+            <View style={[styles.wtContent, { paddingBottom: 2 }]}>
               {opt.arrivalMs ? (
                 <Text style={styles.wtClock}>{formatClockTime(opt.arrivalMs)}</Text>
               ) : null}
-              <Text style={styles.wtStopTitle}>{to?.name || 'Destinazione'}</Text>
+              <Text numberOfLines={2} style={styles.wtStopTitle}>
+                {to?.name || 'Destinazione'}
+              </Text>
               <Text style={styles.wtDesc}>Arrivo a destinazione.</Text>
             </View>
           </View>
@@ -1315,8 +1483,8 @@ export const TripPlannerSheet = React.memo(function TripPlannerSheet({
               </View>
             )}
 
-            {/* Expandable Timing controls (opened via "Parti ora v" pill) */}
-            {timingExpanded && (
+            {/* Compact Timing Selector (only when expanded via Parti ora) */}
+            {!editingField && timingExpanded && (
               <View style={styles.timingBox}>
                 <View style={styles.appleSegmented}>
                   {(
@@ -1347,62 +1515,48 @@ export const TripPlannerSheet = React.memo(function TripPlannerSheet({
                 </View>
 
                 {timingMode !== 'now' && (
-                  <View style={{ gap: 6, marginTop: 6 }}>
-                    <View style={styles.timingRow}>
+                  <View style={styles.compactDateTimeRow}>
+                    <ScrollView
+                      horizontal
+                      showsHorizontalScrollIndicator={false}
+                      contentContainerStyle={{ gap: 5 }}
+                      style={{ flex: 1 }}
+                    >
                       {[
                         { offset: 0, label: 'Oggi' },
                         { offset: 1, label: 'Domani' },
-                        { offset: 2, label: '+2 gg' },
+                        { offset: 2, label: '+2g' },
+                        { offset: 3, label: '+3g' },
                       ].map((d) => {
                         const active = dayOffset === d.offset;
                         return (
                           <Pressable
                             key={d.offset}
                             onPress={() => setDayOffset(d.offset)}
-                            style={[styles.dayPill, active && styles.dayPillActive]}
+                            style={[styles.compactDayChip, active && styles.compactDayChipActive]}
                           >
-                            <Text style={[styles.dayPillText, active && styles.dayPillTextActive]}>
+                            <Text
+                              style={[
+                                styles.compactDayText,
+                                active && styles.compactDayTextActive,
+                              ]}
+                            >
                               {d.label}
                             </Text>
                           </Pressable>
                         );
                       })}
-                    </View>
-                    <View style={styles.timingRow}>
-                      {[-30, -15].map((delta) => (
-                        <Pressable
-                          key={delta}
-                          style={styles.stepTimeBtn}
-                          onPress={() => {
-                            const s = shiftHm(timeInput, delta);
-                            setTimeInput(s.timeStr);
-                            setDayOffset((prev) => Math.max(0, Math.min(7, prev + s.dayDelta)));
-                          }}
-                        >
-                          <Text style={styles.stepTimeText}>{delta}m</Text>
-                        </Pressable>
-                      ))}
+                    </ScrollView>
+
+                    <View style={styles.compactTimeBox}>
                       <TextInput
                         value={timeInput}
                         onChangeText={setTimeInput}
                         placeholder="HH:MM"
                         keyboardType="numbers-and-punctuation"
                         maxLength={5}
-                        style={styles.timeField}
+                        style={styles.compactTimeInput}
                       />
-                      {[15, 30].map((delta) => (
-                        <Pressable
-                          key={delta}
-                          style={styles.stepTimeBtn}
-                          onPress={() => {
-                            const s = shiftHm(timeInput, delta);
-                            setTimeInput(s.timeStr);
-                            setDayOffset((prev) => Math.max(0, Math.min(7, prev + s.dayDelta)));
-                          }}
-                        >
-                          <Text style={styles.stepTimeText}>+{delta}m</Text>
-                        </Pressable>
-                      ))}
                     </View>
                   </View>
                 )}
@@ -1485,7 +1639,7 @@ export const TripPlannerSheet = React.memo(function TripPlannerSheet({
             )}
 
             {/* Save destination as Casa / Lavoro */}
-            {to && (onSetHomePlace || onSetWorkPlace) && (
+            {!editingField && to && (onSetHomePlace || onSetWorkPlace) && (
               <View style={styles.timingRow}>
                 {onSetHomePlace && (
                   <Pressable
@@ -1509,7 +1663,7 @@ export const TripPlannerSheet = React.memo(function TripPlannerSheet({
             )}
 
             {/* Section Header + Compact Sort Toggle */}
-            {(planData?.options?.length ?? 0) > 0 && (
+            {!editingField && (planData?.options?.length ?? 0) > 0 && (
               <View style={styles.appleSectionBar}>
                 <Text style={styles.appleSectionLabel}>
                   {planData!.options.length}{' '}
@@ -1521,7 +1675,7 @@ export const TripPlannerSheet = React.memo(function TripPlannerSheet({
               </View>
             )}
 
-            {hasTransitOptions && (
+            {!editingField && hasTransitOptions && (
               <Pressable
                 style={styles.pagingBtn}
                 disabled={pagingLoading !== null}
@@ -1533,15 +1687,15 @@ export const TripPlannerSheet = React.memo(function TripPlannerSheet({
               </Pressable>
             )}
 
-            {errorMsg ? <Text style={styles.appleSecondaryText}>{errorMsg}</Text> : null}
+            {!editingField && errorMsg ? <Text style={styles.appleSecondaryText}>{errorMsg}</Text> : null}
 
-            {!loading && from && to && (planData?.options?.length ?? 0) === 0 && !errorMsg && (
+            {!editingField && !loading && from && to && (planData?.options?.length ?? 0) === 0 && !errorMsg && (
               <Text style={styles.appleSecondaryText}>
                 Nessun percorso trovato per questa modalità.
               </Text>
             )}
 
-            {(planData?.options ?? []).map((opt, optIdx) => {
+            {!editingField && (planData?.options ?? []).map((opt, optIdx) => {
               const active = opt.id === selectedId;
               const optsList = planData?.options ?? [];
               const isScheduled =
@@ -1687,7 +1841,7 @@ export const TripPlannerSheet = React.memo(function TripPlannerSheet({
               );
             })}
 
-            {hasTransitOptions && (
+            {!editingField && hasTransitOptions && (
               <Pressable
                 style={styles.pagingBtn}
                 disabled={pagingLoading !== null}
@@ -5038,12 +5192,165 @@ const styles = StyleSheet.create({
     backgroundColor: 'transparent',
     zIndex: 35,
   },
+  compactDateTimeRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+    marginTop: 6,
+  },
+  compactDayChip: {
+    paddingHorizontal: 11,
+    paddingVertical: 6,
+    borderRadius: 999,
+    backgroundColor: '#FFFFFF',
+    borderWidth: 1,
+    borderColor: '#CBD5E1',
+  },
+  compactDayChipActive: {
+    backgroundColor: '#14161A',
+    borderColor: '#14161A',
+  },
+  compactDayText: {
+    fontSize: 12.5,
+    fontWeight: '600',
+    color: LIQUID_COLORS.inkSecondary,
+  },
+  compactDayTextActive: {
+    color: '#FFFFFF',
+  },
+  compactTimeBox: {
+    borderRadius: 10,
+    backgroundColor: '#FFFFFF',
+    borderWidth: 1,
+    borderColor: '#CBD5E1',
+    paddingHorizontal: 10,
+    paddingVertical: 5,
+    minWidth: 74,
+  },
+  compactTimeInput: {
+    fontSize: 14,
+    fontWeight: '700',
+    color: LIQUID_COLORS.inkPrimary,
+    textAlign: 'center',
+    fontVariant: ['tabular-nums'],
+    paddingVertical: 0,
+  },
+  wtCompactSummary: {
+    backgroundColor: '#FFFFFF',
+    borderRadius: 16,
+    borderWidth: 1,
+    borderColor: '#CBD5E1',
+    padding: 12,
+    gap: 8,
+  },
+  wtSummaryRoute: {
+    fontSize: 14.5,
+    fontWeight: '700',
+    color: LIQUID_COLORS.inkPrimary,
+  },
+  wtSummaryMeta: {
+    fontSize: 12,
+    color: LIQUID_COLORS.inkMuted,
+    marginTop: 2,
+    fontVariant: ['tabular-nums'],
+  },
+  wtSummaryDur: {
+    fontSize: 18,
+    fontWeight: '700',
+    color: LIQUID_COLORS.inkPrimary,
+    fontVariant: ['tabular-nums'],
+  },
+  wtIconDot: {
+    marginTop: 3,
+    width: 24,
+    height: 24,
+    borderRadius: 999,
+    borderWidth: 2,
+    backgroundColor: '#FFFFFF',
+    alignItems: 'center',
+    justifyContent: 'center',
+    zIndex: 2,
+  },
+  wtLiveNote: {
+    fontSize: 12,
+    fontWeight: '600',
+    color: LIQUID_COLORS.accent,
+  },
+  wtStopsToggleBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+    alignSelf: 'flex-start',
+    paddingHorizontal: 10,
+    paddingVertical: 5,
+    borderRadius: 999,
+    backgroundColor: '#F8FAFC',
+    borderWidth: 1,
+    borderColor: '#CBD5E1',
+    marginTop: 2,
+  },
+  wtStopsToggleText: {
+    fontSize: 12,
+    fontWeight: '600',
+    color: LIQUID_COLORS.accent,
+  },
+  wtStopsList: {
+    marginTop: 4,
+    paddingLeft: 8,
+    borderLeftWidth: 2,
+    borderLeftColor: '#E2E8F0',
+    gap: 5,
+  },
+  wtSubStopRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+  },
+  wtSubStopAlight: {
+    paddingVertical: 3,
+    borderRadius: 6,
+    backgroundColor: '#F8FAFC',
+    paddingHorizontal: 6,
+  },
+  wtSubStopTime: {
+    width: 40,
+    fontSize: 11.5,
+    fontWeight: '600',
+    color: LIQUID_COLORS.inkMuted,
+    fontVariant: ['tabular-nums'],
+  },
+  wtSubStopName: {
+    flex: 1,
+    fontSize: 12.5,
+    color: LIQUID_COLORS.inkSecondary,
+  },
+  wtSubStopPlat: {
+    fontSize: 10.5,
+    fontWeight: '700',
+    color: LIQUID_COLORS.inkMuted,
+    backgroundColor: '#F1F5F9',
+    paddingHorizontal: 5,
+    paddingVertical: 1,
+    borderRadius: 4,
+  },
+  wtAfterSection: {
+    marginTop: 4,
+    paddingTop: 6,
+    borderTopWidth: StyleSheet.hairlineWidth,
+    borderTopColor: '#E2E8F0',
+    gap: 4,
+  },
+  wtAfterHeader: {
+    fontSize: 11.5,
+    fontWeight: '600',
+    color: LIQUID_COLORS.inkSubtle,
+  },
   fullPageHeader: {
     paddingHorizontal: 16,
     paddingBottom: 10,
     borderBottomWidth: 1,
     borderBottomColor: '#E2E8F0',
-    backgroundColor: '#F2F4F7',
+    backgroundColor: '#FFFFFF',
   },
   mapActionChip: {
     flexDirection: 'row',

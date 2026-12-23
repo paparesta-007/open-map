@@ -11,8 +11,7 @@ import { LIQUID_GLASS_CONFIG } from '../theme/liquidGlass';
 
 export type LiquidGlassVariant = 'sheet' | 'fullPage' | 'floating';
 
-function resolveCleanSurfaceColor(variant: LiquidGlassVariant): string {
-  if (variant === 'fullPage') return '#F2F4F7';
+function resolveCleanSurfaceColor(_variant: LiquidGlassVariant): string {
   return '#FFFFFF';
 }
 

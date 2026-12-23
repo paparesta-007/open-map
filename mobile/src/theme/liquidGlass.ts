@@ -55,8 +55,8 @@ export const LIQUID_GLASS_CONFIG = {
 export const LIQUID_COLORS = {
   sheetBg: '#FFFFFF',
   sheetHeaderBg: '#FFFFFF',
-  fullPageBg: '#F2F4F7',
-  fullPageHeaderBg: '#F2F4F7',
+  fullPageBg: '#FFFFFF',
+  fullPageHeaderBg: '#FFFFFF',
   floatingBg: '#FFFFFF',
 
   surface: '#FFFFFF',
