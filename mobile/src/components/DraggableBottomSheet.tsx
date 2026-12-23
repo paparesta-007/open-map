@@ -10,6 +10,7 @@ import {
 } from 'react-native';
 
 import { LIQUID_COLORS, liquidStyles } from '../theme/liquidGlass';
+import { LiquidGlassBackdrop } from './LiquidGlassSurface';
 
 export type MobileSheetSnap = 'peek' | 'half' | 'full';
 
@@ -187,6 +188,11 @@ export function DraggableBottomSheet({
         },
       ]}
     >
+      <LiquidGlassBackdrop
+        variant="sheet"
+        borderTopLeftRadius={28}
+        borderTopRightRadius={28}
+      />
       {/* Grabber + Pinned Header: draggable together */}
       <View {...handlePanResponder.panHandlers} style={[styles.dragZone, liquidStyles.sheetHeader]}>
         <Pressable

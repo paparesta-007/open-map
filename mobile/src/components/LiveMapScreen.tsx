@@ -845,7 +845,19 @@ export function LiveMapScreen() {
         bottomInset={insets.bottom}
         lat={viewport.center.lat}
         lon={viewport.center.lon}
-        onRecenterGps={() => void handleLocateMe()}
+        onRecenterGps={() => handleLocateMe()}
+        onPlanTo={(pt) => {
+          clearSheets();
+          if (!tripFrom) {
+            setTripFrom({
+              lat: viewport.center.lat,
+              lon: viewport.center.lon,
+              name: 'Centro mappa',
+            });
+          }
+          setTripTo(pt);
+          setActiveTab('routes');
+        }}
         onSelectStop={(stop) => {
           clearSheets();
           setActiveTab('map');

@@ -141,8 +141,22 @@ function buildMapLibreHtml(
   var coneCache = {};
   var stopIconCache = {};
   var poiIconCache = {};
+  var rawVehiclesById = {};
   var vehicleFeaturesById = {};
   var coneFeaturesById = {};
+  var renderedVehicleSigs = {};
+  var renderedConeSigs = {};
+  var lastDeclutterZoom = -1;
+
+  function hashId(str) {
+    var h = 2166136261;
+    var s = String(str || '');
+    for (var i = 0; i < s.length; i++) {
+      h ^= s.charCodeAt(i);
+      h = Math.imul(h, 16777619);
+    }
+    return h >>> 0;
+  }
 
   function getSpriteDpr() {
     return Math.max(2, Math.min(3, Math.ceil(window.devicePixelRatio || 2)));
@@ -713,22 +727,22 @@ function buildMapLibreHtml(
     // Soft drop shadow
     ctx.fillStyle = 'rgba(15, 23, 42, 0.20)';
     ctx.beginPath();
-    ctx.arc(cx, cy + 1, outerRadius + 1.8, 0, Math.PI * 2);
+    ctx.arc(cx, cy + 1, outerRadius + 1.5, 0, Math.PI * 2);
     ctx.fill();
 
     if (isSelected) {
       ctx.fillStyle = '#1D1D1F';
       ctx.beginPath();
-      ctx.arc(cx, cy, outerRadius + 2.6, 0, Math.PI * 2);
+      ctx.arc(cx, cy, outerRadius + 2.3, 0, Math.PI * 2);
       ctx.fill();
       ctx.fillStyle = '#FFFFFF';
       ctx.beginPath();
-      ctx.arc(cx, cy, outerRadius + 1.4, 0, Math.PI * 2);
+      ctx.arc(cx, cy, outerRadius + 1.2, 0, Math.PI * 2);
       ctx.fill();
     } else {
       ctx.fillStyle = '#FFFFFF';
       ctx.beginPath();
-      ctx.arc(cx, cy, outerRadius + 1.8, 0, Math.PI * 2);
+      ctx.arc(cx, cy, outerRadius + 1.5, 0, Math.PI * 2);
       ctx.fill();
     }
 
@@ -761,7 +775,7 @@ function buildMapLibreHtml(
       ctx.arc(cx, cy, outerRadius, 0, Math.PI * 2);
       ctx.fill();
       var txt = String(fallbackText || '•').slice(0, 4);
-      ctx.font = '800 ' + (txt.length >= 3 ? '8' : '9.5') + 'px -apple-system, Roboto, sans-serif';
+      ctx.font = '800 ' + (txt.length >= 3 ? '7.5' : '9') + 'px -apple-system, Roboto, sans-serif';
       ctx.fillStyle = '#FFFFFF';
       ctx.textAlign = 'center';
       ctx.textBaseline = 'middle';
@@ -775,7 +789,7 @@ function buildMapLibreHtml(
     if (badgeCache[key] && !badgeImgLoading[key]) return key;
 
     var dpr = getSpriteDpr();
-    var outerRadius = isSelected ? 15.5 : 13.5;
+    var outerRadius = isSelected ? 13.5 : 11.2;
     var boxCss = (outerRadius + 4) * 2;
     var sizePx = Math.round(boxCss * dpr);
 
@@ -1000,6 +1014,7 @@ function buildMapLibreHtml(
         source: 'vehicles-cones-src',
         layout: {
           'icon-image': ['get', 'cone'],
+          'icon-size': ['interpolate', ['linear'], ['zoom'], 8, 0.62, 11, 0.80, 13.5, 1.0],
           'icon-rotate': ['get', 'heading'],
           'icon-rotation-alignment': 'map',
           'icon-pitch-alignment': 'map',
@@ -1011,7 +1026,20 @@ function buildMapLibreHtml(
 
     if (!map.getSource('vehicles-src')) {
       map.addSource('vehicles-src', { type: 'geojson', data: { type: 'FeatureCollection', features: [] }, promoteId: 'id', maxzoom: 16, buffer: 32 });
-      // 1. GPU-native circles + SDF labels for urban vehicles (0 Canvas/getImageData overhead)
+      // 0. Compact dots for densely clustered secondary vehicles at street zoom
+      map.addLayer({
+        id: 'vehicles-dot-layer',
+        type: 'circle',
+        source: 'vehicles-src',
+        filter: ['==', ['get', 'kind'], 'dot'],
+        paint: {
+          'circle-color': ['get', 'bg'],
+          'circle-radius': 4.0,
+          'circle-stroke-width': 1.3,
+          'circle-stroke-color': '#FFFFFF'
+        }
+      });
+      // 1. GPU-native circles + SDF labels for urban vehicles (equal visual size to trains & zoom-adaptive)
       map.addLayer({
         id: 'vehicles-urban-circle',
         type: 'circle',
@@ -1019,8 +1047,8 @@ function buildMapLibreHtml(
         filter: ['==', ['get', 'kind'], 'urban'],
         paint: {
           'circle-color': ['get', 'bg'],
-          'circle-radius': ['case', ['==', ['get', 'sel'], 1], 14, 11.5],
-          'circle-stroke-width': ['case', ['==', ['get', 'sel'], 1], 2.6, 2.0],
+          'circle-radius': ['get', 'radius'],
+          'circle-stroke-width': ['case', ['==', ['get', 'sel'], 1], 2.4, 1.8],
           'circle-stroke-color': ['case', ['==', ['get', 'sel'], 1], '#1D1D1F', '#FFFFFF']
         }
       });
@@ -1032,7 +1060,7 @@ function buildMapLibreHtml(
         layout: {
           'text-field': ['get', 'label'],
           'text-font': ['Noto Sans Bold'],
-          'text-size': ['case', ['>=', ['length', ['get', 'label']], 4], 8.2, ['>=', ['length', ['get', 'label']], 3], 9.0, 10.2],
+          'text-size': ['get', 'textSize'],
           'text-allow-overlap': true,
           'text-ignore-placement': true,
           'symbol-sort-key': ['get', 'sortKey']
@@ -1041,7 +1069,7 @@ function buildMapLibreHtml(
           'text-color': ['get', 'fg']
         }
       });
-      // 2. Crisp operator logo medallions for trains/FlixBus/etc.
+      // 2. Crisp operator logo medallions for trains/FlixBus/etc. (zoom-scaled identically to urban badges)
       map.addLayer({
         id: 'vehicles-op-layer',
         type: 'symbol',
@@ -1049,6 +1077,7 @@ function buildMapLibreHtml(
         filter: ['==', ['get', 'kind'], 'op'],
         layout: {
           'icon-image': ['get', 'icon'],
+          'icon-size': ['interpolate', ['linear'], ['zoom'], 8, 0.68, 11, 0.84, 13.5, 1.0],
           'icon-rotation-alignment': 'viewport',
           'icon-allow-overlap': true,
           'icon-ignore-placement': true,
@@ -1063,6 +1092,7 @@ function buildMapLibreHtml(
         filter: ['==', ['get', 'kind'], 'dir'],
         layout: {
           'icon-image': ['get', 'icon'],
+          'icon-size': ['interpolate', ['linear'], ['zoom'], 8, 0.72, 11, 0.86, 13.5, 1.0],
           'icon-rotate': ['get', 'rotate'],
           'icon-rotation-alignment': 'map',
           'icon-pitch-alignment': 'map',
@@ -1267,16 +1297,21 @@ function buildMapLibreHtml(
     map.getSource('pois-src').setData({ type: 'FeatureCollection', features: pFeatures });
   }
 
-  function buildVehicleFeature(v) {
+  function buildVehicleFeature(v, zScale, forceDot) {
     var vType = v.vehicleType || 'bus';
     var isDir = vType === 'aircraft' || vType === 'ship';
     var isOp = !isDir && Boolean(v.operatorKey);
-    var kind = isDir ? 'dir' : isOp ? 'op' : 'urban';
-    var icon = isDir
-      ? ensureDirectionalSprite(vType, v.bg, v.isSelected)
-      : isOp
-        ? ensureOperatorMedallion(v.operatorKey, v.ringColor, v.bg, v.operatorShort || v.label, v.isSelected)
-        : '';
+    var kind = forceDot ? 'dot' : (isDir ? 'dir' : isOp ? 'op' : 'urban');
+    var labelStr = forceDot ? '' : String(v.label || '•').slice(0, 5);
+    var icon = '';
+    if (kind === 'dir') {
+      icon = ensureDirectionalSprite(vType, v.bg, v.isSelected);
+    } else if (kind === 'op') {
+      icon = ensureOperatorMedallion(v.operatorKey, v.ringColor, v.bg, v.operatorShort || v.label, v.isSelected);
+    }
+    var radius = v.isSelected ? 13.5 : Number((11.2 * zScale).toFixed(2));
+    var baseTxt = labelStr.length >= 4 ? 7.8 : labelStr.length === 3 ? 8.8 : 10.0;
+    var textSize = Number((baseTxt * (v.isSelected ? 1.12 : zScale)).toFixed(2));
     return {
       type: 'Feature',
       id: v.id,
@@ -1285,11 +1320,13 @@ function buildMapLibreHtml(
         kind: kind,
         bg: v.bg || '#1959EE',
         fg: v.fg || '#FFFFFF',
-        label: String(v.label || '•').slice(0, 5),
+        label: labelStr,
         sel: v.isSelected ? 1 : 0,
         icon: icon,
-        rotate: isDir ? Math.round(v.heading || 0) : 0,
-        sortKey: v.isSelected ? 0 : v.isPriority ? 10 : 30
+        radius: radius,
+        textSize: textSize,
+        rotate: kind === 'dir' ? Math.round(v.heading || 0) : 0,
+        sortKey: v.isSelected ? 0 : v.isPriority ? 10 : forceDot ? 40 : 30
       },
       geometry: { type: 'Point', coordinates: [v.lon, v.lat] }
     };
@@ -1313,27 +1350,197 @@ function buildMapLibreHtml(
     };
   }
 
+  function featureSig(f) {
+    var p = f.properties;
+    var c = f.geometry.coordinates;
+    return c[0].toFixed(5) + '|' + c[1].toFixed(5) + '|' + p.kind + '|' + p.bg + '|' + p.label + '|' + p.sel + '|' + p.icon + '|' + (p.radius || 0) + '|' + (p.textSize || 0) + '|' + (p.rotate || 0);
+  }
+
+  function coneSig(f) {
+    var p = f.properties;
+    var c = f.geometry.coordinates;
+    return c[0].toFixed(5) + '|' + c[1].toFixed(5) + '|' + p.cone + '|' + p.heading;
+  }
+
+  function diffAndPushSource(src, nextById, prevSigs, prevFeaturesById, sigFn, forceReset) {
+    if (!src) return {};
+    var nextSigs = {};
+    var nextIds = Object.keys(nextById);
+    if (forceReset || typeof src.updateData !== 'function' || Object.keys(prevSigs).length === 0) {
+      var allFeatures = [];
+      for (var i = 0; i < nextIds.length; i++) {
+        var fAll = nextById[nextIds[i]];
+        nextSigs[nextIds[i]] = sigFn(fAll);
+        allFeatures.push(fAll);
+      }
+      src.setData({ type: 'FeatureCollection', features: allFeatures });
+      return nextSigs;
+    }
+
+    var toRemove = [];
+    var toAdd = [];
+    var toUpd = [];
+    var prevKeys = Object.keys(prevSigs);
+    for (var r = 0; r < prevKeys.length; r++) {
+      var oldId = prevKeys[r];
+      if (!nextById[oldId]) toRemove.push(oldId);
+    }
+    for (var a = 0; a < nextIds.length; a++) {
+      var id = nextIds[a];
+      var feat = nextById[id];
+      var s = sigFn(feat);
+      nextSigs[id] = s;
+      if (!prevSigs[id]) {
+        toAdd.push(feat);
+      } else if (prevSigs[id] !== s) {
+        toUpd.push(feat);
+      }
+    }
+    if (toRemove.length === 0 && toAdd.length === 0 && toUpd.length === 0) {
+      return nextSigs;
+    }
+    if (toAdd.length + toRemove.length > Math.max(90, nextIds.length * 0.72)) {
+      src.setData({ type: 'FeatureCollection', features: Object.values(nextById) });
+      return nextSigs;
+    }
+    try {
+      src.updateData({
+        remove: toRemove,
+        add: toAdd,
+        update: toUpd.map(function(f) {
+          return {
+            id: f.id,
+            newGeometry: f.geometry,
+            addOrUpdateProperties: Object.keys(f.properties).map(function(pk) {
+              return { key: pk, value: f.properties[pk] };
+            })
+          };
+        })
+      });
+    } catch (err) {
+      src.setData({ type: 'FeatureCollection', features: Object.values(nextById) });
+    }
+    return nextSigs;
+  }
+
+  function applyDeclutteredVehicles(forceFull) {
+    if (!mapReady) return;
+    ensureSourcesAndLayers();
+    var z = map.getZoom();
+    if (!isFinite(z)) z = 12.6;
+    lastDeclutterZoom = z;
+    var zScale = z >= 13.5 ? 1.0 : z <= 8 ? 0.68 : 0.68 + ((z - 8) / 5.5) * 0.32;
+    var worldPx = 512 * Math.pow(2, z);
+    var minDistPx = z >= 15.2 ? 20 : z >= 13.2 ? 23 : z >= 11.0 ? 25 : 27;
+    var minDistSq = minDistPx * minDistPx;
+    var dotClearFullSq = 289; // >= 17px away from any full badge center
+    var dotMinDistSq = 100;   // >= 10px away from another dot
+    var allowDots = z >= 13.2;
+
+    var allList = Object.values(rawVehiclesById);
+    allList.sort(function(a, b) {
+      var aSel = a.isSelected ? 1 : 0;
+      var bSel = b.isSelected ? 1 : 0;
+      if (aSel !== bSel) return bSel - aSel;
+      var aPri = (a.isPriority || a.operatorKey) ? 1 : 0;
+      var bPri = (b.isPriority || b.operatorKey) ? 1 : 0;
+      if (aPri !== bPri) return bPri - aPri;
+      var aMov = (a.speed || 0) > 0.5 ? 1 : 0;
+      var bMov = (b.speed || 0) > 0.5 ? 1 : 0;
+      if (aMov !== bMov) return bMov - aMov;
+      return hashId(a.id) - hashId(b.id);
+    });
+
+    var fullBuckets = {};
+    var dotBuckets = {};
+    var nextVehiclesById = {};
+    var nextConesById = {};
+
+    for (var i = 0; i < allList.length; i++) {
+      var v = allList[i];
+      if (!isFinite(v.lat) || !isFinite(v.lon)) continue;
+      var clampedLat = Math.max(-85, Math.min(85, v.lat));
+      var sinLat = Math.sin((clampedLat * Math.PI) / 180);
+      var px = ((v.lon + 180) / 360) * worldPx;
+      var py = (0.5 - Math.log((1 + sinLat) / (1 - sinLat)) / (4 * Math.PI)) * worldPx;
+
+      var gx = Math.floor(px / minDistPx);
+      var gy = Math.floor(py / minDistPx);
+      var hitsFull = false;
+      var hitsFullClose = false;
+
+      if (!v.isSelected) {
+        for (var dx = -1; dx <= 1 && !hitsFull; dx++) {
+          for (var dy = -1; dy <= 1 && !hitsFull; dy++) {
+            var arr = fullBuckets[(gx + dx) + ':' + (gy + dy)];
+            if (!arr) continue;
+            for (var n = 0; n < arr.length; n++) {
+              var pt = arr[n];
+              var ddx = pt.x - px;
+              var ddy = pt.y - py;
+              var dSq = ddx * ddx + ddy * ddy;
+              if (dSq < minDistSq) {
+                hitsFull = true;
+                if (dSq < dotClearFullSq) hitsFullClose = true;
+                break;
+              }
+            }
+          }
+        }
+      }
+
+      if (!hitsFull || v.isSelected) {
+        var bk = gx + ':' + gy;
+        if (!fullBuckets[bk]) fullBuckets[bk] = [];
+        fullBuckets[bk].push({ x: px, y: py });
+        nextVehiclesById[v.id] = buildVehicleFeature(v, zScale, false);
+        var cf = buildConeFeature(v);
+        if (cf) nextConesById[v.id] = cf;
+      } else if (allowDots && !hitsFullClose) {
+        var dgx = Math.floor(px / 10);
+        var dgy = Math.floor(py / 10);
+        var hitsDot = false;
+        for (var dx2 = -1; dx2 <= 1 && !hitsDot; dx2++) {
+          for (var dy2 = -1; dy2 <= 1 && !hitsDot; dy2++) {
+            var dArr = dotBuckets[(dgx + dx2) + ':' + (dgy + dy2)];
+            if (!dArr) continue;
+            for (var dn = 0; dn < dArr.length; dn++) {
+              var dpt = dArr[dn];
+              var ddx2 = dpt.x - px;
+              var ddy2 = dpt.y - py;
+              if (ddx2 * ddx2 + ddy2 * ddy2 < dotMinDistSq) {
+                hitsDot = true;
+                break;
+              }
+            }
+          }
+        }
+        if (!hitsDot) {
+          var dbk = dgx + ':' + dgy;
+          if (!dotBuckets[dbk]) dotBuckets[dbk] = [];
+          dotBuckets[dbk].push({ x: px, y: py });
+          nextVehiclesById[v.id] = buildVehicleFeature(v, zScale, true);
+        }
+      }
+    }
+
+    var vSrc = map.getSource('vehicles-src');
+    var cSrc = map.getSource('vehicles-cones-src');
+    renderedVehicleSigs = diffAndPushSource(vSrc, nextVehiclesById, renderedVehicleSigs, vehicleFeaturesById, featureSig, forceFull);
+    renderedConeSigs = diffAndPushSource(cSrc, nextConesById, renderedConeSigs, coneFeaturesById, coneSig, forceFull);
+    vehicleFeaturesById = nextVehiclesById;
+    coneFeaturesById = nextConesById;
+  }
+
   function setVehicles(vehicles) {
     if (!mapReady) { pendingQueue.vehicles = vehicles; return; }
-    ensureSourcesAndLayers();
-    vehicleFeaturesById = {};
-    coneFeaturesById = {};
-    var vFeatures = [];
-    var coneFeatures = [];
+    rawVehiclesById = {};
     var list = vehicles || [];
     for (var i = 0; i < list.length; i++) {
       var v = list[i];
-      var vf = buildVehicleFeature(v);
-      vehicleFeaturesById[v.id] = vf;
-      vFeatures.push(vf);
-      var cf = buildConeFeature(v);
-      if (cf) {
-        coneFeaturesById[v.id] = cf;
-        coneFeatures.push(cf);
-      }
+      if (v && v.id) rawVehiclesById[v.id] = v;
     }
-    map.getSource('vehicles-cones-src').setData({ type: 'FeatureCollection', features: coneFeatures });
-    map.getSource('vehicles-src').setData({ type: 'FeatureCollection', features: vFeatures });
+    applyDeclutteredVehicles(true);
   }
 
   function patchVehicles(diff) {
@@ -1349,97 +1556,19 @@ function buildMapLibreHtml(
         : diff;
       return;
     }
-    ensureSourcesAndLayers();
-    var vSrc = map.getSource('vehicles-src');
-    var cSrc = map.getSource('vehicles-cones-src');
     var vRemove = diff.remove || [];
-    var cRemove = [];
-    var vAdd = [];
-    var vUpd = [];
-    var cAdd = [];
-    var cUpd = [];
-
     for (var i = 0; i < vRemove.length; i++) {
-      var rid = vRemove[i];
-      delete vehicleFeaturesById[rid];
-      if (coneFeaturesById[rid]) {
-        delete coneFeaturesById[rid];
-        cRemove.push(rid);
-      }
+      delete rawVehiclesById[vRemove[i]];
     }
     var adds = diff.add || [];
     for (var j = 0; j < adds.length; j++) {
-      var va = adds[j];
-      var vf = buildVehicleFeature(va);
-      vehicleFeaturesById[va.id] = vf;
-      vAdd.push(vf);
-      var cf = buildConeFeature(va);
-      if (cf) {
-        coneFeaturesById[va.id] = cf;
-        cAdd.push(cf);
-      }
+      if (adds[j] && adds[j].id) rawVehiclesById[adds[j].id] = adds[j];
     }
     var updates = diff.update || [];
     for (var k = 0; k < updates.length; k++) {
-      var vu = updates[k];
-      var vf2 = buildVehicleFeature(vu);
-      var existedV = Boolean(vehicleFeaturesById[vu.id]);
-      vehicleFeaturesById[vu.id] = vf2;
-      if (existedV) vUpd.push(vf2); else vAdd.push(vf2);
-      var cf2 = buildConeFeature(vu);
-      var existedC = Boolean(coneFeaturesById[vu.id]);
-      if (cf2) {
-        coneFeaturesById[vu.id] = cf2;
-        if (existedC) cUpd.push(cf2); else cAdd.push(cf2);
-      } else if (existedC) {
-        delete coneFeaturesById[vu.id];
-        cRemove.push(vu.id);
-      }
+      if (updates[k] && updates[k].id) rawVehiclesById[updates[k].id] = updates[k];
     }
-
-    if (vSrc && typeof vSrc.updateData === 'function') {
-      try {
-        vSrc.updateData({
-          remove: vRemove,
-          add: vAdd,
-          update: vUpd.map(function(f) {
-            return {
-              id: f.id,
-              newGeometry: f.geometry,
-              addOrUpdateProperties: Object.keys(f.properties).map(function(pk) {
-                return { key: pk, value: f.properties[pk] };
-              })
-            };
-          })
-        });
-      } catch (err) {
-        vSrc.setData({ type: 'FeatureCollection', features: Object.values(vehicleFeaturesById) });
-      }
-    } else if (vSrc) {
-      vSrc.setData({ type: 'FeatureCollection', features: Object.values(vehicleFeaturesById) });
-    }
-
-    if (cSrc && typeof cSrc.updateData === 'function') {
-      try {
-        cSrc.updateData({
-          remove: cRemove,
-          add: cAdd,
-          update: cUpd.map(function(f) {
-            return {
-              id: f.id,
-              newGeometry: f.geometry,
-              addOrUpdateProperties: Object.keys(f.properties).map(function(pk) {
-                return { key: pk, value: f.properties[pk] };
-              })
-            };
-          })
-        });
-      } catch (err) {
-        cSrc.setData({ type: 'FeatureCollection', features: Object.values(coneFeaturesById) });
-      }
-    } else if (cSrc) {
-      cSrc.setData({ type: 'FeatureCollection', features: Object.values(coneFeaturesById) });
-    }
+    applyDeclutteredVehicles(false);
   }
 
   function emitRegion() {
@@ -1503,6 +1632,14 @@ function buildMapLibreHtml(
       var p = deferredPatch;
       deferredPatch = null;
       patchVehicles(p);
+    } else if (Math.abs((map.getZoom() || 0) - lastDeclutterZoom) >= 0.18) {
+      applyDeclutteredVehicles(false);
+    }
+  });
+
+  map.on('zoomend', function() {
+    if (!isMoving) {
+      applyDeclutteredVehicles(false);
     }
   });
 
@@ -1515,6 +1652,7 @@ function buildMapLibreHtml(
     if (map.getLayer('vehicles-dir-layer')) vehicleLayers.push('vehicles-dir-layer');
     if (map.getLayer('vehicles-urban-circle')) vehicleLayers.push('vehicles-urban-circle');
     if (map.getLayer('vehicles-urban-label')) vehicleLayers.push('vehicles-urban-label');
+    if (map.getLayer('vehicles-dot-layer')) vehicleLayers.push('vehicles-dot-layer');
     var vHits = vehicleLayers.length > 0 ? map.queryRenderedFeatures(box, { layers: vehicleLayers }) : [];
     if (vHits.length > 0) {
       post({ type: 'tapVehicle', id: vHits[0].properties.id });

@@ -45,6 +45,7 @@ import { getBundledOperatorIcon } from '../assets/operatorIcons';
 import { LIQUID_COLORS, liquidStyles } from '../theme/liquidGlass';
 import { CompactOperatorBadge } from './CompactBadges';
 import { DraggableBottomSheet } from './DraggableBottomSheet';
+import { LiquidGlassBackdrop } from './LiquidGlassSurface';
 
 interface VehicleDetailSheetProps {
   vehicle: VehicleRecord | null;
@@ -819,6 +820,7 @@ export const VehicleDetailSheet = React.memo(function VehicleDetailSheet({
         {/* Browser-identical Floating Liquid Glass Infomobility & Smart Caring Popover */}
         {infoPopoverOpen && (unifiedNotices.length > 0 || viaggiatrenoUrl) && (
           <View style={styles.infoPopover}>
+            <LiquidGlassBackdrop variant="sheet" borderRadius={22} />
             <View style={styles.popoverHeader}>
               <View style={styles.popoverTitleRow}>
                 <Bell size={14} color={LIQUID_COLORS.danger} />
@@ -904,6 +906,7 @@ export const VehicleDetailSheet = React.memo(function VehicleDetailSheet({
               ]}
               accessibilityLabel="Inquadra linea"
             >
+              <LiquidGlassBackdrop variant="floating" borderRadius={999} />
               <Maximize2 size={16} color={LIQUID_COLORS.accent} />
               {!compactActions && <Text style={styles.inquadraText}>Inquadra</Text>}
             </Pressable>
@@ -912,6 +915,7 @@ export const VehicleDetailSheet = React.memo(function VehicleDetailSheet({
           )}
 
           <View style={[styles.trailingIsland, liquidStyles.floatingIsland]}>
+            <LiquidGlassBackdrop variant="floating" borderRadius={999} />
             {(unifiedNotices.length > 0 || viaggiatrenoUrl) &&
               (unifiedNotices.length === 0 && viaggiatrenoUrl ? (
                 <Pressable
@@ -1257,14 +1261,14 @@ const styles = StyleSheet.create({
     right: 12,
     bottom: 66,
     maxHeight: 280,
-    backgroundColor: 'rgba(255,255,255,0.97)',
-    borderRadius: 20,
+    backgroundColor: 'rgba(255,255,255,0.93)',
+    borderRadius: 22,
     borderWidth: 1,
-    borderColor: 'rgba(15,23,42,0.08)',
+    borderColor: 'rgba(255,255,255,0.88)',
     padding: 13,
     shadowColor: '#0F172A',
     shadowOpacity: 0.16,
-    shadowRadius: 18,
+    shadowRadius: 20,
     shadowOffset: { width: 0, height: 8 },
     elevation: 14,
     zIndex: 30,

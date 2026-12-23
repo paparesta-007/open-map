@@ -11,6 +11,7 @@ import {
 } from 'lucide-react-native';
 import { LIQUID_COLORS, LIQUID_FONT, liquidStyles } from '../theme/liquidGlass';
 import type { MobileMapStyle } from './MapLibreWebView';
+import { LiquidGlassBackdrop } from './LiquidGlassSurface';
 
 export type MobileNavTab = 'map' | 'routes' | 'nearby' | 'timetables';
 
@@ -113,6 +114,7 @@ export const BottomTabBar = React.memo(function BottomTabBar({
       {/* Web-identical Floating Liquid Glass Map Options Sheet above dock */}
       {optionsOpen && activeTab === 'map' && (
         <View style={styles.optionsSheet}>
+          <LiquidGlassBackdrop variant="sheet" borderRadius={26} />
           <View style={styles.optionsHeader}>
             <View>
               <Text style={styles.optionsTitle}>Opzioni mappa</Text>
@@ -180,6 +182,7 @@ export const BottomTabBar = React.memo(function BottomTabBar({
           onLayout={(e) => setBarWidth(e.nativeEvent.layout.width)}
           style={[styles.bar, liquidStyles.floatingIsland]}
         >
+          <LiquidGlassBackdrop variant="floating" borderRadius={999} />
           {segWidth > 0 && (
             <Animated.View
               pointerEvents="none"
@@ -230,6 +233,7 @@ export const BottomTabBar = React.memo(function BottomTabBar({
             ]}
             accessibilityLabel="Centra sulla mia posizione"
           >
+            {!locatingUser && <LiquidGlassBackdrop variant="floating" borderRadius={999} />}
             <LocateFixed
               size={20}
               color={locatingUser ? '#FFFFFF' : LIQUID_COLORS.inkPrimary}
@@ -307,7 +311,7 @@ const styles = StyleSheet.create({
     borderColor: LIQUID_COLORS.accent,
   },
   optionsSheet: {
-    backgroundColor: 'rgba(255,255,255,0.88)',
+    backgroundColor: 'rgba(255,255,255,0.92)',
     borderRadius: 26,
     borderWidth: 1,
     borderColor: 'rgba(255,255,255,0.88)',

@@ -59,6 +59,7 @@ import { getBundledOperatorIcon } from '../assets/operatorIcons';
 import type { MobileOverlaysState } from '../hooks/useLiveStream';
 import { LIQUID_COLORS, LIQUID_FONT, liquidStyles } from '../theme/liquidGlass';
 import { CompactLineBadge, CompactOperatorBadge } from './CompactBadges';
+import { LiquidGlassBackdrop } from './LiquidGlassSurface';
 import type { MobileMapStyle } from './MapLibreWebView';
 import type { ScheduledTripSelection } from './StopArrivalsSheet';
 
@@ -269,6 +270,7 @@ export const TopSearchHud = React.memo(function TopSearchHud({
       {/* Row 1: Browser-identical full-pill Search Bar + [Layers] {count} Pill */}
       <View style={styles.topRow} pointerEvents="box-none">
         <View style={[styles.searchCard, liquidStyles.floatingIsland]}>
+          <LiquidGlassBackdrop variant="floating" borderRadius={999} />
           <Search size={16} color={LIQUID_COLORS.inkMuted} />
           <TextInput
             value={query}
@@ -322,6 +324,7 @@ export const TopSearchHud = React.memo(function TopSearchHud({
           ]}
           accessibilityLabel="Filtra mezzi e livelli sulla mappa"
         >
+          {!filtersOpen && <LiquidGlassBackdrop variant="floating" borderRadius={999} />}
           <Layers size={16} color={filtersOpen ? '#FFFFFF' : LIQUID_COLORS.inkPrimary} />
           <View style={[styles.layersBadge, filtersOpen && styles.layersBadgeActive]}>
             <Text style={[styles.layersCount, filtersOpen && styles.layersCountActive]}>
@@ -334,6 +337,7 @@ export const TopSearchHud = React.memo(function TopSearchHud({
       {/* Search Results Dropdown */}
       {showDropdown && (
         <View style={[styles.dropdown, liquidStyles.glassCard]}>
+          <LiquidGlassBackdrop variant="sheet" borderRadius={22} />
           <View style={styles.dropdownHeader}>
             <Text style={styles.dropdownTitle}>
               {query.trim().length >= 2 || trainResults.length > 0
@@ -657,6 +661,7 @@ export const TopSearchHud = React.memo(function TopSearchHud({
       >
         <Pressable style={styles.modalBackdrop} onPress={() => setFiltersOpen(false)}>
           <Pressable style={styles.modalCard} onPress={() => {}}>
+            <LiquidGlassBackdrop variant="sheet" borderRadius={28} />
             <View style={styles.modalHeader}>
               <View>
                 <Text style={styles.modalTitle}>Mezzi e livelli</Text>

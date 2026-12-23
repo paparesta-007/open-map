@@ -20,19 +20,25 @@ import {
   Bus,
   Camera,
   ChevronDown,
+  ChevronRight,
+  ChevronUp,
   Clock,
   Compass,
   Crosshair,
+  Footprints,
   Fuel,
   Home,
   LocateFixed,
   Map as MapIcon,
   MapPin,
+  Navigation,
   ParkingSquare,
   Plane,
   RefreshCw,
   Route,
+  Search,
   Share2,
+  Ship,
   Sparkles,
   TrainFront,
   TramFront,
@@ -40,11 +46,11 @@ import {
   Zap,
 } from 'lucide-react-native';
 import {
+  CATEGORY_THEMES,
   formatClockTime,
   formatCompactMinutes,
   groupTimetableStops,
   resolveOperatorLogo,
-  resolveRoadmapColor,
   resolveTripLegVisual,
   type AirportBoardResponse,
   type AirportPin,
@@ -62,6 +68,7 @@ import {
   type RecentTripRecord,
   type StopSelection,
   type TimetableTarget,
+  type TripLeg,
   type TripModeFilter,
   type TripOption,
   type TripPlanResponse,
@@ -72,10 +79,11 @@ import {
 } from '@livetracking/shared';
 import { API_HTTP_BASE, apiClient } from '../api';
 import { getBundledOperatorIcon } from '../assets/operatorIcons';
-import { LIQUID_COLORS, LIQUID_FONT } from '../theme/liquidGlass';
+import { LIQUID_COLORS, LIQUID_FONT, liquidStyles } from '../theme/liquidGlass';
 import { planTripLocally } from '../utils/localTripPlanner';
 import { CompactLineBadge } from './CompactBadges';
 import { DraggableBottomSheet } from './DraggableBottomSheet';
+import { LiquidGlassSurface } from './LiquidGlassSurface';
 import type { ScheduledTripSelection } from './StopArrivalsSheet';
 
 // ---------------------------------------------------------------------------
@@ -144,6 +152,119 @@ function safetyBadgeMeta(level?: TripOption['safetyLevel'], customLabel?: string
     return { label: customLabel || 'A rischio', bg: '#FEF2F2', fg: '#B91C1C', border: '#FECACA' };
   }
   return { label: customLabel || 'Persa', bg: '#FEF2F2', fg: '#991B1B', border: '#FCA5A5' };
+}
+
+function resolveWebCategoryLabel(opt: TripOption): string {
+  if (opt.modeSummary === 'walk') return 'A piedi';
+  if (opt.modeSummary === 'bike') return 'Bici';
+  if (opt.modeSummary === 'car') return 'Auto';
+  if (opt.modeSummary === 'car_park') return 'Auto + Mezzi';
+  if (opt.modeSummary === 'flight') return 'Aereo';
+  const transitLegs = opt.legs.filter((l) => l.mode === 'transit');
+  if (transitLegs.length === 1 && transitLegs[0].vehicleType === 'train') return 'Treno';
+  if (transitLegs.length > 0 && transitLegs.every((l) => l.vehicleType === 'train')) return 'Treno';
+  return 'Mezzi pubblici';
+}
+
+function formatDurationHuman(sec: number): string {
+  const totalMin = Math.max(1, Math.round(sec / 60));
+  if (totalMin < 60) return `${totalMin} min`;
+  const h = Math.floor(totalMin / 60);
+  const m = totalMin % 60;
+  return m > 0 ? `${h}h ${m}m` : `${h}h`;
+}
+
+const NEARBY_MODE_ORDER: VehicleType[] = ['metro', 'tram', 'train', 'bus', 'ship', 'aircraft'];
+const NEARBY_MODE_LABEL: Record<VehicleType, string> = {
+  metro: 'Metro',
+  tram: 'Tram',
+  train: 'Treno',
+  bus: 'Bus',
+  ship: 'Nave',
+  aircraft: 'Aereo',
+};
+
+function resolveNearbyStopModes(st: NearbyHubResponse['stops'][number]): VehicleType[] {
+  const seen = new Set<VehicleType>();
+  if (Array.isArray(st.vehicleTypes)) {
+    for (const t of st.vehicleTypes) {
+      if (t in CATEGORY_THEMES) seen.add(t);
+    }
+  }
+  if (st.vehicleType && st.vehicleType in CATEGORY_THEMES) {
+    seen.add(st.vehicleType);
+  }
+  if (Array.isArray(st.nextArrivals)) {
+    for (const arr of st.nextArrivals) {
+      if (arr.vehicleType && arr.vehicleType in CATEGORY_THEMES) {
+        seen.add(arr.vehicleType);
+      }
+    }
+  }
+  const ordered = NEARBY_MODE_ORDER.filter((m) => seen.has(m));
+  return ordered.length > 0 ? ordered : ['bus'];
+}
+
+function formatNearbyModesLabel(modes: VehicleType[]): string {
+  const labels = modes.map((m) => NEARBY_MODE_LABEL[m] ?? m);
+  if (labels.length === 1) return labels[0];
+  if (labels.length === 2) return `${labels[0]} e ${labels[1]}`;
+  return `${labels.slice(0, -1).join(', ')} e ${labels[labels.length - 1]}`;
+}
+
+function renderModeGlyph(type: VehicleType, color: string, size = 15) {
+  if (type === 'metro') {
+    return (
+      <Text style={{ color, fontSize: Math.max(11, size - 2), fontWeight: '900' }}>
+        M
+      </Text>
+    );
+  }
+  if (type === 'train') return <TrainFront size={size} color={color} />;
+  if (type === 'tram') return <TramFront size={size} color={color} />;
+  if (type === 'ship') return <Ship size={size} color={color} />;
+  if (type === 'aircraft') return <Plane size={size} color={color} />;
+  return <Bus size={size} color={color} />;
+}
+
+function renderLegChip(leg: TripLeg, key: string) {
+  if (leg.mode === 'walk') {
+    const mins = Math.max(1, Math.round(leg.durationSec / 60));
+    return (
+      <View key={key} style={styles.webWalkChip}>
+        <Footprints size={12} color={LIQUID_COLORS.inkMuted} />
+        <Text style={styles.webWalkChipText}>{mins}</Text>
+      </View>
+    );
+  }
+  if (leg.mode === 'car') {
+    return (
+      <View key={key} style={[styles.miniLineChip, { backgroundColor: '#EFF6FF' }]}>
+        <Text style={[styles.miniLineText, { color: '#1D4ED8' }]}>Auto</Text>
+      </View>
+    );
+  }
+  if (leg.mode === 'bike') {
+    return (
+      <View key={key} style={[styles.miniLineChip, { backgroundColor: '#ECFDF5' }]}>
+        <Text style={[styles.miniLineText, { color: '#15803D' }]}>Bici</Text>
+      </View>
+    );
+  }
+  const vis = resolveTripLegVisual(leg);
+  const opIcon = vis.logo?.key ? getBundledOperatorIcon(vis.logo.key) : null;
+  return (
+    <View key={key} style={{ flexDirection: 'row', alignItems: 'center', gap: 3 }}>
+      {opIcon && (
+        <Image source={opIcon} style={{ width: 16, height: 12 }} resizeMode="contain" />
+      )}
+      <View style={[styles.miniLineChip, { backgroundColor: vis.lineBg }]}>
+        <Text style={[styles.miniLineText, { color: vis.lineFg }]}>
+          {vis.lineCode || leg.line || leg.mode}
+        </Text>
+      </View>
+    </View>
+  );
 }
 
 function stopBgForType(vt?: VehicleType): string {
@@ -601,8 +722,8 @@ export const TripPlannerSheet = React.memo(function TripPlannerSheet({
             </Pressable>
           </View>
 
-          {/* Compact Apple Segmented Mode Control */}
-          <View style={styles.appleSegmented}>
+          {/* Pill-shaped Mode Filter Well matching Web TripPlannerPanel */}
+          <View style={styles.webModeWell}>
             {(
               [
                 { id: 'all', label: 'Tutti' },
@@ -618,7 +739,7 @@ export const TripPlannerSheet = React.memo(function TripPlannerSheet({
                 <Pressable
                   key={m.id}
                   onPress={() => setMode(m.id)}
-                  style={[styles.appleSegItem, active && styles.appleSegItemActive]}
+                  style={[styles.webModeSegBtn, active && liquidStyles.activeSeg]}
                 >
                   <Text style={[styles.appleSegText, active && styles.appleSegTextActive]}>
                     {m.label}
@@ -1144,187 +1265,236 @@ export const TripPlannerSheet = React.memo(function TripPlannerSheet({
               </Text>
             )}
 
-            {(planData?.options ?? []).map((opt) => {
+            {(planData?.options ?? []).map((opt, optIdx) => {
               const active = opt.id === selectedId;
-              const durMin = Math.max(1, Math.round(opt.totalDurationSec / 60));
+              const optsList = planData?.options ?? [];
+              const isScheduled =
+                opt.modeSummary !== 'walk' &&
+                opt.modeSummary !== 'bike' &&
+                opt.modeSummary !== 'car';
+              const prevOpt = optIdx > 0 ? optsList[optIdx - 1] : null;
+              const prevScheduled = prevOpt
+                ? prevOpt.modeSummary !== 'walk' &&
+                  prevOpt.modeSummary !== 'bike' &&
+                  prevOpt.modeSummary !== 'car'
+                : false;
+              const showPrivateDivider =
+                mode === 'all' &&
+                !isScheduled &&
+                (!prevOpt || prevScheduled) &&
+                optsList.some(
+                  (o) =>
+                    o.modeSummary !== 'walk' &&
+                    o.modeSummary !== 'bike' &&
+                    o.modeSummary !== 'car',
+                );
+              const isRecommended =
+                Boolean(opt.recommendationLabel) ||
+                opt.id === planData?.recommendedOptionId;
+              const categoryLabel = resolveWebCategoryLabel(opt);
               const distKm = (opt.totalDistanceMeters / 1000).toFixed(1);
               const safety = safetyBadgeMeta(opt.safetyLevel, opt.safetyBadge);
+              const walkMin =
+                opt.walkMinutes ??
+                (opt.walkingDistanceMeters && opt.walkingDistanceMeters >= 180
+                  ? Math.max(1, Math.round(opt.walkingDistanceMeters / 72))
+                  : 0);
+              const rawHint =
+                opt.originStopHint ||
+                opt.subtitle?.split(' → ')[0]?.trim() ||
+                opt.subtitle ||
+                '';
+              const cleanHint = rawHint
+                .replace(/^Fermata\s+\d+\s*[-–:]\s*/i, '')
+                .replace(/\s*\([^)]*bus station[^)]*\)/i, '');
+              const footerText = isScheduled
+                ? [cleanHint ? `da ${cleanHint}` : null, walkMin >= 2 ? `${walkMin} min a piedi` : null]
+                    .filter(Boolean)
+                    .join(' · ')
+                : opt.modeSummary === 'car_park' && opt.selectedParking
+                  ? `${opt.selectedParking.name} · ${opt.selectedParking.freeSpots} posti liberi`
+                  : `${distKm} km${opt.modeSummary === 'bike' || opt.modeSummary === 'walk' ? ' · Zero emissioni' : ''}`;
+
               return (
-                <Pressable
-                  key={opt.id}
-                  onPress={() => {
-                    setSelectedId(opt.id);
-                    onSelectedOptionChange(opt);
-                  }}
-                  style={[styles.appleOptionRow, active && styles.appleOptionRowActive]}
-                >
-                  <View style={styles.appleOptionTop}>
-                    <View style={styles.appleOptionLeft}>
+                <View key={opt.id} style={{ gap: 8 }}>
+                  {showPrivateDivider && (
+                    <View style={styles.privateDividerRow}>
+                      <Text style={styles.privateDividerLabel}>In autonomia</Text>
+                      <View style={styles.privateDividerLine} />
+                    </View>
+                  )}
+
+                  <Pressable
+                    onPress={() => {
+                      setSelectedId(opt.id);
+                      onSelectedOptionChange(opt);
+                    }}
+                    style={[styles.appleOptionRow, active && styles.appleOptionRowActive]}
+                  >
+                    {isRecommended && <View style={styles.recommendedBar} />}
+
+                    {/* Level 1: Category kicker + live dot | Bold Duration */}
+                    <View style={styles.appleOptionTop}>
+                      <View style={styles.optionKickerLeft}>
+                        <Text numberOfLines={1} style={styles.optionKickerText}>
+                          {categoryLabel}
+                        </Text>
+                        {isRecommended && (
+                          <Text style={styles.optionConsigliato}>Consigliato</Text>
+                        )}
+                        {isScheduled && opt.hasLiveData && (
+                          <View style={styles.liveInlineWrap}>
+                            <View style={styles.liveDotTiny} />
+                            <Text style={styles.liveInlineText}>Live</Text>
+                          </View>
+                        )}
+                      </View>
                       <Text style={styles.appleDuration}>
-                        {durMin} <Text style={styles.appleDurationUnit}>min ({opt.transfers})</Text>
+                        {formatDurationHuman(opt.totalDurationSec)}
+                        {isScheduled && opt.transfers > 0 ? (
+                          <Text style={styles.appleDurationUnit}> ({opt.transfers})</Text>
+                        ) : null}
                       </Text>
+                    </View>
+
+                    {/* Level 2: Vehicle Leg Chain | Clock Window */}
+                    <View style={styles.optionMiddleRow}>
+                      <View style={styles.legBadgesRow}>
+                        {opt.legs.map((leg, lIdx) => (
+                          <React.Fragment key={lIdx}>
+                            {lIdx > 0 && <Text style={styles.chainSep}>›</Text>}
+                            {renderLegChip(leg, `${opt.id}-leg-${lIdx}`)}
+                          </React.Fragment>
+                        ))}
+                      </View>
                       <Text style={styles.appleClockRange}>
                         {formatClockTime(opt.departureMs)} – {formatClockTime(opt.arrivalMs)}
                       </Text>
                     </View>
-                    <Text style={styles.appleMetaRight}>
-                      {distKm} km · {opt.transfers === 0 ? 'Diretto' : `${opt.transfers} cambi`}
-                    </Text>
-                  </View>
 
-                  {(safety || opt.selectedParking || opt.estimatedCostEur != null) && (
-                    <View style={styles.wrapRowInline}>
-                      {safety && (
-                        <View
-                          style={[
-                            styles.safetyPill,
-                            { backgroundColor: safety.bg, borderColor: safety.border },
-                          ]}
-                        >
-                          <Text style={[styles.safetyPillText, { color: safety.fg }]}>
-                            {safety.label}
+                    {/* Level 3: Clean single-line footer + cost + chevron */}
+                    <View style={styles.optionFooterRow}>
+                      <Text numberOfLines={1} style={styles.optionFooterText}>
+                        {footerText || `${distKm} km`}
+                      </Text>
+                      <View style={styles.optionFooterRight}>
+                        {opt.estimatedCostEur != null && (
+                          <Text style={styles.optionPriceText}>
+                            {opt.estimatedCostEur === 0
+                              ? 'Gratis'
+                              : `~${opt.estimatedCostEur.toFixed(opt.estimatedCostEur >= 10 ? 0 : 2).replace('.', ',')} €`}
                           </Text>
-                        </View>
-                      )}
-                      {opt.selectedParking && (
-                        <View style={styles.infoMiniChip}>
-                          <ParkingSquare size={10} color="#007AFF" />
-                          <Text style={styles.infoMiniChipText}>
-                            {opt.selectedParking.name}
-                          </Text>
-                        </View>
-                      )}
-                      {opt.estimatedCostEur != null && (
-                        <Text style={styles.appleMetaRight}>
-                          ~€{opt.estimatedCostEur.toFixed(2)}
-                        </Text>
-                      )}
-                    </View>
-                  )}
-
-                  {/* Compact Leg Chain */}
-                  <View style={styles.legBadgesRow}>
-                    {opt.legs.map((leg, lIdx) => {
-                      if (leg.mode === 'walk') {
-                        return (
-                          <Text key={lIdx} style={styles.appleWalkPill}>
-                            A piedi {Math.max(1, Math.round(leg.durationSec / 60))}m
-                          </Text>
-                        );
-                      }
-                      if (leg.mode === 'car' || leg.mode === 'bike') {
-                        return (
-                          <Text key={lIdx} style={styles.appleWalkPill}>
-                            {leg.mode === 'car' ? 'Auto' : 'Bici'} · {distKm} km
-                          </Text>
-                        );
-                      }
-                      const vis = resolveTripLegVisual(leg);
-                      return (
-                        <View
-                          key={lIdx}
-                          style={[styles.miniLineChip, { backgroundColor: vis.lineBg }]}
-                        >
-                          <Text style={[styles.miniLineText, { color: vis.lineFg }]}>
-                            {vis.lineCode || leg.mode}
-                          </Text>
-                        </View>
-                      );
-                    })}
-                  </View>
-
-                  {/* Inline Compact Steps for Selected Option */}
-                  {active && opt.legs.length > 0 && (
-                    <View style={styles.appleStepsWrap}>
-                      {opt.coincidenceSummary?.headline ? (
-                        <Text style={styles.appleSecondaryText}>
-                          {opt.coincidenceSummary.headline}
-                        </Text>
-                      ) : null}
-                      {opt.legs.map((leg, idx) => {
-                        const vis = resolveTripLegVisual(leg);
-                        const isTransit = leg.mode === 'transit';
-                        const prevLeg = idx > 0 ? opt.legs[idx - 1] : null;
-                        const waitMin =
-                          isTransit && prevLeg?.arrivalMs && leg.departureMs
-                            ? Math.max(
-                                0,
-                                Math.round((leg.departureMs - prevLeg.arrivalMs) / 60_000),
-                              )
-                            : 0;
-                        const legOpIcon =
-                          isTransit && vis.logo?.key ? getBundledOperatorIcon(vis.logo.key) : null;
-                        return (
-                          <Pressable
-                            key={idx}
-                            style={styles.appleStepRow}
-                            onPress={() => {
-                              if (leg.vehicleId) onSelectVehicleById(leg.vehicleId);
-                            }}
-                          >
-                            <View
-                              style={[
-                                styles.appleStepBar,
-                                { backgroundColor: isTransit ? vis.lineBg : '#C7C7CC' },
-                              ]}
-                            />
-                            <View style={{ flex: 1, minWidth: 0 }}>
-                              <View style={[styles.rowBetween, { alignItems: 'center', gap: 6 }]}>
-                                {legOpIcon && (
-                                  <Image
-                                    source={legOpIcon}
-                                    style={{ width: 20, height: 14 }}
-                                    resizeMode="contain"
-                                  />
-                                )}
-                                <Text numberOfLines={1} style={styles.appleStepTitle}>
-                                  {leg.mode === 'walk'
-                                    ? `Cammina ${Math.round(leg.distanceMeters)} m`
-                                    : leg.mode === 'car'
-                                      ? `Guida ${(leg.distanceMeters / 1000).toFixed(1)} km`
-                                      : leg.mode === 'bike'
-                                        ? `Pedala ${(leg.distanceMeters / 1000).toFixed(1)} km`
-                                        : `${vis.lineCode || leg.line} → ${leg.headsign || leg.toName}`}
-                                </Text>
-                                {waitMin >= 1 && (
-                                  <View style={styles.waitBadge}>
-                                    <Text style={styles.waitBadgeText}>Attesa {waitMin}m</Text>
-                                  </View>
-                                )}
-                                <Text style={styles.appleStepTime}>
-                                  {formatClockTime(leg.departureMs) ??
-                                    `${Math.max(1, Math.round(leg.durationSec / 60))}m`}
-                                </Text>
-                              </View>
-                              <Text numberOfLines={1} style={styles.appleSecondaryText}>
-                                {leg.fromName} → {leg.toName}
-                                {leg.platformLabel ? ` · ${leg.platformLabel}` : ''}
-                              </Text>
-                            </View>
-                          </Pressable>
-                        );
-                      })}
-                      <View style={styles.timingRow}>
-                        <Pressable
-                          onPress={() => setDetailOptionId(opt.id)}
-                          style={[styles.detailOpenBtn, { flex: 1 }]}
-                        >
-                          <Text style={styles.detailOpenBtnText}>Dettagli viaggio</Text>
-                        </Pressable>
-                        {onShowOptionOnMap && (
-                          <Pressable
-                            onPress={() => onShowOptionOnMap(opt)}
-                            style={[styles.detailOpenBtn, { flex: 1, backgroundColor: '#1D1D1F' }]}
-                          >
-                            <Text style={[styles.detailOpenBtnText, { color: '#FFFFFF' }]}>
-                              Mostra su mappa
-                            </Text>
-                          </Pressable>
                         )}
+                        <ChevronRight size={14} color={LIQUID_COLORS.inkSubtle} />
                       </View>
                     </View>
-                  )}
-                </Pressable>
+
+                    {safety && (
+                      <View
+                        style={[
+                          styles.safetyPill,
+                          { alignSelf: 'flex-start', backgroundColor: safety.bg, borderColor: safety.border },
+                        ]}
+                      >
+                        <Text style={[styles.safetyPillText, { color: safety.fg }]}>
+                          {safety.label}
+                        </Text>
+                      </View>
+                    )}
+
+                    {/* Inline Compact Steps for Selected Option */}
+                    {active && opt.legs.length > 0 && (
+                      <View style={styles.appleStepsWrap}>
+                        {opt.coincidenceSummary?.headline ? (
+                          <Text style={styles.appleSecondaryText}>
+                            {opt.coincidenceSummary.headline}
+                          </Text>
+                        ) : null}
+                        {opt.legs.map((leg, idx) => {
+                          const vis = resolveTripLegVisual(leg);
+                          const isTransit = leg.mode === 'transit';
+                          const prevLeg = idx > 0 ? opt.legs[idx - 1] : null;
+                          const waitMin =
+                            isTransit && prevLeg?.arrivalMs && leg.departureMs
+                              ? Math.max(
+                                  0,
+                                  Math.round((leg.departureMs - prevLeg.arrivalMs) / 60_000),
+                                )
+                              : 0;
+                          const legOpIcon =
+                            isTransit && vis.logo?.key ? getBundledOperatorIcon(vis.logo.key) : null;
+                          return (
+                            <Pressable
+                              key={idx}
+                              style={styles.appleStepRow}
+                              onPress={() => {
+                                if (leg.vehicleId) onSelectVehicleById(leg.vehicleId);
+                              }}
+                            >
+                              <View
+                                style={[
+                                  styles.appleStepBar,
+                                  { backgroundColor: isTransit ? vis.lineBg : '#C7C7CC' },
+                                ]}
+                              />
+                              <View style={{ flex: 1, minWidth: 0 }}>
+                                <View style={[styles.rowBetween, { alignItems: 'center', gap: 6 }]}>
+                                  {legOpIcon && (
+                                    <Image
+                                      source={legOpIcon}
+                                      style={{ width: 20, height: 14 }}
+                                      resizeMode="contain"
+                                    />
+                                  )}
+                                  <Text numberOfLines={1} style={styles.appleStepTitle}>
+                                    {leg.mode === 'walk'
+                                      ? `Cammina ${Math.round(leg.distanceMeters)} m`
+                                      : leg.mode === 'car'
+                                        ? `Guida ${(leg.distanceMeters / 1000).toFixed(1)} km`
+                                        : leg.mode === 'bike'
+                                          ? `Pedala ${(leg.distanceMeters / 1000).toFixed(1)} km`
+                                          : `${vis.lineCode || leg.line} → ${leg.headsign || leg.toName}`}
+                                  </Text>
+                                  {waitMin >= 1 && (
+                                    <View style={styles.waitBadge}>
+                                      <Text style={styles.waitBadgeText}>Attesa {waitMin}m</Text>
+                                    </View>
+                                  )}
+                                  <Text style={styles.appleStepTime}>
+                                    {formatClockTime(leg.departureMs) ??
+                                      `${Math.max(1, Math.round(leg.durationSec / 60))}m`}
+                                  </Text>
+                                </View>
+                                <Text numberOfLines={1} style={styles.appleSecondaryText}>
+                                  {leg.fromName} → {leg.toName}
+                                  {leg.platformLabel ? ` · ${leg.platformLabel}` : ''}
+                                </Text>
+                              </View>
+                            </Pressable>
+                          );
+                        })}
+                        <View style={styles.timingRow}>
+                          <Pressable
+                            onPress={() => setDetailOptionId(opt.id)}
+                            style={[styles.detailOpenBtn, { flex: 1 }]}
+                          >
+                            <Text style={styles.detailOpenBtnText}>Dettagli viaggio</Text>
+                          </Pressable>
+                          {onShowOptionOnMap && (
+                            <Pressable
+                              onPress={() => onShowOptionOnMap(opt)}
+                              style={[styles.detailOpenBtn, { flex: 1, backgroundColor: '#1D1D1F' }]}
+                            >
+                              <Text style={[styles.detailOpenBtnText, { color: '#FFFFFF' }]}>
+                                Mostra su mappa
+                              </Text>
+                            </Pressable>
+                          )}
+                        </View>
+                      </View>
+                    )}
+                  </Pressable>
+                </View>
               );
             })}
 
@@ -1346,10 +1516,13 @@ export const TripPlannerSheet = React.memo(function TripPlannerSheet({
 
   if (fullPage) {
     return (
-      <View style={[styles.fullPageContainer, { paddingTop: Math.max(12, topInset + 8) }]}>
+      <LiquidGlassSurface
+        variant="fullPage"
+        style={[styles.fullPageContainer, { paddingTop: Math.max(12, topInset + 8) }]}
+      >
         <View style={styles.fullPageHeader}>{headerNode}</View>
         {plannerBody}
-      </View>
+      </LiquidGlassSurface>
     );
   }
 
@@ -1583,7 +1756,73 @@ export const LineTimetableSheet = React.memo(function LineTimetableSheet({
     return areaLines.filter((l) => l.vehicleType === dirModeFilter);
   }, [areaLines, dirModeFilter]);
 
+  const groupedAreaLines = useMemo(() => {
+    const groups: Array<{ id: VehicleType; label: string; lines: LineSearchResult[] }> = [];
+    const order: Array<{ id: VehicleType; label: string }> = [
+      { id: 'metro', label: 'Metro' },
+      { id: 'tram', label: 'Tram' },
+      { id: 'train', label: 'Treni' },
+      { id: 'bus', label: 'Bus' },
+      { id: 'ship', label: 'Navi' },
+    ];
+    for (const m of order) {
+      const subset = filteredAreaLines.filter((l) => l.vehicleType === m.id);
+      if (subset.length > 0) groups.push({ id: m.id, label: m.label, lines: subset });
+    }
+    return groups;
+  }, [filteredAreaLines]);
+
   if (!visible) return null;
+
+  const renderDirLineRow = (l: LineSearchResult, idx: number, total: number) => {
+    const cityOp =
+      l.operator && l.city && l.operator.toLowerCase() !== l.city.toLowerCase()
+        ? `${l.operator} · ${l.city}`
+        : l.operator || l.city;
+    return (
+      <Pressable
+        key={`area-${l.feedId}-${l.routeId}-${l.line}-${idx}`}
+        style={[styles.webGroupRow, idx < total - 1 && styles.webGroupRowBorder]}
+        onPress={() =>
+          onSelectTarget({
+            feedId: l.feedId,
+            line: l.line,
+            label: l.longName,
+            lat: l.center?.lat ?? viewportCenter.lat,
+            lon: l.center?.lon ?? viewportCenter.lon,
+          })
+        }
+      >
+        <CompactLineBadge
+          line={l.line}
+          vehicleType={l.vehicleType}
+          operator={l.operator}
+          feedId={l.feedId}
+          city={l.city}
+          compact
+        />
+        <View style={{ flex: 1, minWidth: 0 }}>
+          <Text numberOfLines={1} style={styles.webRowTitle}>
+            {l.longName || `Linea ${l.line}`}
+          </Text>
+          {cityOp ? (
+            <Text numberOfLines={1} style={styles.webRowSub}>
+              {cityOp}
+            </Text>
+          ) : null}
+        </View>
+        <View style={styles.rowGap5}>
+          {l.liveCount > 0 && (
+            <View style={styles.liveInlineWrap}>
+              <View style={styles.liveDotTiny} />
+              <Text style={styles.liveInlineText}>{l.liveCount} live</Text>
+            </View>
+          )}
+          <ChevronRight size={15} color={LIQUID_COLORS.inkSubtle} />
+        </View>
+      </Pressable>
+    );
+  };
 
   const headerNode = (
     <View style={styles.sheetHead}>
@@ -1610,7 +1849,7 @@ export const LineTimetableSheet = React.memo(function LineTimetableSheet({
           )}
           <View style={{ flex: 1, minWidth: 0 }}>
             <Text numberOfLines={1} style={styles.sheetTitle}>
-              {target ? `Orari · Linea ${target.line}` : 'Orari linee'}
+              {target ? `Orari · Linea ${target.line}` : 'Orari'}
             </Text>
             {timetable ? (
               <Text numberOfLines={1} style={styles.subtitleSmall}>
@@ -1643,17 +1882,69 @@ export const LineTimetableSheet = React.memo(function LineTimetableSheet({
         </View>
       </View>
 
+      {!target && (
+        <View style={{ gap: 8 }}>
+          <View style={styles.webSearchBar}>
+            <Search size={15} color={LIQUID_COLORS.inkSubtle} />
+            <TextInput
+              value={lineQuery}
+              onChangeText={setLineQuery}
+              placeholder="Cerca linea, n. treno o stazione…"
+              placeholderTextColor={LIQUID_COLORS.inkSubtle}
+              style={styles.pickerInput}
+            />
+            {searching && <ActivityIndicator size="small" color={LIQUID_COLORS.accent} />}
+            {lineQuery.length > 0 && (
+              <Pressable onPress={() => setLineQuery('')} hitSlop={8}>
+                <X size={14} color={LIQUID_COLORS.inkMuted} />
+              </Pressable>
+            )}
+          </View>
+
+          {lineQuery.trim().length === 0 && (
+            <View style={liquidStyles.glassWell}>
+              {(
+                [
+                  { id: 'all', label: 'Tutte' },
+                  { id: 'metro', label: 'Metro' },
+                  { id: 'tram', label: 'Tram' },
+                  { id: 'train', label: 'Treni' },
+                  { id: 'bus', label: 'Bus' },
+                  { id: 'ship', label: 'Navi' },
+                ] as Array<{ id: DirectoryModeFilter; label: string }>
+              ).map((mf) => {
+                const active = dirModeFilter === mf.id;
+                return (
+                  <Pressable
+                    key={mf.id}
+                    onPress={() => setDirModeFilter(mf.id)}
+                    style={[styles.webWellSegItem, active && liquidStyles.activeSeg]}
+                  >
+                    <Text
+                      numberOfLines={1}
+                      style={[styles.webWellSegText, active && styles.webWellSegTextActive]}
+                    >
+                      {mf.label}
+                    </Text>
+                  </Pressable>
+                );
+              })}
+            </View>
+          )}
+        </View>
+      )}
+
       {timetable && timetable.directions.length > 1 && (
         <ScrollView
           horizontal
           showsHorizontalScrollIndicator={false}
-          contentContainerStyle={styles.chipsScroll}
+          contentContainerStyle={[styles.chipsScroll, styles.webDirWell]}
         >
           <Pressable
             onPress={() => setDirIdx(-1)}
-            style={[styles.filterPill, dirIdx === -1 && styles.filterPillActive]}
+            style={[styles.webDirItem, dirIdx === -1 && liquidStyles.activeSeg]}
           >
-            <Text style={[styles.filterText, dirIdx === -1 && styles.filterTextActive]}>
+            <Text style={[styles.webWellSegText, dirIdx === -1 && styles.webWellSegTextActive]}>
               Tutte
             </Text>
           </Pressable>
@@ -1661,11 +1952,11 @@ export const LineTimetableSheet = React.memo(function LineTimetableSheet({
             <Pressable
               key={`${d.directionId}-${idx}`}
               onPress={() => setDirIdx(idx)}
-              style={[styles.filterPill, dirIdx === idx && styles.filterPillActive]}
+              style={[styles.webDirItem, dirIdx === idx && liquidStyles.activeSeg]}
             >
               <Text
                 numberOfLines={1}
-                style={[styles.filterText, dirIdx === idx && styles.filterTextActive]}
+                style={[styles.webWellSegText, dirIdx === idx && styles.webWellSegTextActive]}
               >
                 → {d.headsign || idx + 1}
               </Text>
@@ -1719,109 +2010,37 @@ export const LineTimetableSheet = React.memo(function LineTimetableSheet({
         ]}
       >
         {!target ? (
-          <View style={{ gap: 8 }}>
-            <View style={styles.searchRow}>
-              <TextInput
-                value={lineQuery}
-                onChangeText={setLineQuery}
-                placeholder="Cerca linea, n. treno (es. 26973) o SFM2…"
-                placeholderTextColor="#94A3B8"
-                style={styles.pickerInput}
-              />
-              {searching && <ActivityIndicator size="small" color="#007AFF" />}
-              {lineQuery.length > 0 && (
-                <Pressable onPress={() => setLineQuery('')} hitSlop={8}>
-                  <X size={14} color="#64748B" />
-                </Pressable>
-              )}
-            </View>
-
+          <View style={{ gap: 12 }}>
             {lineQuery.trim().length === 0 ? (
-              <View style={{ gap: 8 }}>
-                <ScrollView
-                  horizontal
-                  showsHorizontalScrollIndicator={false}
-                  contentContainerStyle={styles.chipsScroll}
-                >
-                  {(
-                    [
-                      { id: 'all', label: 'Tutte' },
-                      { id: 'metro', label: 'Metro' },
-                      { id: 'tram', label: 'Tram' },
-                      { id: 'train', label: 'Treni' },
-                      { id: 'bus', label: 'Bus' },
-                      { id: 'ship', label: 'Navi' },
-                    ] as Array<{ id: DirectoryModeFilter; label: string }>
-                  ).map((mf) => {
-                    const active = dirModeFilter === mf.id;
-                    return (
-                      <Pressable
-                        key={mf.id}
-                        onPress={() => setDirModeFilter(mf.id)}
-                        style={[styles.filterPill, active && styles.filterPillActive]}
-                      >
-                        <Text style={[styles.filterText, active && styles.filterTextActive]}>
-                          {mf.label}
-                        </Text>
-                      </Pressable>
-                    );
-                  })}
-                </ScrollView>
-
-                <Text style={styles.sectionTitle}>
-                  Linee vicine ({filteredAreaLines.length})
-                </Text>
-
+              <View style={{ gap: 14 }}>
                 {areaLoading && filteredAreaLines.length === 0 ? (
                   <ActivityIndicator size="small" color="#007AFF" style={{ marginTop: 12 }} />
                 ) : filteredAreaLines.length === 0 ? (
-                  <Text style={styles.emptyText}>
-                    Nessuna linea trovata in quest'area. Sposta la mappa o cerca una linea.
-                  </Text>
+                  <View style={styles.webEmptyCard}>
+                    <Text style={styles.emptyText}>
+                      Nessuna linea trovata in quest&apos;area. Sposta la mappa o cerca una linea.
+                    </Text>
+                  </View>
+                ) : dirModeFilter === 'all' ? (
+                  groupedAreaLines.map((grp) => (
+                    <View key={grp.id} style={{ gap: 6 }}>
+                      <Text style={styles.sectionTitle}>{grp.label}</Text>
+                      <View style={styles.webGroupCard}>
+                        {grp.lines.map((l, idx) => renderDirLineRow(l, idx, grp.lines.length))}
+                      </View>
+                    </View>
+                  ))
                 ) : (
-                  <FlatList
-                    data={filteredAreaLines}
-                    scrollEnabled={false}
-                    initialNumToRender={16}
-                    maxToRenderPerBatch={16}
-                    windowSize={5}
-                    keyExtractor={(l, idx) => `area-${l.feedId}-${l.routeId}-${l.line}-${idx}`}
-                    ItemSeparatorComponent={() => <View style={{ height: 6 }} />}
-                    renderItem={({ item: l }) => (
-                      <Pressable
-                        style={styles.suggestRow}
-                        onPress={() =>
-                          onSelectTarget({
-                            feedId: l.feedId,
-                            line: l.line,
-                            label: l.longName,
-                            lat: l.center?.lat ?? viewportCenter.lat,
-                            lon: l.center?.lon ?? viewportCenter.lon,
-                          })
-                        }
-                      >
-                        <CompactLineBadge
-                          line={l.line}
-                          vehicleType={l.vehicleType}
-                          operator={l.operator}
-                          feedId={l.feedId}
-                          city={l.city}
-                          compact
-                        />
-                        <View style={{ flex: 1, minWidth: 0 }}>
-                          <Text numberOfLines={1} style={styles.suggestTitle}>
-                            Linea {l.line}
-                            {l.longName ? ` · ${l.longName}` : ''}
-                          </Text>
-                          <Text numberOfLines={1} style={styles.suggestSub}>
-                            {[l.operator, l.city, l.liveCount > 0 ? `${l.liveCount} live` : '']
-                              .filter(Boolean)
-                              .join(' · ')}
-                          </Text>
-                        </View>
-                      </Pressable>
-                    )}
-                  />
+                  <View style={{ gap: 6 }}>
+                    <Text style={styles.sectionTitle}>
+                      Linee vicine ({filteredAreaLines.length})
+                    </Text>
+                    <View style={styles.webGroupCard}>
+                      {filteredAreaLines.map((l, idx) =>
+                        renderDirLineRow(l, idx, filteredAreaLines.length),
+                      )}
+                    </View>
+                  </View>
                 )}
               </View>
             ) : (
@@ -1829,109 +2048,88 @@ export const LineTimetableSheet = React.memo(function LineTimetableSheet({
                 {trainResults.length > 0 && (
                   <View style={{ gap: 6 }}>
                     <Text style={styles.sectionTitle}>Treni</Text>
-                    {trainResults.map((tr) => {
-                      const opLogo = resolveOperatorLogo({
-                        vehicleType: 'train',
-                        line: tr.line,
-                        feedId: tr.feedId,
-                      });
-                      const opIcon = getBundledOperatorIcon(opLogo?.key);
-                      return (
-                        <Pressable
-                          key={`${tr.feedId}-${tr.trainNumber}`}
-                          style={styles.suggestRow}
-                          onPress={() =>
-                            onSelectVehicleById(null, {
-                              feedId: tr.feedId,
-                              tripId: tr.tripId,
-                              line: tr.line,
-                              destination: tr.destination,
-                              vehicleType: 'train',
-                              delaySec: tr.delaySec,
-                            })
-                          }
-                        >
-                          {opIcon && (
-                            <Image
-                              source={opIcon}
-                              style={{ width: 28, height: 20 }}
-                              resizeMode="contain"
-                            />
-                          )}
-                          <View style={{ flex: 1, minWidth: 0 }}>
-                            <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
-                              <View
-                                style={[
-                                  styles.miniLineChip,
-                                  { backgroundColor: tr.cancelled ? '#DC2626' : '#00695C' },
-                                ]}
-                              >
-                                <Text style={[styles.miniLineText, { color: '#FFFFFF' }]}>
-                                  {tr.line}
+                    <View style={styles.webGroupCard}>
+                      {trainResults.map((tr, trIdx) => {
+                        const opLogo = resolveOperatorLogo({
+                          vehicleType: 'train',
+                          line: tr.line,
+                          feedId: tr.feedId,
+                        });
+                        const opIcon = getBundledOperatorIcon(opLogo?.key);
+                        return (
+                          <Pressable
+                            key={`${tr.feedId}-${tr.trainNumber}`}
+                            style={[
+                              styles.webGroupRow,
+                              trIdx < trainResults.length - 1 && styles.webGroupRowBorder,
+                            ]}
+                            onPress={() =>
+                              onSelectVehicleById(null, {
+                                feedId: tr.feedId,
+                                tripId: tr.tripId,
+                                line: tr.line,
+                                destination: tr.destination,
+                                vehicleType: 'train',
+                                delaySec: tr.delaySec,
+                              })
+                            }
+                          >
+                            {opIcon && (
+                              <Image
+                                source={opIcon}
+                                style={{ width: 28, height: 20 }}
+                                resizeMode="contain"
+                              />
+                            )}
+                            <View style={{ flex: 1, minWidth: 0 }}>
+                              <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
+                                <View
+                                  style={[
+                                    styles.miniLineChip,
+                                    { backgroundColor: tr.cancelled ? '#DC2626' : '#00695C' },
+                                  ]}
+                                >
+                                  <Text style={[styles.miniLineText, { color: '#FFFFFF' }]}>
+                                    {tr.line}
+                                  </Text>
+                                </View>
+                                <Text
+                                  style={[
+                                    styles.suggestSub,
+                                    tr.cancelled && { color: '#B91C1C', fontWeight: '700' },
+                                  ]}
+                                >
+                                  {tr.cancelled
+                                    ? tr.anomalyType || 'Soppresso'
+                                    : tr.arrived
+                                      ? 'Arrivato'
+                                      : 'Orario live'}
                                 </Text>
                               </View>
-                              <Text
-                                style={[
-                                  styles.suggestSub,
-                                  tr.cancelled && { color: '#B91C1C', fontWeight: '700' },
-                                ]}
-                              >
-                                {tr.cancelled
-                                  ? tr.anomalyType || 'Soppresso'
-                                  : tr.arrived
-                                    ? 'Arrivato'
-                                    : 'Orario live'}
+                              <Text numberOfLines={1} style={[styles.suggestTitle, { marginTop: 2 }]}>
+                                {[tr.origin, tr.destination].filter(Boolean).join(' → ') ||
+                                  'Treno Trenitalia'}
                               </Text>
                             </View>
-                            <Text numberOfLines={1} style={[styles.suggestTitle, { marginTop: 2 }]}>
-                              {[tr.origin, tr.destination].filter(Boolean).join(' → ') ||
-                                'Treno Trenitalia'}
-                            </Text>
-                          </View>
-                        </Pressable>
-                      );
-                    })}
+                            <ChevronRight size={15} color={LIQUID_COLORS.inkSubtle} />
+                          </Pressable>
+                        );
+                      })}
+                    </View>
                   </View>
                 )}
-                {lineResults.map((l) => (
-                  <Pressable
-                    key={`${l.feedId}-${l.routeId}-${l.line}`}
-                    style={styles.suggestRow}
-                    onPress={() =>
-                      onSelectTarget({
-                        feedId: l.feedId,
-                        line: l.line,
-                        label: l.longName,
-                        lat: l.center?.lat,
-                        lon: l.center?.lon,
-                      })
-                    }
-                  >
-                    <CompactLineBadge
-                      line={l.line}
-                      vehicleType={l.vehicleType}
-                      operator={l.operator}
-                      feedId={l.feedId}
-                      city={l.city}
-                      compact
-                    />
-                    <View style={{ flex: 1, minWidth: 0 }}>
-                      <Text numberOfLines={1} style={styles.suggestTitle}>
-                        Linea {l.line} · {l.longName || l.city}
-                      </Text>
-                      <Text numberOfLines={1} style={styles.suggestSub}>
-                        {l.operator} · {l.liveCount} live
-                      </Text>
-                    </View>
-                  </Pressable>
-                ))}
+                {lineResults.length > 0 && (
+                  <View style={styles.webGroupCard}>
+                    {lineResults.map((l, idx) => renderDirLineRow(l, idx, lineResults.length))}
+                  </View>
+                )}
               </>
             )}
           </View>
         ) : loading && !timetable ? (
           <ActivityIndicator size="small" color="#007AFF" style={{ marginTop: 20 }} />
         ) : visibleTrips.length > 0 || groupedStops.length > 0 ? (
-          <View style={{ gap: 8 }}>
+          <View style={{ gap: 10 }}>
             {stopPickerOpen && (
               <View style={styles.applePickerBox}>
                 <Pressable
@@ -1981,19 +2179,14 @@ export const LineTimetableSheet = React.memo(function LineTimetableSheet({
             </Text>
 
             {visibleTrips.length === 0 ? (
-              <Text style={styles.emptyText}>
-                Nessuna corsa rimanente. Prova a selezionare "Oggi".
-              </Text>
+              <View style={styles.webEmptyCard}>
+                <Text style={styles.emptyText}>
+                  Nessuna corsa rimanente. Prova a selezionare &quot;Oggi&quot;.
+                </Text>
+              </View>
             ) : (
-              <FlatList
-                data={visibleTrips.slice(0, 80)}
-                scrollEnabled={false}
-                initialNumToRender={16}
-                maxToRenderPerBatch={16}
-                windowSize={5}
-                keyExtractor={(tr) => `${tr.tripId}-${tr.targetStopMs ?? tr.realTimeDepartureMs}`}
-                ItemSeparatorComponent={() => <View style={{ height: 6 }} />}
-                renderItem={({ item: tr }) => {
+              <View style={styles.webGroupCard}>
+                {visibleTrips.slice(0, 80).map((tr, trIdx, arr) => {
                   const effMs = tr.targetStopMs ?? tr.realTimeDepartureMs;
                   const delayMin =
                     typeof tr.delaySec === 'number' && Math.abs(tr.delaySec) >= 45
@@ -2003,10 +2196,12 @@ export const LineTimetableSheet = React.memo(function LineTimetableSheet({
                   const isRemSaved = reminders.some((r) => r.id === remId);
                   return (
                     <Pressable
+                      key={`${tr.tripId}-${tr.targetStopMs ?? tr.realTimeDepartureMs}`}
                       style={[
-                        styles.verticalTripRow,
-                        tr.isLive && styles.verticalTripRowLive,
-                        tr.isCancelled && styles.verticalTripRowCancelled,
+                        styles.webTripGroupRow,
+                        trIdx < arr.length - 1 && styles.webGroupRowBorder,
+                        tr.isLive && styles.webTripGroupRowLive,
+                        tr.isCancelled && styles.webTripGroupRowCancelled,
                         tr.isPassed && showAllDay && { opacity: 0.55 },
                       ]}
                       onPress={() => {
@@ -2091,10 +2286,11 @@ export const LineTimetableSheet = React.memo(function LineTimetableSheet({
                           />
                         </Pressable>
                       )}
+                      <ChevronRight size={14} color={LIQUID_COLORS.inkSubtle} />
                     </Pressable>
                   );
-                }}
-              />
+                })}
+              </View>
             )}
 
             <Pressable
@@ -2108,27 +2304,33 @@ export const LineTimetableSheet = React.memo(function LineTimetableSheet({
                 {stopsExpanded ? 'Nascondi' : 'Mostra'}
               </Text>
             </Pressable>
-            {stopsExpanded &&
-              groupedStops.map((gs, idx) => (
-                <Pressable
-                  key={`${gs.baseKey}-${idx}`}
-                  style={styles.stopLineRow}
-                  onPress={() =>
-                    onSelectStop({
-                      stopId: Array.from(gs.stopIds)[0] ?? gs.meta.stopId,
-                      stopName: gs.displayName,
-                      lat: gs.meta.lat,
-                      lon: gs.meta.lon,
-                      feedId: timetable?.feedId,
-                    })
-                  }
-                >
-                  <View style={styles.stopDotSmall} />
-                  <Text numberOfLines={1} style={styles.suggestTitle}>
-                    {gs.displayName}
-                  </Text>
-                </Pressable>
-              ))}
+            {stopsExpanded && (
+              <View style={styles.webGroupCard}>
+                {groupedStops.map((gs, idx) => (
+                  <Pressable
+                    key={`${gs.baseKey}-${idx}`}
+                    style={[
+                      styles.webGroupRow,
+                      idx < groupedStops.length - 1 && styles.webGroupRowBorder,
+                    ]}
+                    onPress={() =>
+                      onSelectStop({
+                        stopId: Array.from(gs.stopIds)[0] ?? gs.meta.stopId,
+                        stopName: gs.displayName,
+                        lat: gs.meta.lat,
+                        lon: gs.meta.lon,
+                        feedId: timetable?.feedId,
+                      })
+                    }
+                  >
+                    <View style={styles.stopDotSmall} />
+                    <Text numberOfLines={1} style={styles.suggestTitle}>
+                      {gs.displayName}
+                    </Text>
+                  </Pressable>
+                ))}
+              </View>
+            )}
           </View>
         ) : (
           <Text style={styles.emptyText}>Nessuna direzione disponibile per questa linea.</Text>
@@ -2138,10 +2340,13 @@ export const LineTimetableSheet = React.memo(function LineTimetableSheet({
 
   if (fullPage) {
     return (
-      <View style={[styles.fullPageContainer, { paddingTop: Math.max(12, topInset + 8) }]}>
+      <LiquidGlassSurface
+        variant="fullPage"
+        style={[styles.fullPageContainer, { paddingTop: Math.max(12, topInset + 8) }]}
+      >
         <View style={styles.fullPageHeader}>{headerNode}</View>
         {timetableBody}
-      </View>
+      </LiquidGlassSurface>
     );
   }
 
@@ -2169,6 +2374,7 @@ export const NearbyHubSheet = React.memo(function NearbyHubSheet({
   onSelectFuel,
   onSelectMicromobility,
   onSelectAirport,
+  onPlanTo,
   onClose,
 }: {
   visible: boolean;
@@ -2177,54 +2383,98 @@ export const NearbyHubSheet = React.memo(function NearbyHubSheet({
   bottomInset?: number;
   lat: number;
   lon: number;
-  onRecenterGps?: () => void;
+  onRecenterGps?: () => Promise<TripPlannerPoint | null> | void;
   onSelectStop: (s: StopSelection) => void;
   onSelectParking: (p: ParkingRecord) => void;
   onSelectFuel: (f: FuelStationRecord) => void;
   onSelectMicromobility: (m: MicromobilityRecord) => void;
   onSelectAirport: (a: AirportPin) => void;
+  onPlanTo?: (pt: TripPlannerPoint) => void;
   onClose: () => void;
 }) {
+  const [nearbyTab, setNearbyTab] = useState<'stops' | 'services'>('stops');
+  const [sourceMode, setSourceMode] = useState<'map' | 'gps'>('map');
+  const [gpsCoords, setGpsCoords] = useState<{ lat: number; lon: number } | null>(null);
+  const [radiusMeters, setRadiusMeters] = useState<number>(1000);
+  const [fuelType, setFuelType] = useState<'Benzina' | 'Gasolio' | 'GPL' | 'Metano'>('Benzina');
   const [data, setData] = useState<NearbyHubResponse | null>(null);
   const [loading, setLoading] = useState(false);
+
+  const activeCoords = sourceMode === 'gps' && gpsCoords ? gpsCoords : { lat, lon };
 
   const load = useCallback(async () => {
     if (!visible) return;
     setLoading(true);
     try {
-      const res = await apiClient.getNearbyHub(lat, lon, 900);
+      const res = await apiClient.getNearbyHub(
+        activeCoords.lat,
+        activeCoords.lon,
+        radiusMeters,
+        undefined,
+        fuelType,
+      );
       setData(res);
     } catch {
       // ignore
     } finally {
       setLoading(false);
     }
-  }, [visible, lat, lon]);
+  }, [visible, activeCoords.lat, activeCoords.lon, radiusMeters, fuelType]);
 
   useEffect(() => {
     void load();
   }, [load]);
 
+  const handleUseGps = useCallback(async () => {
+    if (!onRecenterGps) {
+      setSourceMode('map');
+      return;
+    }
+    const res = await onRecenterGps();
+    if (res && Number.isFinite(res.lat) && Number.isFinite(res.lon)) {
+      setGpsCoords({ lat: res.lat, lon: res.lon });
+      setSourceMode('gps');
+    } else {
+      setSourceMode('gps');
+    }
+  }, [onRecenterGps]);
+
   if (!visible) return null;
 
   const headerNode = (
     <View style={styles.sheetHead}>
+      {/* Row 1: Title | Mappa / GPS well + Refresh */}
       <View style={styles.sheetTopRow}>
-        <View style={styles.sheetTitleWrap}>
-          <View style={[styles.badgeIcon, { backgroundColor: LIQUID_COLORS.well }]}>
-            <Compass size={15} color={LIQUID_COLORS.inkPrimary} />
-          </View>
-          <View>
-            <Text style={styles.sheetTitle}>Vicino a te</Text>
-            <Text style={styles.subtitleSmall}>Entro 900m dal centro mappa / GPS</Text>
-          </View>
-        </View>
+        <Text style={styles.sheetTitle}>Vicino a te</Text>
         <View style={styles.rowGap5}>
-          {onRecenterGps && (
-            <Pressable onPress={onRecenterGps} style={styles.iconBtn} accessibilityLabel="GPS">
-              <LocateFixed size={15} color={LIQUID_COLORS.accent} />
+          <View style={styles.compactWell}>
+            <Pressable
+              onPress={() => setSourceMode('map')}
+              style={[styles.compactWellSeg, sourceMode === 'map' && liquidStyles.activeSeg]}
+            >
+              <Text style={[styles.compactWellText, sourceMode === 'map' && styles.compactWellTextActive]}>
+                Mappa
+              </Text>
             </Pressable>
-          )}
+            <Pressable
+              onPress={() => void handleUseGps()}
+              style={[
+                styles.compactWellSeg,
+                { flexDirection: 'row', gap: 4 },
+                sourceMode === 'gps' && { backgroundColor: '#007AFF' },
+              ]}
+            >
+              <LocateFixed size={12} color={sourceMode === 'gps' ? '#FFFFFF' : LIQUID_COLORS.inkMuted} />
+              <Text
+                style={[
+                  styles.compactWellText,
+                  sourceMode === 'gps' && { color: '#FFFFFF', fontWeight: '600' },
+                ]}
+              >
+                GPS
+              </Text>
+            </Pressable>
+          </View>
           <Pressable onPress={() => void load()} style={styles.iconBtn} accessibilityLabel="Aggiorna">
             <RefreshCw size={14} color={LIQUID_COLORS.inkSecondary} />
           </Pressable>
@@ -2233,6 +2483,42 @@ export const NearbyHubSheet = React.memo(function NearbyHubSheet({
               <X size={15} color={LIQUID_COLORS.inkSecondary} />
             </Pressable>
           )}
+        </View>
+      </View>
+
+      {/* Row 2: Fermate / Servizi well + 500m / 1km / 2km radius well */}
+      <View style={styles.rowBetween}>
+        <View style={styles.compactWell}>
+          <Pressable
+            onPress={() => setNearbyTab('stops')}
+            style={[styles.compactWellSegLg, nearbyTab === 'stops' && liquidStyles.activeSeg]}
+          >
+            <Text style={[styles.compactWellText, nearbyTab === 'stops' && styles.compactWellTextActive]}>
+              Fermate
+            </Text>
+          </Pressable>
+          <Pressable
+            onPress={() => setNearbyTab('services')}
+            style={[styles.compactWellSegLg, nearbyTab === 'services' && liquidStyles.activeSeg]}
+          >
+            <Text style={[styles.compactWellText, nearbyTab === 'services' && styles.compactWellTextActive]}>
+              Servizi
+            </Text>
+          </Pressable>
+        </View>
+
+        <View style={styles.compactWell}>
+          {[500, 1000, 2000].map((r) => (
+            <Pressable
+              key={r}
+              onPress={() => setRadiusMeters(r)}
+              style={[styles.compactWellSeg, radiusMeters === r && liquidStyles.activeSeg]}
+            >
+              <Text style={[styles.compactWellText, radiusMeters === r && styles.compactWellTextActive]}>
+                {r >= 1000 ? `${r / 1000}km` : `${r}m`}
+              </Text>
+            </Pressable>
+          ))}
         </View>
       </View>
     </View>
@@ -2248,140 +2534,386 @@ export const NearbyHubSheet = React.memo(function NearbyHubSheet({
       >
         {loading && !data ? (
           <ActivityIndicator size="small" color={LIQUID_COLORS.accent} style={{ marginTop: 20 }} />
-        ) : (
-          <View style={{ gap: 8 }}>
-            {data?.bestParking && (
-              <Pressable
-                style={styles.hubHighlightCard}
-                onPress={() => onSelectParking(data.bestParking!.parking)}
-              >
-                <ParkingSquare size={16} color="#007AFF" />
-                <View style={{ flex: 1 }}>
-                  <Text style={styles.suggestTitle}>{data.bestParking.parking.name}</Text>
-                  <Text style={styles.suggestSub}>
-                    Parcheggio · {Math.round(data.bestParking.distanceMeters)} m ·{' '}
-                    {data.bestParking.parking.freeSpots ?? '?'} posti liberi
-                  </Text>
-                </View>
-              </Pressable>
-            )}
-
-            {data?.cheapestFuel && (
-              <Pressable
-                style={styles.hubHighlightCard}
-                onPress={() => onSelectFuel(data.cheapestFuel!.station)}
-              >
-                <Fuel size={16} color="#EA580C" />
-                <View style={{ flex: 1 }}>
-                  <Text style={styles.suggestTitle}>{data.cheapestFuel.station.name}</Text>
-                  <Text style={styles.suggestSub}>
-                    {data.cheapestFuel.fuelType} €{data.cheapestFuel.bestPrice.toFixed(3)} ·{' '}
-                    {Math.round(data.cheapestFuel.distanceMeters)} m
-                  </Text>
-                </View>
-              </Pressable>
-            )}
-
-            {data?.nearestSharing && (
-              <Pressable
-                style={styles.hubHighlightCard}
-                onPress={() => onSelectMicromobility(data.nearestSharing!.item)}
-              >
-                <Zap size={16} color="#16A34A" />
-                <View style={{ flex: 1 }}>
-                  <Text style={styles.suggestTitle}>{data.nearestSharing.item.operator}</Text>
-                  <Text style={styles.suggestSub}>
-                    Sharing più vicino · {Math.round(data.nearestSharing.distanceMeters)} m
-                  </Text>
-                </View>
-              </Pressable>
-            )}
-
-            {data?.nearestAirport && (
-              <Pressable
-                style={styles.hubHighlightCard}
-                onPress={() => onSelectAirport(data.nearestAirport!.airport)}
-              >
-                <Plane size={16} color="#E11D48" />
-                <View style={{ flex: 1 }}>
-                  <Text style={styles.suggestTitle}>{data.nearestAirport.airport.name}</Text>
-                  <Text style={styles.suggestSub}>
-                    {data.nearestAirport.airport.iata} ·{' '}
-                    {(data.nearestAirport.distanceMeters / 1000).toFixed(1)} km
-                  </Text>
-                </View>
-              </Pressable>
-            )}
-
-            <Text style={styles.sectionTitle}>
-              Fermate vicine ({data?.stops.length ?? 0})
-            </Text>
-            <FlatList
-              data={data?.stops ?? []}
-              scrollEnabled={false}
-              initialNumToRender={14}
-              maxToRenderPerBatch={14}
-              windowSize={5}
-              keyExtractor={(s) => `${s.feedId}-${s.stopId}`}
-              ItemSeparatorComponent={() => <View style={{ height: 6 }} />}
-              renderItem={({ item: s }) => (
+        ) : !data ? null : nearbyTab === 'stops' ? (
+          (data.stops?.length ?? 0) === 0 ? (
+            <View style={styles.webEmptyCard}>
+              <Text style={styles.emptyText}>
+                Nessuna fermata rilevata entro {radiusMeters >= 1000 ? `${radiusMeters / 1000} km` : `${radiusMeters} m`}.
+              </Text>
+              {radiusMeters < 2000 && (
                 <Pressable
-                  style={styles.suggestRow}
-                  onPress={() =>
-                    onSelectStop({
-                      stopId: s.stopId,
-                      stopName: s.stopName,
-                      stopCode: s.stopCode,
-                      lat: s.lat,
-                      lon: s.lon,
-                      feedId: s.feedId,
-                    })
-                  }
+                  onPress={() => setRadiusMeters(2000)}
+                  style={styles.expandRadiusBtn}
                 >
-                  <NearbyStopModeBadge
-                    vehicleType={s.vehicleType}
-                    vehicleTypes={s.vehicleTypes}
-                  />
-                  <View style={{ flex: 1, minWidth: 0, gap: 4 }}>
-                    <View style={styles.rowBetween}>
-                      <Text numberOfLines={1} style={[styles.suggestTitle, { flex: 1 }]}>
-                        {s.stopName}
-                      </Text>
-                      <Text style={styles.suggestSub}>{Math.round(s.distanceMeters)} m</Text>
-                    </View>
-                    {(s.nextArrivals?.length ?? 0) > 0 && (
-                      <View style={styles.wrapRowInline}>
-                        {s.nextArrivals!.slice(0, 3).map((arr, aIdx) => {
-                          const rc = resolveRoadmapColor({
-                            line: arr.line,
-                            vehicleType: arr.vehicleType,
-                            operator: arr.operator,
-                            source: arr.source,
-                            feedId: s.feedId,
+                  <Text style={styles.expandRadiusBtnText}>Amplia a 2 km</Text>
+                </Pressable>
+              )}
+            </View>
+          ) : (
+            <View style={{ gap: 10 }}>
+              {data.stops.map((s) => {
+                const walkMin = Math.max(1, Math.round(s.distanceMeters / 76));
+                const nextRows = s.nextArrivals ? s.nextArrivals.slice(0, 4) : [];
+                const stopModes = resolveNearbyStopModes(s);
+                const modesLabel = formatNearbyModesLabel(stopModes);
+                return (
+                  <View key={`${s.feedId}:${s.stopId}`} style={styles.webStopGroupCard}>
+                    <View style={styles.webStopHeaderRow}>
+                      <Pressable
+                        style={styles.webStopMainTap}
+                        onPress={() =>
+                          onSelectStop({
+                            stopId: s.stopId,
+                            stopName: s.stopName,
+                            stopCode: s.stopCode,
                             lat: s.lat,
                             lon: s.lon,
-                          });
-                          const eta = formatCompactMinutes(
-                            arr.realTimeMs ?? arr.scheduledTimeMs,
-                          );
+                            feedId: s.feedId,
+                          })
+                        }
+                      >
+                        {stopModes.length === 1 ? (
+                          <View
+                            style={[
+                              styles.webStopIconBox,
+                              { backgroundColor: CATEGORY_THEMES[stopModes[0]].hex },
+                            ]}
+                          >
+                            {renderModeGlyph(stopModes[0], '#FFFFFF', 16)}
+                          </View>
+                        ) : (
+                          <View style={{ flexDirection: 'row', gap: 4 }}>
+                            {stopModes.slice(0, 2).map((md) => (
+                              <View
+                                key={md}
+                                style={[
+                                  styles.webStopIconMini,
+                                  { backgroundColor: CATEGORY_THEMES[md].hex },
+                                ]}
+                              >
+                                {renderModeGlyph(md, '#FFFFFF', 13)}
+                              </View>
+                            ))}
+                          </View>
+                        )}
+                        <View style={{ flex: 1, minWidth: 0 }}>
+                          <Text numberOfLines={1} style={styles.webStopTitle}>
+                            {s.stopName}
+                          </Text>
+                          <Text numberOfLines={1} style={styles.webStopMeta}>
+                            <Text style={{ fontWeight: '600', color: LIQUID_COLORS.inkSecondary }}>
+                              {modesLabel}
+                            </Text>
+                            {` · ${walkMin} min a piedi · ${Math.round(s.distanceMeters)} m`}
+                          </Text>
+                        </View>
+                      </Pressable>
+
+                      <View style={styles.rowGap5}>
+                        {onPlanTo && (
+                          <Pressable
+                            onPress={() =>
+                              onPlanTo({
+                                lat: s.lat,
+                                lon: s.lon,
+                                name: s.stopName,
+                                stopId: s.stopId,
+                                feedId: s.feedId,
+                              })
+                            }
+                            style={styles.webNavCircleBtn}
+                            accessibilityLabel={`Vai a ${s.stopName}`}
+                          >
+                            <Navigation size={14} color={LIQUID_COLORS.inkPrimary} />
+                          </Pressable>
+                        )}
+                        <Pressable
+                          onPress={() =>
+                            onSelectStop({
+                              stopId: s.stopId,
+                              stopName: s.stopName,
+                              stopCode: s.stopCode,
+                              lat: s.lat,
+                              lon: s.lon,
+                              feedId: s.feedId,
+                            })
+                          }
+                          hitSlop={8}
+                        >
+                          <ChevronRight size={16} color={LIQUID_COLORS.inkSubtle} />
+                        </Pressable>
+                      </View>
+                    </View>
+
+                    {nextRows.length > 0 && (
+                      <View style={styles.webStopArrivalsList}>
+                        {nextRows.map((arr, aIdx) => {
+                          const theme = CATEGORY_THEMES[arr.vehicleType] ?? CATEGORY_THEMES.bus;
+                          const isLive = arr.realTimeMs != null;
+                          const eta = formatCompactMinutes(arr.realTimeMs ?? arr.scheduledTimeMs);
                           return (
-                            <View
+                            <Pressable
                               key={`${arr.tripId || arr.line}-${aIdx}`}
-                              style={[styles.nearbyArrChip, { backgroundColor: rc.hex }]}
+                              style={[
+                                styles.webStopArrivalRow,
+                                aIdx < nextRows.length - 1 && styles.webGroupRowBorder,
+                              ]}
+                              onPress={() =>
+                                onSelectStop({
+                                  stopId: s.stopId,
+                                  stopName: s.stopName,
+                                  stopCode: s.stopCode,
+                                  lat: s.lat,
+                                  lon: s.lon,
+                                  feedId: s.feedId,
+                                })
+                              }
                             >
-                              <Text style={[styles.nearbyArrText, { color: rc.fgHex }]}>
-                                {arr.line}
-                                {eta ? ` · ${eta}` : ''}
-                              </Text>
-                            </View>
+                              <View style={styles.webArrivalLeft}>
+                                <View
+                                  style={[
+                                    styles.webArrivalBadge,
+                                    { backgroundColor: theme.hex },
+                                  ]}
+                                >
+                                  {renderModeGlyph(arr.vehicleType, '#FFFFFF', 11)}
+                                  <Text numberOfLines={1} style={styles.webArrivalBadgeText}>
+                                    {arr.line}
+                                  </Text>
+                                </View>
+                                <Text numberOfLines={1} style={styles.webArrivalDest}>
+                                  {arr.destination || 'In servizio'}
+                                </Text>
+                              </View>
+                              <View style={styles.webArrivalRight}>
+                                {isLive && <View style={styles.liveDotTiny} />}
+                                {eta ? <Text style={styles.webArrivalEta}>{eta}</Text> : null}
+                              </View>
+                            </Pressable>
                           );
                         })}
                       </View>
                     )}
                   </View>
-                </Pressable>
-              )}
-            />
+                );
+              })}
+            </View>
+          )
+        ) : (
+          /* Tab 2: Servizi matching Web NearbyHubPanel */
+          <View style={{ gap: 10 }}>
+            {data.bestParking && (
+              <View style={styles.webServiceCard}>
+                <View style={styles.webServiceRow}>
+                  <View style={[styles.webServiceIconBox, { backgroundColor: 'rgba(0,122,255,0.12)' }]}>
+                    <ParkingSquare size={18} color="#007AFF" />
+                  </View>
+                  <View style={{ flex: 1, minWidth: 0 }}>
+                    <View style={styles.rowBetween}>
+                      <Text style={styles.webServiceKind}>Parcheggio</Text>
+                      <Text style={styles.webServiceGreenStat}>
+                        {data.bestParking.parking.freeSpots ?? '?'} posti
+                      </Text>
+                    </View>
+                    <Text numberOfLines={1} style={styles.webStopTitle}>
+                      {data.bestParking.parking.name}
+                    </Text>
+                    <Text style={styles.webStopMeta}>
+                      {Math.round(data.bestParking.distanceMeters)} m · {data.bestParking.parking.city}
+                    </Text>
+                    <View style={styles.webServiceActions}>
+                      <Pressable
+                        onPress={() => onSelectParking(data.bestParking!.parking)}
+                        style={styles.webDetailsPill}
+                      >
+                        <Text style={styles.webDetailsPillText}>Dettagli</Text>
+                      </Pressable>
+                      {onPlanTo && (
+                        <Pressable
+                          onPress={() =>
+                            onPlanTo({
+                              lat: data.bestParking!.parking.lat,
+                              lon: data.bestParking!.parking.lon,
+                              name: data.bestParking!.parking.name,
+                            })
+                          }
+                          style={styles.webGoCircleBtn}
+                        >
+                          <Navigation size={13} color="#FFFFFF" />
+                        </Pressable>
+                      )}
+                    </View>
+                  </View>
+                </View>
+              </View>
+            )}
+
+            {/* Carburante con selettore tipo */}
+            <View style={styles.webServiceCard}>
+              <View style={styles.webServiceRow}>
+                <View style={[styles.webServiceIconBox, { backgroundColor: 'rgba(234,88,12,0.12)' }]}>
+                  <Fuel size={18} color="#EA580C" />
+                </View>
+                <View style={{ flex: 1, minWidth: 0 }}>
+                  <View style={styles.rowBetween}>
+                    <Text style={styles.webServiceKind}>Carburante</Text>
+                    {data.cheapestFuel && (
+                      <Text style={styles.webServiceOrangeStat}>
+                        €{data.cheapestFuel.bestPrice.toFixed(3)}
+                      </Text>
+                    )}
+                  </View>
+                  <View style={[styles.compactWell, { marginTop: 6 }]}>
+                    {(
+                      [
+                        { id: 'Benzina', label: 'Benzina' },
+                        { id: 'Gasolio', label: 'Diesel' },
+                        { id: 'GPL', label: 'GPL' },
+                        { id: 'Metano', label: 'Metano' },
+                      ] as Array<{ id: 'Benzina' | 'Gasolio' | 'GPL' | 'Metano'; label: string }>
+                    ).map((ft) => (
+                      <Pressable
+                        key={ft.id}
+                        onPress={() => setFuelType(ft.id)}
+                        style={[
+                          styles.compactWellSeg,
+                          { flex: 1 },
+                          fuelType === ft.id && liquidStyles.activeSeg,
+                        ]}
+                      >
+                        <Text
+                          numberOfLines={1}
+                          style={[
+                            styles.compactWellText,
+                            fuelType === ft.id && styles.compactWellTextActive,
+                          ]}
+                        >
+                          {ft.label}
+                        </Text>
+                      </Pressable>
+                    ))}
+                  </View>
+                  {data.cheapestFuel ? (
+                    <>
+                      <Text numberOfLines={1} style={[styles.webStopTitle, { marginTop: 8 }]}>
+                        {data.cheapestFuel.station.name}
+                      </Text>
+                      <Text style={styles.webStopMeta}>
+                        {data.cheapestFuel.fuelType} · {Math.round(data.cheapestFuel.distanceMeters)} m
+                      </Text>
+                      <View style={styles.webServiceActions}>
+                        <Pressable
+                          onPress={() => onSelectFuel(data.cheapestFuel!.station)}
+                          style={styles.webDetailsPill}
+                        >
+                          <Text style={styles.webDetailsPillText}>Dettagli</Text>
+                        </Pressable>
+                        {onPlanTo && (
+                          <Pressable
+                            onPress={() =>
+                              onPlanTo({
+                                lat: data.cheapestFuel!.station.lat,
+                                lon: data.cheapestFuel!.station.lon,
+                                name: data.cheapestFuel!.station.name,
+                              })
+                            }
+                            style={styles.webGoCircleBtn}
+                          >
+                            <Navigation size={13} color="#FFFFFF" />
+                          </Pressable>
+                        )}
+                      </View>
+                    </>
+                  ) : (
+                    <Text style={[styles.webStopMeta, { marginTop: 6 }]}>
+                      Nessun distributore trovato nel raggio scelto.
+                    </Text>
+                  )}
+                </View>
+              </View>
+            </View>
+
+            {data.nearestSharing && (
+              <View style={styles.webServiceCard}>
+                <View style={styles.webServiceRow}>
+                  <View style={[styles.webServiceIconBox, { backgroundColor: 'rgba(22,163,74,0.12)' }]}>
+                    <Zap size={18} color="#16A34A" />
+                  </View>
+                  <View style={{ flex: 1, minWidth: 0 }}>
+                    <Text style={styles.webServiceKind}>Sharing</Text>
+                    <Text numberOfLines={1} style={styles.webStopTitle}>
+                      {data.nearestSharing.item.operator}
+                    </Text>
+                    <Text style={styles.webStopMeta}>
+                      {Math.round(data.nearestSharing.distanceMeters)} m · {data.nearestSharing.item.category}
+                    </Text>
+                    <View style={styles.webServiceActions}>
+                      <Pressable
+                        onPress={() => onSelectMicromobility(data.nearestSharing!.item)}
+                        style={styles.webDetailsPill}
+                      >
+                        <Text style={styles.webDetailsPillText}>Dettagli</Text>
+                      </Pressable>
+                      {onPlanTo && (
+                        <Pressable
+                          onPress={() =>
+                            onPlanTo({
+                              lat: data.nearestSharing!.item.lat,
+                              lon: data.nearestSharing!.item.lon,
+                              name: data.nearestSharing!.item.operator,
+                            })
+                          }
+                          style={styles.webGoCircleBtn}
+                        >
+                          <Navigation size={13} color="#FFFFFF" />
+                        </Pressable>
+                      )}
+                    </View>
+                  </View>
+                </View>
+              </View>
+            )}
+
+            {data.nearestAirport && (
+              <View style={styles.webServiceCard}>
+                <View style={styles.webServiceRow}>
+                  <View style={[styles.webServiceIconBox, { backgroundColor: 'rgba(225,29,72,0.12)' }]}>
+                    <Plane size={18} color="#E11D48" />
+                  </View>
+                  <View style={{ flex: 1, minWidth: 0 }}>
+                    <Text style={styles.webServiceKind}>Aeroporto</Text>
+                    <Text numberOfLines={1} style={styles.webStopTitle}>
+                      {data.nearestAirport.airport.name}
+                    </Text>
+                    <Text style={styles.webStopMeta}>
+                      {data.nearestAirport.airport.iata} · {(data.nearestAirport.distanceMeters / 1000).toFixed(1)} km
+                    </Text>
+                    <View style={styles.webServiceActions}>
+                      <Pressable
+                        onPress={() => onSelectAirport(data.nearestAirport!.airport)}
+                        style={styles.webDetailsPill}
+                      >
+                        <Text style={styles.webDetailsPillText}>Voli live</Text>
+                      </Pressable>
+                      {onPlanTo && (
+                        <Pressable
+                          onPress={() =>
+                            onPlanTo({
+                              lat: data.nearestAirport!.airport.lat,
+                              lon: data.nearestAirport!.airport.lon,
+                              name: data.nearestAirport!.airport.name,
+                            })
+                          }
+                          style={styles.webGoCircleBtn}
+                        >
+                          <Navigation size={13} color="#FFFFFF" />
+                        </Pressable>
+                      )}
+                    </View>
+                  </View>
+                </View>
+              </View>
+            )}
           </View>
         )}
       </ScrollView>
@@ -2389,10 +2921,13 @@ export const NearbyHubSheet = React.memo(function NearbyHubSheet({
 
   if (fullPage) {
     return (
-      <View style={[styles.fullPageContainer, { paddingTop: Math.max(12, topInset + 8) }]}>
+      <LiquidGlassSurface
+        variant="fullPage"
+        style={[styles.fullPageContainer, { paddingTop: Math.max(12, topInset + 8) }]}
+      >
         <View style={styles.fullPageHeader}>{headerNode}</View>
         {nearbyBody}
-      </View>
+      </LiquidGlassSurface>
     );
   }
 
@@ -3224,21 +3759,27 @@ const styles = StyleSheet.create({
     color: LIQUID_COLORS.inkSecondary,
   },
   appleOptionRow: {
-    backgroundColor: 'rgba(255,255,255,0.82)',
-    borderRadius: 16,
-    padding: 12,
+    position: 'relative',
+    backgroundColor: 'rgba(255,255,255,0.86)',
+    borderRadius: 20,
+    padding: 14,
     borderWidth: 1,
-    borderColor: LIQUID_COLORS.borderLight,
+    borderColor: 'rgba(15,23,42,0.08)',
     shadowColor: '#0F172A',
-    shadowOpacity: 0.04,
-    shadowRadius: 8,
+    shadowOpacity: 0.05,
+    shadowRadius: 10,
     shadowOffset: { width: 0, height: 2 },
-    elevation: 1,
+    elevation: 2,
     gap: 6,
   },
   appleOptionRowActive: {
-    borderColor: LIQUID_COLORS.inkPrimary,
-    borderWidth: 1.5,
+    borderColor: 'rgba(0,122,255,0.50)',
+    backgroundColor: 'rgba(255,255,255,0.97)',
+    shadowColor: '#007AFF',
+    shadowOpacity: 0.12,
+    shadowRadius: 14,
+    shadowOffset: { width: 0, height: 4 },
+    elevation: 3,
   },
   appleOptionTop: {
     flexDirection: 'row',
@@ -3719,7 +4260,7 @@ const styles = StyleSheet.create({
     left: 0,
     right: 0,
     bottom: 0,
-    backgroundColor: 'rgba(248,250,252,0.90)',
+    backgroundColor: 'transparent',
     zIndex: 35,
   },
   fullPageHeader: {
@@ -3727,7 +4268,7 @@ const styles = StyleSheet.create({
     paddingBottom: 10,
     borderBottomWidth: StyleSheet.hairlineWidth,
     borderBottomColor: 'rgba(15,23,42,0.08)',
-    backgroundColor: 'rgba(255,255,255,0.82)',
+    backgroundColor: 'rgba(255,255,255,0.90)',
   },
   mapActionChip: {
     flexDirection: 'row',
@@ -3742,5 +4283,430 @@ const styles = StyleSheet.create({
     fontSize: 11.5,
     fontWeight: '700',
     color: '#FFFFFF',
+  },
+  webWalkChip: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 2,
+    paddingHorizontal: 4,
+    paddingVertical: 1,
+  },
+  webWalkChipText: {
+    fontSize: 11.5,
+    fontWeight: '600',
+    color: LIQUID_COLORS.inkMuted,
+    fontVariant: ['tabular-nums'],
+  },
+  webModeWell: {
+    flexDirection: 'row',
+    backgroundColor: LIQUID_COLORS.well,
+    borderRadius: 999,
+    padding: 3,
+    gap: 2,
+  },
+  webModeSegBtn: {
+    flex: 1,
+    paddingVertical: 6,
+    borderRadius: 999,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  privateDividerRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+    paddingTop: 6,
+    paddingHorizontal: 4,
+  },
+  privateDividerLabel: {
+    fontSize: 11.5,
+    fontWeight: '600',
+    color: LIQUID_COLORS.inkMuted,
+  },
+  privateDividerLine: {
+    flex: 1,
+    height: StyleSheet.hairlineWidth,
+    backgroundColor: 'rgba(15,23,42,0.10)',
+  },
+  recommendedBar: {
+    position: 'absolute',
+    left: 0,
+    top: 12,
+    bottom: 12,
+    width: 3,
+    borderTopRightRadius: 4,
+    borderBottomRightRadius: 4,
+    backgroundColor: '#007AFF',
+  },
+  optionKickerLeft: {
+    flex: 1,
+    minWidth: 0,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 7,
+  },
+  optionKickerText: {
+    fontSize: 11.5,
+    fontWeight: '600',
+    color: LIQUID_COLORS.inkMuted,
+  },
+  optionConsigliato: {
+    fontSize: 11.5,
+    fontWeight: '600',
+    color: '#007AFF',
+  },
+  liveInlineWrap: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+  },
+  liveDotTiny: {
+    width: 6,
+    height: 6,
+    borderRadius: 999,
+    backgroundColor: '#15803D',
+  },
+  liveInlineText: {
+    fontSize: 11.5,
+    fontWeight: '600',
+    color: '#15803D',
+    fontVariant: ['tabular-nums'],
+  },
+  optionMiddleRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: 8,
+    marginTop: 2,
+  },
+  chainSep: {
+    fontSize: 12,
+    color: LIQUID_COLORS.inkSubtle,
+    fontWeight: '600',
+  },
+  optionFooterRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: 8,
+    marginTop: 2,
+  },
+  optionFooterText: {
+    flex: 1,
+    fontSize: 12,
+    color: LIQUID_COLORS.inkMuted,
+  },
+  optionFooterRight: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+  },
+  optionPriceText: {
+    fontSize: 12,
+    fontWeight: '600',
+    color: LIQUID_COLORS.inkPrimary,
+    fontVariant: ['tabular-nums'],
+  },
+  webSearchBar: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+    backgroundColor: 'rgba(255,255,255,0.88)',
+    borderRadius: 16,
+    borderWidth: 1,
+    borderColor: 'rgba(15,23,42,0.08)',
+    paddingHorizontal: 12,
+    height: 40,
+  },
+  webWellSegItem: {
+    flex: 1,
+    paddingVertical: 6,
+    borderRadius: 12,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  webWellSegText: {
+    fontSize: 12,
+    fontWeight: '500',
+    color: LIQUID_COLORS.inkMuted,
+  },
+  webWellSegTextActive: {
+    fontWeight: '600',
+    color: LIQUID_COLORS.inkPrimary,
+  },
+  webDirWell: {
+    backgroundColor: LIQUID_COLORS.well,
+    borderRadius: 14,
+    padding: 3,
+    gap: 3,
+  },
+  webDirItem: {
+    paddingHorizontal: 11,
+    paddingVertical: 6,
+    borderRadius: 11,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  webGroupCard: {
+    backgroundColor: 'rgba(255,255,255,0.86)',
+    borderRadius: 18,
+    borderWidth: 1,
+    borderColor: 'rgba(15,23,42,0.07)',
+    overflow: 'hidden',
+  },
+  webGroupRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 10,
+    paddingHorizontal: 14,
+    paddingVertical: 11,
+  },
+  webGroupRowBorder: {
+    borderBottomWidth: StyleSheet.hairlineWidth,
+    borderBottomColor: 'rgba(15,23,42,0.07)',
+  },
+  webRowTitle: {
+    fontSize: 13.5,
+    fontWeight: '500',
+    color: LIQUID_COLORS.inkPrimary,
+  },
+  webRowSub: {
+    fontSize: 12,
+    color: LIQUID_COLORS.inkMuted,
+    marginTop: 1,
+  },
+  webEmptyCard: {
+    backgroundColor: 'rgba(255,255,255,0.82)',
+    borderRadius: 18,
+    borderWidth: 1,
+    borderColor: 'rgba(15,23,42,0.07)',
+    padding: 18,
+    alignItems: 'center',
+    gap: 10,
+  },
+  webTripGroupRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 10,
+    paddingHorizontal: 14,
+    paddingVertical: 11,
+  },
+  webTripGroupRowLive: {
+    backgroundColor: 'rgba(240,253,244,0.65)',
+  },
+  webTripGroupRowCancelled: {
+    backgroundColor: 'rgba(254,242,242,0.7)',
+    opacity: 0.72,
+  },
+  compactWell: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    backgroundColor: LIQUID_COLORS.well,
+    borderRadius: 12,
+    padding: 2.5,
+    gap: 2,
+  },
+  compactWellSeg: {
+    paddingHorizontal: 8,
+    paddingVertical: 4.5,
+    borderRadius: 9.5,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  compactWellSegLg: {
+    paddingHorizontal: 12,
+    paddingVertical: 5,
+    borderRadius: 9.5,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  compactWellText: {
+    fontSize: 11.5,
+    fontWeight: '500',
+    color: LIQUID_COLORS.inkMuted,
+  },
+  compactWellTextActive: {
+    fontWeight: '600',
+    color: LIQUID_COLORS.inkPrimary,
+  },
+  expandRadiusBtn: {
+    backgroundColor: '#007AFF',
+    borderRadius: 999,
+    paddingHorizontal: 16,
+    paddingVertical: 7,
+  },
+  expandRadiusBtnText: {
+    fontSize: 12.5,
+    fontWeight: '600',
+    color: '#FFFFFF',
+  },
+  webStopGroupCard: {
+    backgroundColor: 'rgba(255,255,255,0.86)',
+    borderRadius: 18,
+    borderWidth: 1,
+    borderColor: 'rgba(15,23,42,0.07)',
+    overflow: 'hidden',
+  },
+  webStopHeaderRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: 8,
+    paddingHorizontal: 14,
+    paddingVertical: 12,
+  },
+  webStopMainTap: {
+    flex: 1,
+    minWidth: 0,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 10,
+  },
+  webStopIconBox: {
+    width: 32,
+    height: 32,
+    borderRadius: 10,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  webStopIconMini: {
+    width: 28,
+    height: 28,
+    borderRadius: 9,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  webStopTitle: {
+    fontSize: 14,
+    fontWeight: '600',
+    color: LIQUID_COLORS.inkPrimary,
+  },
+  webStopMeta: {
+    fontSize: 12,
+    color: LIQUID_COLORS.inkMuted,
+    marginTop: 1,
+    fontVariant: ['tabular-nums'],
+  },
+  webNavCircleBtn: {
+    width: 32,
+    height: 32,
+    borderRadius: 999,
+    backgroundColor: 'rgba(15,23,42,0.055)',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  webStopArrivalsList: {
+    borderTopWidth: StyleSheet.hairlineWidth,
+    borderTopColor: 'rgba(15,23,42,0.06)',
+  },
+  webStopArrivalRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: 8,
+    paddingHorizontal: 14,
+    paddingVertical: 9,
+  },
+  webArrivalLeft: {
+    flex: 1,
+    minWidth: 0,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 9,
+  },
+  webArrivalBadge: {
+    minWidth: 44,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 4,
+    borderRadius: 7,
+    paddingHorizontal: 6,
+    paddingVertical: 3.5,
+  },
+  webArrivalBadgeText: {
+    fontSize: 11,
+    fontWeight: '700',
+    color: '#FFFFFF',
+  },
+  webArrivalDest: {
+    flex: 1,
+    fontSize: 12.5,
+    color: LIQUID_COLORS.inkSecondary,
+  },
+  webArrivalRight: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+  },
+  webArrivalEta: {
+    fontSize: 13,
+    fontWeight: '600',
+    color: LIQUID_COLORS.inkPrimary,
+    fontVariant: ['tabular-nums'],
+  },
+  webServiceCard: {
+    backgroundColor: 'rgba(255,255,255,0.86)',
+    borderRadius: 18,
+    borderWidth: 1,
+    borderColor: 'rgba(15,23,42,0.07)',
+    padding: 14,
+  },
+  webServiceRow: {
+    flexDirection: 'row',
+    alignItems: 'flex-start',
+    gap: 12,
+  },
+  webServiceIconBox: {
+    width: 36,
+    height: 36,
+    borderRadius: 11,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  webServiceKind: {
+    fontSize: 11.5,
+    fontWeight: '500',
+    color: LIQUID_COLORS.inkMuted,
+  },
+  webServiceGreenStat: {
+    fontSize: 13.5,
+    fontWeight: '700',
+    color: '#15803D',
+    fontVariant: ['tabular-nums'],
+  },
+  webServiceOrangeStat: {
+    fontSize: 13.5,
+    fontWeight: '700',
+    color: '#EA580C',
+    fontVariant: ['tabular-nums'],
+  },
+  webServiceActions: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'flex-end',
+    gap: 8,
+    marginTop: 10,
+  },
+  webDetailsPill: {
+    borderRadius: 999,
+    borderWidth: 1,
+    borderColor: 'rgba(15,23,42,0.08)',
+    backgroundColor: '#FFFFFF',
+    paddingHorizontal: 12,
+    paddingVertical: 5,
+  },
+  webDetailsPillText: {
+    fontSize: 12,
+    fontWeight: '500',
+    color: LIQUID_COLORS.inkPrimary,
+  },
+  webGoCircleBtn: {
+    width: 28,
+    height: 28,
+    borderRadius: 999,
+    backgroundColor: '#007AFF',
+    alignItems: 'center',
+    justifyContent: 'center',
   },
 });

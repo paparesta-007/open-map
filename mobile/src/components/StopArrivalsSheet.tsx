@@ -25,6 +25,7 @@ import { getBundledOperatorIcon } from '../assets/operatorIcons';
 import { LIQUID_COLORS, liquidStyles } from '../theme/liquidGlass';
 import { CompactLineBadge } from './CompactBadges';
 import { DraggableBottomSheet } from './DraggableBottomSheet';
+import { LiquidGlassBackdrop } from './LiquidGlassSurface';
 
 export interface ScheduledTripSelection {
   feedId: string;
@@ -427,6 +428,7 @@ export const StopArrivalsSheet = React.memo(function StopArrivalsSheet({
               isFavorite && styles.circleBtnFav,
             ]}
           >
+            {!isFavorite && <LiquidGlassBackdrop variant="floating" borderRadius={999} />}
             <Star
               size={16}
               color={isFavorite ? '#EAB308' : LIQUID_COLORS.inkSecondary}

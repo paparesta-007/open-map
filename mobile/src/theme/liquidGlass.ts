@@ -7,17 +7,17 @@ import { Platform, StyleSheet } from 'react-native';
 export const LIQUID_FONT = Platform.select({ ios: 'System', android: 'sans-serif' });
 
 export const LIQUID_COLORS = {
-  sheetBg: 'rgba(255,255,255,0.88)',
+  sheetBg: 'rgba(255,255,255,0.93)',
   sheetHeaderBg: 'rgba(255,255,255,0.0)',
-  floatingBg: 'rgba(255,255,255,0.80)',
+  floatingBg: 'rgba(255,255,255,0.84)',
   surface: '#FFFFFF',
-  surfaceStrong: 'rgba(255,255,255,0.95)',
-  card: 'rgba(255,255,255,0.78)',
-  cardGlass: 'rgba(255,255,255,0.72)',
-  cardActive: 'rgba(255,255,255,0.94)',
+  surfaceStrong: 'rgba(255,255,255,0.96)',
+  card: 'rgba(255,255,255,0.86)',
+  cardGlass: 'rgba(255,255,255,0.82)',
+  cardActive: 'rgba(255,255,255,0.96)',
   activeSegBg: 'rgba(255,255,255,0.95)',
   well: 'rgba(15,23,42,0.055)',
-  pill: 'rgba(255,255,255,0.82)',
+  pill: 'rgba(255,255,255,0.88)',
   pillActive: '#1D1D1F',
   borderLight: 'rgba(15,23,42,0.08)',
   borderSubtle: 'rgba(15,23,42,0.06)',
@@ -42,7 +42,7 @@ export const LIQUID_COLORS = {
 
 export const liquidStyles = StyleSheet.create({
   sheet: {
-    backgroundColor: LIQUID_COLORS.sheetBg,
+    backgroundColor: 'rgba(255,255,255,0.93)',
     borderTopLeftRadius: 28,
     borderTopRightRadius: 28,
     borderTopWidth: 1,
@@ -61,7 +61,7 @@ export const liquidStyles = StyleSheet.create({
     borderBottomColor: 'rgba(15,23,42,0.08)',
   },
   floatingIsland: {
-    backgroundColor: 'rgba(255,255,255,0.80)',
+    backgroundColor: 'rgba(255,255,255,0.84)',
     borderRadius: 999,
     borderWidth: 1,
     borderColor: 'rgba(255,255,255,0.92)',
@@ -72,10 +72,10 @@ export const liquidStyles = StyleSheet.create({
     elevation: 7,
   },
   glassPill: {
-    backgroundColor: 'rgba(255,255,255,0.82)',
+    backgroundColor: 'rgba(255,255,255,0.88)',
     borderRadius: 999,
     borderWidth: 1,
-    borderColor: 'rgba(255,255,255,0.88)',
+    borderColor: 'rgba(255,255,255,0.90)',
     shadowColor: '#0F172A',
     shadowOpacity: 0.10,
     shadowRadius: 14,
