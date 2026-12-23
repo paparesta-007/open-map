@@ -1126,12 +1126,12 @@ article:last-child .sample {
   }
   .window-scene {
     position: sticky;
-    top: 64px;
+    top: 0;
     height: auto;
     z-index: 20;
     background: #ffffff;
-    box-shadow: none;
-    padding-top: 8px;
+    box-shadow: 0 6px 18px rgba(15, 23, 42, 0.05);
+    padding-top: 12px;
     padding-bottom: 12px;
     margin-bottom: 16px;
   }
