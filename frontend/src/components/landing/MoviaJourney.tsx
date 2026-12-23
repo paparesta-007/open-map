@@ -1,5 +1,5 @@
-import { useEffect, useLayoutEffect, useRef, useState } from 'react';
-import { ArrowRight, Check, TrainFront, MapPin, Clock3, ChevronDown } from 'lucide-react';
+import { useLayoutEffect, useRef, useState } from 'react';
+import { ArrowRight, TrainFront, MapPin, Clock3, ChevronDown } from 'lucide-react';
 import gsap from 'gsap';
 import { ScrollTrigger } from 'gsap/ScrollTrigger';
 
@@ -112,29 +112,9 @@ const journeys = [
 
 export default function MoviaJourney() {
   const [index, choose] = useState(0);
-  const [selectOpen, setSelectOpen] = useState(false);
-  const selectWrapRef = useRef<HTMLDivElement>(null);
   const { stops, duration } = journeys[index];
   const route = useRef<HTMLDivElement>(null);
   const [current, setCurrent] = useState(0);
-
-  useEffect(() => {
-    if (!selectOpen) return;
-    const onPointerDown = (e: MouseEvent) => {
-      if (selectWrapRef.current && !selectWrapRef.current.contains(e.target as Node)) {
-        setSelectOpen(false);
-      }
-    };
-    const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') setSelectOpen(false);
-    };
-    document.addEventListener('mousedown', onPointerDown);
-    document.addEventListener('keydown', onKeyDown);
-    return () => {
-      document.removeEventListener('mousedown', onPointerDown);
-      document.removeEventListener('keydown', onKeyDown);
-    };
-  }, [selectOpen]);
 
   useLayoutEffect(() => {
     const list = route.current!;
@@ -173,68 +153,36 @@ export default function MoviaJourney() {
                 </span>
               </div>
               <ArrowRight aria-hidden="true" className="!h-5 !w-5 shrink-0" />
-              <div ref={selectWrapRef} className="relative">
-                <button
-                  type="button"
-                  aria-haspopup="listbox"
-                  aria-expanded={selectOpen}
-                  onClick={() => setSelectOpen((o) => !o)}
-                  className="flex min-w-[185px] items-center justify-between gap-3 rounded-2xl bg-[#eff5ff] px-4 py-2.5 text-left text-[#1959ee] hover:bg-[#e3eeff] cursor-pointer"
-                >
-                  <span>
-                    <small className="!m-0 block text-[12px] font-medium text-[#56585e]">
-                      Destinazione
-                    </small>
-                    <span className="block text-[clamp(18px,1.6vw,26px)] font-bold tracking-[-0.03em] leading-tight">
-                      {journeys[index].to}
-                    </span>
+              <div className="relative">
+                <label className="block rounded-2xl bg-[#eff5ff] px-4 py-2.5 text-left text-[#1959ee] hover:bg-[#e3eeff] cursor-pointer">
+                  <small className="!m-0 block text-[12px] font-medium text-[#56585e]">
+                    Destinazione
+                  </small>
+                  <span className="mt-0.5 flex items-center justify-between gap-2">
+                    <select
+                      aria-label="Scegli destinazione"
+                      value={index}
+                      onChange={(e) => {
+                        choose(Number(e.target.value));
+                        setCurrent(0);
+                      }}
+                      className="w-full appearance-none bg-transparent pr-6 text-[clamp(18px,1.6vw,26px)] font-bold tracking-[-0.03em] leading-tight text-[#1959ee] outline-none cursor-pointer"
+                    >
+                      {journeys.map((j, i) => {
+                        const changes = j.stops.length === 3 ? '1 cambio' : '2 cambi';
+                        return (
+                          <option key={j.to} value={i} className="bg-white text-[#111] text-[15px]">
+                            {j.to} ({j.duration} · {changes})
+                          </option>
+                        );
+                      })}
+                    </select>
+                    <ChevronDown
+                      size={20}
+                      className="pointer-events-none shrink-0 text-[#1959ee]"
+                    />
                   </span>
-                  <ChevronDown
-                    size={20}
-                    className={`shrink-0 transition-transform duration-200 ${selectOpen ? 'rotate-180' : ''}`}
-                  />
-                </button>
-
-                {selectOpen && (
-                  <div
-                    role="listbox"
-                    aria-label="Scegli destinazione"
-                    className="absolute left-0 top-[calc(100%+8px)] z-50 min-w-[248px] overflow-hidden rounded-2xl border border-[#e5e7eb] bg-white p-1.5 shadow-[0_14px_38px_rgba(15,23,42,0.14)]"
-                  >
-                    {journeys.map((j, i) => {
-                      const active = i === index;
-                      const changes = j.stops.length === 3 ? '1 cambio' : '2 cambi';
-                      return (
-                        <button
-                          key={j.to}
-                          type="button"
-                          role="option"
-                          aria-selected={active}
-                          onClick={() => {
-                            choose(i);
-                            setCurrent(0);
-                            setSelectOpen(false);
-                          }}
-                          className={`flex w-full items-center justify-between gap-3 rounded-xl px-3 py-2 text-left cursor-pointer ${
-                            active
-                              ? 'bg-[#eff5ff] text-[#1959ee]'
-                              : 'text-[#111] hover:bg-black/[0.04]'
-                          }`}
-                        >
-                          <span>
-                            <span className="block text-[15px] font-semibold leading-tight">
-                              {j.to}
-                            </span>
-                            <span className="mt-0.5 block text-[12px] font-medium text-[#56585e]">
-                              {j.duration} · {changes}
-                            </span>
-                          </span>
-                          {active && <Check size={16} className="shrink-0 text-[#1959ee]" />}
-                        </button>
-                      );
-                    })}
-                  </div>
-                )}
+                </label>
               </div>
             </div>
             <div className="trip-summary !mt-3 !text-[14px]" aria-live="polite">
@@ -244,7 +192,7 @@ export default function MoviaJourney() {
             </div>
           </div>
 
-          <div className="relative flex w-full flex-col items-center justify-end aspect-[16/9] min-h-[260px] overflow-hidden rounded-3xl border border-[#e8e8e8] pb-3.5 bg-[#f7f7f5]">
+          <div className="relative flex w-full flex-col items-center justify-end h-[185px] sm:h-auto sm:aspect-[16/9] sm:min-h-[260px] overflow-hidden rounded-3xl border border-[#e8e8e8] pb-3.5 bg-[#f7f7f5]">
             <img
               key={stop.image}
               src={

@@ -1121,13 +1121,19 @@ article:last-child .sample {
     display: block;
     margin-top: 20px;
   }
+  .route-sticky-col {
+    display: contents;
+  }
   .window-scene {
-    position: static;
+    position: sticky;
+    top: 64px;
     height: auto;
-    z-index: 1;
-    background: white;
+    z-index: 20;
+    background: #ffffff;
     box-shadow: none;
-    margin-bottom: 24px;
+    padding-top: 8px;
+    padding-bottom: 12px;
+    margin-bottom: 16px;
   }
   .skyline {
     inset: 0 -6% 9%;

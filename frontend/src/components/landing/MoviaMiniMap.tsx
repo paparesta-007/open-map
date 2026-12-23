@@ -5,11 +5,11 @@ import { API_HTTP_BASE } from '../../hooks/useStopArrivals';
 import { CATEGORY_THEMES } from '../../config/theme';
 import type { VehicleRecord, VehicleType } from '../../types';
 
-const MILANO_BBOX = {
-  minLat: 45.41,
-  maxLat: 45.52,
-  minLon: 9.10,
-  maxLon: 9.28,
+const TORINO_BBOX = {
+  minLat: 45.01,
+  maxLat: 45.13,
+  minLon: 7.58,
+  maxLon: 7.77,
 };
 
 interface HoverBadge {
@@ -56,7 +56,7 @@ function createMiniModeSprite(color: string, letter: string): ImageData | null {
 }
 
 /**
- * Non-interactive ("castrata") live Milano mini-map for the landing page.
+ * Non-interactive ("castrata") live Torino mini-map for the landing page.
  * Displays real live vehicles with clear mode badges (M/T/B/R) and hover-only tooltip.
  */
 export function MoviaMiniMap() {
@@ -71,7 +71,7 @@ export function MoviaMiniMap() {
     const map = new maplibregl.Map({
       container,
       style: 'https://tiles.openfreemap.org/styles/positron',
-      center: [9.19, 45.4642],
+      center: [7.6869, 45.0703],
       zoom: 12.6,
       interactive: false,
       attributionControl: false,
@@ -113,10 +113,10 @@ export function MoviaMiniMap() {
     const loadVehicles = async () => {
       try {
         const params = new URLSearchParams({
-          minLat: String(MILANO_BBOX.minLat),
-          maxLat: String(MILANO_BBOX.maxLat),
-          minLon: String(MILANO_BBOX.minLon),
-          maxLon: String(MILANO_BBOX.maxLon),
+          minLat: String(TORINO_BBOX.minLat),
+          maxLat: String(TORINO_BBOX.maxLat),
+          minLon: String(TORINO_BBOX.minLon),
+          maxLon: String(TORINO_BBOX.maxLon),
           limit: '180',
         });
         const res = await fetch(`${API_HTTP_BASE}/api/vehicles/bbox?${params.toString()}`);
@@ -202,10 +202,10 @@ export function MoviaMiniMap() {
   }, []);
 
   return (
-    <section id="live-milano" className="wrap section">
+    <section id="live-torino" className="wrap section">
       <div className="mb-4 flex flex-wrap items-end justify-between gap-3">
         <div>
-          <span className="label">Milano · Diretta</span>
+          <span className="label">Torino · Diretta</span>
           <h2 className="!mb-0 !mt-3">La rete in movimento</h2>
         </div>
         <div className="flex flex-wrap items-center gap-3">
