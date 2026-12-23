@@ -6,6 +6,11 @@ export type VehicleTrackingMode = 'fast' | 'normal' | 'livesim';
 
 export type AircraftSizeCategory = 'heavy' | 'medium' | 'regional' | 'light' | 'helicopter';
 
+export interface SmartCaringNotice {
+  text: string;
+  timestampMs?: number;
+}
+
 export interface VehicleMeta {
   operator?: string;
   city?: string;
@@ -35,6 +40,8 @@ export interface VehicleMeta {
   lastDetectedTimeMs?: number;
   officialNotice?: string;
   anomalyType?: string;
+  viaggiatrenoUrl?: string;
+  smartCaringNotices?: SmartCaringNotice[];
   source?: string;
 }
 

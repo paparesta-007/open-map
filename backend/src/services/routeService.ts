@@ -925,6 +925,39 @@ export class RouteService {
   }
 
   /**
+   * Direct live lookup of an Italian rail train by number (e.g. "26912", "REG 26973", "FR 9514").
+   */
+  async searchTrainByNumber(query: string) {
+    if (!this.allowViaggiatreno) return [];
+    const cleaned = query.trim().match(/^(?:REG|RV|SFM\d*|FR|FA|FB|ICN?|EC|EN|TGV|IT|ITALO|TRENO)?\s*(\d{1,6})$/i);
+    if (!cleaned?.[1]) return [];
+    const num = cleaned[1];
+    const status = await this.viaggiatreno.getTrainStatusByNumber(num).catch(() => null);
+    if (!status) return [];
+    const lineLabel = status.category ? `${status.category} ${status.trainNumber}` : status.trainNumber;
+    return [
+      {
+        trainNumber: status.trainNumber,
+        category: status.category,
+        line: lineLabel,
+        origin: status.origin,
+        originCode: status.originCode,
+        departureEpochMs: status.departureEpochMs,
+        destination: status.destination,
+        delaySec: status.delaySec,
+        cancelled: Boolean(status.cancelled),
+        arrived: Boolean(status.arrived),
+        anomalyType: status.anomalyType,
+        officialNotice: status.officialNotice,
+        viaggiatrenoUrl: status.viaggiatrenoUrl,
+        smartCaringNotices: status.smartCaringNotices,
+        feedId: 'italia-trenitalia',
+        tripId: `vt:${status.trainNumber}`,
+      },
+    ];
+  }
+
+  /**
    * Pre-warms and indexes static GTFS feeds on disk (and priority feeds in memory)
    * with bounded concurrency so the first vehicle or stop click is near-instant.
    */
@@ -1862,6 +1895,8 @@ export class RouteService {
         lastDetectedTimeMs: vtStatus?.lastDetectedTimeMs,
         officialNotice: vtStatus?.officialNotice,
         anomalyType: vtStatus?.anomalyType,
+        viaggiatrenoUrl: vtStatus?.viaggiatrenoUrl,
+        smartCaringNotices: vtStatus?.smartCaringNotices,
       },
     };
 

@@ -33,6 +33,8 @@ export interface VehicleMeta {
   lastDetectedTimeMs?: number;
   officialNotice?: string;
   anomalyType?: string;
+  viaggiatrenoUrl?: string;
+  smartCaringNotices?: Array<{ text: string; timestampMs?: number }>;
   source?: string;
 }
 

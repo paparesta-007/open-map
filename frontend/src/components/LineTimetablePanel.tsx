@@ -186,6 +186,22 @@ export function LineTimetablePanel({
   const [dirSearchScope, setDirSearchScope] = useState<SearchScopeTab>('all');
   const [searchStops, setSearchStops] = useState<MapStopPin[]>([]);
   const [searchLines, setSearchLines] = useState<LineSearchResult[]>([]);
+  const [searchTrains, setSearchTrains] = useState<
+    Array<{
+      trainNumber: string;
+      category?: string;
+      line: string;
+      origin?: string;
+      destination?: string;
+      delaySec?: number;
+      cancelled?: boolean;
+      arrived?: boolean;
+      anomalyType?: string;
+      viaggiatrenoUrl?: string;
+      feedId: string;
+      tripId: string;
+    }>
+  >([]);
   const [searchLoading, setSearchLoading] = useState(false);
 
   const [timetable, setTimetable] = useState<LineTimetableResponse | null>(null);
@@ -242,12 +258,16 @@ export function LineTimetablePanel({
     if (q.length < 2) {
       setSearchStops([]);
       setSearchLines([]);
+      setSearchTrains([]);
       setSearchLoading(false);
       return;
     }
 
     const controller = new AbortController();
     setSearchLoading(true);
+    const looksLikeTrainNumber = /^(?:REG|RV|SFM\d*|FR|FA|FB|ICN?|EC|EN|TGV|IT|ITALO|TRENO)?\s*\d{1,6}$/i.test(
+      q,
+    );
     const timer = window.setTimeout(async () => {
       try {
         const params = new URLSearchParams({
@@ -255,9 +275,24 @@ export function LineTimetablePanel({
           lat: viewportCenter.lat.toFixed(5),
           lon: viewportCenter.lon.toFixed(5),
         });
-        const res = await fetch(`${API_HTTP_BASE}/api/search?${params.toString()}`, {
-          signal: controller.signal,
-        });
+        const [res, trainRes] = await Promise.all([
+          fetch(`${API_HTTP_BASE}/api/search?${params.toString()}`, {
+            signal: controller.signal,
+          }),
+          looksLikeTrainNumber
+            ? fetch(`${API_HTTP_BASE}/api/trains/search?q=${encodeURIComponent(q)}`, {
+                signal: controller.signal,
+              }).catch(() => null)
+            : Promise.resolve(null),
+        ]);
+        if (trainRes && trainRes.ok) {
+          const trainJson = (await trainRes.json()) as { trains?: typeof searchTrains };
+          if (!controller.signal.aborted) {
+            setSearchTrains(Array.isArray(trainJson.trains) ? trainJson.trains : []);
+          }
+        } else if (!controller.signal.aborted) {
+          setSearchTrains([]);
+        }
         if (!res.ok || controller.signal.aborted) return;
         const json = (await res.json()) as UnifiedSearchResponse;
         if (!controller.signal.aborted) {
@@ -879,7 +914,7 @@ export function LineTimetablePanel({
                     setDirSearch(e.target.value);
                     if (!e.target.value.trim()) setDirSearchScope('all');
                   }}
-                  placeholder="Cerca linea, fermata o stazione…"
+                  placeholder="Cerca linea, n. treno o stazione…"
                   className="w-full bg-transparent text-[14.5px] md:text-[13.5px] text-[#1D1D1F] placeholder-[#8E8E93] outline-none"
                 />
                 {dirSearch && (
@@ -1175,7 +1210,12 @@ export function LineTimetablePanel({
             (() => {
               const { mergedLines, filteredStops } = searchResults;
 
-              if (searchLoading && filteredStops.length === 0 && mergedLines.length === 0) {
+              if (
+                searchLoading &&
+                searchTrains.length === 0 &&
+                filteredStops.length === 0 &&
+                mergedLines.length === 0
+              ) {
                 return (
                   <div className="py-10 text-center text-[13px] text-[#6E6E73] animate-pulse">
                     Ricerca in corso…
@@ -1183,7 +1223,11 @@ export function LineTimetablePanel({
                 );
               }
 
-              if (filteredStops.length === 0 && mergedLines.length === 0) {
+              if (
+                searchTrains.length === 0 &&
+                filteredStops.length === 0 &&
+                mergedLines.length === 0
+              ) {
                 return (
                   <div className="rounded-2xl border border-black/[0.06] bg-white/70 backdrop-blur-md p-5 text-center text-[13px] text-[#6E6E73]">
                     Nessun risultato per “{dirSearch.trim()}”.
@@ -1191,6 +1235,7 @@ export function LineTimetablePanel({
                 );
               }
 
+              const showTrainsSection = searchTrains.length > 0 && dirSearchScope !== 'stops';
               const showLinesSection =
                 mergedLines.length > 0 && (dirSearchScope === 'all' || dirSearchScope === 'lines');
               const showStopsSection =
@@ -1201,6 +1246,63 @@ export function LineTimetablePanel({
 
               return (
                 <div className="space-y-4">
+                  {showTrainsSection && (
+                    <section>
+                      <div className="mb-1.5 flex items-center justify-between px-1">
+                        <h3 className="text-[11px] font-semibold uppercase tracking-wider text-[#6E6E73]">
+                          Treni
+                        </h3>
+                      </div>
+                      <div className="divide-y divide-black/[0.05] overflow-hidden rounded-2xl border border-black/[0.06] bg-white/80 backdrop-blur-md shadow-2xs">
+                        {searchTrains.map((tr) => {
+                          const delayInfo = formatDelayBadge(
+                            tr.delaySec,
+                          );
+                          return (
+                            <button
+                              key={`${tr.feedId}-${tr.trainNumber}`}
+                              type="button"
+                              onClick={() =>
+                                onSelectVehicle(null, {
+                                  feedId: tr.feedId,
+                                  tripId: tr.tripId,
+                                  line: tr.line,
+                                  destination: tr.destination,
+                                  delaySec: tr.delaySec,
+                                  isCancelled: tr.cancelled,
+                                })
+                              }
+                              className="flex w-full items-center justify-between gap-3 px-3.5 py-2.5 text-left transition hover:bg-white cursor-pointer"
+                            >
+                              <div className="flex min-w-0 items-center gap-2.5">
+                                <span
+                                  className={`inline-flex shrink-0 items-center justify-center rounded-lg px-2.5 py-1 text-[12px] font-bold text-white leading-none ${
+                                    tr.cancelled ? 'bg-[#DC2626]' : 'bg-[#00695C]'
+                                  }`}
+                                >
+                                  {tr.line}
+                                </span>
+                                <div className="min-w-0">
+                                  <div className="truncate text-[13.5px] font-semibold text-[#1D1D1F]">
+                                    {[tr.origin, tr.destination].filter(Boolean).join(' → ') ||
+                                      'Treno Trenitalia'}
+                                  </div>
+                                  <div className="text-[11.5px] text-[#6E6E73]">
+                                    {tr.cancelled
+                                      ? tr.anomalyType || 'Soppresso'
+                                      : tr.arrived
+                                        ? 'Arrivato'
+                                        : delayInfo?.label || 'Orario live'}
+                                  </div>
+                                </div>
+                              </div>
+                              <ChevronRight className="h-4 w-4 shrink-0 text-[#8E8E93]" />
+                            </button>
+                          );
+                        })}
+                      </div>
+                    </section>
+                  )}
                   {showLinesSection && (
                     <section>
                       <div className="mb-1.5 flex items-center justify-between px-1">

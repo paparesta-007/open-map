@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import {
   ArrowRight,
+  Bell,
   CalendarClock,
   ChevronDown,
   ChevronLeft,
@@ -301,6 +302,11 @@ export function TelemetryCard({
   const feedId = vehicle.meta?.source || vehicle.id.split(':')[0] || undefined;
   const scrollBodyRef = useRef<HTMLDivElement | null>(null);
   const compactActions = useScrollCompact(scrollBodyRef);
+  const [smartCaringOpen, setSmartCaringOpen] = useState(false);
+
+  useEffect(() => {
+    setSmartCaringOpen(false);
+  }, [vehicle.id]);
 
   const handleStopClick = (stop: RouteStopInfo) => {
     onSelectStop?.({
@@ -591,42 +597,112 @@ export function TelemetryCard({
                       </span>
                     </div>
 
-                    {/* High-priority live operational notices (max 1-2 key items) */}
+                    {/* High-priority live operational notices + Floating Liquid Glass Smart Caring / ViaggiaTreno */}
                     {(vehicle.meta?.lastDetectedStopName ||
                       vehicle.meta?.officialNotice ||
-                      vehicle.meta?.anomalyType) && (
-                      <div className="mt-2 flex flex-wrap items-center gap-1.5 text-[12px]">
-                        {vehicle.meta?.anomalyType && (
-                          <span className="inline-flex items-center gap-1 rounded-md bg-rose-50 px-2 py-0.5 font-semibold text-rose-700 ring-1 ring-rose-200">
-                            <span className="h-1.5 w-1.5 rounded-full bg-rose-600" />
-                            {vehicle.meta.anomalyType}
-                          </span>
-                        )}
-                        {vehicle.meta?.lastDetectedStopName && !isCompletedTrip && (
-                          <span
-                            className="inline-flex items-center gap-1 rounded-md bg-neutral-100/90 px-2 py-0.5 font-medium text-neutral-700"
-                            title={
-                              vehicle.meta.lastDetectedTimeMs
-                                ? `Rilevato alle ${formatClockTime(vehicle.meta.lastDetectedTimeMs)}`
-                                : undefined
-                            }
-                          >
-                            <span className="font-normal text-neutral-400">Boa/Passaggio:</span>
-                            <span className="font-semibold text-neutral-800">
-                              {vehicle.meta.lastDetectedStopName}
+                      vehicle.meta?.anomalyType ||
+                      vehicle.meta?.viaggiatrenoUrl ||
+                      (vehicle.meta?.smartCaringNotices?.length ?? 0) > 0) && (
+                      <div className="mt-2 space-y-1.5">
+                        <div className="flex flex-wrap items-center gap-1.5 text-[11.5px]">
+                          {vehicle.meta?.anomalyType && (
+                            <span className="inline-flex items-center gap-1 rounded-full bg-rose-50 px-2.5 py-0.5 font-semibold text-rose-700 ring-1 ring-rose-200/90">
+                              <span className="h-1.5 w-1.5 rounded-full bg-rose-600" />
+                              {vehicle.meta.anomalyType}
                             </span>
-                            {vehicle.meta.lastDetectedTimeMs && (
-                              <span className="text-[11px] text-neutral-500 tnum">
-                                ({formatClockTime(vehicle.meta.lastDetectedTimeMs)})
+                          )}
+                          {vehicle.meta?.lastDetectedStopName && !isCompletedTrip && (
+                            <span
+                              className="inline-flex items-center gap-1 rounded-full bg-neutral-100/90 px-2.5 py-0.5 font-medium text-neutral-700"
+                              title={
+                                vehicle.meta.lastDetectedTimeMs
+                                  ? `Rilevato alle ${formatClockTime(vehicle.meta.lastDetectedTimeMs)}`
+                                  : undefined
+                              }
+                            >
+                              <span className="font-normal text-neutral-400">Boa:</span>
+                              <span className="font-semibold text-neutral-800">
+                                {vehicle.meta.lastDetectedStopName}
                               </span>
+                              {vehicle.meta.lastDetectedTimeMs && (
+                                <span className="text-[11px] text-neutral-500 tnum">
+                                  ({formatClockTime(vehicle.meta.lastDetectedTimeMs)})
+                                </span>
+                              )}
+                            </span>
+                          )}
+                          {vehicle.meta?.officialNotice && !vehicle.meta?.anomalyType && (
+                            <span className="inline-flex items-center gap-1 rounded-full bg-amber-50 px-2.5 py-0.5 font-medium text-amber-800 ring-1 ring-amber-200/80">
+                              {vehicle.meta.officialNotice}
+                            </span>
+                          )}
+                          {vehicle.meta?.smartCaringNotices &&
+                            vehicle.meta.smartCaringNotices.length > 0 && (
+                              <button
+                                type="button"
+                                onClick={() => setSmartCaringOpen((o) => !o)}
+                                aria-expanded={smartCaringOpen}
+                                className="inline-flex items-center gap-1 rounded-full bg-[#B91C1C] px-2.5 py-0.5 font-semibold text-white shadow-xs transition hover:bg-[#991B1B] active:scale-95 cursor-pointer"
+                              >
+                                <Bell className="h-3 w-3 shrink-0" />
+                                <span>Smart Caring</span>
+                                <span className="ml-0.5 rounded-full bg-white/25 px-1.5 text-[10.5px] font-bold leading-tight tnum">
+                                  {vehicle.meta.smartCaringNotices.length}
+                                </span>
+                              </button>
                             )}
-                          </span>
-                        )}
-                        {vehicle.meta?.officialNotice && !vehicle.meta?.anomalyType && (
-                          <span className="inline-flex items-center gap-1 rounded-md bg-amber-50 px-2 py-0.5 text-[11.5px] font-medium text-amber-800 ring-1 ring-amber-200/80">
-                            {vehicle.meta.officialNotice}
-                          </span>
-                        )}
+                          {vehicle.meta?.viaggiatrenoUrl && (
+                            <a
+                              href={vehicle.meta.viaggiatrenoUrl}
+                              target="_blank"
+                              rel="noopener noreferrer"
+                              className="inline-flex items-center gap-1 rounded-full border border-black/[0.08] bg-white/80 backdrop-blur-md px-2.5 py-0.5 font-semibold text-[#1D1D1F] shadow-2xs transition hover:bg-white active:scale-95"
+                              title="Apri scheda ufficiale su ViaggiaTreno"
+                            >
+                              <span>ViaggiaTreno</span>
+                              <ExternalLink className="h-3 w-3 shrink-0 text-[#636366]" />
+                            </a>
+                          )}
+                        </div>
+
+                        {smartCaringOpen &&
+                          vehicle.meta?.smartCaringNotices &&
+                          vehicle.meta.smartCaringNotices.length > 0 && (
+                            <div className="liquid-glass-card rounded-2xl border border-rose-200/70 bg-white/92 backdrop-blur-xl p-3 text-[12px] text-[#1D1D1F] shadow-md space-y-2">
+                              <div className="flex items-center justify-between gap-2">
+                                <span className="inline-flex items-center gap-1.5 text-[11px] font-bold uppercase tracking-wide text-[#B91C1C]">
+                                  <Bell className="h-3 w-3" />
+                                  Avvisi Smart Caring
+                                </span>
+                                <button
+                                  type="button"
+                                  onClick={() => setSmartCaringOpen(false)}
+                                  aria-label="Chiudi Smart Caring"
+                                  className="flex h-5 w-5 items-center justify-center rounded-full bg-black/[0.06] text-[#636366] hover:bg-black/[0.12] cursor-pointer"
+                                >
+                                  <X className="h-3 w-3" />
+                                </button>
+                              </div>
+                              <div className="space-y-1.5">
+                                {vehicle.meta.smartCaringNotices.map((n, idx) => (
+                                  <div
+                                    key={`${n.timestampMs ?? idx}-${idx}`}
+                                    className="rounded-xl bg-rose-50/70 px-2.5 py-2 leading-snug ring-1 ring-rose-100"
+                                  >
+                                    {n.timestampMs && (
+                                      <div className="mb-0.5 text-[10.5px] font-semibold text-[#B91C1C] tnum">
+                                        {new Date(n.timestampMs).toLocaleTimeString('it-IT', {
+                                          hour: '2-digit',
+                                          minute: '2-digit',
+                                        })}
+                                      </div>
+                                    )}
+                                    <p className="text-[#1D1D1F]">{n.text}</p>
+                                  </div>
+                                ))}
+                              </div>
+                            </div>
+                          )}
                       </div>
                     )}
                   </div>

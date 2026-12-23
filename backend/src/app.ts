@@ -749,6 +749,15 @@ export async function createServerApp(options?: {
   });
 
   fastify.get<{
+    Querystring: { q?: string };
+  }>('/api/trains/search', async (req) => {
+    const q = (req.query.q ?? '').trim();
+    if (!q) return { trains: [] };
+    const trains = await routeService.searchTrainByNumber(q);
+    return { trains };
+  });
+
+  fastify.get<{
     Querystring: { q?: string; lat?: string; lon?: string; remotePlaces?: string; limit?: string };
   }>('/api/search', async (req) => {
     const q = (req.query.q ?? '').trim();

@@ -1,9 +1,19 @@
 const VIAGGIATRENO_BASE =
   'http://www.viaggiatreno.it/infomobilitamobile/resteasy/viaggiatreno';
+const VIAGGIATRENO_SMART_CARING_URL =
+  'http://www.viaggiatreno.it/infomobilitamobile/resteasy/news/smartcaring';
+const VIAGGIATRENO_WEB_BASE =
+  'http://www.viaggiatreno.it/infomobilitamobile/pages/cercaTreno/cercaTreno.jsp';
 const STATION_CACHE_TTL_MS = 24 * 60 * 60_000;
 const BOARD_CACHE_TTL_MS = 30_000;
+const SMART_CARING_CACHE_TTL_MS = 60_000;
 const TIMEOUT_MS = 1800;
 const DETAIL_TIMEOUT_MS = 4000;
+
+export interface SmartCaringNotice {
+  text: string;
+  timestampMs?: number;
+}
 
 export interface ViaggiatrenoTrainHint {
   trainNumber: string;
@@ -28,6 +38,8 @@ export interface ViaggiatrenoDetailedStatus {
   trainNumber: string;
   category?: string;
   origin?: string;
+  originCode?: string;
+  departureEpochMs?: number;
   destination?: string;
   delaySec?: number;
   cancelled?: boolean;
@@ -36,6 +48,8 @@ export interface ViaggiatrenoDetailedStatus {
   lastDetectedTimeMs?: number;
   officialNotice?: string;
   anomalyType?: string;
+  viaggiatrenoUrl?: string;
+  smartCaringNotices?: SmartCaringNotice[];
   stops: Array<{
     name: string;
     scheduledTimeMs?: number;
@@ -103,6 +117,10 @@ export class ViaggiatrenoService {
   private readonly trainStatusCache = new Map<
     string,
     { status: ViaggiatrenoDetailedStatus | null; expiresAt: number }
+  >();
+  private readonly smartCaringCache = new Map<
+    string,
+    { notices: SmartCaringNotice[]; expiresAt: number }
   >();
   private readonly fetchImpl: typeof fetch;
   private cooldownUntil = 0;
@@ -337,6 +355,85 @@ export class ViaggiatrenoService {
     }
   }
 
+  async getSmartCaringNotices(
+    trainNumber: string,
+    originCode?: string,
+    departureEpochMs?: number,
+  ): Promise<SmartCaringNotice[]> {
+    if (Date.now() < this.cooldownUntil) return [];
+    const cleanNum = trainNumber.replace(/\D/g, '').trim();
+    if (!cleanNum) return [];
+    const cacheKey = `${cleanNum}|${originCode || ''}|${departureEpochMs || ''}`;
+    const cached = this.smartCaringCache.get(cacheKey);
+    if (cached && cached.expiresAt > Date.now()) {
+      return cached.notices;
+    }
+
+    try {
+      const qs = new URLSearchParams({
+        commercialTrainNumber: cleanNum,
+        productionTrainNumber: cleanNum,
+      });
+      if (originCode) qs.set('originCode', originCode);
+      const res = await this.fetchImpl(`${VIAGGIATRENO_SMART_CARING_URL}?${qs.toString()}`, {
+        headers: { Accept: 'application/json', 'User-Agent': 'Mozilla/5.0' },
+        signal: AbortSignal.timeout(DETAIL_TIMEOUT_MS),
+      });
+      if (!res.ok) {
+        this.smartCaringCache.set(cacheKey, {
+          notices: [],
+          expiresAt: Date.now() + SMART_CARING_CACHE_TTL_MS,
+        });
+        return [];
+      }
+      const raw = (await res.json()) as unknown;
+      if (!Array.isArray(raw)) return [];
+
+      const refMs = departureEpochMs ?? Date.now();
+      const windowStart = refMs - 18 * 3_600_000;
+      const windowEnd = refMs + 30 * 3_600_000;
+      const seen = new Set<string>();
+      const notices: SmartCaringNotice[] = [];
+
+      for (const item of raw as Array<Record<string, unknown>>) {
+        const textRaw = typeof item.infoNote === 'string' ? item.infoNote : '';
+        const text = textRaw.replace(/<[^>]*>/g, '').replace(/\s+/g, ' ').trim();
+        if (!text) continue;
+
+        const startVal = Number(item.startValidity ?? NaN);
+        const endVal = Number(item.endValidity ?? NaN);
+        const insertTs = Number(item.insertTimestamp ?? NaN);
+
+        // Strictly keep only notices active for this train's departure date
+        let inWindow = false;
+        if (Number.isFinite(startVal) && Number.isFinite(endVal)) {
+          inWindow = startVal <= windowEnd && endVal + 86_400_000 >= windowStart;
+        } else if (Number.isFinite(insertTs)) {
+          inWindow = insertTs >= windowStart && insertTs <= windowEnd;
+        }
+        if (!inWindow) continue;
+
+        if (seen.has(text)) continue;
+        seen.add(text);
+        notices.push({
+          text,
+          timestampMs:
+            Number.isFinite(insertTs) && insertTs > 1_000_000_000_000 ? insertTs : undefined,
+        });
+      }
+
+      notices.sort((a, b) => (b.timestampMs ?? 0) - (a.timestampMs ?? 0));
+      const trimmed = notices.slice(0, 5);
+      this.smartCaringCache.set(cacheKey, {
+        notices: trimmed,
+        expiresAt: Date.now() + SMART_CARING_CACHE_TTL_MS,
+      });
+      return trimmed;
+    } catch {
+      return [];
+    }
+  }
+
   async getTrainStatusByNumber(
     trainNumber: string,
     originHint?: string,
@@ -382,14 +479,21 @@ export class ViaggiatrenoService {
       const depEpoch = parts[2];
       if (!originCode) return null;
 
+      const depEpochNum = depEpoch && /^\d{10,}$/.test(depEpoch) ? Number(depEpoch) : undefined;
+      const viaggiatrenoUrl = `${VIAGGIATRENO_WEB_BASE}?treno=${encodeURIComponent(cleanNum)}&origine=${encodeURIComponent(originCode)}${
+        depEpochNum ? `&datapartenza=${depEpochNum}` : ''
+      }`;
       const pathSuffix = depEpoch
         ? `${encodeURIComponent(originCode)}/${encodeURIComponent(cleanNum)}/${encodeURIComponent(depEpoch)}`
         : `${encodeURIComponent(originCode)}/${encodeURIComponent(cleanNum)}`;
       const detailUrl = `${VIAGGIATRENO_BASE}/andamentoTreno/${pathSuffix}`;
-      const detailRes = await this.fetchImpl(detailUrl, {
-        headers: { Accept: 'application/json', 'User-Agent': 'Mozilla/5.0' },
-        signal: AbortSignal.timeout(DETAIL_TIMEOUT_MS),
-      });
+      const [detailRes, smartCaringNotices] = await Promise.all([
+        this.fetchImpl(detailUrl, {
+          headers: { Accept: 'application/json', 'User-Agent': 'Mozilla/5.0' },
+          signal: AbortSignal.timeout(DETAIL_TIMEOUT_MS),
+        }),
+        this.getSmartCaringNotices(cleanNum, originCode, depEpochNum).catch(() => []),
+      ]);
       if (!detailRes.ok) return null;
       const data = (await detailRes.json()) as Record<string, unknown> | null;
       if (!data) return null;
@@ -479,6 +583,8 @@ export class ViaggiatrenoService {
         trainNumber: cleanNum,
         category: typeof data.categoria === 'string' ? data.categoria.trim().toUpperCase() : undefined,
         origin: typeof data.origine === 'string' ? data.origine.trim() : undefined,
+        originCode,
+        departureEpochMs: depEpochNum,
         destination: typeof data.destinazione === 'string' ? data.destinazione.trim() : undefined,
         delaySec: ritardo,
         cancelled: cancelled || undefined,
@@ -487,6 +593,8 @@ export class ViaggiatrenoService {
         lastDetectedTimeMs,
         officialNotice,
         anomalyType,
+        viaggiatrenoUrl,
+        smartCaringNotices: smartCaringNotices.length > 0 ? smartCaringNotices : undefined,
         stops,
       };
       this.trainStatusCache.set(cacheKey, {
