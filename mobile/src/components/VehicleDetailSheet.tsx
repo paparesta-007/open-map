@@ -1,16 +1,15 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   ActivityIndicator,
+  Animated,
+  Easing,
   Image,
-  LayoutAnimation,
   Linking,
-  Platform,
   Pressable,
   ScrollView,
   Share,
   StyleSheet,
   Text,
-  UIManager,
   View,
   type NativeScrollEvent,
   type NativeSyntheticEvent,
@@ -32,10 +31,6 @@ import {
   TrainFront,
   X,
 } from 'lucide-react-native';
-
-if (Platform.OS === 'android') {
-  UIManager.setLayoutAnimationEnabledExperimental?.(true);
-}
 import {
   CATEGORY_THEMES,
   formatClockTime,
@@ -217,6 +212,8 @@ export const VehicleDetailSheet = React.memo(function VehicleDetailSheet({
   const [nowMs, setNowMs] = useState(() => Date.now());
 
   const compactRef = useRef(false);
+  const compactAnim = useRef(new Animated.Value(0)).current;
+  const trailingCompactAnim = useRef(new Animated.Value(0)).current;
 
   useEffect(() => {
     setShowAllPrevious(false);
@@ -224,7 +221,18 @@ export const VehicleDetailSheet = React.memo(function VehicleDetailSheet({
     setCompactActions(false);
     setActionsExpanded(false);
     compactRef.current = false;
-  }, [vehicle?.id]);
+    compactAnim.setValue(0);
+    trailingCompactAnim.setValue(0);
+  }, [vehicle?.id, compactAnim, trailingCompactAnim]);
+
+  useEffect(() => {
+    Animated.timing(trailingCompactAnim, {
+      toValue: compactActions && !actionsExpanded ? 1 : 0,
+      duration: 300,
+      easing: Easing.out(Easing.cubic),
+      useNativeDriver: true,
+    }).start();
+  }, [compactActions, actionsExpanded, trailingCompactAnim]);
 
   const vehiclePresent = Boolean(vehicle);
   useEffect(() => {
@@ -235,12 +243,17 @@ export const VehicleDetailSheet = React.memo(function VehicleDetailSheet({
 
   const handleScroll = (e: NativeSyntheticEvent<NativeScrollEvent>) => {
     const nextTop = e.nativeEvent.contentOffset.y;
-    const nextCompact = nextTop > 8;
+    const nextCompact = nextTop > 24;
     if (nextCompact !== compactRef.current) {
       compactRef.current = nextCompact;
-      LayoutAnimation.configureNext(LayoutAnimation.Presets.easeInEaseOut);
       setCompactActions(nextCompact);
       if (!nextCompact) setActionsExpanded(false);
+      Animated.timing(compactAnim, {
+        toValue: nextCompact ? 1 : 0,
+        duration: 300,
+        easing: Easing.out(Easing.cubic),
+        useNativeDriver: true,
+      }).start();
     }
   };
 
@@ -650,57 +663,79 @@ export const VehicleDetailSheet = React.memo(function VehicleDetailSheet({
         </View>
       )}
 
-      {/* Browser-identical Floating Liquid Glass Bottom Action Bar */}
+      {/* Browser-identical Floating Liquid Glass Bottom Action Bar (300ms GPU Animated) */}
       <View style={styles.floatingBar} pointerEvents="box-none">
         {canFitRoute ? (
-          <Pressable
-            onPress={() => {
-              if (onFitRoute) onFitRoute();
-              else onCenterVehicle?.(vehicle);
-            }}
-            style={[
-              styles.inquadraPill,
-              liquidStyles.floatingIsland,
-              compactActions && styles.inquadraPillCompact,
-            ]}
-            accessibilityLabel="Inquadra linea"
-          >
-            <LiquidGlassBackdrop variant="floating" borderRadius={999} />
-            <Maximize2 size={16} color={LIQUID_COLORS.accent} />
-            {!compactActions && <Text style={styles.inquadraText}>Inquadra</Text>}
-          </Pressable>
+          <View style={styles.leftActionSlot} pointerEvents="box-none">
+            <Animated.View
+              pointerEvents={compactActions ? 'none' : 'auto'}
+              style={{
+                opacity: compactAnim.interpolate({ inputRange: [0, 1], outputRange: [1, 0] }),
+                transform: [
+                  { scale: compactAnim.interpolate({ inputRange: [0, 1], outputRange: [1, 0.88] }) },
+                ],
+              }}
+            >
+              <Pressable
+                onPress={() => {
+                  if (onFitRoute) onFitRoute();
+                  else onCenterVehicle?.(vehicle);
+                }}
+                style={[styles.inquadraPill, liquidStyles.floatingIsland]}
+                accessibilityLabel="Inquadra linea"
+              >
+                <LiquidGlassBackdrop variant="floating" borderRadius={999} />
+                <Maximize2 size={16} color={LIQUID_COLORS.accent} />
+                <Text style={styles.inquadraText}>Inquadra</Text>
+              </Pressable>
+            </Animated.View>
+
+            <Animated.View
+              pointerEvents={compactActions ? 'auto' : 'none'}
+              style={[
+                styles.leftCompactOverlay,
+                {
+                  opacity: compactAnim,
+                  transform: [
+                    { scale: compactAnim.interpolate({ inputRange: [0, 1], outputRange: [0.88, 1] }) },
+                  ],
+                },
+              ]}
+            >
+              <Pressable
+                onPress={() => {
+                  if (onFitRoute) onFitRoute();
+                  else onCenterVehicle?.(vehicle);
+                }}
+                style={[styles.inquadraPill, liquidStyles.floatingIsland, styles.inquadraPillCompact]}
+                accessibilityLabel="Inquadra linea"
+              >
+                <LiquidGlassBackdrop variant="floating" borderRadius={999} />
+                <Maximize2 size={16} color={LIQUID_COLORS.accent} />
+              </Pressable>
+            </Animated.View>
+          </View>
         ) : (
           <View />
         )}
 
-        <View
-          style={[
-            styles.trailingIsland,
-            liquidStyles.floatingIsland,
-            compactActions && !actionsExpanded && styles.trailingIslandCompact,
-          ]}
-        >
-          <LiquidGlassBackdrop variant="floating" borderRadius={999} />
-          {compactActions && !actionsExpanded ? (
-            <Pressable
-              onPress={() => {
-                LayoutAnimation.configureNext(LayoutAnimation.Presets.easeInEaseOut);
-                setActionsExpanded(true);
-              }}
-              style={styles.trailingCompactBtn}
-              accessibilityLabel="Espandi azioni"
-            >
-              <MoreHorizontal size={18} color={LIQUID_COLORS.inkPrimary} />
-              {unifiedNotices.length > 0 && (
-                <View style={styles.infoBadge}>
-                  <Text style={styles.infoBadgeText}>
-                    {unifiedNotices.length > 9 ? '9+' : unifiedNotices.length}
-                  </Text>
-                </View>
-              )}
-            </Pressable>
-          ) : (
-            <>
+        <View style={styles.rightActionSlot} pointerEvents="box-none">
+          <Animated.View
+            pointerEvents={compactActions && !actionsExpanded ? 'none' : 'auto'}
+            style={{
+              opacity: trailingCompactAnim.interpolate({ inputRange: [0, 1], outputRange: [1, 0] }),
+              transform: [
+                {
+                  scale: trailingCompactAnim.interpolate({
+                    inputRange: [0, 1],
+                    outputRange: [1, 0.88],
+                  }),
+                },
+              ],
+            }}
+          >
+            <View style={[styles.trailingIsland, liquidStyles.floatingIsland]}>
+              <LiquidGlassBackdrop variant="floating" borderRadius={999} />
               {(unifiedNotices.length > 0 || viaggiatrenoUrl) &&
                 (unifiedNotices.length === 0 && viaggiatrenoUrl ? (
                   <Pressable
@@ -755,8 +790,46 @@ export const VehicleDetailSheet = React.memo(function VehicleDetailSheet({
               >
                 <Share2 size={16} color={LIQUID_COLORS.inkSecondary} />
               </Pressable>
-            </>
-          )}
+            </View>
+          </Animated.View>
+
+          <Animated.View
+            pointerEvents={compactActions && !actionsExpanded ? 'auto' : 'none'}
+            style={[
+              styles.rightCompactOverlay,
+              {
+                opacity: trailingCompactAnim,
+                transform: [
+                  {
+                    scale: trailingCompactAnim.interpolate({
+                      inputRange: [0, 1],
+                      outputRange: [0.88, 1],
+                    }),
+                  },
+                ],
+              },
+            ]}
+          >
+            <Pressable
+              onPress={() => setActionsExpanded(true)}
+              style={[
+                styles.trailingIsland,
+                liquidStyles.floatingIsland,
+                styles.trailingIslandCompact,
+              ]}
+              accessibilityLabel="Espandi azioni"
+            >
+              <LiquidGlassBackdrop variant="floating" borderRadius={999} />
+              <MoreHorizontal size={18} color={LIQUID_COLORS.inkPrimary} />
+              {unifiedNotices.length > 0 && (
+                <View style={styles.infoBadge}>
+                  <Text style={styles.infoBadgeText}>
+                    {unifiedNotices.length > 9 ? '9+' : unifiedNotices.length}
+                  </Text>
+                </View>
+              )}
+            </Pressable>
+          </Animated.View>
         </View>
       </View>
     </>
@@ -1180,7 +1253,12 @@ const styles = StyleSheet.create({
     gap: 5,
     paddingHorizontal: 12,
     paddingVertical: 6,
+    borderRadius: 999,
+    backgroundColor: 'rgba(255, 255, 255, 0.72)',
+    borderWidth: 1,
+    borderColor: 'rgba(255, 255, 255, 0.92)',
   },
+
   prevToggleText: { fontSize: 12, fontWeight: '500', color: LIQUID_COLORS.inkPrimary },
   roadmapRow: { flexDirection: 'row', alignItems: 'center', minHeight: 42 },
   markerRow: { flexDirection: 'row', alignItems: 'center', minHeight: 36 },
@@ -1391,6 +1469,27 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'space-between',
     zIndex: 25,
+  },
+  leftActionSlot: {
+    position: 'relative',
+    height: 44,
+    justifyContent: 'center',
+  },
+  leftCompactOverlay: {
+    position: 'absolute',
+    left: 0,
+    top: 0,
+  },
+  rightActionSlot: {
+    position: 'relative',
+    height: 44,
+    alignItems: 'flex-end',
+    justifyContent: 'center',
+  },
+  rightCompactOverlay: {
+    position: 'absolute',
+    right: 0,
+    top: 0,
   },
   inquadraPill: {
     height: 44,

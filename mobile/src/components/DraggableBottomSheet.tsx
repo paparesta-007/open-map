@@ -85,8 +85,8 @@ export function DraggableBottomSheet({
       Animated.spring(translateYAnim, {
         toValue,
         useNativeDriver: true,
-        tension: 110,
-        friction: 15,
+        tension: 190,
+        friction: 22,
       }).start(({ finished }) => {
         if (finished && cb) cb();
       });
@@ -199,16 +199,18 @@ export function DraggableBottomSheet({
       : children;
 
   return (
-    <Animated.View
-      style={[
-        styles.sheet,
-        liquidStyles.sheet,
-        {
-          height: snaps.full,
-          transform: [{ translateY: translateYAnim }],
-        },
-      ]}
-    >
+      <Animated.View
+          style={[
+              styles.sheet,
+              liquidStyles.sheet,
+              {
+                  backgroundColor: 'transparent', // <-- evita il doppio velo / chiazze
+                  height: snaps.full,
+                  transform: [{ translateY: translateYAnim }],
+              },
+          ]}
+      >
+
       <LiquidGlassBackdrop
         variant="sheet"
         borderTopLeftRadius={28}

@@ -1,23 +1,18 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   ActivityIndicator,
+  Animated,
+  Easing,
   FlatList,
   Image,
-  LayoutAnimation,
-  Platform,
   Pressable,
   ScrollView,
   StyleSheet,
   Text,
-  UIManager,
   View,
   type NativeScrollEvent,
   type NativeSyntheticEvent,
 } from 'react-native';
-
-if (Platform.OS === 'android') {
-  UIManager.setLayoutAnimationEnabledExperimental?.(true);
-}
 import { RefreshCw, Send, Star, X } from 'lucide-react-native';
 import {
   formatClockTime,
@@ -74,6 +69,7 @@ export const StopArrivalsSheet = React.memo(function StopArrivalsSheet({
   const [includeSiblings, setIncludeSiblings] = useState(false);
   const [compactActions, setCompactActions] = useState(false);
   const compactRef = useRef(false);
+  const compactAnim = useRef(new Animated.Value(0)).current;
 
   const selectionKey = selection ? `${selection.feedId ?? ''}:${selection.stopId}` : '';
 
@@ -104,17 +100,23 @@ export const StopArrivalsSheet = React.memo(function StopArrivalsSheet({
     setData(null);
     setCompactActions(false);
     compactRef.current = false;
-  }, [selectionKey]);
+    compactAnim.setValue(0);
+  }, [selectionKey, compactAnim]);
 
   const handleScroll = useCallback((e: NativeSyntheticEvent<NativeScrollEvent>) => {
     const nextTop = e.nativeEvent.contentOffset.y;
-    const nextCompact = nextTop > 8;
+    const nextCompact = nextTop > 24;
     if (nextCompact !== compactRef.current) {
       compactRef.current = nextCompact;
-      LayoutAnimation.configureNext(LayoutAnimation.Presets.easeInEaseOut);
       setCompactActions(nextCompact);
+      Animated.timing(compactAnim, {
+        toValue: nextCompact ? 1 : 0,
+        duration: 300,
+        easing: Easing.out(Easing.cubic),
+        useNativeDriver: true,
+      }).start();
     }
-  }, []);
+  }, [compactAnim]);
 
   useEffect(() => {
     if (!selectionKey) return;
@@ -403,14 +405,47 @@ export const StopArrivalsSheet = React.memo(function StopArrivalsSheet({
 
   const floatingFooterNode = (
     <View style={styles.floatingBar} pointerEvents="box-none">
-      <Pressable
-        onPress={() => onNavigateToStop(selection)}
-        style={[styles.vaiFloatingPill, compactActions && styles.vaiFloatingPillCompact]}
-        accessibilityLabel="Vai alla fermata"
-      >
-        <Send size={14} color="#FFFFFF" />
-        {!compactActions && <Text style={styles.vaiPillText}>Vai</Text>}
-      </Pressable>
+      <View style={styles.leftActionSlot} pointerEvents="box-none">
+        <Animated.View
+          pointerEvents={compactActions ? 'none' : 'auto'}
+          style={{
+            opacity: compactAnim.interpolate({ inputRange: [0, 1], outputRange: [1, 0] }),
+            transform: [
+              { scale: compactAnim.interpolate({ inputRange: [0, 1], outputRange: [1, 0.88] }) },
+            ],
+          }}
+        >
+          <Pressable
+            onPress={() => onNavigateToStop(selection)}
+            style={styles.vaiFloatingPill}
+            accessibilityLabel="Vai alla fermata"
+          >
+            <Send size={14} color="#FFFFFF" />
+            <Text style={styles.vaiPillText}>Vai</Text>
+          </Pressable>
+        </Animated.View>
+
+        <Animated.View
+          pointerEvents={compactActions ? 'auto' : 'none'}
+          style={[
+            styles.leftCompactOverlay,
+            {
+              opacity: compactAnim,
+              transform: [
+                { scale: compactAnim.interpolate({ inputRange: [0, 1], outputRange: [0.88, 1] }) },
+              ],
+            },
+          ]}
+        >
+          <Pressable
+            onPress={() => onNavigateToStop(selection)}
+            style={[styles.vaiFloatingPill, styles.vaiFloatingPillCompact]}
+            accessibilityLabel="Vai alla fermata"
+          >
+            <Send size={14} color="#FFFFFF" />
+          </Pressable>
+        </Animated.View>
+      </View>
       <Pressable
         onPress={onToggleFavorite}
         style={[
@@ -528,6 +563,16 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'space-between',
     zIndex: 20,
+  },
+  leftActionSlot: {
+    position: 'relative',
+    height: 44,
+    justifyContent: 'center',
+  },
+  leftCompactOverlay: {
+    position: 'absolute',
+    left: 0,
+    top: 0,
   },
   vaiFloatingPill: {
     flexDirection: 'row',

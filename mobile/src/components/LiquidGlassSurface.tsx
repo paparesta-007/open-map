@@ -1,5 +1,6 @@
 import React from 'react';
 import {
+  Platform,
   StyleSheet,
   View,
   type LayoutChangeEvent,
@@ -12,12 +13,19 @@ import { LIQUID_GLASS_CONFIG } from '../theme/liquidGlass';
 
 export type LiquidGlassVariant = 'sheet' | 'fullPage' | 'floating';
 
+function resolveAndroidFrostedGlass(variant: LiquidGlassVariant): string {
+  // +20% di opacita' rispetto a 0.84 / 0.88 (clampato a 1.0)
+  if (variant === 'floating') return 'rgba(248, 250, 252, 1)';
+  if (variant === 'fullPage') return 'rgba(250, 252, 255, 1)';
+  return 'rgba(255, 255, 255, 1)';
+}
+
 export function LiquidGlassBackdrop({
-  variant = 'sheet',
-  borderRadius = 0,
-  borderTopLeftRadius,
-  borderTopRightRadius,
-}: {
+                                      variant = 'sheet',
+                                      borderRadius = 0,
+                                      borderTopLeftRadius,
+                                      borderTopRightRadius,
+                                    }: {
   variant?: LiquidGlassVariant;
   borderRadius?: number;
   borderTopLeftRadius?: number;
@@ -25,32 +33,31 @@ export function LiquidGlassBackdrop({
 }) {
   const intensity = LIQUID_GLASS_CONFIG.blur[variant];
   const overlayBg = LIQUID_GLASS_CONFIG.overlay[variant];
+  const radiusStyle = {
+    borderRadius,
+    ...(borderTopLeftRadius !== undefined ? { borderTopLeftRadius } : null),
+    ...(borderTopRightRadius !== undefined ? { borderTopRightRadius } : null),
+  };
+
+  if (Platform.OS === 'ios') {
+    return (
+        <View pointerEvents="none" style={[StyleSheet.absoluteFill, styles.clipFill, radiusStyle]}>
+          <BlurView tint="light" intensity={intensity} style={StyleSheet.absoluteFill} />
+          <View style={[StyleSheet.absoluteFill, { backgroundColor: overlayBg }]} />
+        </View>
+    );
+  }
+
   return (
-    <View
-      pointerEvents="none"
-      style={[
-        StyleSheet.absoluteFill,
-        {
-          overflow: 'hidden',
-          borderRadius,
-          ...(borderTopLeftRadius !== undefined ? { borderTopLeftRadius } : null),
-          ...(borderTopRightRadius !== undefined ? { borderTopRightRadius } : null),
-        },
-      ]}
-    >
-      <BlurView
-        tint="light"
-        intensity={intensity}
-        blurMethod="dimezisBlurView"
-        style={StyleSheet.absoluteFill}
-      />
       <View
-        style={[
-          StyleSheet.absoluteFill,
-          { backgroundColor: overlayBg },
-        ]}
+          pointerEvents="none"
+          style={[
+            StyleSheet.absoluteFill,
+            styles.clipFill,
+            radiusStyle,
+            { backgroundColor: resolveAndroidFrostedGlass(variant) },
+          ]}
       />
-    </View>
   );
 }
 
@@ -65,49 +72,49 @@ interface LiquidGlassSurfaceProps {
 }
 
 export function LiquidGlassSurface({
-  variant = 'sheet',
-  borderRadius,
-  style,
-  contentStyle,
-  pointerEvents,
-  onLayout,
-  children,
-}: LiquidGlassSurfaceProps) {
+                                     variant = 'sheet',
+                                     borderRadius,
+                                     style,
+                                     contentStyle,
+                                     pointerEvents,
+                                     onLayout,
+                                     children,
+                                   }: LiquidGlassSurfaceProps) {
   const intensity = LIQUID_GLASS_CONFIG.blur[variant];
   const overlayBg = LIQUID_GLASS_CONFIG.overlay[variant];
   const resolvedRadius =
-    borderRadius ??
-    (variant === 'floating'
-      ? LIQUID_GLASS_CONFIG.radius.pill
-      : variant === 'sheet'
-        ? LIQUID_GLASS_CONFIG.radius.sheet
-        : 0);
+      borderRadius ??
+      (variant === 'floating'
+          ? LIQUID_GLASS_CONFIG.radius.pill
+          : variant === 'sheet'
+              ? LIQUID_GLASS_CONFIG.radius.sheet
+              : 0);
 
   return (
-    <View style={[style]} pointerEvents={pointerEvents} onLayout={onLayout}>
-      <View
-        pointerEvents="none"
-        style={[
-          StyleSheet.absoluteFill,
-          styles.clipFill,
-          { borderRadius: resolvedRadius },
-        ]}
-      >
-        <BlurView
-          tint="light"
-          intensity={intensity}
-          blurMethod="dimezisBlurView"
-          style={StyleSheet.absoluteFill}
-        />
-        <View
-          style={[
-            StyleSheet.absoluteFill,
-            { backgroundColor: overlayBg },
-          ]}
-        />
+      <View style={style} pointerEvents={pointerEvents} onLayout={onLayout}>
+        {Platform.OS === 'ios' ? (
+            <View
+                pointerEvents="none"
+                style={[StyleSheet.absoluteFill, styles.clipFill, { borderRadius: resolvedRadius }]}
+            >
+              <BlurView tint="light" intensity={intensity} style={StyleSheet.absoluteFill} />
+              <View style={[StyleSheet.absoluteFill, { backgroundColor: overlayBg }]} />
+            </View>
+        ) : (
+            <View
+                pointerEvents="none"
+                style={[
+                  StyleSheet.absoluteFill,
+                  styles.clipFill,
+                  {
+                    borderRadius: resolvedRadius,
+                    backgroundColor: resolveAndroidFrostedGlass(variant),
+                  },
+                ]}
+            />
+        )}
+        {contentStyle ? <View style={contentStyle}>{children}</View> : children}
       </View>
-      {contentStyle ? <View style={contentStyle}>{children}</View> : children}
-    </View>
   );
 }
 
