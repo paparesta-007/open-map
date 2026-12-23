@@ -67,7 +67,6 @@ export const StopArrivalsSheet = React.memo(function StopArrivalsSheet({
   const [loading, setLoading] = useState(false);
   const [lineFilter, setLineFilter] = useState<string | null>(null);
   const [includeSiblings, setIncludeSiblings] = useState(false);
-  const [compactActions, setCompactActions] = useState(false);
   const compactRef = useRef(false);
   const compactAnim = useRef(new Animated.Value(0)).current;
 
@@ -98,7 +97,6 @@ export const StopArrivalsSheet = React.memo(function StopArrivalsSheet({
     setLineFilter(null);
     setIncludeSiblings(false);
     setData(null);
-    setCompactActions(false);
     compactRef.current = false;
     compactAnim.setValue(0);
   }, [selectionKey, compactAnim]);
@@ -108,12 +106,11 @@ export const StopArrivalsSheet = React.memo(function StopArrivalsSheet({
     const nextCompact = nextTop > 24;
     if (nextCompact !== compactRef.current) {
       compactRef.current = nextCompact;
-      setCompactActions(nextCompact);
       Animated.timing(compactAnim, {
         toValue: nextCompact ? 1 : 0,
-        duration: 300,
+        duration: 280,
         easing: Easing.out(Easing.cubic),
-        useNativeDriver: true,
+        useNativeDriver: false,
       }).start();
     }
   }, [compactAnim]);
@@ -403,55 +400,42 @@ export const StopArrivalsSheet = React.memo(function StopArrivalsSheet({
     </View>
   );
 
+  const vaiWidth = compactAnim.interpolate({
+    inputRange: [0, 1],
+    outputRange: [88, 44],
+  });
+  const vaiLabelOpacity = compactAnim.interpolate({
+    inputRange: [0, 0.45],
+    outputRange: [1, 0],
+    extrapolate: 'clamp',
+  });
+
   const floatingFooterNode = (
     <View style={styles.floatingBar} pointerEvents="box-none">
-      <View style={styles.leftActionSlot} pointerEvents="box-none">
-        <Animated.View
-          pointerEvents={compactActions ? 'none' : 'auto'}
-          style={{
-            opacity: compactAnim.interpolate({ inputRange: [0, 1], outputRange: [1, 0] }),
-            transform: [
-              { scale: compactAnim.interpolate({ inputRange: [0, 1], outputRange: [1, 0.88] }) },
-            ],
-          }}
-        >
+      <Animated.View style={[styles.vaiOuter, { width: vaiWidth }]}>
+        <View style={styles.pillClip}>
           <Pressable
             onPress={() => onNavigateToStop(selection)}
-            style={styles.vaiFloatingPill}
+            style={({ pressed }) => [styles.vaiInner, pressed && { opacity: 0.78 }]}
             accessibilityLabel="Vai alla fermata"
           >
             <Send size={14} color="#FFFFFF" />
-            <Text style={styles.vaiPillText}>Vai</Text>
+            <Animated.Text
+              numberOfLines={1}
+              style={[styles.vaiPillText, { opacity: vaiLabelOpacity }]}
+            >
+              Vai
+            </Animated.Text>
           </Pressable>
-        </Animated.View>
-
-        <Animated.View
-          pointerEvents={compactActions ? 'auto' : 'none'}
-          style={[
-            styles.leftCompactOverlay,
-            {
-              opacity: compactAnim,
-              transform: [
-                { scale: compactAnim.interpolate({ inputRange: [0, 1], outputRange: [0.88, 1] }) },
-              ],
-            },
-          ]}
-        >
-          <Pressable
-            onPress={() => onNavigateToStop(selection)}
-            style={[styles.vaiFloatingPill, styles.vaiFloatingPillCompact]}
-            accessibilityLabel="Vai alla fermata"
-          >
-            <Send size={14} color="#FFFFFF" />
-          </Pressable>
-        </Animated.View>
-      </View>
+        </View>
+      </Animated.View>
       <Pressable
         onPress={onToggleFavorite}
-        style={[
+        style={({ pressed }) => [
           styles.favFloatingBtn,
           liquidStyles.floatingIsland,
           isFavorite && styles.circleBtnFav,
+          pressed && { opacity: 0.72 },
         ]}
       >
         {!isFavorite && <LiquidGlassBackdrop variant="floating" borderRadius={999} />}
@@ -564,34 +548,27 @@ const styles = StyleSheet.create({
     justifyContent: 'space-between',
     zIndex: 20,
   },
-  leftActionSlot: {
-    position: 'relative',
-    height: 44,
-    justifyContent: 'center',
-  },
-  leftCompactOverlay: {
-    position: 'absolute',
-    left: 0,
-    top: 0,
-  },
-  vaiFloatingPill: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 7,
-    height: 44,
-    backgroundColor: '#007AFF',
-    paddingHorizontal: 18,
+  pillClip: {
+    flex: 1,
     borderRadius: 999,
+    overflow: 'hidden',
+  },
+  vaiOuter: {
+    height: 44,
+    borderRadius: 999,
+    backgroundColor: '#007AFF',
     shadowColor: '#007AFF',
     shadowOpacity: 0.28,
     shadowRadius: 10,
     shadowOffset: { width: 0, height: 4 },
     elevation: 6,
   },
-  vaiFloatingPillCompact: {
-    width: 44,
-    paddingHorizontal: 0,
-    justifyContent: 'center',
+  vaiInner: {
+    flex: 1,
+    flexDirection: 'row',
+    alignItems: 'center',
+    paddingLeft: 15,
+    gap: 6,
   },
   favFloatingBtn: {
     width: 44,

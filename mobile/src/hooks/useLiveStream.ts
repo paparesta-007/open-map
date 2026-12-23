@@ -51,6 +51,7 @@ interface LiveStreamOptions {
   lineFocus: LineMapFocus | null;
   isolateSelectedVehicle: boolean;
   overlays: MobileOverlaysState;
+  paused?: boolean;
 }
 
 const DEFAULT_STATS: StoreStats = {
@@ -65,7 +66,7 @@ const DEFAULT_STATS: StoreStats = {
 
 const MAX_MOBILE_MARKERS = 250;
 const MAX_MOBILE_STOPS = 55;
-const DELTA_FLUSH_THROTTLE_MS = 250;
+const DELTA_FLUSH_THROTTLE_MS = 450;
 
 function getMobileStopScore(stop: MapStopPin): number {
   switch (stop.vehicleType) {
@@ -164,10 +165,13 @@ export function useLiveStream({
   lineFocus,
   isolateSelectedVehicle,
   overlays,
+  paused = false,
 }: LiveStreamOptions) {
   const wsRef = useRef<WebSocket | null>(null);
   const rawMapRef = useRef<Map<string, VehicleRecord>>(new Map());
   const latestStatsRef = useRef<StoreStats>(DEFAULT_STATS);
+  const pausedRef = useRef(paused);
+  pausedRef.current = paused;
   const lastPrewarmKeyRef = useRef<string>('');
   const initialStopsFetchedRef = useRef(false);
   const initialPrewarmDoneRef = useRef(false);
@@ -175,7 +179,6 @@ export function useLiveStream({
   const lastDeltaFlushAtRef = useRef<number>(0);
   const pendingDeltaTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const [vehicles, setVehicles] = useState<VehicleRecord[]>([]);
-  const [stats, setStats] = useState<StoreStats>(DEFAULT_STATS);
   const [connected, setConnected] = useState(false);
   const [reconnecting, setReconnecting] = useState(false);
   const [selectedRoute, setSelectedRoute] = useState<VehicleRouteDetails | null>(null);
@@ -194,6 +197,7 @@ export function useLiveStream({
   }, [enabledTypes]);
 
   const flushVisibleVehicles = useCallback(() => {
+    if (pausedRef.current) return;
     const all = Array.from(rawMapRef.current.values());
     const lineWhitelist = lineFocus
       ? buildLineWhitelistVehicleIds(
@@ -229,7 +233,6 @@ export function useLiveStream({
       }
     }
 
-    setStats(latestStatsRef.current);
     setVehicles(spatialSubsample(filtered, bounds, MAX_MOBILE_MARKERS, selectedVehicleId));
   }, [altitudeM, bounds, enabledTypes, isolateSelectedVehicle, lineFocus, selectedVehicleId]);
 
@@ -372,8 +375,10 @@ export function useLiveStream({
 
   // Re-filter visible markers locally without triggering a WS re-subscribe
   useEffect(() => {
-    flushVisibleVehicles();
-  }, [flushVisibleVehicles]);
+    if (!paused) {
+      flushVisibleVehicles();
+    }
+  }, [paused, flushVisibleVehicles]);
 
   // Prewarm GTFS feeds when zooming into an area
   useEffect(() => {
@@ -641,7 +646,7 @@ export function useLiveStream({
     micromobility,
     webcams,
     everyday,
-    stats,
+    stats: latestStatsRef.current,
     connected,
     reconnecting,
   };

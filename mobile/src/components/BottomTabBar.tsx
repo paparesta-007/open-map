@@ -125,7 +125,7 @@ export const BottomTabBar = React.memo(function BottomTabBar({
             <Pressable
               onPress={onToggleOptions}
               accessibilityLabel="Chiudi opzioni mappa"
-              style={styles.optionsCloseBtn}
+              style={({ pressed }) => [styles.optionsCloseBtn, pressed && { opacity: 0.72 }]}
             >
               <X size={16} color={LIQUID_COLORS.inkMuted} />
             </Pressable>
@@ -139,7 +139,11 @@ export const BottomTabBar = React.memo(function BottomTabBar({
                   <Pressable
                     key={opt.id}
                     onPress={() => onChangeMapStyle(opt.id)}
-                    style={[styles.wellSegBtn, active && liquidStyles.activeSeg]}
+                    style={({ pressed }) => [
+                      styles.wellSegBtn,
+                      active && liquidStyles.activeSeg,
+                      pressed && { opacity: 0.72 },
+                    ]}
                     accessibilityState={{ selected: active }}
                   >
                     <Text style={[styles.wellSegText, active && styles.wellSegTextActive]}>
@@ -161,7 +165,11 @@ export const BottomTabBar = React.memo(function BottomTabBar({
                     <Pressable
                       key={m.id}
                       onPress={() => onChangeTrackingMode(m.id)}
-                      style={[styles.wellSegBtn, active && liquidStyles.activeSeg]}
+                      style={({ pressed }) => [
+                        styles.wellSegBtn,
+                        active && liquidStyles.activeSeg,
+                        pressed && { opacity: 0.72 },
+                      ]}
                       accessibilityState={{ selected: active }}
                     >
                       <Text style={[styles.wellSegText, active && styles.wellSegTextActive]}>
@@ -204,9 +212,10 @@ export const BottomTabBar = React.memo(function BottomTabBar({
               <Pressable
                 key={t.id}
                 onPress={() => onSelectTab(t.id)}
-                style={[
+                style={({ pressed }) => [
                   styles.tabBtn,
                   segWidth === 0 && active && styles.tabBtnFallbackActive,
+                  pressed && { opacity: 0.72 },
                 ]}
                 accessibilityRole="tab"
                 accessibilityState={{ selected: active }}
@@ -226,10 +235,11 @@ export const BottomTabBar = React.memo(function BottomTabBar({
         {onLocateMe && activeTab === 'map' && (
           <Pressable
             onPress={onLocateMe}
-            style={[
+            style={({ pressed }) => [
               styles.gpsBtn,
               liquidStyles.floatingIsland,
               locatingUser && styles.gpsBtnActive,
+              pressed && { opacity: 0.72 },
             ]}
             accessibilityLabel="Centra sulla mia posizione"
           >

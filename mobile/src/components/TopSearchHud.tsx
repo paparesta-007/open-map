@@ -290,7 +290,7 @@ export const TopSearchHud = React.memo(function TopSearchHud({
                 setResults(null);
               }}
               hitSlop={8}
-              style={styles.clearBtn}
+              style={({ pressed }) => [styles.clearBtn, pressed && { opacity: 0.72 }]}
             >
               <X size={12} color={LIQUID_COLORS.inkMuted} />
             </Pressable>
@@ -317,10 +317,11 @@ export const TopSearchHud = React.memo(function TopSearchHud({
 
         <Pressable
           onPress={() => setFiltersOpen(true)}
-          style={[
+          style={({ pressed }) => [
             styles.layersPill,
             liquidStyles.glassPill,
             filtersOpen && styles.layersPillActive,
+            pressed && { opacity: 0.72 },
           ]}
           accessibilityLabel="Filtra mezzi e livelli sulla mappa"
         >

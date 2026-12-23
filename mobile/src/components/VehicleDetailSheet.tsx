@@ -225,15 +225,6 @@ export const VehicleDetailSheet = React.memo(function VehicleDetailSheet({
     trailingCompactAnim.setValue(0);
   }, [vehicle?.id, compactAnim, trailingCompactAnim]);
 
-  useEffect(() => {
-    Animated.timing(trailingCompactAnim, {
-      toValue: compactActions && !actionsExpanded ? 1 : 0,
-      duration: 300,
-      easing: Easing.out(Easing.cubic),
-      useNativeDriver: true,
-    }).start();
-  }, [compactActions, actionsExpanded, trailingCompactAnim]);
-
   const vehiclePresent = Boolean(vehicle);
   useEffect(() => {
     if (!vehiclePresent) return;
@@ -250,9 +241,9 @@ export const VehicleDetailSheet = React.memo(function VehicleDetailSheet({
       if (!nextCompact) setActionsExpanded(false);
       Animated.timing(compactAnim, {
         toValue: nextCompact ? 1 : 0,
-        duration: 300,
+        duration: 280,
         easing: Easing.out(Easing.cubic),
-        useNativeDriver: true,
+        useNativeDriver: false,
       }).start();
     }
   };
@@ -310,6 +301,18 @@ export const VehicleDetailSheet = React.memo(function VehicleDetailSheet({
     }
     return list;
   }, [route?.serviceAlerts, route?.smartCaringNotices, vehicle?.meta?.smartCaringNotices]);
+
+  const viaggiatrenoUrl = route?.viaggiatrenoUrl ?? vehicle?.meta?.viaggiatrenoUrl;
+  const hasInfoBtn = unifiedNotices.length > 0 || Boolean(viaggiatrenoUrl);
+
+  useEffect(() => {
+    Animated.timing(trailingCompactAnim, {
+      toValue: hasInfoBtn && compactActions && !actionsExpanded ? 1 : 0,
+      duration: 280,
+      easing: Easing.out(Easing.cubic),
+      useNativeDriver: false,
+    }).start();
+  }, [hasInfoBtn, compactActions, actionsExpanded, trailingCompactAnim]);
 
   if (!vehicle) return null;
 
@@ -419,7 +422,6 @@ export const VehicleDetailSheet = React.memo(function VehicleDetailSheet({
     route?.lastDetectedStopName ?? vehicle.meta?.lastDetectedStopName;
   const lastDetectedTimeMs =
     route?.lastDetectedTimeMs ?? vehicle.meta?.lastDetectedTimeMs;
-  const viaggiatrenoUrl = route?.viaggiatrenoUrl ?? vehicle.meta?.viaggiatrenoUrl;
   const isProblem = Boolean(
     unifiedNotices.length > 0 || route?.isCancelled || anomalyType,
   );
@@ -587,6 +589,34 @@ export const VehicleDetailSheet = React.memo(function VehicleDetailSheet({
     </View>
   );
 
+  const inquadraWidth = compactAnim.interpolate({
+    inputRange: [0, 1],
+    outputRange: [116, 44],
+  });
+  const inquadraLabelOpacity = compactAnim.interpolate({
+    inputRange: [0, 0.45],
+    outputRange: [1, 0],
+    extrapolate: 'clamp',
+  });
+  const trailingWidth = trailingCompactAnim.interpolate({
+    inputRange: [0, 1],
+    outputRange: [86, 44],
+  });
+  const trailingExpandedOpacity = trailingCompactAnim.interpolate({
+    inputRange: [0, 0.45],
+    outputRange: [1, 0],
+    extrapolate: 'clamp',
+  });
+  const trailingCollapsedOpacity = trailingCompactAnim.interpolate({
+    inputRange: [0.45, 1],
+    outputRange: [0, 1],
+    extrapolate: 'clamp',
+  });
+  const trailingBadgeRight = trailingCompactAnim.interpolate({
+    inputRange: [0, 1],
+    outputRange: [44, -2],
+  });
+
   const floatingFooterNode = (
     <>
       {/* Browser-identical Floating Liquid Glass Infomobility & Smart Caring Popover */}
@@ -663,99 +693,78 @@ export const VehicleDetailSheet = React.memo(function VehicleDetailSheet({
         </View>
       )}
 
-      {/* Browser-identical Floating Liquid Glass Bottom Action Bar (300ms GPU Animated) */}
+      {/* Single-pill Floating Liquid Glass Bottom Action Bar (280ms width morph, 1 shadow) */}
       <View style={styles.floatingBar} pointerEvents="box-none">
         {canFitRoute ? (
-          <View style={styles.leftActionSlot} pointerEvents="box-none">
-            <Animated.View
-              pointerEvents={compactActions ? 'none' : 'auto'}
-              style={{
-                opacity: compactAnim.interpolate({ inputRange: [0, 1], outputRange: [1, 0] }),
-                transform: [
-                  { scale: compactAnim.interpolate({ inputRange: [0, 1], outputRange: [1, 0.88] }) },
-                ],
-              }}
-            >
+          <Animated.View
+            style={[
+              styles.inquadraOuter,
+              liquidStyles.floatingIsland,
+              { width: inquadraWidth },
+            ]}
+          >
+            <View style={styles.pillClip}>
+              <LiquidGlassBackdrop variant="floating" borderRadius={999} />
               <Pressable
                 onPress={() => {
                   if (onFitRoute) onFitRoute();
                   else onCenterVehicle?.(vehicle);
                 }}
-                style={[styles.inquadraPill, liquidStyles.floatingIsland]}
+                style={({ pressed }) => [
+                  styles.inquadraInner,
+                  pressed && { opacity: 0.72 },
+                ]}
                 accessibilityLabel="Inquadra linea"
               >
-                <LiquidGlassBackdrop variant="floating" borderRadius={999} />
                 <Maximize2 size={16} color={LIQUID_COLORS.accent} />
-                <Text style={styles.inquadraText}>Inquadra</Text>
+                <Animated.Text
+                  numberOfLines={1}
+                  style={[styles.inquadraText, { opacity: inquadraLabelOpacity }]}
+                >
+                  Inquadra
+                </Animated.Text>
               </Pressable>
-            </Animated.View>
-
-            <Animated.View
-              pointerEvents={compactActions ? 'auto' : 'none'}
-              style={[
-                styles.leftCompactOverlay,
-                {
-                  opacity: compactAnim,
-                  transform: [
-                    { scale: compactAnim.interpolate({ inputRange: [0, 1], outputRange: [0.88, 1] }) },
-                  ],
-                },
-              ]}
-            >
-              <Pressable
-                onPress={() => {
-                  if (onFitRoute) onFitRoute();
-                  else onCenterVehicle?.(vehicle);
-                }}
-                style={[styles.inquadraPill, liquidStyles.floatingIsland, styles.inquadraPillCompact]}
-                accessibilityLabel="Inquadra linea"
-              >
-                <LiquidGlassBackdrop variant="floating" borderRadius={999} />
-                <Maximize2 size={16} color={LIQUID_COLORS.accent} />
-              </Pressable>
-            </Animated.View>
-          </View>
+            </View>
+          </Animated.View>
         ) : (
           <View />
         )}
 
-        <View style={styles.rightActionSlot} pointerEvents="box-none">
-          <Animated.View
-            pointerEvents={compactActions && !actionsExpanded ? 'none' : 'auto'}
-            style={{
-              opacity: trailingCompactAnim.interpolate({ inputRange: [0, 1], outputRange: [1, 0] }),
-              transform: [
-                {
-                  scale: trailingCompactAnim.interpolate({
-                    inputRange: [0, 1],
-                    outputRange: [1, 0.88],
-                  }),
-                },
-              ],
-            }}
-          >
-            <View style={[styles.trailingIsland, liquidStyles.floatingIsland]}>
-              <LiquidGlassBackdrop variant="floating" borderRadius={999} />
-              {(unifiedNotices.length > 0 || viaggiatrenoUrl) &&
+        <Animated.View
+          style={[
+            styles.trailingOuter,
+            liquidStyles.floatingIsland,
+            { width: hasInfoBtn ? trailingWidth : 44 },
+          ]}
+        >
+          <View style={styles.pillClip}>
+            <LiquidGlassBackdrop variant="floating" borderRadius={999} />
+            <Animated.View
+              pointerEvents={hasInfoBtn && compactActions && !actionsExpanded ? 'none' : 'auto'}
+              style={[
+                styles.trailingExpandedRow,
+                hasInfoBtn && { opacity: trailingExpandedOpacity },
+              ]}
+            >
+              {hasInfoBtn &&
                 (unifiedNotices.length === 0 && viaggiatrenoUrl ? (
                   <Pressable
                     onPress={() => void Linking.openURL(viaggiatrenoUrl)}
-                    style={styles.trailingBtn}
+                    style={({ pressed }) => [styles.trailingBtn, pressed && { opacity: 0.72 }]}
                     accessibilityLabel="Apri info treno su ViaggiaTreno"
                   >
                     <Info
                       size={17}
-                      color={
-                        isProblem ? LIQUID_COLORS.danger : LIQUID_COLORS.success
-                      }
+                      color={isProblem ? LIQUID_COLORS.danger : LIQUID_COLORS.success}
                     />
                   </Pressable>
                 ) : (
                   <Pressable
                     onPress={() => setInfoPopoverOpen((o) => !o)}
-                    style={[
+                    style={({ pressed }) => [
                       styles.trailingBtn,
                       infoPopoverOpen && styles.trailingBtnActiveDanger,
+                      pressed && { opacity: 0.72 },
                     ]}
                     accessibilityLabel={`Avvisi e infomobilità (${unifiedNotices.length})`}
                   >
@@ -763,74 +772,57 @@ export const VehicleDetailSheet = React.memo(function VehicleDetailSheet({
                       size={17}
                       color={infoPopoverOpen ? '#FFFFFF' : LIQUID_COLORS.danger}
                     />
-                    {unifiedNotices.length > 0 && (
-                      <View
-                        style={[
-                          styles.infoBadge,
-                          infoPopoverOpen && { backgroundColor: '#FFFFFF' },
-                        ]}
-                      >
-                        <Text
-                          style={[
-                            styles.infoBadgeText,
-                            infoPopoverOpen && { color: LIQUID_COLORS.danger },
-                          ]}
-                        >
-                          {unifiedNotices.length > 9 ? '9+' : unifiedNotices.length}
-                        </Text>
-                      </View>
-                    )}
                   </Pressable>
                 ))}
 
               <Pressable
                 onPress={handleShare}
-                style={styles.trailingBtn}
+                style={({ pressed }) => [styles.trailingBtn, pressed && { opacity: 0.72 }]}
                 accessibilityLabel="Condividi posizione"
               >
                 <Share2 size={16} color={LIQUID_COLORS.inkSecondary} />
               </Pressable>
-            </View>
-          </Animated.View>
+            </Animated.View>
 
-          <Animated.View
-            pointerEvents={compactActions && !actionsExpanded ? 'auto' : 'none'}
-            style={[
-              styles.rightCompactOverlay,
-              {
-                opacity: trailingCompactAnim,
-                transform: [
-                  {
-                    scale: trailingCompactAnim.interpolate({
-                      inputRange: [0, 1],
-                      outputRange: [0.88, 1],
-                    }),
-                  },
-                ],
-              },
-            ]}
-          >
-            <Pressable
-              onPress={() => setActionsExpanded(true)}
+            {hasInfoBtn && (
+              <Animated.View
+                pointerEvents={compactActions && !actionsExpanded ? 'auto' : 'none'}
+                style={[styles.trailingCompactFill, { opacity: trailingCollapsedOpacity }]}
+              >
+                <Pressable
+                  onPress={() => setActionsExpanded(true)}
+                  style={({ pressed }) => [
+                    styles.trailingCompactBtn,
+                    pressed && { opacity: 0.72 },
+                  ]}
+                  accessibilityLabel="Espandi azioni"
+                >
+                  <MoreHorizontal size={18} color={LIQUID_COLORS.inkPrimary} />
+                </Pressable>
+              </Animated.View>
+            )}
+          </View>
+
+          {unifiedNotices.length > 0 && (
+            <Animated.View
+              pointerEvents="none"
               style={[
-                styles.trailingIsland,
-                liquidStyles.floatingIsland,
-                styles.trailingIslandCompact,
+                styles.infoBadge,
+                { right: trailingBadgeRight },
+                infoPopoverOpen && { backgroundColor: '#FFFFFF' },
               ]}
-              accessibilityLabel="Espandi azioni"
             >
-              <LiquidGlassBackdrop variant="floating" borderRadius={999} />
-              <MoreHorizontal size={18} color={LIQUID_COLORS.inkPrimary} />
-              {unifiedNotices.length > 0 && (
-                <View style={styles.infoBadge}>
-                  <Text style={styles.infoBadgeText}>
-                    {unifiedNotices.length > 9 ? '9+' : unifiedNotices.length}
-                  </Text>
-                </View>
-              )}
-            </Pressable>
-          </Animated.View>
-        </View>
+              <Text
+                style={[
+                  styles.infoBadgeText,
+                  infoPopoverOpen && { color: LIQUID_COLORS.danger },
+                ]}
+              >
+                {unifiedNotices.length > 9 ? '9+' : unifiedNotices.length}
+              </Text>
+            </Animated.View>
+          )}
+        </Animated.View>
       </View>
     </>
   );
@@ -1470,50 +1462,43 @@ const styles = StyleSheet.create({
     justifyContent: 'space-between',
     zIndex: 25,
   },
-  leftActionSlot: {
-    position: 'relative',
+  pillClip: {
+    flex: 1,
+    borderRadius: 999,
+    overflow: 'hidden',
+  },
+  inquadraOuter: {
     height: 44,
-    justifyContent: 'center',
+    borderRadius: 999,
   },
-  leftCompactOverlay: {
-    position: 'absolute',
-    left: 0,
-    top: 0,
-  },
-  rightActionSlot: {
-    position: 'relative',
-    height: 44,
-    alignItems: 'flex-end',
-    justifyContent: 'center',
-  },
-  rightCompactOverlay: {
-    position: 'absolute',
-    right: 0,
-    top: 0,
-  },
-  inquadraPill: {
-    height: 44,
-    paddingHorizontal: 14,
+  inquadraInner: {
+    flex: 1,
     flexDirection: 'row',
     alignItems: 'center',
+    paddingLeft: 14,
     gap: 7,
   },
-  inquadraPillCompact: {
-    width: 44,
-    paddingHorizontal: 0,
-    justifyContent: 'center',
-  },
   inquadraText: { fontSize: 13, fontWeight: '600', color: LIQUID_COLORS.inkPrimary },
-  trailingIsland: {
+  trailingOuter: {
+    height: 44,
+    borderRadius: 999,
+    position: 'relative',
+  },
+  trailingExpandedRow: {
+    flex: 1,
     flexDirection: 'row',
     alignItems: 'center',
-    padding: 4,
-    gap: 2,
+    justifyContent: 'center',
+    paddingHorizontal: 4,
+    gap: 4,
   },
-  trailingIslandCompact: {
-    padding: 0,
-    width: 44,
-    height: 44,
+  trailingCompactFill: {
+    position: 'absolute',
+    top: 0,
+    left: 0,
+    right: 0,
+    bottom: 0,
+    alignItems: 'center',
     justifyContent: 'center',
   },
   trailingCompactBtn: {
@@ -1522,7 +1507,6 @@ const styles = StyleSheet.create({
     borderRadius: 999,
     alignItems: 'center',
     justifyContent: 'center',
-    position: 'relative',
   },
   trailingBtn: {
     width: 36,
@@ -1530,20 +1514,21 @@ const styles = StyleSheet.create({
     borderRadius: 999,
     alignItems: 'center',
     justifyContent: 'center',
-    position: 'relative',
   },
   trailingBtnActiveDanger: { backgroundColor: LIQUID_COLORS.danger },
   infoBadge: {
     position: 'absolute',
-    right: -1,
-    top: -1,
-    minWidth: 16,
-    height: 16,
+    top: -2,
+    minWidth: 17,
+    height: 17,
     borderRadius: 999,
     backgroundColor: LIQUID_COLORS.dangerBright,
     alignItems: 'center',
     justifyContent: 'center',
-    paddingHorizontal: 3,
+    paddingHorizontal: 3.5,
+    borderWidth: 1.5,
+    borderColor: '#FFFFFF',
+    zIndex: 4,
   },
   infoBadgeText: { fontSize: 9.5, fontWeight: '700', color: '#FFFFFF' },
 });

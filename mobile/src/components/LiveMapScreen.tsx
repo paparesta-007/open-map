@@ -52,6 +52,7 @@ import { TopSearchHud } from './TopSearchHud';
 import { BottomTabBar, type MobileNavTab } from './BottomTabBar';
 import { VehicleDetailSheet } from './VehicleDetailSheet';
 import { LIQUID_COLORS, liquidStyles } from '../theme/liquidGlass';
+import type { AirportPin, FuelStationRecord, MicromobilityRecord, ParkingRecord } from '@livetracking/shared';
 
 const INITIAL_CENTER = { lat: 45.0703, lon: 7.6869 };
 const INITIAL_ZOOM = 12.6;
@@ -179,7 +180,19 @@ export function LiveMapScreen() {
     lineFocus,
     isolateSelectedVehicle: false,
     overlays,
+    paused: activeTab !== 'map',
   });
+
+  const viewportCenterRef = useRef(viewport.center);
+  viewportCenterRef.current = viewport.center;
+  const tripFromRef = useRef(tripFrom);
+  tripFromRef.current = tripFrom;
+  const selectedVehicleRef = useRef(selectedVehicle);
+  selectedVehicleRef.current = selectedVehicle;
+  const selectedStopRef = useRef(selectedStop);
+  selectedStopRef.current = selectedStop;
+  const sourceStopRef = useRef(sourceStop);
+  sourceStopRef.current = sourceStop;
 
   const clearSheets = useCallback(() => {
     setSelectedVehicleId(null);
@@ -612,6 +625,313 @@ export function LiveMapScreen() {
     }
   }, [animateTo, selectedRoute, selectedVehicle]);
 
+  const handleToggleType = useCallback((t: VehicleType) => {
+    setEnabledTypes((prev) => {
+      const next = new Set(prev);
+      if (next.has(t)) next.delete(t);
+      else next.add(t);
+      return next;
+    });
+  }, []);
+
+  const handleToggleOverlay = useCallback((key: keyof MobileOverlaysState) => {
+    setOverlays((prev) => ({ ...prev, [key]: !prev[key] }));
+  }, []);
+
+  const handleToggleOptions = useCallback(() => {
+    setMapOptionsOpen((v) => !v);
+  }, []);
+
+  const handleLocateMePress = useCallback(() => {
+    void handleLocateMe();
+  }, [handleLocateMe]);
+
+  const handleSelectTrainResult = useCallback(
+    (tripFallback: ScheduledTripSelection) => {
+      clearSheets();
+      setSelectedVehicleId(`trip:${tripFallback.feedId}:${tripFallback.tripId}`);
+      setSelectedTripFallback(tripFallback);
+    },
+    [clearSheets],
+  );
+
+  const handleSelectRegion = useCallback(
+    (r: RegionPreset) => {
+      const delta = Math.max(0.02, Math.min(18, r.altitude / 150_000));
+      animateTo(r.lat, r.lon, delta);
+    },
+    [animateTo],
+  );
+
+  const handleSelectVehicleResult = useCallback(
+    (v: VehicleRecord) => {
+      clearSheets();
+      setSelectedVehicleId(v.id);
+      animateTo(v.lat, v.lon, 0.025);
+    },
+    [animateTo, clearSheets],
+  );
+
+  const handleSelectStopResult = useCallback(
+    (s: MapStopPin) => {
+      clearSheets();
+      setSelectedStop({
+        stopId: s.stopId,
+        stopName: s.stopName,
+        stopCode: s.stopCode,
+        feedId: s.feedId,
+        lat: s.lat,
+        lon: s.lon,
+      });
+      animateTo(s.lat, s.lon, 0.015);
+    },
+    [animateTo, clearSheets],
+  );
+
+  const handleSelectLineResult = useCallback(
+    (l: LineSearchResult) => {
+      clearSheets();
+      setTimetableTarget({
+        feedId: l.feedId,
+        line: l.line,
+        label: l.longName,
+        lat: l.center?.lat ?? viewportCenterRef.current.lat,
+        lon: l.center?.lon ?? viewportCenterRef.current.lon,
+      });
+      setActiveTab('timetables');
+      if (l.center) animateTo(l.center.lat, l.center.lon, 0.045);
+    },
+    [animateTo, clearSheets],
+  );
+
+  const handleSelectPlaceResult = useCallback(
+    (p: PlaceSearchResult) => {
+      pushRecentSearch(p);
+      clearSheets();
+      setSelectedPoi({ kind: 'place', item: p });
+      animateTo(p.lat, p.lon, 0.025);
+    },
+    [animateTo, clearSheets, pushRecentSearch],
+  );
+
+  const handleCloseSubTab = useCallback(() => {
+    setActiveTab('map');
+  }, []);
+
+  const handleRequestMapPick = useCallback((target: 'from' | 'to') => {
+    setActiveTab('map');
+    setMapPickTarget(target);
+  }, []);
+
+  const handleSelectParkingToMap = useCallback(
+    (p: ParkingRecord) => {
+      clearSheets();
+      setActiveTab('map');
+      setSelectedPoi({ kind: 'parking', item: p });
+      animateTo(p.lat, p.lon, 0.018);
+    },
+    [animateTo, clearSheets],
+  );
+
+  const handleSelectFuelToMap = useCallback(
+    (f: FuelStationRecord) => {
+      clearSheets();
+      setActiveTab('map');
+      setSelectedPoi({ kind: 'fuel', item: f });
+      animateTo(f.lat, f.lon, 0.018);
+    },
+    [animateTo, clearSheets],
+  );
+
+  const handleSelectMicromobilityToMap = useCallback(
+    (m: MicromobilityRecord) => {
+      clearSheets();
+      setActiveTab('map');
+      setSelectedPoi({ kind: 'micromobility', item: m });
+      animateTo(m.lat, m.lon, 0.015);
+    },
+    [animateTo, clearSheets],
+  );
+
+  const handleSelectAirportToMap = useCallback(
+    (a: AirportPin) => {
+      clearSheets();
+      setActiveTab('map');
+      setSelectedPoi({ kind: 'airport', item: a });
+      animateTo(a.lat, a.lon, 0.08);
+    },
+    [animateTo, clearSheets],
+  );
+
+  const handlePlanTo = useCallback(
+    (pt: TripPlannerPoint) => {
+      clearSheets();
+      if (!tripFromRef.current) {
+        setTripFrom({
+          lat: viewportCenterRef.current.lat,
+          lon: viewportCenterRef.current.lon,
+          name: 'Centro mappa',
+        });
+      }
+      setTripTo(pt);
+      setActiveTab('routes');
+    },
+    [clearSheets],
+  );
+
+  const handleSelectStopAndOpenMap = useCallback(
+    (stop: StopSelection) => {
+      clearSheets();
+      setActiveTab('map');
+      setSelectedStop(stop);
+      if (stop.lat && stop.lon) animateTo(stop.lat, stop.lon, 0.015);
+    },
+    [animateTo, clearSheets],
+  );
+
+  const handleSelectVehicleToMap = useCallback(
+    (id: string) => {
+      clearSheets();
+      setActiveTab('map');
+      setSelectedVehicleId(id);
+    },
+    [clearSheets],
+  );
+
+  const handleTimetableSelectVehicle = useCallback(
+    (id: string | null, tripFallback?: ScheduledTripSelection) => {
+      clearSheets();
+      setActiveTab('map');
+      if (id) {
+        setSelectedVehicleId(id);
+      } else if (tripFallback) {
+        setSelectedVehicleId(`trip:${tripFallback.feedId}:${tripFallback.tripId}`);
+      }
+      if (tripFallback) {
+        setSelectedTripFallback(tripFallback);
+      }
+    },
+    [clearSheets],
+  );
+
+  const handleBackToStop = useCallback(() => {
+    const back = sourceStopRef.current;
+    if (!back) return;
+    clearSheets();
+    setSelectedStop(back);
+  }, [clearSheets]);
+
+  const handleToggleSelectedVehicleFavorite = useCallback(() => {
+    const v = selectedVehicleRef.current;
+    if (!v) return;
+    toggleFavorite({
+      id: `veh:${v.id}`,
+      kind: 'vehicle',
+      title: v.meta?.routeId || v.callsign,
+      subtitle: v.meta?.destination,
+      lat: v.lat,
+      lon: v.lon,
+      vehicleId: v.id,
+      vehicleType: v.type,
+      line: v.meta?.routeId,
+    });
+  }, [toggleFavorite]);
+
+  const handleCenterVehicle = useCallback(
+    (v: VehicleRecord) => animateTo(v.lat, v.lon, 0.02),
+    [animateTo],
+  );
+
+  const handleVehicleSelectStop = useCallback(
+    (stop: StopSelection) => {
+      clearSheets();
+      setSelectedStop(stop);
+      if (stop.lat && stop.lon) animateTo(stop.lat, stop.lon, 0.015);
+    },
+    [animateTo, clearSheets],
+  );
+
+  const handleOpenTimetableFromSheet = useCallback(
+    (t: TimetableTarget) => {
+      clearSheets();
+      setTimetableTarget(t);
+      setActiveTab('timetables');
+    },
+    [clearSheets],
+  );
+
+  const handleCloseVehicleSheet = useCallback(() => {
+    setSelectedVehicleId(null);
+    setSelectedTripFallback(null);
+  }, []);
+
+  const handleToggleSelectedStopFavorite = useCallback(() => {
+    const s = selectedStopRef.current;
+    if (!s) return;
+    toggleFavorite({
+      id: `stop:${s.stopId}`,
+      kind: 'stop',
+      title: s.stopName,
+      subtitle: s.stopCode ? `#${s.stopCode}` : undefined,
+      lat: s.lat ?? viewportCenterRef.current.lat,
+      lon: s.lon ?? viewportCenterRef.current.lon,
+      feedId: s.feedId,
+      stopId: s.stopId,
+      stopCode: s.stopCode,
+    });
+  }, [toggleFavorite]);
+
+  const handleNavigateToStop = useCallback(
+    (stop: StopSelection) => {
+      clearSheets();
+      if (!tripFromRef.current) {
+        setTripFrom({
+          lat: viewportCenterRef.current.lat,
+          lon: viewportCenterRef.current.lon,
+          name: 'Centro mappa',
+        });
+      }
+      setTripTo({
+        lat: stop.lat ?? viewportCenterRef.current.lat,
+        lon: stop.lon ?? viewportCenterRef.current.lon,
+        name: stop.stopName,
+        stopId: stop.stopId,
+        feedId: stop.feedId,
+      });
+      setActiveTab('routes');
+    },
+    [clearSheets],
+  );
+
+  const handleStopSelectVehicle = useCallback(
+    (id: string | null, tripFallback?: ScheduledTripSelection) => {
+      const prevStop = selectedStopRef.current;
+      clearSheets();
+      setSourceStop(prevStop);
+      if (id) {
+        setSelectedVehicleId(id);
+      } else if (tripFallback) {
+        setSelectedVehicleId(`trip:${tripFallback.feedId}:${tripFallback.tripId}`);
+      }
+      if (tripFallback) {
+        setSelectedTripFallback(tripFallback);
+      }
+    },
+    [clearSheets],
+  );
+
+  const handleCloseStopSheet = useCallback(() => setSelectedStop(null), []);
+
+  const handlePoiSelectVehicle = useCallback(
+    (id: string) => {
+      clearSheets();
+      setSelectedVehicleId(id);
+    },
+    [clearSheets],
+  );
+
+  const handleClosePoiSheet = useCallback(() => setSelectedPoi(null), []);
+
   const anyDetailSheetOpen = Boolean(selectedVehicle || selectedStop || selectedPoi);
   const showBottomTabBar = activeTab !== 'map' || (!anyDetailSheetOpen && !mapPickTarget);
 
@@ -645,18 +965,9 @@ export function LiveMapScreen() {
           topInset={insets.top}
           viewportCenter={viewport.center}
           enabledTypes={enabledTypes}
-          onToggleType={(t) => {
-            setEnabledTypes((prev) => {
-              const next = new Set(prev);
-              if (next.has(t)) next.delete(t);
-              else next.add(t);
-              return next;
-            });
-          }}
+          onToggleType={handleToggleType}
           overlays={overlays}
-          onToggleOverlay={(key) => {
-            setOverlays((prev) => ({ ...prev, [key]: !prev[key] }));
-          }}
+          onToggleOverlay={handleToggleOverlay}
           mapStyle={mapStyle}
           onChangeMapStyle={setMapStyle}
           totalActiveLayers={totalActiveLayers}
@@ -671,52 +982,14 @@ export function LiveMapScreen() {
           workPlace={workPlace}
           reminders={reminders}
           onSelectFavorite={handleSelectFavorite}
-          onRemoveFavorite={(fav) => toggleFavorite(fav)}
-          onRemoveReminder={(rem) => toggleReminder(rem)}
-          onSelectTrainResult={(tripFallback) => {
-            clearSheets();
-            setSelectedVehicleId(`trip:${tripFallback.feedId}:${tripFallback.tripId}`);
-            setSelectedTripFallback(tripFallback);
-          }}
-          onSelectRegion={(r: RegionPreset) => {
-            const delta = Math.max(0.02, Math.min(18, r.altitude / 150_000));
-            animateTo(r.lat, r.lon, delta);
-          }}
-          onSelectVehicleResult={(v: VehicleRecord) => {
-            clearSheets();
-            setSelectedVehicleId(v.id);
-            animateTo(v.lat, v.lon, 0.025);
-          }}
-          onSelectStopResult={(s: MapStopPin) => {
-            clearSheets();
-            setSelectedStop({
-              stopId: s.stopId,
-              stopName: s.stopName,
-              stopCode: s.stopCode,
-              feedId: s.feedId,
-              lat: s.lat,
-              lon: s.lon,
-            });
-            animateTo(s.lat, s.lon, 0.015);
-          }}
-          onSelectLineResult={(l: LineSearchResult) => {
-            clearSheets();
-            setTimetableTarget({
-              feedId: l.feedId,
-              line: l.line,
-              label: l.longName,
-              lat: l.center?.lat ?? viewport.center.lat,
-              lon: l.center?.lon ?? viewport.center.lon,
-            });
-            setActiveTab('timetables');
-            if (l.center) animateTo(l.center.lat, l.center.lon, 0.045);
-          }}
-          onSelectPlaceResult={(p: PlaceSearchResult) => {
-            pushRecentSearch(p);
-            clearSheets();
-            setSelectedPoi({ kind: 'place', item: p });
-            animateTo(p.lat, p.lon, 0.025);
-          }}
+          onRemoveFavorite={toggleFavorite}
+          onRemoveReminder={toggleReminder}
+          onSelectTrainResult={handleSelectTrainResult}
+          onSelectRegion={handleSelectRegion}
+          onSelectVehicleResult={handleSelectVehicleResult}
+          onSelectStopResult={handleSelectStopResult}
+          onSelectLineResult={handleSelectLineResult}
+          onSelectPlaceResult={handleSelectPlaceResult}
         />
       )}
 
@@ -813,29 +1086,15 @@ export function LiveMapScreen() {
         onSetWorkPlace={setWorkPlace}
         onPushRecentTrip={pushRecentTrip}
         onToggleReminder={toggleReminder}
-        onRequestMapPick={(target) => {
-          setActiveTab('map');
-          setMapPickTarget(target);
-        }}
-        onSelectParking={(p) => {
-          clearSheets();
-          setActiveTab('map');
-          setSelectedPoi({ kind: 'parking', item: p });
-          animateTo(p.lat, p.lon, 0.018);
-        }}
+        onRequestMapPick={handleRequestMapPick}
+        onSelectParking={handleSelectParkingToMap}
         onShowOptionOnMap={handleShowOptionOnMap}
         onChangeFrom={setTripFrom}
         onChangeTo={setTripTo}
         onSelectedOptionChange={setActiveTripOption}
         onRequestCurrentLocation={handleLocateMe}
-        onSelectVehicleById={(id) => {
-          clearSheets();
-          setActiveTab('map');
-          setSelectedVehicleId(id);
-        }}
-        onClose={() => {
-          setActiveTab('map');
-        }}
+        onSelectVehicleById={handleSelectVehicleToMap}
+        onClose={handleCloseSubTab}
       />
 
       <NearbyHubSheet
@@ -845,50 +1104,14 @@ export function LiveMapScreen() {
         bottomInset={insets.bottom}
         lat={viewport.center.lat}
         lon={viewport.center.lon}
-        onRecenterGps={() => handleLocateMe()}
-        onPlanTo={(pt) => {
-          clearSheets();
-          if (!tripFrom) {
-            setTripFrom({
-              lat: viewport.center.lat,
-              lon: viewport.center.lon,
-              name: 'Centro mappa',
-            });
-          }
-          setTripTo(pt);
-          setActiveTab('routes');
-        }}
-        onSelectStop={(stop) => {
-          clearSheets();
-          setActiveTab('map');
-          setSelectedStop(stop);
-          if (stop.lat && stop.lon) animateTo(stop.lat, stop.lon, 0.015);
-        }}
-        onSelectParking={(p) => {
-          clearSheets();
-          setActiveTab('map');
-          setSelectedPoi({ kind: 'parking', item: p });
-          animateTo(p.lat, p.lon, 0.018);
-        }}
-        onSelectFuel={(f) => {
-          clearSheets();
-          setActiveTab('map');
-          setSelectedPoi({ kind: 'fuel', item: f });
-          animateTo(f.lat, f.lon, 0.018);
-        }}
-        onSelectMicromobility={(m) => {
-          clearSheets();
-          setActiveTab('map');
-          setSelectedPoi({ kind: 'micromobility', item: m });
-          animateTo(m.lat, m.lon, 0.015);
-        }}
-        onSelectAirport={(a) => {
-          clearSheets();
-          setActiveTab('map');
-          setSelectedPoi({ kind: 'airport', item: a });
-          animateTo(a.lat, a.lon, 0.08);
-        }}
-        onClose={() => setActiveTab('map')}
+        onRecenterGps={handleLocateMe}
+        onPlanTo={handlePlanTo}
+        onSelectStop={handleSelectStopAndOpenMap}
+        onSelectParking={handleSelectParkingToMap}
+        onSelectFuel={handleSelectFuelToMap}
+        onSelectMicromobility={handleSelectMicromobilityToMap}
+        onSelectAirport={handleSelectAirportToMap}
+        onClose={handleCloseSubTab}
       />
 
       <LineTimetableSheet
@@ -903,27 +1126,9 @@ export function LiveMapScreen() {
         onShowLineOnMap={handleShowLineOnMap}
         onSelectTarget={setTimetableTarget}
         onLineMapFocusChange={setLineFocus}
-        onSelectStop={(stop) => {
-          clearSheets();
-          setActiveTab('map');
-          setSelectedStop(stop);
-          if (stop.lat && stop.lon) animateTo(stop.lat, stop.lon, 0.015);
-        }}
-        onSelectVehicleById={(id, tripFallback) => {
-          clearSheets();
-          setActiveTab('map');
-          if (id) {
-            setSelectedVehicleId(id);
-          } else if (tripFallback) {
-            setSelectedVehicleId(`trip:${tripFallback.feedId}:${tripFallback.tripId}`);
-          }
-          if (tripFallback) {
-            setSelectedTripFallback(tripFallback);
-          }
-        }}
-        onClose={() => {
-          setActiveTab('map');
-        }}
+        onSelectStop={handleSelectStopAndOpenMap}
+        onSelectVehicleById={handleTimetableSelectVehicle}
+        onClose={handleCloseSubTab}
       />
 
       {/* Detail Bottom Sheets (conditionally mounted only when selected on Mappa) */}
@@ -934,44 +1139,13 @@ export function LiveMapScreen() {
           routeLoading={routeLoading}
           isFavorite={isFavorite(`veh:${selectedVehicle.id}`)}
           sourceStopName={sourceStop?.stopName}
-          onBackToStop={
-            sourceStop
-              ? () => {
-                  const back = sourceStop;
-                  clearSheets();
-                  setSelectedStop(back);
-                }
-              : undefined
-          }
-          onToggleFavorite={() => {
-            toggleFavorite({
-              id: `veh:${selectedVehicle.id}`,
-              kind: 'vehicle',
-              title: selectedVehicle.meta?.routeId || selectedVehicle.callsign,
-              subtitle: selectedVehicle.meta?.destination,
-              lat: selectedVehicle.lat,
-              lon: selectedVehicle.lon,
-              vehicleId: selectedVehicle.id,
-              vehicleType: selectedVehicle.type,
-              line: selectedVehicle.meta?.routeId,
-            });
-          }}
-          onCenterVehicle={(v) => animateTo(v.lat, v.lon, 0.02)}
+          onBackToStop={sourceStop ? handleBackToStop : undefined}
+          onToggleFavorite={handleToggleSelectedVehicleFavorite}
+          onCenterVehicle={handleCenterVehicle}
           onFitRoute={handleFitRoute}
-          onSelectStop={(stop) => {
-            clearSheets();
-            setSelectedStop(stop);
-            if (stop.lat && stop.lon) animateTo(stop.lat, stop.lon, 0.015);
-          }}
-          onOpenTimetable={(t) => {
-            clearSheets();
-            setTimetableTarget(t);
-            setActiveTab('timetables');
-          }}
-          onClose={() => {
-            setSelectedVehicleId(null);
-            setSelectedTripFallback(null);
-          }}
+          onSelectStop={handleVehicleSelectStop}
+          onOpenTimetable={handleOpenTimetableFromSheet}
+          onClose={handleCloseVehicleSheet}
         />
       )}
 
@@ -979,79 +1153,20 @@ export function LiveMapScreen() {
         <StopArrivalsSheet
           selection={selectedStop}
           isFavorite={isFavorite(`stop:${selectedStop.stopId}`)}
-          onToggleFavorite={() => {
-            toggleFavorite({
-              id: `stop:${selectedStop.stopId}`,
-              kind: 'stop',
-              title: selectedStop.stopName,
-              subtitle: selectedStop.stopCode ? `#${selectedStop.stopCode}` : undefined,
-              lat: selectedStop.lat ?? viewport.center.lat,
-              lon: selectedStop.lon ?? viewport.center.lon,
-              feedId: selectedStop.feedId,
-              stopId: selectedStop.stopId,
-              stopCode: selectedStop.stopCode,
-            });
-          }}
-          onNavigateToStop={(stop) => {
-            clearSheets();
-            if (!tripFrom) {
-              setTripFrom({
-                lat: viewport.center.lat,
-                lon: viewport.center.lon,
-                name: 'Centro mappa',
-              });
-            }
-            setTripTo({
-              lat: stop.lat ?? viewport.center.lat,
-              lon: stop.lon ?? viewport.center.lon,
-              name: stop.stopName,
-              stopId: stop.stopId,
-              feedId: stop.feedId,
-            });
-            setActiveTab('routes');
-          }}
-          onOpenTimetable={(t) => {
-            clearSheets();
-            setTimetableTarget(t);
-            setActiveTab('timetables');
-          }}
-          onSelectVehicleById={(id, tripFallback) => {
-            const prevStop = selectedStop;
-            clearSheets();
-            setSourceStop(prevStop);
-            if (id) {
-              setSelectedVehicleId(id);
-            } else if (tripFallback) {
-              setSelectedVehicleId(`trip:${tripFallback.feedId}:${tripFallback.tripId}`);
-            }
-            if (tripFallback) {
-              setSelectedTripFallback(tripFallback);
-            }
-          }}
-          onClose={() => setSelectedStop(null)}
+          onToggleFavorite={handleToggleSelectedStopFavorite}
+          onNavigateToStop={handleNavigateToStop}
+          onOpenTimetable={handleOpenTimetableFromSheet}
+          onSelectVehicleById={handleStopSelectVehicle}
+          onClose={handleCloseStopSheet}
         />
       )}
 
       {selectedPoi && (
         <PoiDetailSheet
           poi={selectedPoi}
-          onNavigateHere={(pt) => {
-            clearSheets();
-            if (!tripFrom) {
-              setTripFrom({
-                lat: viewport.center.lat,
-                lon: viewport.center.lon,
-                name: 'Centro mappa',
-              });
-            }
-            setTripTo(pt);
-            setActiveTab('routes');
-          }}
-          onSelectVehicleById={(id) => {
-            clearSheets();
-            setSelectedVehicleId(id);
-          }}
-          onClose={() => setSelectedPoi(null)}
+          onNavigateHere={handlePlanTo}
+          onSelectVehicleById={handlePoiSelectVehicle}
+          onClose={handleClosePoiSheet}
         />
       )}
 
@@ -1061,16 +1176,16 @@ export function LiveMapScreen() {
           activeTab={activeTab}
           bottomInset={insets.bottom}
           onSelectTab={openTab}
-          onLocateMe={() => void handleLocateMe()}
+          onLocateMe={handleLocateMePress}
           locatingUser={locatingUser}
           mapStyle={mapStyle}
           onChangeMapStyle={setMapStyle}
           trackingMode={trackingMode}
           onChangeTrackingMode={setTrackingMode}
-          totalVehicles={vehicles.length}
+          totalVehicles={mapOptionsOpen ? vehicles.length : 0}
           totalActiveLayers={totalActiveLayers}
           optionsOpen={mapOptionsOpen}
-          onToggleOptions={() => setMapOptionsOpen((v) => !v)}
+          onToggleOptions={handleToggleOptions}
         />
       )}
     </View>
