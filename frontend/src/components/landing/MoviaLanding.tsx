@@ -268,6 +268,16 @@ export function MoviaLanding({ onNavigate }: { onNavigate: (to: string) => void 
               Itinerari
             </a>
             <a
+              href="/orari"
+              onClick={(e) => {
+                e.preventDefault();
+                setMenu(false);
+                onNavigate('/orari');
+              }}
+            >
+              Orari
+            </a>
+            <a
               href="/stazione"
               onClick={(e) => {
                 e.preventDefault();

@@ -5,6 +5,7 @@ import MapApp from './MapApp';
 import { resolveRouteView } from './utils/urlRouting';
 
 const ItineraryPage = lazy(() => import('./components/itinerary/ItineraryPage'));
+const SchedulesPage = lazy(() => import('./components/schedules/SchedulesPage'));
 
 export type { TripSelectionFallback } from './MapApp';
 
@@ -40,6 +41,8 @@ export default function App() {
       document.title = 'LiveTracking · Trasporti in tempo reale';
     } else if (resolved.view === 'itinerary') {
       document.title = 'Itinerario · Movia';
+    } else if (resolved.view === 'schedules') {
+      document.title = 'Orari & Fermate · Movia';
     } else if (resolved.view === 'station') {
       document.title = 'Tabellone Stazioni RFI · Movia';
     } else if (!window.location.search.includes('inizio=') && !window.location.search.includes('fromLat=')) {
@@ -66,6 +69,14 @@ export default function App() {
     return (
       <Suspense fallback={<div className="min-h-dvh w-full bg-white" />}>
         <ItineraryPage onNavigate={(to, opts) => navigate(to, opts)} />
+      </Suspense>
+    );
+  }
+
+  if (resolved.view === 'schedules') {
+    return (
+      <Suspense fallback={<div className="min-h-dvh w-full bg-white" />}>
+        <SchedulesPage onNavigate={(to, opts) => navigate(to, opts)} />
       </Suspense>
     );
   }

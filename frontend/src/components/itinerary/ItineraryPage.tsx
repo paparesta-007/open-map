@@ -720,6 +720,16 @@ export default function ItineraryPage({ onNavigate }: ItineraryPageProps) {
               Itinerari
             </a>
             <a
+              href="/orari"
+              onClick={(e) => {
+                e.preventDefault();
+                onNavigate('/orari');
+              }}
+              className="py-2 hover:text-[#1959ee] transition-colors"
+            >
+              Orari
+            </a>
+            <a
               href="/stazione"
               onClick={(e) => {
                 e.preventDefault();
@@ -779,6 +789,19 @@ export default function ItineraryPage({ onNavigate }: ItineraryPageProps) {
                   className="block py-2.5 font-semibold text-[#1959ee]"
                 >
                   Itinerari
+                </a>
+              </li>
+              <li>
+                <a
+                  href="/orari"
+                  onClick={(e) => {
+                    e.preventDefault();
+                    setMobileMenuOpen(false);
+                    onNavigate('/orari');
+                  }}
+                  className="block py-2.5 text-[#111111]"
+                >
+                  Orari
                 </a>
               </li>
               <li>
@@ -1324,8 +1347,26 @@ export default function ItineraryPage({ onNavigate }: ItineraryPageProps) {
                 {selected.legs.map((leg, i) => {
                   const Icon = getModeIcon(leg.visualMode);
                   const isWalk = leg.visualMode === 'walk';
+                  const isRail =
+                    leg.visualMode === 'express' ||
+                    leg.visualMode === 'intercity' ||
+                    leg.visualMode === 'regional';
+                  const numMatch = isRail ? (leg.code || '').match(/\d{2,6}/) : null;
+                  const liveKey = leg.vehicleId || (numMatch ? `train:${numMatch[0]}` : '');
+                  const liveVehicle = liveKey ? liveVehicles[liveKey] : undefined;
                   const isDelayed = leg.delaySec >= 120 || leg.liveStatus === 'cancelled';
-                  const isLiveOk = leg.isLive && !isDelayed;
+                  const isLiveOk = (leg.isLive || Boolean(liveVehicle)) && !isDelayed;
+                  const livePillText = isDelayed
+                    ? leg.status
+                    : liveVehicle
+                      ? liveVehicle.state === 'approaching'
+                        ? liveVehicle.speedKmh
+                          ? `In arrivo · ${liveVehicle.speedKmh} km/h`
+                          : 'In avvicinamento'
+                        : liveVehicle.speedKmh
+                          ? `Live · ${liveVehicle.speedKmh} km/h`
+                          : 'Live · In orario'
+                      : leg.status;
                   const isTight = leg.wait > 0 && leg.wait <= 5;
                   const isStationLeg =
                     leg.entranceKind === 'station' || leg.entranceKind === 'metro';
@@ -1416,7 +1457,7 @@ export default function ItineraryPage({ onNavigate }: ItineraryPageProps) {
                             }`}
                           >
                             {(isDelayed || isLiveOk) && <i />}
-                            {leg.status}
+                            {livePillText}
                           </span>
                         </div>
 

@@ -578,6 +578,16 @@ export function StationMonitorPage({ onNavigate }: StationMonitorPageProps) {
               Itinerari
             </a>
             <a
+              href="/orari"
+              onClick={(e) => {
+                e.preventDefault();
+                onNavigate('/orari');
+              }}
+              className="py-2 transition-colors hover:text-[#1959ee] focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-[#1959ee] rounded"
+            >
+              Orari
+            </a>
+            <a
               href="/stazione"
               aria-current="page"
               onClick={(e) => {
@@ -641,6 +651,19 @@ export function StationMonitorPage({ onNavigate }: StationMonitorPageProps) {
                   className="block py-2.5 text-[#111111] hover:text-[#1959ee]"
                 >
                   Itinerari
+                </a>
+              </li>
+              <li>
+                <a
+                  href="/orari"
+                  onClick={(e) => {
+                    e.preventDefault();
+                    setMobileMenuOpen(false);
+                    onNavigate('/orari');
+                  }}
+                  className="block py-2.5 text-[#111111] hover:text-[#1959ee]"
+                >
+                  Orari
                 </a>
               </li>
               <li>

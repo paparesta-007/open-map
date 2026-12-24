@@ -291,14 +291,6 @@ export function normalizeTripOptions(options: TripOption[]): NormalizedOption[] 
       const legDepMs = leg.departureMs || baseMs + startMin * 60_000;
       const legArrMs = leg.arrivalMs || baseMs + endMin * 60_000;
 
-      const shape: Array<[number, number]> =
-        Array.isArray(leg.shape) && leg.shape.length >= 2
-          ? leg.shape
-          : [
-              [leg.fromLat, leg.fromLon],
-              [leg.toLat, leg.toLon],
-            ];
-
       const rawVia = leg.intermediateStops || [];
       const via = rawVia.map((s, sIdx) => {
         const frac = rawVia.length > 1 ? sIdx / (rawVia.length - 1) : 0.5;
@@ -313,6 +305,44 @@ export function normalizeTripOptions(options: TripOption[]): NormalizedOption[] 
           timeMs: interpMs,
         };
       });
+
+      const viaCoords: Array<[number, number]> = via
+        .filter(
+          (s): s is { name: string; lat: number; lon: number; timeMs: number | undefined } =>
+            typeof s.lat === 'number' &&
+            Number.isFinite(s.lat) &&
+            typeof s.lon === 'number' &&
+            Number.isFinite(s.lon),
+        )
+        .map((s) => [s.lat, s.lon]);
+
+      // Fix straight-line metro/transit legs: when API returns only 2 endpoints [from, to]
+      // but intermediateStops contain real coordinates, thread the polyline through via stops.
+      let shape: Array<[number, number]>;
+      if (Array.isArray(leg.shape) && leg.shape.length > 2) {
+        shape = leg.shape;
+      } else if (viaCoords.length > 0) {
+        const stitched: Array<[number, number]> = [[leg.fromLat, leg.fromLon]];
+        for (const pt of viaCoords) {
+          const prev = stitched[stitched.length - 1];
+          if (Math.hypot(pt[0] - prev[0], pt[1] - prev[1]) > 0.00005) {
+            stitched.push(pt);
+          }
+        }
+        const last = stitched[stitched.length - 1];
+        if (Math.hypot(leg.toLat - last[0], leg.toLon - last[1]) > 0.00005) {
+          stitched.push([leg.toLat, leg.toLon]);
+        }
+        shape = stitched.length >= 2 ? stitched : [[leg.fromLat, leg.fromLon], [leg.toLat, leg.toLon]];
+      } else {
+        shape =
+          Array.isArray(leg.shape) && leg.shape.length >= 2
+            ? leg.shape
+            : [
+                [leg.fromLat, leg.fromLon],
+                [leg.toLat, leg.toLon],
+              ];
+      }
 
       const steps = (leg.steps || []).map((st) => ({
         instruction: st.instruction,
@@ -375,6 +405,38 @@ export function normalizeTripOptions(options: TripOption[]): NormalizedOption[] 
       }
 
       const opKey = `${legVisual.logo?.label || ''} ${leg.operator || ''} ${leg.source || ''}`.toLowerCase();
+      const isRailMode =
+        visualMode === 'express' || visualMode === 'intercity' || visualMode === 'regional';
+      let displayCode = isTransitVisualMode(visualMode)
+        ? legVisual.lineCode || leg.line || MODE_META[visualMode].name
+        : MODE_META[visualMode].name;
+
+      // Preserve/recover train numbers (especially Italo when leg.line is just "Italo" or "IT")
+      let extractedTrainNum: string | undefined;
+      if (isRailMode) {
+        const directDigits = (displayCode || '').match(/\d{2,6}/);
+        if (directDigits) {
+          extractedTrainNum = directDigits[0];
+        } else {
+          const candidates = [leg.line, leg.tripId, leg.vehicleId].filter(Boolean) as string[];
+          for (const raw of candidates) {
+            // Prefer 4-digit train numbers (e.g. Italo 9927, 8914, FR 9635) or 3-5 digits
+            const m4 = raw.match(/(?:^|[^\d])([89]\d{3}|\d{3,5})(?:[^\d]|$)/);
+            if (m4) {
+              extractedTrainNum = m4[1];
+              break;
+            }
+          }
+          if (extractedTrainNum) {
+            if (opKey.includes('italo') || /\bitalo\b|^it$/i.test(displayCode.trim())) {
+              displayCode = `Italo ${extractedTrainNum}`;
+            } else {
+              displayCode = `${displayCode} ${extractedTrainNum}`.trim();
+            }
+          }
+        }
+      }
+
       let monitorUrl: string | undefined;
       let monitorLabel: string | undefined;
       if (opKey.includes('flixbus')) {
@@ -386,15 +448,10 @@ export function normalizeTripOptions(options: TripOption[]): NormalizedOption[] 
       } else if (opKey.includes('trenord')) {
         monitorUrl = 'https://www.trenord.it/linee-e-orari/circolazione/stato-del-servizio/';
         monitorLabel = 'Trenord Live';
-      } else if (
-        opKey.includes('trenitalia') ||
-        visualMode === 'express' ||
-        visualMode === 'intercity' ||
-        visualMode === 'regional'
-      ) {
-        const numMatch = (leg.line || '').match(/\d{2,6}/);
+      } else if (opKey.includes('trenitalia') || isRailMode) {
+        const numMatch = extractedTrainNum || (leg.line || '').match(/\d{2,6}/)?.[0];
         monitorUrl = numMatch
-          ? `http://www.viaggiatreno.it/infomobilitamobile/pages/cercaTreno/cercaTreno.jsp?treno=${encodeURIComponent(numMatch[0])}`
+          ? `http://www.viaggiatreno.it/infomobilitamobile/pages/cercaTreno/cercaTreno.jsp?treno=${encodeURIComponent(numMatch)}`
           : 'http://www.viaggiatreno.it/infomobilitamobile/';
         monitorLabel = 'ViaggiaTreno';
       }
@@ -424,9 +481,7 @@ export function normalizeTripOptions(options: TripOption[]): NormalizedOption[] 
         arrivalMs: legArrMs,
         scheduledDepartureMs: leg.scheduledDepartureMs,
         scheduledArrivalMs: leg.scheduledArrivalMs,
-        code: isTransitVisualMode(visualMode)
-          ? legVisual.lineCode || leg.line || MODE_META[visualMode].name
-          : MODE_META[visualMode].name,
+        code: displayCode,
         operator: legVisual.logo?.label || leg.operator || (isTransitVisualMode(visualMode) ? 'Trasporto pubblico' : ''),
         terminus: leg.headsign || leg.toName,
         platform: buildPlatformText(leg, visualMode),
