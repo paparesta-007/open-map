@@ -231,6 +231,14 @@ function parseDelayMinutes(ritardo: string | null): number | null {
   return Number.isFinite(n) ? n : null;
 }
 
+function formatStopTimeMs(ms?: number): string | null {
+  if (typeof ms !== 'number' || !Number.isFinite(ms) || ms <= 0) return null;
+  const d = new Date(ms);
+  const hh = String(d.getHours()).padStart(2, '0');
+  const mm = String(d.getMinutes()).padStart(2, '0');
+  return `${hh}:${mm}`;
+}
+
 /**
  * Emblema mezzo ad alta visibilità (48px mobile / 56px desktop)
  * con fallback sicuro su icona vettoriale se il logo manca o fallisce il caricamento.
@@ -981,7 +989,7 @@ export function StationMonitorPage({ onNavigate }: StationMonitorPageProps) {
             {pagedTrains.length > 0 && (
               <div
                 aria-hidden="true"
-                className="hidden lg:grid lg:grid-cols-[64px_104px_60px_64px_200px_84px_64px_88px_minmax(0,1fr)_28px] items-center gap-3 rounded-t-[12px] bg-[#f6d200] px-3.5 py-2 text-[11px] font-extrabold uppercase tracking-[0.06em] text-[#111111]"
+                className="hidden lg:grid lg:grid-cols-[68px_112px_62px_68px_minmax(220px,1fr)_88px_68px_92px_240px_28px] items-center gap-3 rounded-t-[12px] bg-[#f6d200] px-3.5 py-2 text-[11px] font-extrabold uppercase tracking-[0.06em] text-[#111111]"
               >
                 <div>Orario</div>
                 <div>Vettore</div>
@@ -1098,7 +1106,7 @@ export function StationMonitorPage({ onNavigate }: StationMonitorPageProps) {
                           hasDetails ? 'cursor-pointer' : 'cursor-default'
                         }`}
                       >
-                        <div className="flex flex-col gap-1.5 lg:grid lg:grid-cols-[64px_104px_60px_64px_200px_84px_64px_88px_minmax(0,1fr)_28px] lg:items-center lg:gap-3">
+                        <div className="flex flex-col gap-1.5 lg:grid lg:grid-cols-[68px_112px_62px_68px_minmax(220px,1fr)_88px_68px_92px_240px_28px] lg:items-center lg:gap-3">
                           {/* 1. ORARIO */}
                           <div className="flex items-center justify-between gap-2 lg:block">
                             <time
@@ -1243,7 +1251,7 @@ export function StationMonitorPage({ onNavigate }: StationMonitorPageProps) {
                         </div>
                       </button>
 
-                      {/* Dettaglio espanso con transizione fluida: SX Fermate, DX Mappa isolata (solo se tracciato ViaggiaTreno) */}
+                      {/* Dettaglio espanso con transizione fluida: SX Fermate (ViaggiaTreno + ritardi/anticipi), DX Mappa isolata */}
                       {hasDetails && (
                         <div
                           id={panelId}
@@ -1252,71 +1260,175 @@ export function StationMonitorPage({ onNavigate }: StationMonitorPageProps) {
                           }`}
                         >
                           <div className="overflow-hidden">
-                            {isExpanded && (
-                              <div className="border-t border-black/15 bg-white px-4 py-5 text-[#111111] sm:px-6">
-                                <div
-                                  className={`grid gap-6 ${
-                                    showTrackMap ? 'lg:grid-cols-[minmax(0,1fr)_420px]' : 'grid-cols-1'
-                                  }`}
-                                >
-                                  {/* Sinistra: Note + Timeline fermate */}
-                                  <div className="min-w-0">
-                                    {t.note && (
-                                      <div className="mb-4 inline-flex items-start gap-2 rounded-[10px] border border-[#d6dae2] bg-[#f8fafc] px-3.5 py-2 text-[13.5px] font-semibold text-[#111111]">
-                                        <Info size={16} className="mt-0.5 shrink-0 text-[#1959ee]" aria-hidden="true" />
-                                        <span>{t.note}</span>
-                                      </div>
-                                    )}
+                            {isExpanded && (() => {
+                              const vtStops = trackInfo?.found ? trackInfo.route?.allStops : undefined;
+                              const useVtStops = Boolean(vtStops && vtStops.length > 0);
+                              const totalStops = useVtStops ? vtStops!.length : t.fermate.length;
+                              const overallDelayMin =
+                                typeof trackInfo?.route?.delaySec === 'number' && Number.isFinite(trackInfo.route.delaySec)
+                                  ? Math.round(trackInfo.route.delaySec / 60)
+                                  : null;
 
-                                    {t.fermate.length > 0 && (
-                                      <div>
-                                        <h3 className="mb-3.5 text-[12px] font-bold uppercase tracking-[0.09em] text-[#56585e]">
-                                          {arrivals ? 'Fermate effettuate' : 'Tutte le fermate successive'} ({t.fermate.length})
-                                        </h3>
+                              return (
+                                <div className="border-t border-black/15 bg-white px-4 py-4 text-[#111111] sm:px-5">
+                                  <div
+                                    className={`grid items-start gap-5 ${
+                                      showTrackMap ? 'lg:grid-cols-[minmax(0,1.15fr)_480px]' : 'grid-cols-1'
+                                    }`}
+                                  >
+                                    {/* Sinistra: Riepilogo ViaggiaTreno + Note + Griglia compatta fermate */}
+                                    <div className="min-w-0">
+                                      {(t.note || trackInfo?.route?.lastDetectedStopName || overallDelayMin !== null) && (
+                                        <div className="mb-3 flex flex-wrap items-center gap-2">
+                                          {overallDelayMin !== null && (
+                                            <span
+                                              className={`inline-flex items-center rounded-[8px] px-2.5 py-1 text-[12px] font-extrabold tabular-nums ${
+                                                overallDelayMin > 0
+                                                  ? 'bg-[#fef2f2] text-[#b91c1c]'
+                                                  : overallDelayMin < 0
+                                                    ? 'bg-[#eff5ff] text-[#1959ee]'
+                                                    : 'bg-[#ecfdf3] text-[#15803d]'
+                                              }`}
+                                            >
+                                              {overallDelayMin > 0
+                                                ? `+${overallDelayMin} min ritardo`
+                                                : overallDelayMin < 0
+                                                  ? `${overallDelayMin} min anticipo`
+                                                  : 'In orario'}
+                                            </span>
+                                          )}
+                                          {trackInfo?.route?.lastDetectedStopName && (
+                                            <span className="inline-flex items-center gap-1.5 rounded-[8px] border border-[#e8e8e8] bg-[#f8fafc] px-2.5 py-1 text-[12px] font-semibold text-[#56585e]">
+                                              Ultimo rilevamento:{' '}
+                                              <strong className="text-[#111111]">
+                                                {formatStationName(trackInfo.route.lastDetectedStopName)}
+                                              </strong>
+                                            </span>
+                                          )}
+                                          {t.note && (
+                                            <span className="inline-flex items-center gap-1.5 rounded-[8px] border border-[#e8e8e8] bg-[#f8fafc] px-2.5 py-1 text-[12px] font-semibold text-[#111111]">
+                                              <Info size={14} className="shrink-0 text-[#1959ee]" aria-hidden="true" />
+                                              {t.note}
+                                            </span>
+                                          )}
+                                        </div>
+                                      )}
 
-                                        <ol className="relative ml-2 border-l-[3px] border-[#d9e5ff] pl-6 space-y-2.5">
-                                          {t.fermate.map((f, fIdx) => {
-                                            const isLast = fIdx === t.fermate.length - 1;
-                                            return (
-                                              <li
-                                                key={`${f.stazione}-${fIdx}`}
-                                                className="relative flex flex-wrap items-center gap-x-3 gap-y-1 text-[14.5px]"
-                                              >
-                                                <span
-                                                  aria-hidden="true"
-                                                  className={`absolute -left-[31.5px] top-1/2 -translate-y-1/2 h-3.5 w-3.5 rounded-full border-[3px] border-[#1959ee] ${
-                                                    isLast ? 'bg-[#1959ee]' : 'bg-white'
-                                                  }`}
-                                                />
-                                                {f.orario && (
-                                                  <time className="inline-flex min-w-[54px] justify-center rounded-[7px] bg-[#eff5ff] px-2 py-0.5 text-[13px] font-bold tabular-nums text-[#1346c4]">
-                                                    {f.orario}
-                                                  </time>
-                                                )}
-                                                <span className={isLast ? 'font-bold text-[#111111]' : 'font-medium text-[#111111]'}>
-                                                  {formatStationName(f.stazione)}
-                                                </span>
-                                              </li>
-                                            );
-                                          })}
-                                        </ol>
+                                      {totalStops > 0 && (
+                                        <div>
+                                          <h3 className="mb-2.5 text-[11px] font-bold uppercase tracking-[0.09em] text-[#56585e]">
+                                            {useVtStops
+                                              ? `Percorso e orari ViaggiaTreno (${totalStops})`
+                                              : `${arrivals ? 'Fermate effettuate' : 'Fermate successive'} (${totalStops})`}
+                                          </h3>
+
+                                          {useVtStops ? (
+                                            <ol
+                                              className={`grid gap-x-5 gap-y-1.5 ${
+                                                vtStops!.length > 8 ? 'grid-cols-1 sm:grid-cols-2' : 'grid-cols-1'
+                                              }`}
+                                            >
+                                              {vtStops!.map((s, sIdx) => {
+                                                const schedStr = formatStopTimeMs(s.scheduledTimeMs ?? s.arrivalTimeMs);
+                                                const stopDelayMin =
+                                                  typeof s.delaySec === 'number' && Number.isFinite(s.delaySec)
+                                                    ? Math.round(s.delaySec / 60)
+                                                    : null;
+                                                return (
+                                                  <li
+                                                    key={`${s.id}-${sIdx}`}
+                                                    className={`flex items-center justify-between gap-2 rounded-[8px] px-2.5 py-1 text-[13px] ${
+                                                      s.isNext
+                                                        ? 'bg-[#eff5ff] font-bold text-[#111111]'
+                                                        : s.isPassed
+                                                          ? 'text-[#64748b]'
+                                                          : 'text-[#111111]'
+                                                    }`}
+                                                  >
+                                                    <div className="flex items-center gap-2 min-w-0">
+                                                      <span
+                                                        className={`h-2 w-2 shrink-0 rounded-full ${
+                                                          s.isNext
+                                                            ? 'bg-[#1959ee]'
+                                                            : s.isPassed
+                                                              ? 'bg-[#cbd5e1]'
+                                                              : 'border-2 border-[#1959ee] bg-white'
+                                                        }`}
+                                                      />
+                                                      {schedStr && (
+                                                        <time className="font-mono text-[12px] font-bold tabular-nums text-[#1346c4] shrink-0">
+                                                          {schedStr}
+                                                        </time>
+                                                      )}
+                                                      <span className="truncate font-medium">
+                                                        {formatStationName(s.name)}
+                                                      </span>
+                                                    </div>
+
+                                                    <div className="flex items-center gap-1.5 shrink-0">
+                                                      {s.platformLabel && (
+                                                        <span className="rounded bg-[#f1f5f9] px-1.5 py-0.5 text-[10.5px] font-bold text-[#334155]">
+                                                          {s.platformLabel}
+                                                        </span>
+                                                      )}
+                                                      {stopDelayMin !== null && stopDelayMin !== 0 && (
+                                                        <span
+                                                          className={`rounded px-1.5 py-0.5 text-[11px] font-extrabold tabular-nums ${
+                                                            stopDelayMin > 0
+                                                              ? 'bg-[#fef2f2] text-[#b91c1c]'
+                                                              : 'bg-[#eff5ff] text-[#1959ee]'
+                                                          }`}
+                                                        >
+                                                          {stopDelayMin > 0 ? `+${stopDelayMin}'` : `${stopDelayMin}'`}
+                                                        </span>
+                                                      )}
+                                                    </div>
+                                                  </li>
+                                                );
+                                              })}
+                                            </ol>
+                                          ) : (
+                                            <ol
+                                              className={`grid gap-x-5 gap-y-1.5 ${
+                                                t.fermate.length > 8 ? 'grid-cols-1 sm:grid-cols-2' : 'grid-cols-1'
+                                              }`}
+                                            >
+                                              {t.fermate.map((f, fIdx) => (
+                                                <li
+                                                  key={`${f.stazione}-${fIdx}`}
+                                                  className="flex items-center gap-2 px-2 py-1 text-[13px]"
+                                                >
+                                                  <span className="h-2 w-2 shrink-0 rounded-full border-2 border-[#1959ee] bg-white" />
+                                                  {f.orario && (
+                                                    <time className="font-mono text-[12px] font-bold tabular-nums text-[#1346c4] shrink-0">
+                                                      {f.orario}
+                                                    </time>
+                                                  )}
+                                                  <span className="truncate font-medium text-[#111111]">
+                                                    {formatStationName(f.stazione)}
+                                                  </span>
+                                                </li>
+                                              ))}
+                                            </ol>
+                                          )}
+                                        </div>
+                                      )}
+                                    </div>
+
+                                    {/* Destra: Mappa isolata con segnaposti stazione + solo questo treno */}
+                                    {showTrackMap && trackInfo?.vehicle && (
+                                      <div className="min-w-0 lg:sticky lg:top-4">
+                                        <IsolatedTrainMap
+                                          vehicle={trackInfo.vehicle}
+                                          route={trackInfo.route ?? null}
+                                          onOpenMap={(u) => onNavigate(u)}
+                                        />
                                       </div>
                                     )}
                                   </div>
-
-                                  {/* Destra: Mappa isolata con itinerario + solo questo treno (nascosta se non tracciato) */}
-                                  {showTrackMap && trackInfo?.vehicle && (
-                                    <div className="min-w-0">
-                                      <IsolatedTrainMap
-                                        vehicle={trackInfo.vehicle}
-                                        route={trackInfo.route ?? null}
-                                        onOpenMap={(u) => onNavigate(u)}
-                                      />
-                                    </div>
-                                  )}
                                 </div>
-                              </div>
-                            )}
+                              );
+                            })()}
                           </div>
                         </div>
                       )}
