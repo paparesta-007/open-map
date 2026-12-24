@@ -343,3 +343,46 @@ input:focus-visible {
     right: 0.5rem !important;
   }
 }
+
+@keyframes station-ticker-scroll {
+  from {
+    transform: translate3d(0, 0, 0);
+  }
+  to {
+    transform: translate3d(-50%, 0, 0);
+  }
+}
+
+.station-ticker {
+  overflow: hidden;
+  mask-image: linear-gradient(90deg, transparent, #000 3%, #000 96%, transparent);
+  -webkit-mask-image: linear-gradient(90deg, transparent, #000 3%, #000 96%, transparent);
+}
+
+.station-ticker-track {
+  display: flex;
+  width: max-content;
+  align-items: center;
+  gap: 2.5rem;
+  animation: station-ticker-scroll 26s linear infinite;
+  will-change: transform;
+}
+
+.station-ticker:hover .station-ticker-track,
+.station-ticker:focus-within .station-ticker-track {
+  animation-play-state: paused;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .station-ticker {
+    mask-image: none;
+    -webkit-mask-image: none;
+    overflow-x: auto;
+  }
+  .station-ticker-track {
+    animation: none;
+  }
+  .station-ticker-dup {
+    display: none;
+  }
+}
