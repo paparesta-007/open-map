@@ -61,6 +61,7 @@ const VIEWPORT_STOPS_SOURCE_ID = 'sched-viewport-stops-src';
 const VIEWPORT_STOPS_ICONS_ID = 'sched-viewport-stops-icons';
 const VIEWPORT_STOPS_LABELS_ID = 'sched-viewport-stops-labels';
 const STOPS_SOURCE_ID = 'sched-stops-src';
+const STOPS_SELECTED_HALO_ID = 'sched-stops-selected-halo';
 const STOPS_ICONS_LAYER_ID = 'sched-stops-icons';
 const STOPS_LABELS_LAYER_ID = 'sched-stops-labels';
 const MODELS_3D_SOURCE_ID = 'sched-vehicles-3d-src';
@@ -72,6 +73,25 @@ const VEHICLES_BADGE_CIRCLES_ID = 'sched-vehicles-badge-circles';
 const VEHICLES_BADGE_TEXTS_ID = 'sched-vehicles-badge-texts';
 const VEHICLES_OP_CIRCLES_ID = 'sched-vehicles-op-circles';
 const VEHICLES_OP_LABELS_ID = 'sched-vehicles-op-labels';
+
+function inferSiblingVehicleType(sib: SiblingStopInfo, fallback: VehicleType): VehicleType {
+  const name = (sib.stopName || '').toUpperCase();
+  if (/\bMETRO\b|\bM[1-5]\b/.test(name)) return 'metro';
+  if (/\bSTAZIONE\b|\bFS\b|\bRFI\b/.test(name)) return 'train';
+  if (sib.lines?.some((l) => /^(M\d+|METRO)$/i.test(l.trim()))) return 'metro';
+  if (sib.lines?.some((l) => /^(3|4|7|9|10|13|15|16CD|16CS)$/i.test(l.trim()))) return 'tram';
+  if (sib.lines && sib.lines.length > 0 && fallback === 'metro') return 'bus';
+  return fallback;
+}
+
+function buildStopCodeNameLabel(code: string | undefined, name: string): string {
+  const cleanName = formatStopMapLabel(name);
+  const cleanCode = (code || '').trim();
+  if (cleanCode && !cleanName.includes(cleanCode)) {
+    return `${cleanCode} · ${cleanName}`;
+  }
+  return cleanName || cleanCode;
+}
 
 const SHAPE_COLORS = ['#1959ee', '#008065', '#d97706', '#754ccf', '#c52840', '#0284c7'];
 
@@ -382,6 +402,7 @@ export default function SchedulesMap({
           iconScale: number;
           label: string;
           sortKey: number;
+          isSelected: number;
         };
         geometry: { type: 'Point'; coordinates: [number, number] };
       }> = [];
@@ -403,9 +424,10 @@ export default function SchedulesMap({
               selectedStop.lat,
               selectedStop.lon,
             ),
-            iconScale: isPrimaryActive ? STOP_PIN_STYLE.selectedScale : STOP_PIN_STYLE.defaultScale,
-            label: selectedStop.stopCode || formatStopMapLabel(selectedStop.stopName),
+            iconScale: isPrimaryActive ? 1.32 : STOP_PIN_STYLE.defaultScale,
+            label: buildStopCodeNameLabel(selectedStop.stopCode, selectedStop.stopName),
             sortKey: isPrimaryActive ? 1 : 2,
+            isSelected: isPrimaryActive ? 1 : 0,
           },
           geometry: { type: 'Point', coordinates: [selectedStop.lon, selectedStop.lat] },
         });
@@ -415,18 +437,16 @@ export default function SchedulesMap({
           if (!Number.isFinite(sib.lat) || !Number.isFinite(sib.lon)) continue;
           seen.add(sib.stopId);
           const isActive = activeStopFilterId === sib.stopId;
-          const shortLabel =
-            sib.stopCode ||
-            sib.directionLabel ||
-            (sib.headsigns[0] ? sib.headsigns[0].slice(0, 14) : formatStopMapLabel(sib.stopName));
+          const sibType = inferSiblingVehicleType(sib, primaryType);
           features.push({
             type: 'Feature',
             properties: {
               stopId: sib.stopId,
-              iconId: resolveStopMarkerIconId(map, primaryType, undefined, sib.lat, sib.lon),
-              iconScale: isActive ? STOP_PIN_STYLE.selectedScale : STOP_PIN_STYLE.defaultScale,
-              label: shortLabel,
+              iconId: resolveStopMarkerIconId(map, sibType, undefined, sib.lat, sib.lon),
+              iconScale: isActive ? 1.32 : STOP_PIN_STYLE.defaultScale,
+              label: buildStopCodeNameLabel(sib.stopCode, sib.stopName),
               sortKey: isActive ? 1 : 3,
+              isSelected: isActive ? 1 : 0,
             },
             geometry: { type: 'Point', coordinates: [sib.lon, sib.lat] },
           });
@@ -441,6 +461,18 @@ export default function SchedulesMap({
       }
 
       map.addSource(STOPS_SOURCE_ID, { type: 'geojson', data });
+      map.addLayer({
+        id: STOPS_SELECTED_HALO_ID,
+        type: 'circle',
+        source: STOPS_SOURCE_ID,
+        filter: ['==', ['get', 'isSelected'], 1],
+        paint: {
+          'circle-radius': 20,
+          'circle-color': 'rgba(25, 89, 238, 0.22)',
+          'circle-stroke-color': '#1959ee',
+          'circle-stroke-width': 2.5,
+        },
+      });
       map.addLayer({
         id: STOPS_ICONS_LAYER_ID,
         type: 'symbol',
@@ -471,19 +503,19 @@ export default function SchedulesMap({
         layout: {
           'text-field': ['get', 'label'],
           'text-font': STOP_PIN_STYLE.labelFont,
-          'text-size': STOP_PIN_STYLE.labelSize,
-          'text-offset': STOP_PIN_STYLE.labelOffset,
+          'text-size': 11.2,
+          'text-offset': [0, 1.75],
           'text-anchor': 'top',
-          'text-max-width': STOP_PIN_STYLE.labelMaxWidth,
-          'text-allow-overlap': false,
-          'text-optional': true,
+          'text-max-width': 12,
+          'text-allow-overlap': true,
+          'text-ignore-placement': true,
           'symbol-sort-key': ['get', 'sortKey'],
         },
         paint: {
-          'text-color': STOP_PIN_STYLE.labelColor,
-          'text-halo-color': STOP_PIN_STYLE.labelHaloColor,
-          'text-halo-width': STOP_PIN_STYLE.labelHaloWidth,
-          'text-halo-blur': STOP_PIN_STYLE.labelHaloBlur,
+          'text-color': '#111111',
+          'text-halo-color': 'rgba(255,255,255,0.98)',
+          'text-halo-width': 2.4,
+          'text-halo-blur': 0.2,
         },
       });
 

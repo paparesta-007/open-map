@@ -117,6 +117,20 @@ function StopIconBox({ st }: { st: { vehicleType?: VehicleType; vehicleTypes?: V
     );
   }
   const mode = modes[0];
+  if (mode === 'metro') {
+    return (
+      <span className="sched-op-box p-0 overflow-hidden" style={{ borderColor: '#e30613' }}>
+        <img src="/icons/operators/metro_it.png" alt="Metro" style={{ padding: 0, objectFit: 'cover' }} />
+      </span>
+    );
+  }
+  if (mode === 'train') {
+    return (
+      <span className="sched-op-box p-1 overflow-hidden">
+        <img src="/icons/operators/trenitalia.png" alt="Treno FS" style={{ padding: 1, objectFit: 'contain' }} />
+      </span>
+    );
+  }
   const Icon = getStopIcon(mode);
   return (
     <span className="sched-op-box">
@@ -595,19 +609,19 @@ export default function SchedulesPage({ onNavigate }: SchedulesPageProps) {
 
   const mapSelectedStop = useMemo(() => {
     if (!selectedStop || selectedStop.lat === undefined || selectedStop.lon === undefined) return null;
-    const derivedTypes = new Set<VehicleType>(selectedStopModes);
-    for (const a of arrivalsData?.arrivals || []) {
-      if (a.vehicleType) derivedTypes.add(a.vehicleType);
-    }
-    const modesArr = Array.from(derivedTypes);
+    // Keep the selected stop's OWN mode(s) so nearby bus/rail siblings never corrupt a metro pin
+    const ownModes =
+      selectedStopModes.length > 0
+        ? selectedStopModes
+        : Array.from(new Set((arrivalsData?.arrivals || []).map((a) => a.vehicleType).filter(Boolean)));
     return {
       stopId: selectedStop.stopId,
       stopName: selectedStop.stopName,
       stopCode: selectedStop.stopCode,
       lat: selectedStop.lat,
       lon: selectedStop.lon,
-      vehicleType: modesArr[0] || arrivalsData?.arrivals?.[0]?.vehicleType,
-      vehicleTypes: modesArr,
+      vehicleType: ownModes[0] || arrivalsData?.arrivals?.[0]?.vehicleType,
+      vehicleTypes: ownModes,
       feedId: selectedStop.feedId,
     };
   }, [selectedStop, selectedStopModes, arrivalsData?.arrivals]);
