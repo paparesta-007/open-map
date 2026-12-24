@@ -30,7 +30,9 @@ interface RfiTrainStop {
 
 interface RfiTrainEntry {
   vettore: string;
+  vettoreImg?: string | null;
   categoria: string;
+  categoriaImg?: string | null;
   numero: string;
   destinazione: string;
   orario: string;
@@ -95,15 +97,37 @@ function getInitialStationFromUrl(): { placeId: number | null; arrivals: boolean
   return { placeId, arrivals: arr };
 }
 
-function getOperatorLogo(vettore: string, categoria: string): { src: string; alt: string } | null {
+function getOperatorLogo(
+  vettore: string,
+  categoria: string,
+  rfiVettoreImg?: string | null,
+): { src: string; alt: string; isWide?: boolean } | null {
   const vet = vettore.toUpperCase();
   const cat = categoria.toUpperCase();
-  if (vet.includes('ITALO')) return { src: '/icons/operators/italo.png', alt: 'Italo' };
-  if (vet.includes('TRENORD')) return { src: '/icons/operators/trenord.png', alt: 'Trenord' };
   if (vet.includes('FRECCIAROSSA') || cat === 'FR') {
-    return { src: '/icons/operators/frecciarossa.png', alt: 'Frecciarossa' };
+    return { src: '/icons/rfi/frecciarossa.png', alt: 'Frecciarossa', isWide: true };
   }
-  if (vet.includes('SNCF') || cat === 'TGV') return { src: '/icons/operators/sncf.png', alt: 'SNCF' };
+  if (vet.includes('ITALO')) {
+    return { src: '/icons/rfi/italo.png', alt: 'Italo', isWide: true };
+  }
+  if (vet.includes('TRENORD')) {
+    return { src: '/icons/rfi/trenord.png', alt: 'Trenord', isWide: true };
+  }
+  if (vet.includes('REGIONALE') || (vet.includes('TRENITALIA') && (cat === 'REG' || cat === 'RV'))) {
+    return { src: '/icons/rfi/regionale.jpg', alt: 'Regionale', isWide: true };
+  }
+  if (vet.includes('TPER')) {
+    return { src: '/icons/rfi/trenitalia-colors.png', alt: vettore || 'Tper', isWide: true };
+  }
+  if (vet.includes('SNCF') || cat === 'TGV') {
+    return { src: '/icons/rfi/sncf.png', alt: 'SNCF', isWide: true };
+  }
+  if (rfiVettoreImg) {
+    return { src: rfiVettoreImg, alt: vettore || 'Operatore', isWide: true };
+  }
+  if (vet.includes('TRENITALIA')) {
+    return { src: '/icons/rfi/trenitalia-colors.png', alt: 'Trenitalia', isWide: true };
+  }
   if (vet.includes('OUIGO')) return { src: '/icons/operators/ouigo.png', alt: 'OUIGO' };
   if (vet.includes('LYRIA')) return { src: '/icons/operators/lyria.png', alt: 'TGV Lyria' };
   if (vet.includes('OBB') || vet.includes('ÖBB')) return { src: '/icons/operators/obb.png', alt: 'ÖBB' };
@@ -111,11 +135,6 @@ function getOperatorLogo(vettore: string, categoria: string): { src: string; alt
     return { src: '/icons/operators/sbb.png', alt: 'SBB CFF FFS' };
   }
   if (vet.includes('DB') || vet.includes('DEUTSCHE')) return { src: '/icons/operators/db.png', alt: 'Deutsche Bahn' };
-  if (cat === 'IC' || cat === 'ICN') return { src: '/icons/operators/intercity.png', alt: 'Intercity' };
-  if (vet.includes('TRENITALIA')) return { src: '/icons/operators/trenitalia.png', alt: 'Trenitalia' };
-  if (cat === 'REG' || cat === 'RV' || cat === 'RE') {
-    return { src: '/icons/operators/regionale.png', alt: 'Regionale' };
-  }
   return null;
 }
 
@@ -215,13 +234,15 @@ function parseDelayMinutes(ritardo: string | null): number | null {
 function OperatorEmblem({
   vettore,
   categoria,
+  vettoreImg,
   bgClass,
 }: {
   vettore: string;
   categoria: string;
+  vettoreImg?: string | null;
   bgClass: string;
 }) {
-  const logo = getOperatorLogo(vettore, categoria);
+  const logo = getOperatorLogo(vettore, categoria, vettoreImg);
   const [failed, setFailed] = useState(false);
 
   useEffect(() => {
@@ -230,12 +251,12 @@ function OperatorEmblem({
 
   if (logo && !failed) {
     return (
-      <div className="relative flex h-12 w-12 sm:h-14 sm:w-14 shrink-0 items-center justify-center overflow-hidden rounded-[14px] border border-[#e2e5ec]">
+      <div className="relative flex h-10 w-24 sm:h-11 sm:w-28 shrink-0 items-center justify-center overflow-hidden rounded-[10px]">
         <img
           src={logo.src}
           alt={logo.alt}
           onError={() => setFailed(true)}
-          className="h-full w-full object-cover"
+          className="h-full w-full object-contain"
         />
       </div>
     );
@@ -243,10 +264,10 @@ function OperatorEmblem({
 
   return (
     <div
-      className={`flex h-12 w-12 sm:h-14 sm:w-14 shrink-0 items-center justify-center rounded-[14px] ${bgClass} text-white`}
+      className={`flex h-10 w-10 shrink-0 items-center justify-center rounded-[10px] ${bgClass} text-white`}
       aria-hidden="true"
     >
-      <TrainFront size={24} strokeWidth={2.2} />
+      <TrainFront size={20} strokeWidth={2.2} />
     </div>
   );
 }
@@ -926,10 +947,12 @@ export function StationMonitorPage({ onNavigate }: StationMonitorPageProps) {
             {pagedTrains.length > 0 && (
               <div
                 aria-hidden="true"
-                className="hidden lg:grid lg:grid-cols-[92px_235px_minmax(0,1fr)_170px_92px_36px] items-center gap-5 border-y border-[#111111] px-4 py-3.5 text-[12px] font-bold uppercase tracking-[0.08em] text-[#56585e]"
+                className="hidden lg:grid lg:grid-cols-[84px_124px_76px_78px_minmax(0,1fr)_165px_86px_32px] items-center gap-4 border-y border-[#111111] px-4 py-3.5 text-[12px] font-bold uppercase tracking-[0.08em] text-[#56585e]"
               >
                 <div>Orario</div>
-                <div>Mezzo e treno</div>
+                <div>Vettore</div>
+                <div className="text-center">Categoria</div>
+                <div>Treno</div>
                 <div>{arrivals ? 'Provenienza e fermate' : 'Destinazione e fermate'}</div>
                 <div className="text-right">Stato</div>
                 <div className="text-center">Binario</div>
@@ -937,7 +960,7 @@ export function StationMonitorPage({ onNavigate }: StationMonitorPageProps) {
               </div>
             )}
 
-            {/* Lista treni (righe alternate bianco / azzurro tenue, animazione orizzontale note/fermate) */}
+            {/* Lista treni (righe alternate bianco / azzurro tenue, velocità uniforme ticker) */}
             {pagedTrains.length > 0 && (
               <ul className="divide-y divide-[#e8e8e8] border-b border-[#e8e8e8]">
                 {pagedTrains.map((t, idx) => {
@@ -956,6 +979,13 @@ export function StationMonitorPage({ onNavigate }: StationMonitorPageProps) {
                         : formatStationName(f.stazione),
                     )
                     .join(' · ');
+                  const tickerParts = [
+                    t.note ? t.note : '',
+                    stopsLine ? `${arrivals ? 'Via: ' : 'Ferma a: '}${stopsLine}` : '',
+                  ].filter(Boolean);
+                  const tickerText = tickerParts.join(' · ');
+                  // Velocità costante (~45 px/s indipendentemente dal numero di fermate)
+                  const tickerDurationSec = Math.max(12, Math.round(tickerText.length * 0.24));
 
                   const delayBadge = isCancelled ? (
                     <span className="inline-flex items-center gap-1.5 rounded-[8px] border border-[#fecaca] bg-[#fef2f2] px-2.5 py-1 text-[13px] font-bold text-[#b91c1c]">
@@ -992,6 +1022,20 @@ export function StationMonitorPage({ onNavigate }: StationMonitorPageProps) {
                     </div>
                   );
 
+                  const categoryBadge = t.categoriaImg ? (
+                    <img
+                      src={t.categoriaImg}
+                      alt={t.categoria || cat.label}
+                      className="h-7 w-auto max-w-[68px] object-contain"
+                    />
+                  ) : (
+                    <span
+                      className={`inline-flex shrink-0 items-center rounded-[7px] px-2 py-0.5 text-[12px] font-extrabold tracking-wide ${cat.bg} ${cat.text}`}
+                    >
+                      {cat.label}
+                    </span>
+                  );
+
                   const zebraRow = isCancelled
                     ? 'bg-[#fef2f2]/50'
                     : idx % 2 === 1
@@ -1008,15 +1052,15 @@ export function StationMonitorPage({ onNavigate }: StationMonitorPageProps) {
                         aria-expanded={hasDetails ? isExpanded : undefined}
                         aria-controls={hasDetails ? panelId : undefined}
                         onClick={() => hasDetails && setExpandedKey(isExpanded ? null : rowKey)}
-                        className={`w-full px-3 sm:px-4 py-4.5 text-left focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-[#1959ee] ${
+                        className={`w-full px-3 sm:px-4 py-4 text-left focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-[#1959ee] ${
                           hasDetails ? 'cursor-pointer' : 'cursor-default'
                         }`}
                       >
-                        <div className="flex flex-col gap-3.5 lg:grid lg:grid-cols-[92px_235px_minmax(0,1fr)_170px_92px_36px] lg:items-center lg:gap-5">
+                        <div className="flex flex-col gap-3 lg:grid lg:grid-cols-[84px_124px_76px_78px_minmax(0,1fr)_165px_86px_32px] lg:items-center lg:gap-4">
                           {/* 1. ORARIO (+ stato e binario su mobile) */}
                           <div className="flex items-center justify-between gap-3 lg:block">
                             <time
-                              className="block text-[24px] sm:text-[26px] font-extrabold leading-none tabular-nums tracking-[-0.04em] text-[#111111]"
+                              className="block text-[22px] sm:text-[24px] font-extrabold leading-none tabular-nums tracking-[-0.04em] text-[#111111]"
                               style={{ fontFamily: "'Manrope Variable', sans-serif" }}
                             >
                               {t.orario}
@@ -1029,7 +1073,7 @@ export function StationMonitorPage({ onNavigate }: StationMonitorPageProps) {
                                 aria-label={
                                   t.binario ? `Binario ${t.binario}` : 'Binario non assegnato'
                                 }
-                                className={`inline-flex min-h-[40px] min-w-[64px] flex-col items-center justify-center rounded-[10px] px-2.5 py-1 tabular-nums ${
+                                className={`inline-flex min-h-[38px] min-w-[60px] flex-col items-center justify-center rounded-[10px] px-2.5 py-1 tabular-nums ${
                                   t.binario
                                     ? 'bg-[#111111] text-white'
                                     : 'border border-dashed border-[#8a909e] bg-white text-[#56585e]'
@@ -1045,35 +1089,39 @@ export function StationMonitorPage({ onNavigate }: StationMonitorPageProps) {
                             </div>
                           </div>
 
-                          {/* 2. MEZZO IN RISALTO (Immagine full-bleed + Categoria + Numero + Vettore) */}
-                          <div className="flex items-center gap-3.5 min-w-0">
+                          {/* 2. VETTORE (Logo full-width caricato / fallback RFI) + Mobile Categoria & Treno */}
+                          <div className="flex items-center justify-between gap-3 lg:block">
                             <OperatorEmblem
                               vettore={t.vettore}
                               categoria={t.categoria}
+                              vettoreImg={t.vettoreImg}
                               bgClass={cat.bg}
                             />
-                            <div className="min-w-0">
-                              <div className="flex items-center gap-2">
-                                <span
-                                  className={`inline-flex shrink-0 items-center rounded-[7px] px-2 py-0.5 text-[12px] font-extrabold tracking-wide ${cat.bg} ${cat.text}`}
-                                >
-                                  {cat.label}
-                                </span>
-                                <span className="text-[17px] font-extrabold tabular-nums tracking-[-0.02em] text-[#111111]">
-                                  {t.numero}
-                                </span>
-                              </div>
-                              <div className="mt-0.5 truncate text-[13px] font-medium text-[#56585e]">
-                                {t.vettore ? formatStationName(t.vettore) : cat.fullName}
-                              </div>
+                            <div className="flex items-center gap-2.5 lg:hidden">
+                              {categoryBadge}
+                              <span className="text-[16px] font-extrabold tabular-nums text-[#111111]">
+                                {t.numero}
+                              </span>
                             </div>
                           </div>
 
-                          {/* 3. DESTINAZIONE / PROVENIENZA + CAROUSEL ORIZZONTALE NOTE & FERMATE */}
+                          {/* 3. CATEGORIA DESKTOP (icona RFI ufficiale / badge fallback) */}
+                          <div className="hidden lg:flex lg:items-center lg:justify-center">
+                            {categoryBadge}
+                          </div>
+
+                          {/* 4. NUMERO TRENO DESKTOP */}
+                          <div className="hidden lg:block">
+                            <span className="text-[17px] font-extrabold tabular-nums tracking-[-0.02em] text-[#111111]">
+                              {t.numero}
+                            </span>
+                          </div>
+
+                          {/* 5. DESTINAZIONE / PROVENIENZA + CAROUSEL ORIZZONTALE A VELOCITÀ COSTANTE */}
                           <div className="min-w-0">
                             <div className="flex items-start justify-between gap-2">
                               <span
-                                className={`text-[19px] sm:text-[21px] font-extrabold leading-snug tracking-[-0.03em] ${
+                                className={`text-[19px] sm:text-[20px] font-extrabold leading-snug tracking-[-0.03em] ${
                                   isCancelled ? 'line-through text-[#991b1b]' : 'text-[#111111]'
                                 }`}
                                 style={{ fontFamily: "'Manrope Variable', sans-serif" }}
@@ -1091,44 +1139,21 @@ export function StationMonitorPage({ onNavigate }: StationMonitorPageProps) {
                               )}
                             </div>
 
-                            {hasDetails && (
-                              <div className="station-ticker mt-1.5 w-full">
-                                <div className="station-ticker-track">
-                                  <div className="flex items-center gap-3 whitespace-nowrap text-[13px]">
-                                    {t.note && (
-                                      <span className="inline-flex items-center gap-1.5 rounded-[7px] bg-[#eff5ff] px-2.5 py-0.5 font-semibold text-[#1346c4]">
-                                        <Info size={13} className="shrink-0" aria-hidden="true" />
-                                        {t.note}
-                                      </span>
-                                    )}
-                                    {stopsLine && (
-                                      <span className="text-[#56585e]">
-                                        <strong className="font-semibold text-[#111111]">
-                                          {arrivals ? 'Via: ' : 'Ferma a: '}
-                                        </strong>
-                                        {stopsLine}
-                                      </span>
-                                    )}
-                                  </div>
-                                  <div
+                            {tickerText && (
+                              <div className="station-ticker mt-1 w-full">
+                                <div
+                                  className="station-ticker-track"
+                                  style={{ animationDuration: `${tickerDurationSec}s` }}
+                                >
+                                  <span className="whitespace-nowrap text-[13px] font-medium text-[#56585e]">
+                                    {tickerText}
+                                  </span>
+                                  <span
                                     aria-hidden="true"
-                                    className="station-ticker-dup flex items-center gap-3 whitespace-nowrap text-[13px]"
+                                    className="station-ticker-dup whitespace-nowrap text-[13px] font-medium text-[#56585e]"
                                   >
-                                    {t.note && (
-                                      <span className="inline-flex items-center gap-1.5 rounded-[7px] bg-[#eff5ff] px-2.5 py-0.5 font-semibold text-[#1346c4]">
-                                        <Info size={13} className="shrink-0" />
-                                        {t.note}
-                                      </span>
-                                    )}
-                                    {stopsLine && (
-                                      <span className="text-[#56585e]">
-                                        <strong className="font-semibold text-[#111111]">
-                                          {arrivals ? 'Via: ' : 'Ferma a: '}
-                                        </strong>
-                                        {stopsLine}
-                                      </span>
-                                    )}
-                                  </div>
+                                    {tickerText}
+                                  </span>
                                 </div>
                               </div>
                             )}

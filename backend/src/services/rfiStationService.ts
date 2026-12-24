@@ -12,7 +12,9 @@ export interface RfiTrainStop {
 
 export interface RfiTrainEntry {
   vettore: string;
+  vettoreImg: string | null;
   categoria: string;
+  categoriaImg: string | null;
   numero: string;
   destinazione: string;
   orario: string;
@@ -266,9 +268,8 @@ export class RfiStationService {
       throw new Error(`RFI monitor HTTP ${res.status}`);
     }
 
-    // Strip inline base64 images before DOM parsing to minimize peak RAM
-    const cleanedHtml = (await res.text()).replace(/src=["']data:[^"']*["']/gi, '');
-    const root = parseHtml(cleanedHtml, {
+    const rawHtml = await res.text();
+    const root = parseHtml(rawHtml, {
       lowerCaseTagName: true,
       comment: false,
       blockTextElements: { script: false, style: false, noscript: false },
@@ -322,13 +323,22 @@ export class RfiStationService {
       const lampCell = pickCell(row, ['#RExLampeggio', 'td[headers="HInArrivo"]', 'td.ExLampeggio_classtd']);
       const detCell = pickCell(row, ['#RDettagli', 'td[headers="HDettagli"]', 'td.Dettagli_classtd']);
 
-      const vettore =
-        cleanText(vettoreCell?.querySelector('img')?.getAttribute('alt')) ||
-        cleanText(vettoreCell?.text);
-      const catAlt =
-        cleanText(catCell?.querySelector('img')?.getAttribute('alt')) ||
-        cleanText(catCell?.text);
+      const normalizeImgSrc = (src: string | undefined): string | null => {
+        if (!src) return null;
+        const s = src.trim();
+        if (!s) return null;
+        if (s.startsWith('data:image/') || s.startsWith('http://') || s.startsWith('https://')) return s;
+        if (s.startsWith('/')) return `https://iechub.rfi.it${s}`;
+        return null;
+      };
+
+      const vettoreImgEl = vettoreCell?.querySelector('img');
+      const catImgEl = catCell?.querySelector('img');
+      const vettore = cleanText(vettoreImgEl?.getAttribute('alt')) || cleanText(vettoreCell?.text);
+      const vettoreImg = normalizeImgSrc(vettoreImgEl?.getAttribute('src'));
+      const catAlt = cleanText(catImgEl?.getAttribute('alt')) || cleanText(catCell?.text);
       const categoria = catAlt.replace(/^Categoria\s+/i, '').trim();
+      const categoriaImg = normalizeImgSrc(catImgEl?.getAttribute('src'));
       const numero = cleanText(trenoCell?.text) || cleanText(row.getAttribute('id'));
       const destinazione = cleanText(stazioneCell?.text);
       const orario = cleanText(orarioCell?.text);
@@ -371,7 +381,9 @@ export class RfiStationService {
 
       trains.push({
         vettore,
+        vettoreImg,
         categoria,
+        categoriaImg,
         numero,
         destinazione,
         orario,
