@@ -102,10 +102,19 @@ function resolveStopIconId(
   return `stop:${valid ? vehicleType : 'bus'}`;
 }
 
-function cleanBadgeLine(raw?: string, vType?: VehicleType): string {
+function cleanBadgeLine(raw?: string, vType?: VehicleType, source?: string): string {
   const trimmed = (raw || '').trim();
+  if (vType === 'metro') {
+    if (!trimmed || /^metro$/i.test(trimmed)) {
+      if ((source || '').toLowerCase().includes('torino') || (source || '').toLowerCase().includes('gtt')) {
+        return 'M1';
+      }
+      return 'M';
+    }
+    const mMatch = trimmed.match(/\b(M\d+[A-Z]?)\b/i);
+    if (mMatch) return mMatch[1].toUpperCase();
+  }
   if (!trimmed) {
-    if (vType === 'metro') return 'M';
     if (vType === 'tram') return 'T';
     if (vType === 'train') return 'R';
     return 'B';
@@ -397,8 +406,12 @@ export default function SchedulesMap({
           source: v.source,
         });
 
-        const badgeColor = op?.roadmapColor || FALLBACK_TYPE_COLORS[vt] || '#2563EB';
-        const badgeFgColor = op?.roadmapTextColor || getContrastTextColor(badgeColor);
+        const badgeColor =
+          vt === 'metro'
+            ? '#E30613'
+            : op?.roadmapColor || FALLBACK_TYPE_COLORS[vt] || '#2563EB';
+        const badgeFgColor =
+          vt === 'metro' ? '#FFFFFF' : op?.roadmapTextColor || getContrastTextColor(badgeColor);
 
         if (is3d && supports3dExtrusionModel(vt)) {
           extrusions.push(
@@ -434,7 +447,7 @@ export default function SchedulesMap({
         const useOpMedallion = Boolean(op && (op.isRailOrCoach || vt === 'train' || vt === 'ship'));
         const mode = useOpMedallion ? 'circle' : 'badge';
         const spriteId = useOpMedallion && op ? ensureOperatorSprite(map, op.key) : '';
-        const badgeText = cleanBadgeLine(v.line, vt);
+        const badgeText = cleanBadgeLine(v.line, vt, v.source);
         const badgeRadius = isHi ? 12.8 : 10.2;
         const badgeTextSize = badgeText.length >= 4 ? (isHi ? 8.5 : 7.5) : isHi ? 10.0 : 8.8;
 
@@ -555,7 +568,12 @@ export default function SchedulesMap({
         id: VEHICLES_OP_LABELS_ID,
         type: 'symbol',
         source: VEHICLES_SOURCE_ID,
-        filter: ['all', ['==', ['get', 'mode'], 'circle'], ['!=', ['get', 'opLabel'], '']],
+        filter: [
+          'all',
+          ['==', ['get', 'mode'], 'circle'],
+          ['==', ['get', 'isSelected'], 1],
+          ['!=', ['get', 'opLabel'], ''],
+        ],
         layout: {
           'text-field': ['get', 'opLabel'],
           'text-font': ['Noto Sans Bold'],

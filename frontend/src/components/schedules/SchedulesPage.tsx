@@ -245,11 +245,11 @@ export default function SchedulesPage({ onNavigate }: SchedulesPageProps) {
             id: v.id,
             lat: v.lat,
             lon: v.lon,
-            line: v.callsign || undefined,
+            line: v.callsign || v.meta?.line || undefined,
             speedKmh,
             heading: typeof v.heading === 'number' ? v.heading : undefined,
             vehicleType: v.type || undefined,
-            operator: v.operator || undefined,
+            operator: v.meta?.operator || v.operator || undefined,
             source: v.source || undefined,
           });
         }
@@ -393,11 +393,11 @@ export default function SchedulesPage({ onNavigate }: SchedulesPageProps) {
               id: v.id || id,
               lat: v.lat,
               lon: v.lon,
-              line: v.callsign || undefined,
+              line: v.callsign || v.meta?.line || undefined,
               speedKmh,
               heading: typeof v.heading === 'number' ? v.heading : undefined,
               vehicleType: v.type || undefined,
-              operator: v.operator || undefined,
+              operator: v.meta?.operator || v.operator || undefined,
               source: v.source || undefined,
             });
           } catch {
