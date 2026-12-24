@@ -49,6 +49,8 @@ interface SchedulesMapProps {
   activeStopFilterId: string; // 'ALL' or specific stopId
   onSelectPlatform: (stopId: string) => void;
   onSelectMapStop: (pin: MapStopPin) => void;
+  onClearSelection?: () => void;
+  onViewportChange?: (bbox: { minLat: number; maxLat: number; minLon: number; maxLon: number }) => void;
   lineShapes: StopLineShape[];
   vehicles: LiveApproachingVehicle[];
   highlightedVehicleId: string | null;
@@ -101,6 +103,8 @@ export default function SchedulesMap({
   activeStopFilterId,
   onSelectPlatform,
   onSelectMapStop,
+  onClearSelection,
+  onViewportChange,
   lineShapes,
   vehicles,
   highlightedVehicleId,
@@ -112,6 +116,10 @@ export default function SchedulesMap({
   onSelectPlatformRef.current = onSelectPlatform;
   const onSelectMapStopRef = useRef(onSelectMapStop);
   onSelectMapStopRef.current = onSelectMapStop;
+  const onClearSelectionRef = useRef(onClearSelection);
+  onClearSelectionRef.current = onClearSelection;
+  const onViewportChangeRef = useRef(onViewportChange);
+  onViewportChangeRef.current = onViewportChange;
 
   // Refs used by one-shot focus effects so live polling NEVER snaps the user's camera back
   const vehiclesRef = useRef(vehicles);
@@ -280,16 +288,42 @@ export default function SchedulesMap({
     };
 
     let moveTimer: number | null = null;
+    const emitViewport = () => {
+      const b = map.getBounds();
+      onViewportChangeRef.current?.({
+        minLat: b.getSouth(),
+        maxLat: b.getNorth(),
+        minLon: b.getWest(),
+        maxLon: b.getEast(),
+      });
+    };
     const scheduleStops = () => {
+      emitViewport();
       if (moveTimer !== null) window.clearTimeout(moveTimer);
       moveTimer = window.setTimeout(loadViewportStops, 240);
     };
 
     map.on('load', () => {
       ensureStaticMapSprites(map);
+      emitViewport();
       loadViewportStops();
     });
     map.on('moveend', scheduleStops);
+    map.on('click', (e) => {
+      const interactiveLayers = [
+        STOPS_ICONS_LAYER_ID,
+        VIEWPORT_STOPS_ICONS_ID,
+        VEHICLES_BADGE_CIRCLES_ID,
+        VEHICLES_OP_CIRCLES_ID,
+      ].filter((id) => Boolean(map.getLayer(id)));
+      const hits =
+        interactiveLayers.length > 0
+          ? map.queryRenderedFeatures(e.point, { layers: interactiveLayers })
+          : [];
+      if (hits.length === 0) {
+        onClearSelectionRef.current?.();
+      }
+    });
     mapRef.current = map;
 
     return () => {

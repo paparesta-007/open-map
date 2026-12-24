@@ -13,10 +13,11 @@ import {
   TramFront,
   X,
 } from 'lucide-react';
-import { API_HTTP_BASE, lookupNearbyStop, useStopArrivals } from '../../hooks/useStopArrivals';
+import { API_HTTP_BASE, fetchLineShape, lookupNearbyStop, useStopArrivals } from '../../hooks/useStopArrivals';
+import { cleanVehicleBadgeText } from '../../utils/mapMarkerTheme';
 import { resolveTripLegVisual } from '../../../../shared/utils/operatorLogos';
 import { buildMapUrl } from '../../utils/urlRouting';
-import type { MapStopPin, StopSelection, UnifiedSearchResponse, VehicleType } from '../../types';
+import type { MapStopPin, StopLineShape, StopSelection, UnifiedSearchResponse, VehicleType } from '../../types';
 import type { LiveApproachingVehicle } from './SchedulesMap';
 import './schedules.css';
 
@@ -171,6 +172,13 @@ export default function SchedulesPage({ onNavigate }: SchedulesPageProps) {
   const [platformFilter, setPlatformFilter] = useState<string>('ALL'); // 'ALL' or stopId
   const [lineFilter, setLineFilter] = useState<string>('ALL');
   const [cityLineFilter, setCityLineFilter] = useState<string | null>(null);
+  const [cityLineShapes, setCityLineShapes] = useState<StopLineShape[]>([]);
+  const [viewportBbox, setViewportBbox] = useState<{
+    minLat: number;
+    maxLat: number;
+    minLon: number;
+    maxLon: number;
+  } | null>(null);
   const [highlightedVehicleId, setHighlightedVehicleId] = useState<string | null>(null);
   const [focusVehicleTs, setFocusVehicleTs] = useState<number>(0);
   const [cityVehicles, setCityVehicles] = useState<LiveApproachingVehicle[]>([]);
@@ -227,17 +235,22 @@ export default function SchedulesPage({ onNavigate }: SchedulesPageProps) {
     return () => ac.abort();
   }, [city.lat, city.lon]);
 
-  // Poll ALL live vehicles in the chosen city by default (filtered once user picks a stop or line)
+  // Poll ALL live vehicles in the real map viewport (falls back to chosen city bbox)
+  // so panning/searching any city always shows live vehicles unless explicitly filtered
   useEffect(() => {
     let cancelled = false;
-    const padLat = 0.05;
-    const padLon = 0.075;
+    const activeBbox = viewportBbox ?? {
+      minLat: city.lat - 0.055,
+      maxLat: city.lat + 0.055,
+      minLon: city.lon - 0.08,
+      maxLon: city.lon + 0.08,
+    };
     const sp = new URLSearchParams({
-      minLat: String(city.lat - padLat),
-      maxLat: String(city.lat + padLat),
-      minLon: String(city.lon - padLon),
-      maxLon: String(city.lon + padLon),
-      limit: '180',
+      minLat: activeBbox.minLat.toFixed(4),
+      maxLat: activeBbox.maxLat.toFixed(4),
+      minLon: activeBbox.minLon.toFixed(4),
+      maxLon: activeBbox.maxLon.toFixed(4),
+      limit: '220',
     });
 
     const pollCity = async () => {
@@ -282,7 +295,51 @@ export default function SchedulesPage({ onNavigate }: SchedulesPageProps) {
       cancelled = true;
       window.clearInterval(timer);
     };
-  }, [city.lat, city.lon]);
+  }, [
+    city.lat,
+    city.lon,
+    viewportBbox?.minLat,
+    viewportBbox?.maxLat,
+    viewportBbox?.minLon,
+    viewportBbox?.maxLon,
+  ]);
+
+  // Fetch route polyline whenever user filters a specific line (e.g. "Linea 9")
+  useEffect(() => {
+    if (!cityLineFilter) {
+      setCityLineShapes([]);
+      return;
+    }
+    const target = cityLineFilter.trim().toLowerCase();
+    const match = cityVehicles.find(
+      (v) => cleanVehicleBadgeText(v.line, v.vehicleType, v.source).toLowerCase() === target,
+    );
+    const feedId = match?.source;
+    if (!feedId) {
+      setCityLineShapes([]);
+      return;
+    }
+    let cancelled = false;
+    void fetchLineShape(feedId, cityLineFilter).then((shape) => {
+      if (cancelled) return;
+      if (Array.isArray(shape) && shape.length >= 2) {
+        setCityLineShapes([
+          {
+            line: cityLineFilter,
+            feedId,
+            vehicleType: match?.vehicleType || 'bus',
+            shape,
+            vehicleIds: [],
+          },
+        ]);
+      } else {
+        setCityLineShapes([]);
+      }
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [cityLineFilter, cityVehicles]);
 
   // Close dropdown on outside click
   useEffect(() => {
@@ -514,13 +571,13 @@ export default function SchedulesPage({ onNavigate }: SchedulesPageProps) {
     });
   }, [arrivalsData?.arrivals, platformFilter, lineFilter]);
 
-  // Matching live city lines when user types a line code (even 1 char like "9" or "4")
+  // Matching live city lines when user types a line code (normalized via cleanVehicleBadgeText)
   const matchingCityLines = useMemo(() => {
     const q = query.trim().toLowerCase();
     if (!q || q.length > 6) return [];
     const counts = new Map<string, number>();
     for (const v of cityVehicles) {
-      const ln = (v.line || '').trim();
+      const ln = cleanVehicleBadgeText(v.line, v.vehicleType, v.source);
       if (!ln) continue;
       const low = ln.toLowerCase();
       if (low === q || low.startsWith(q)) {
@@ -533,36 +590,28 @@ export default function SchedulesPage({ onNavigate }: SchedulesPageProps) {
   }, [query, cityVehicles]);
 
   // Vehicles shown on the map:
-  // - By default (no stop selected): ALL live vehicles in the city (or filtered by cityLineFilter)
-  // - When a stop is selected: live vehicles serving that stop/lines (filtered by lineFilter if active)
+  // - By default: ALWAYS show all live vehicles in the viewport
+  // - Only filter when a line filter is explicitly selected
   const displayedVehicles = useMemo(() => {
+    const matchesLine = (v: LiveApproachingVehicle, targetLow: string) =>
+      cleanVehicleBadgeText(v.line, v.vehicleType, v.source).toLowerCase() === targetLow;
+
     if (!selectedStop) {
       if (!cityLineFilter) return cityVehicles;
-      const target = cityLineFilter.toLowerCase();
-      return cityVehicles.filter((v) => (v.line || '').trim().toLowerCase() === target);
+      return cityVehicles.filter((v) => matchesLine(v, cityLineFilter.trim().toLowerCase()));
     }
 
     const byId = new Map<string, LiveApproachingVehicle>();
+    for (const v of cityVehicles) byId.set(v.id, v);
     for (const v of stopLiveVehicles) byId.set(v.id, v);
-
-    const stopLineSet = new Set<string>();
-    for (const a of arrivalsData?.arrivals || []) {
-      if (platformFilter !== 'ALL' && a.stopId && a.stopId !== platformFilter) continue;
-      if (a.line) stopLineSet.add(a.line.trim().toLowerCase());
-    }
-    for (const v of cityVehicles) {
-      if (byId.has(v.id)) continue;
-      const ln = (v.line || '').trim().toLowerCase();
-      if (ln && stopLineSet.has(ln)) byId.set(v.id, v);
-    }
 
     const merged = Array.from(byId.values());
     if (lineFilter !== 'ALL') {
-      const target = lineFilter.trim().toLowerCase();
-      return merged.filter((v) => (v.line || '').trim().toLowerCase() === target);
+      const target = cleanVehicleBadgeText(lineFilter).toLowerCase();
+      return merged.filter((v) => matchesLine(v, target));
     }
     return merged;
-  }, [selectedStop, cityLineFilter, cityVehicles, stopLiveVehicles, arrivalsData?.arrivals, platformFilter, lineFilter]);
+  }, [selectedStop, cityLineFilter, cityVehicles, stopLiveVehicles, lineFilter]);
 
   // Locate & highlight a vehicle on the map when clicking an arrival row on the left
   const focusArrivalVehicle = useCallback(
@@ -798,6 +847,8 @@ export default function SchedulesPage({ onNavigate }: SchedulesPageProps) {
                 setPlatformFilter('ALL');
                 setLineFilter('ALL');
                 setCityLineFilter(null);
+                setCityLineShapes([]);
+                setViewportBbox(null);
                 setStopLiveVehicles([]);
                 setHighlightedVehicleId(null);
               }}
@@ -1198,7 +1249,16 @@ export default function SchedulesPage({ onNavigate }: SchedulesPageProps) {
                   setLineFilter('ALL');
                 }}
                 onSelectMapStop={selectStop}
-                lineShapes={arrivalsData?.lineShapes || []}
+                onClearSelection={() => {
+                  setSelectedStop(null);
+                  setCityLineFilter(null);
+                  setCityLineShapes([]);
+                  setPlatformFilter('ALL');
+                  setLineFilter('ALL');
+                  setHighlightedVehicleId(null);
+                }}
+                onViewportChange={setViewportBbox}
+                lineShapes={selectedStop ? arrivalsData?.lineShapes || [] : cityLineShapes}
                 vehicles={displayedVehicles}
                 highlightedVehicleId={highlightedVehicleId}
                 focusVehicleTs={focusVehicleTs}
