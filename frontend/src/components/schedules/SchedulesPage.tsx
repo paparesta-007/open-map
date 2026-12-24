@@ -104,6 +104,8 @@ export default function SchedulesPage({ onNavigate }: SchedulesPageProps) {
   const [activeIdx, setActiveIdx] = useState(-1);
 
   const [selectedStop, setSelectedStop] = useState<StopSelection | null>(null);
+  const [cityStops, setCityStops] = useState<MapStopPin[]>([]);
+  const [cityStopsLoading, setCityStopsLoading] = useState(false);
   const [platformFilter, setPlatformFilter] = useState<string>('ALL'); // 'ALL' or stopId
   const [lineFilter, setLineFilter] = useState<string>('ALL');
   const [highlightedVehicleId, setHighlightedVehicleId] = useState<string | null>(null);
@@ -116,6 +118,49 @@ export default function SchedulesPage({ onNavigate }: SchedulesPageProps) {
 
   const { data: arrivalsData, loading: arrivalsLoading } = useStopArrivals(selectedStop, true);
 
+  // Load popular/nearby stops for the chosen city right away so the page is never empty
+  useEffect(() => {
+    const ac = new AbortController();
+    setCityStopsLoading(true);
+    const padLat = 0.014;
+    const padLon = 0.02;
+    const sp = new URLSearchParams({
+      minLat: String(city.lat - padLat),
+      maxLat: String(city.lat + padLat),
+      minLon: String(city.lon - padLon),
+      maxLon: String(city.lon + padLon),
+    });
+    fetch(`${API_HTTP_BASE}/api/stops/bbox?${sp.toString()}`, { signal: ac.signal })
+      .then((r) => (r.ok ? (r.json() as Promise<{ stops?: MapStopPin[] }>) : Promise.reject()))
+      .then((json) => {
+        const raw = json.stops || [];
+        // Prefer unique stop names closer to the city center
+        const seenNames = new Set<string>();
+        const sorted = [...raw].sort((a, b) => {
+          const da = Math.hypot(a.lat - city.lat, a.lon - city.lon);
+          const db = Math.hypot(b.lat - city.lat, b.lon - city.lon);
+          return da - db;
+        });
+        const unique: MapStopPin[] = [];
+        for (const st of sorted) {
+          const key = (st.stopName || '').trim().toLowerCase();
+          if (!key || seenNames.has(key)) continue;
+          seenNames.add(key);
+          unique.push(st);
+          if (unique.length >= 12) break;
+        }
+        setCityStops(unique);
+        setCityStopsLoading(false);
+      })
+      .catch((err) => {
+        if (err?.name !== 'AbortError') {
+          setCityStops([]);
+          setCityStopsLoading(false);
+        }
+      });
+    return () => ac.abort();
+  }, [city.lat, city.lon]);
+
   // Close dropdown on outside click
   useEffect(() => {
     const onDown = (e: PointerEvent) => {
@@ -127,12 +172,12 @@ export default function SchedulesPage({ onNavigate }: SchedulesPageProps) {
     return () => window.removeEventListener('pointerdown', onDown);
   }, []);
 
-  // Autocomplete stops scoped to selected city
+  // Autocomplete stops scoped to selected city (uses fast /api/stops/search)
   useEffect(() => {
     if (!dropdownOpen) return;
     const raw = query.trim();
     if (raw.length < 1) {
-      setResults([]);
+      setResults(cityStops.slice(0, 8));
       setSearching(false);
       return;
     }
@@ -146,14 +191,25 @@ export default function SchedulesPage({ onNavigate }: SchedulesPageProps) {
         q: raw,
         lat: String(city.lat),
         lon: String(city.lon),
-        limit: '10',
       });
-      fetch(`${API_HTTP_BASE}/api/search?${sp.toString()}`, { signal: ac.signal })
-        .then((r) => (r.ok ? (r.json() as Promise<UnifiedSearchResponse>) : Promise.reject()))
+      fetch(`${API_HTTP_BASE}/api/stops/search?${sp.toString()}`, { signal: ac.signal })
+        .then((r) => (r.ok ? (r.json() as Promise<{ stops?: MapStopPin[] }>) : Promise.reject()))
         .then((json) => {
-          setResults(json.stops || []);
-          setActiveIdx(-1);
-          setSearching(false);
+          const found = json.stops || [];
+          if (found.length > 0 || raw.length < 2) {
+            setResults(found);
+            setActiveIdx(-1);
+            setSearching(false);
+            return;
+          }
+          // Fallback to /api/search if /api/stops/search returned empty
+          return fetch(`${API_HTTP_BASE}/api/search?${sp.toString()}&limit=10`, { signal: ac.signal })
+            .then((r) => (r.ok ? (r.json() as Promise<UnifiedSearchResponse>) : Promise.reject()))
+            .then((u) => {
+              setResults(u.stops || []);
+              setActiveIdx(-1);
+              setSearching(false);
+            });
         })
         .catch((err) => {
           if (err?.name !== 'AbortError') {
@@ -164,7 +220,7 @@ export default function SchedulesPage({ onNavigate }: SchedulesPageProps) {
     }, 180);
 
     return () => window.clearTimeout(timer);
-  }, [query, city.lat, city.lon, dropdownOpen]);
+  }, [query, city.lat, city.lon, dropdownOpen, cityStops]);
 
   // Poll live approaching vehicles for the current arrivals board
   useEffect(() => {
@@ -597,15 +653,60 @@ export default function SchedulesPage({ onNavigate }: SchedulesPageProps) {
         <div className="sched-split">
           <section className="sched-board" aria-live="polite">
             {!selectedStop ? (
-              <div className="sched-empty">
-                <MapPin size={28} className="mx-auto mb-3 text-[#1959ee]" />
-                <div className="font-semibold text-[#111111] text-[15px] mb-1">
-                  Seleziona una fermata a {city.name}
+              <div>
+                <div className="sched-board-head">
+                  <div className="min-w-0">
+                    <h2>Fermate principali · {city.name}</h2>
+                    <div className="sched-board-sub">
+                      <span>Scegli una fermata per vedere orari e mezzi live</span>
+                    </div>
+                  </div>
                 </div>
-                <p className="m-0">
-                  Digita il nome o il codice della fermata qui sopra, oppure premi &ldquo;Vicino a
-                  me&rdquo;.
-                </p>
+                {cityStopsLoading ? (
+                  <div className="sched-empty">
+                    <RefreshCw size={20} className="mx-auto mb-2 animate-spin text-[#1959ee]" />
+                    Caricamento fermate di {city.name}…
+                  </div>
+                ) : cityStops.length === 0 ? (
+                  <div className="sched-empty">
+                    <MapPin size={28} className="mx-auto mb-3 text-[#1959ee]" />
+                    <div className="font-semibold text-[#111111] text-[15px] mb-1">
+                      Cerca una fermata a {city.name}
+                    </div>
+                    <p className="m-0">
+                      Digita almeno 2 lettere qui sopra, oppure premi &ldquo;Vicino a me&rdquo;.
+                    </p>
+                  </div>
+                ) : (
+                  <ul className="sched-list">
+                    {cityStops.map((st) => {
+                      const Icon = getStopIcon(st.vehicleType);
+                      return (
+                        <li
+                          key={`${st.feedId}-${st.stopId}`}
+                          className="sched-row"
+                          onClick={() => selectStop(st)}
+                        >
+                          <span className="sched-op-box">
+                            <Icon size={16} className="text-[#1959ee]" />
+                          </span>
+                          <div className="sched-row-main">
+                            <div className="sched-row-dest">{st.stopName}</div>
+                            <div className="sched-row-meta">
+                              {st.stopCode && <span>Cod. {st.stopCode}</span>}
+                              {st.twinCount && st.twinCount > 1 && (
+                                <span>{st.twinCount} banchine</span>
+                              )}
+                            </div>
+                          </div>
+                          <span className="text-[12.5px] font-semibold text-[#1959ee] shrink-0">
+                            Vedi orari →
+                          </span>
+                        </li>
+                      );
+                    })}
+                  </ul>
+                )}
               </div>
             ) : (
               <>
