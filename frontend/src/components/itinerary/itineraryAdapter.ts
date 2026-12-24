@@ -1,4 +1,5 @@
 import type { TripLeg, TripOption } from '../../types';
+import { resolveTripLegVisual } from '../../../../shared/utils/operatorLogos';
 
 export type ItineraryVisualMode =
   | 'express'
@@ -30,15 +31,22 @@ export interface EntrancePoint {
   lat: number;
   lon: number;
   name: string;
-  kind: 'entry' | 'exit';
+  kind: 'entry' | 'exit' | 'stop';
   mode: ItineraryVisualMode;
   platform?: string;
+  terminus?: string;
 }
 
 export interface NormalizedLeg {
   index: number;
   visualMode: ItineraryVisualMode;
   rawMode: TripLeg['mode'];
+  brandColor: string;
+  brandTextColor: string;
+  operatorLogoUrl?: string;
+  operatorLabel: string;
+  entranceKind?: 'station' | 'metro' | 'stop';
+  bearingDeg?: number;
   fromName: string;
   toName: string;
   fromLat: number;
@@ -297,10 +305,70 @@ export function normalizeTripOptions(options: TripOption[]): NormalizedOption[] 
         durationSec: st.durationSec,
       }));
 
+      // Resolve real operator logo & brand colors from shared catalog
+      const legVisual = resolveTripLegVisual({
+        mode: leg.mode,
+        vehicleType: leg.vehicleType,
+        operator: leg.operator,
+        line: leg.line,
+        source: leg.source,
+        fromLat: leg.fromLat,
+        fromLon: leg.fromLon,
+      });
+
+      const isWalk = visualMode === 'walk';
+      const isCar = visualMode === 'car';
+      const isBike = visualMode === 'bike' && leg.mode !== 'micromobility';
+      const brandColor = isWalk
+        ? '#eef0f4'
+        : isCar
+          ? '#334155'
+          : isBike
+            ? '#15803d'
+            : legVisual.lineBg || MODE_META[visualMode].color;
+      const brandTextColor = isWalk
+        ? '#525866'
+        : isCar || isBike
+          ? '#ffffff'
+          : legVisual.lineFg || '#ffffff';
+
+      const isRailOrMetro =
+        visualMode === 'express' ||
+        visualMode === 'intercity' ||
+        visualMode === 'regional' ||
+        visualMode === 'metro';
+      const entranceKind: NormalizedLeg['entranceKind'] =
+        visualMode === 'metro'
+          ? 'metro'
+          : isRailOrMetro
+            ? 'station'
+            : visualMode === 'tram' || visualMode === 'bus'
+              ? 'stop'
+              : undefined;
+
+      // Compute initial bearing from shape to hint stop direction
+      let bearingDeg: number | undefined;
+      if (shape.length >= 2) {
+        const [lat1, lon1] = shape[0];
+        const nextPt = shape.find(([la, lo]) => Math.hypot(la - lat1, lo - lon1) > 0.0001) ?? shape[1];
+        const dLon = ((nextPt[1] - lon1) * Math.PI) / 180;
+        const rLat1 = (lat1 * Math.PI) / 180;
+        const rLat2 = (nextPt[0] * Math.PI) / 180;
+        const y = Math.sin(dLon) * Math.cos(rLat2);
+        const x = Math.cos(rLat1) * Math.sin(rLat2) - Math.sin(rLat1) * Math.cos(rLat2) * Math.cos(dLon);
+        bearingDeg = ((Math.atan2(y, x) * 180) / Math.PI + 360) % 360;
+      }
+
       return {
         index: idx,
         visualMode,
         rawMode: leg.mode,
+        brandColor,
+        brandTextColor,
+        operatorLogoUrl: legVisual.logo?.iconUrl,
+        operatorLabel: legVisual.logo?.label || leg.operator || (isTransitVisualMode(visualMode) ? 'Trasporto pubblico' : ''),
+        entranceKind,
+        bearingDeg,
         fromName: leg.fromName,
         toName: leg.toName,
         fromLat: leg.fromLat,
@@ -314,8 +382,10 @@ export function normalizeTripOptions(options: TripOption[]): NormalizedOption[] 
         distanceMeters: leg.distanceMeters || 0,
         departureMs: legDepMs,
         arrivalMs: legArrMs,
-        code: leg.line || MODE_META[visualMode].name,
-        operator: leg.operator || (isTransitVisualMode(visualMode) ? 'Trasporto pubblico' : ''),
+        code: isTransitVisualMode(visualMode)
+          ? legVisual.lineCode || leg.line || MODE_META[visualMode].name
+          : MODE_META[visualMode].name,
+        operator: legVisual.logo?.label || leg.operator || (isTransitVisualMode(visualMode) ? 'Trasporto pubblico' : ''),
         terminus: leg.headsign || leg.toName,
         platform: buildPlatformText(leg, visualMode),
         status: buildLiveStatusText(leg),
@@ -333,11 +403,35 @@ export function normalizeTripOptions(options: TripOption[]): NormalizedOption[] 
 
     const totalMinutes = Math.max(rawTotalMin, cursorMin, 1);
 
-    // Derive station entrance / exit access markers for every walk <-> transit transition
+    // Derive accurate access points:
+    // - 'entry' / 'exit' ONLY for train & metro stations
+    // - 'stop' for street tram & bus stops (never labeled as station entrances)
     const entrancePoints: EntrancePoint[] = [];
     for (let i = 0; i < legs.length; i++) {
       const leg = legs[i];
       if (!isTransitVisualMode(leg.visualMode)) continue;
+
+      const isStationMode =
+        leg.visualMode === 'express' ||
+        leg.visualMode === 'intercity' ||
+        leg.visualMode === 'regional' ||
+        leg.visualMode === 'metro';
+      const isStreetMode = leg.visualMode === 'tram' || leg.visualMode === 'bus';
+
+      if (isStreetMode) {
+        entrancePoints.push({
+          id: `${opt.id}-stop-${i}`,
+          lat: leg.fromLat,
+          lon: leg.fromLon,
+          name: leg.fromName,
+          kind: 'stop',
+          mode: leg.visualMode,
+          terminus: leg.terminus,
+        });
+        continue;
+      }
+
+      if (!isStationMode) continue;
 
       const prev = legs[i - 1];
       const next = legs[i + 1];
@@ -442,21 +536,25 @@ export function buildDynamicAdvice(params: {
   const remainingOnLeg = Math.max(0, Math.round(currentLeg.end - elapsedMin));
 
   if (nextLeg) {
+    if (nextLeg.visualMode === 'walk') {
+      const walkDist = formatDistance(nextLeg.distanceMeters);
+      return `A ${currentLeg.toName} scendi e cammina${walkDist ? ` per ${walkDist}` : ''} verso ${nextLeg.toName}.`;
+    }
     const nextDep = formatClockOffset(option.departureMs, nextLeg.start);
     const modeHint =
       nextLeg.visualMode === 'bus'
-        ? 'Cerca lo stallo del pullman'
-        : nextLeg.visualMode === 'metro'
-          ? 'Segui l’ingresso metro sulla mappa'
-          : nextLeg.visualMode === 'walk'
-            ? 'Esci dalla stazione e prosegui a piedi'
-            : 'Controlla il binario sul tabellone';
-    const waitText = nextLeg.wait > 0 ? `${nextLeg.wait} min di cambio` : 'cambio diretto';
+        ? `Cerca la fermata del bus ${nextLeg.code} direzione ${nextLeg.terminus}`
+        : nextLeg.visualMode === 'tram'
+          ? `Raggiungi la banchina del tram ${nextLeg.code} direzione ${nextLeg.terminus}`
+          : nextLeg.visualMode === 'metro'
+            ? `Segui l’ingresso metro direzione ${nextLeg.terminus}`
+            : `Controlla il binario per ${nextLeg.code} sul tabellone`;
+    const waitText = nextLeg.wait > 0 ? `${nextLeg.wait} min di cambio` : 'cambio a piedi';
     const delayWarn =
       currentLeg.delaySec >= 120
         ? ` Ritardo attuale +${Math.round(currentLeg.delaySec / 60)} min su questa tratta: verifica la coincidenza.`
         : '';
-    return `A ${currentLeg.toName} avrai ${waitText}. ${modeHint} prima delle ${nextDep}.${delayWarn}`;
+    return `A ${currentLeg.toName}: ${waitText}. ${modeHint} prima delle ${nextDep}.${delayWarn}`;
   }
 
   if (remainingOnLeg <= 5 && isTransitVisualMode(currentLeg.visualMode)) {

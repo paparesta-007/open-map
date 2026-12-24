@@ -420,8 +420,8 @@ export default function ItineraryPage({ onNavigate }: ItineraryPageProps) {
   };
 
   const showStep = (t: number) => {
+    // Update active step & map position in place without disorienting scroll jumps
     jump(t);
-    detailRef.current?.scrollIntoView({ block: 'start', behavior: 'smooth' });
   };
 
   const chooseOption = (idx: number) => {
@@ -966,18 +966,21 @@ export default function ItineraryPage({ onNavigate }: ItineraryPageProps) {
                     <div className="segments">
                       {opt.legs.map((leg, j) => {
                         const Icon = getModeIcon(leg.visualMode);
+                        const isWalk = leg.visualMode === 'walk';
                         return (
                           <div
-                            className="segment"
+                            className={`segment ${isWalk ? 'is-walk' : 'is-transit'}`}
                             key={j}
                             style={{
-                              background: MODE_META[leg.visualMode].color,
-                              flexGrow: leg.minutes,
+                              background: leg.brandColor || MODE_META[leg.visualMode].color,
+                              color: leg.brandTextColor || '#ffffff',
+                              flexGrow: isWalk ? 0 : Math.max(1, leg.minutes),
+                              flexShrink: isWalk ? 0 : 1,
                             }}
+                            title={isWalk ? `A piedi · ${leg.minutes} min` : `${leg.code} · ${leg.minutes} min`}
                           >
-                            <Icon size={15} />
-                            {leg.minutes / opt.totalMinutes > 0.28 &&
-                              (leg.code || MODE_META[leg.visualMode].name)}
+                            <Icon size={isWalk ? 13 : 14} />
+                            {!isWalk && <span>{leg.code || MODE_META[leg.visualMode].name}</span>}
                           </div>
                         );
                       })}
@@ -1101,11 +1104,16 @@ export default function ItineraryPage({ onNavigate }: ItineraryPageProps) {
               <ol className="trip-steps">
                 {selected.legs.map((leg, i) => {
                   const Icon = getModeIcon(leg.visualMode);
+                  const isWalk = leg.visualMode === 'walk';
                   const isDelayed = leg.delaySec >= 120 || leg.liveStatus === 'cancelled';
+                  const isLiveOk = leg.isLive && !isDelayed;
                   const isTight = leg.wait > 0 && leg.wait <= 5;
-                  const entryPoint = selected.entrancePoints.find(
+                  const isStationLeg =
+                    leg.entranceKind === 'station' || leg.entranceKind === 'metro';
+                  const isStreetLeg = leg.entranceKind === 'stop';
+                  const accessPoint = selected.entrancePoints.find(
                     (ep) =>
-                      ep.kind === 'entry' &&
+                      (ep.kind === 'entry' || ep.kind === 'stop') &&
                       Math.abs(ep.lat - leg.fromLat) < 0.0005 &&
                       Math.abs(ep.lon - leg.fromLon) < 0.0005,
                   );
@@ -1133,9 +1141,24 @@ export default function ItineraryPage({ onNavigate }: ItineraryPageProps) {
                         onClick={() => showStep(leg.start)}
                       >
                         <time>{formatClockFromMs(leg.departureMs)}</time>
-                        <span style={{ background: MODE_META[leg.visualMode].color }}>
-                          <Icon size={18} />
-                        </span>
+                        {!isWalk && leg.operatorLogoUrl ? (
+                          <span className="leg-op-wrap">
+                            <img
+                              src={leg.operatorLogoUrl}
+                              alt={leg.operatorLabel || leg.operator}
+                              className="leg-op-img"
+                            />
+                          </span>
+                        ) : (
+                          <span
+                            style={{
+                              background: leg.brandColor || MODE_META[leg.visualMode].color,
+                              color: leg.brandTextColor || '#ffffff',
+                            }}
+                          >
+                            <Icon size={18} />
+                          </span>
+                        )}
                         <b>{leg.fromName}</b>
                         <ChevronRight size={17} />
                       </button>
@@ -1144,20 +1167,28 @@ export default function ItineraryPage({ onNavigate }: ItineraryPageProps) {
                         <div className="leg-rich-head">
                           <span
                             className="leg-code-pill"
-                            style={{ background: MODE_META[leg.visualMode].color }}
+                            style={{
+                              background: leg.brandColor || MODE_META[leg.visualMode].color,
+                              color: leg.brandTextColor || '#ffffff',
+                            }}
                           >
                             {leg.code}
                           </span>
                           <span className="leg-op-dir">
-                            {leg.operator && (
+                            {leg.operator && !isWalk && (
                               <>
                                 <b className="text-[#111111] font-semibold">{leg.operator}</b> ·{' '}
                               </>
                             )}
                             verso {leg.terminus}
                           </span>
-                          <span className={`leg-live-pill ${isDelayed ? 'delayed' : ''}`}>
-                            <i /> {leg.status}
+                          <span
+                            className={`leg-live-pill ${
+                              isDelayed ? 'delayed' : isLiveOk ? 'live' : 'scheduled'
+                            }`}
+                          >
+                            {(isDelayed || isLiveOk) && <i />}
+                            {leg.status}
                           </span>
                         </div>
 
@@ -1167,21 +1198,21 @@ export default function ItineraryPage({ onNavigate }: ItineraryPageProps) {
                             {formatDurationMin(leg.minutes)}
                             {leg.distanceMeters > 0 ? ` · ${formatDistance(leg.distanceMeters)}` : ''}
                           </span>
-                          {entryPoint && (
+                          {!isWalk && accessPoint && (isStationLeg || isStreetLeg) && (
                             <button
                               type="button"
-                              className="entrance-jump-btn"
+                              className={`entrance-jump-btn ${isStreetLeg ? 'is-stop' : ''}`}
                               onClick={() => {
                                 setFocusCoord({
-                                  lat: entryPoint.lat,
-                                  lon: entryPoint.lon,
+                                  lat: accessPoint.lat,
+                                  lon: accessPoint.lon,
                                   ts: Date.now(),
                                 });
                                 detailRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
                               }}
                             >
-                              <DoorOpen size={13} />
-                              <span>Vedi ingresso sulla mappa</span>
+                              {isStationLeg ? <DoorOpen size={13} /> : <MapPin size={13} />}
+                              <span>{isStationLeg ? 'Vedi ingresso' : 'Vedi fermata'}</span>
                             </button>
                           )}
                         </div>

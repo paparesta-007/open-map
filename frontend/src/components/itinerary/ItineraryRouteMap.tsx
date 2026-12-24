@@ -169,7 +169,7 @@ export default function ItineraryRouteMap({
           type: 'Feature' as const,
           properties: {
             legIndex: i,
-            color: MODE_META[leg.visualMode].color,
+            color: leg.visualMode === 'walk' ? '#64748b' : leg.brandColor || MODE_META[leg.visualMode].color,
             start: leg.start,
             isWalk: leg.visualMode === 'walk',
           },
@@ -312,7 +312,7 @@ export default function ItineraryRouteMap({
         if (typeof jumpMin === 'number') onJumpRef.current(jumpMin);
       });
 
-      // 3. Explicit Station Entrance / Exit markers (Ingresso / Uscita stazione)
+      // 3. Explicit Station Entrance / Exit markers (train & metro) vs subtle street stops (tram & bus)
       const seenEntranceKeys = new Set<string>();
       for (const ep of option.entrancePoints) {
         const k = `${ep.lat.toFixed(4)}:${ep.lon.toFixed(4)}:${ep.kind}`;
@@ -321,15 +321,21 @@ export default function ItineraryRouteMap({
 
         const btn = document.createElement('button');
         btn.type = 'button';
-        btn.className = 'entrance-pin';
-        btn.title = `${ep.kind === 'entry' ? 'Ingresso' : 'Uscita'} · ${ep.name}${ep.platform ? ` (${ep.platform})` : ''}`;
-        btn.setAttribute('aria-label', btn.title);
-        btn.innerHTML = `<span class="entrance-pin-dot"></span><span class="entrance-pin-label">${
-          ep.kind === 'entry' ? 'Ingresso' : 'Uscita'
-        }</span>`;
+        if (ep.kind === 'stop') {
+          btn.className = 'entrance-pin is-stop';
+          btn.title = `Fermata ${ep.name}${ep.terminus ? ` · dir. ${ep.terminus}` : ''}`;
+          btn.setAttribute('aria-label', btn.title);
+          btn.innerHTML = `<span class="entrance-pin-dot"></span><span class="entrance-pin-label">Fermata</span>`;
+        } else {
+          const verb = ep.kind === 'entry' ? 'Ingresso' : 'Uscita';
+          btn.className = 'entrance-pin';
+          btn.title = `${verb} ${ep.mode === 'metro' ? 'metro' : 'stazione'} · ${ep.name}${ep.platform ? ` (${ep.platform})` : ''}`;
+          btn.setAttribute('aria-label', btn.title);
+          btn.innerHTML = `<span class="entrance-pin-dot"></span><span class="entrance-pin-label">${verb}</span>`;
+        }
         btn.addEventListener('click', (ev) => {
           ev.stopPropagation();
-          map.flyTo({ center: [ep.lon, ep.lat], zoom: 16.2, duration: 550 });
+          map.flyTo({ center: [ep.lon, ep.lat], zoom: 16.4, duration: 550 });
         });
 
         const em = new maplibregl.Marker({ element: btn, anchor: 'bottom' })
@@ -422,7 +428,9 @@ export default function ItineraryRouteMap({
     : waiting
       ? '#a65a05'
       : activeLeg
-        ? MODE_META[activeLeg.visualMode].color
+        ? activeLeg.visualMode === 'walk'
+          ? '#64748b'
+          : activeLeg.brandColor || MODE_META[activeLeg.visualMode].color
         : '#1959ee';
 
   const statusText = done
@@ -430,8 +438,12 @@ export default function ItineraryRouteMap({
     : waiting && activeLeg
       ? `Cambio · ${Math.max(0, Math.round(activeLeg.start - minute))} min`
       : activeLeg
-        ? MODE_META[activeLeg.visualMode].name
+        ? activeLeg.code || MODE_META[activeLeg.visualMode].name
         : '';
+
+  const hasStationEntrances = option.entrancePoints.some(
+    (ep) => ep.kind === 'entry' || ep.kind === 'exit',
+  );
 
   return (
     <div className="route-map">
@@ -441,7 +453,7 @@ export default function ItineraryRouteMap({
         aria-label="Mappa interattiva del percorso con ingressi stazione"
       />
       {createPortal(
-        <span style={{ background: pinBg }}>
+        <span style={{ background: pinBg, color: activeLeg?.visualMode === 'walk' ? '#ffffff' : activeLeg?.brandTextColor || '#ffffff' }}>
           <PinIcon size={20} />
         </span>,
         pinEl,
@@ -450,7 +462,7 @@ export default function ItineraryRouteMap({
         <b>{formatClockOffset(option.departureMs, Math.floor(minute))}</b>
         {statusText}
       </div>
-      {option.entrancePoints.length > 0 && (
+      {hasStationEntrances && (
         <div className="entrance-legend" aria-hidden="true">
           <DoorOpen size={13} />
           <span>Ingressi stazione</span>
