@@ -30,6 +30,7 @@ import {
   safeRemoveLayer,
   safeRemoveSource,
 } from '../utils/mapStyles';
+import { VEHICLE_BADGE_STYLE } from '../utils/mapMarkerTheme';
 import {
   ensureHeadingConeSprite,
   ensureNumberedCircleSprite,
@@ -520,7 +521,7 @@ function VehicleLayerImpl({
               'fill-extrusion-color': ['get', 'color'],
               'fill-extrusion-height': ['get', 'height'],
               'fill-extrusion-base': ['get', 'baseHeight'],
-              'fill-extrusion-opacity': 0.94,
+              'fill-extrusion-opacity': VEHICLE_BADGE_STYLE.extrusionOpacity,
             },
           },
           OVERLAY_ANCHORS.VEHICLES,
@@ -595,8 +596,8 @@ function VehicleLayerImpl({
             paint: {
               'circle-radius': ['get', 'badgeRadius'],
               'circle-color': ['get', 'color'],
-              'circle-stroke-color': '#18181B',
-              'circle-stroke-width': 1.35,
+              'circle-stroke-color': VEHICLE_BADGE_STYLE.circleStrokeColor,
+              'circle-stroke-width': VEHICLE_BADGE_STYLE.circleStrokeWidth,
             },
           },
           OVERLAY_ANCHORS.VEHICLES,
@@ -612,7 +613,7 @@ function VehicleLayerImpl({
             filter: ['all', ['==', ['get', 'mode'], 'badge'], ['!=', ['get', 'isSelected'], 1]],
             layout: {
               'text-field': ['get', 'badgeText'],
-              'text-font': ['Noto Sans Bold'],
+              'text-font': VEHICLE_BADGE_STYLE.textFont,
               'text-size': ['get', 'badgeTextSize'],
               'text-allow-overlap': false,
               'text-ignore-placement': false,
@@ -636,7 +637,7 @@ function VehicleLayerImpl({
             filter: ['all', ['==', ['get', 'mode'], 'badge'], ['==', ['get', 'isSelected'], 1]],
             layout: {
               'text-field': ['get', 'badgeText'],
-              'text-font': ['Noto Sans Bold'],
+              'text-font': VEHICLE_BADGE_STYLE.textFont,
               'text-size': ['get', 'badgeTextSize'],
               'text-allow-overlap': true,
               'text-ignore-placement': true,

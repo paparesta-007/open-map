@@ -1184,6 +1184,7 @@ export default function SchedulesPage({ onNavigate }: SchedulesPageProps) {
                   setPlatformFilter((prev) => (prev === sid ? 'ALL' : sid));
                   setLineFilter('ALL');
                 }}
+                onSelectMapStop={selectStop}
                 lineShapes={arrivalsData?.lineShapes || []}
                 vehicles={displayedVehicles}
                 highlightedVehicleId={highlightedVehicleId}

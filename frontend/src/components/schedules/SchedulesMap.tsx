@@ -1,9 +1,9 @@
 import { useEffect, useRef, useState } from 'react';
 import maplibregl from 'maplibre-gl';
 import 'maplibre-gl/dist/maplibre-gl.css';
-import type { SiblingStopInfo, StopLineShape, VehicleType } from '../../types';
+import type { MapStopPin, SiblingStopInfo, StopLineShape, VehicleType } from '../../types';
+import { API_HTTP_BASE } from '../../hooks/useStopArrivals';
 import {
-  ensureMultiModeStopSprite,
   ensureOperatorSprite,
   ensureStaticMapSprites,
 } from '../../utils/vehicleIcons';
@@ -11,6 +11,14 @@ import {
   buildVehicle3dFeatures,
   supports3dExtrusionModel,
 } from '../../utils/vehicle3dGeometry';
+import {
+  cleanVehicleBadgeText,
+  formatStopMapLabel,
+  getContrastTextColor,
+  resolveStopMarkerIconId,
+  STOP_PIN_STYLE,
+  VEHICLE_BADGE_STYLE,
+} from '../../utils/mapMarkerTheme';
 import { resolveOperatorLogo } from '../../../../shared/utils/operatorLogos';
 
 export interface LiveApproachingVehicle {
@@ -40,6 +48,7 @@ interface SchedulesMapProps {
   siblingStops: SiblingStopInfo[];
   activeStopFilterId: string; // 'ALL' or specific stopId
   onSelectPlatform: (stopId: string) => void;
+  onSelectMapStop: (pin: MapStopPin) => void;
   lineShapes: StopLineShape[];
   vehicles: LiveApproachingVehicle[];
   highlightedVehicleId: string | null;
@@ -48,6 +57,9 @@ interface SchedulesMapProps {
 
 const ROUTES_SOURCE_ID = 'sched-routes-src';
 const ROUTES_LAYER_ID = 'sched-routes-layer';
+const VIEWPORT_STOPS_SOURCE_ID = 'sched-viewport-stops-src';
+const VIEWPORT_STOPS_ICONS_ID = 'sched-viewport-stops-icons';
+const VIEWPORT_STOPS_LABELS_ID = 'sched-viewport-stops-labels';
 const STOPS_SOURCE_ID = 'sched-stops-src';
 const STOPS_ICONS_LAYER_ID = 'sched-stops-icons';
 const STOPS_LABELS_LAYER_ID = 'sched-stops-labels';
@@ -63,72 +75,13 @@ const VEHICLES_OP_LABELS_ID = 'sched-vehicles-op-labels';
 
 const SHAPE_COLORS = ['#1959ee', '#008065', '#d97706', '#754ccf', '#c52840', '#0284c7'];
 
-const FALLBACK_TYPE_COLORS: Record<string, string> = {
-  bus: '#2563EB',
-  tram: '#D97706',
-  metro: '#E30613',
-  train: '#008065',
-  ship: '#0284C7',
-  aircraft: '#0EA5E9',
-};
-
-function getContrastTextColor(hex: string): string {
-  const clean = hex.replace('#', '');
-  if (clean.length !== 6) return '#FFFFFF';
-  const r = parseInt(clean.slice(0, 2), 16);
-  const g = parseInt(clean.slice(2, 4), 16);
-  const b = parseInt(clean.slice(4, 6), 16);
-  const yiq = (r * 299 + g * 587 + b * 114) / 1000;
-  return yiq >= 155 ? '#111111' : '#FFFFFF';
-}
-
-function resolveStopIconId(
-  map: maplibregl.Map,
-  vehicleType: VehicleType | undefined,
-  vehicleTypes: VehicleType[] | undefined,
-  lat: number,
-  lon: number,
-): string {
-  const validMulti = (vehicleTypes || []).filter(
-    (t) => t in { aircraft: 1, train: 1, tram: 1, metro: 1, bus: 1, ship: 1 },
-  );
-  if (validMulti.length >= 2) {
-    return ensureMultiModeStopSprite(map, validMulti);
-  }
-  const valid = vehicleType && vehicleType in { aircraft: 1, train: 1, tram: 1, metro: 1, bus: 1, ship: 1 };
-  const isItalianMetro =
-    vehicleType === 'metro' && lat >= 36.4 && lat <= 47.2 && lon >= 6.5 && lon <= 18.8;
-  if (isItalianMetro) return 'stop:metro_it';
-  return `stop:${valid ? vehicleType : 'bus'}`;
-}
-
-function cleanBadgeLine(raw?: string, vType?: VehicleType, source?: string): string {
-  const trimmed = (raw || '').trim();
-  if (vType === 'metro') {
-    if (!trimmed || /^metro$/i.test(trimmed)) {
-      if ((source || '').toLowerCase().includes('torino') || (source || '').toLowerCase().includes('gtt')) {
-        return 'M1';
-      }
-      return 'M';
-    }
-    const mMatch = trimmed.match(/\b(M\d+[A-Z]?)\b/i);
-    if (mMatch) return mMatch[1].toUpperCase();
-  }
-  if (!trimmed) {
-    if (vType === 'tram') return 'T';
-    if (vType === 'train') return 'R';
-    return 'B';
-  }
-  const noPrefix = trimmed.replace(/^(linea|line|bus|tram)\s+/i, '').trim();
-  return noPrefix.slice(0, 5);
-}
-
 export default function SchedulesMap({
   center,
   selectedStop,
   siblingStops,
   activeStopFilterId,
   onSelectPlatform,
+  onSelectMapStop,
   lineShapes,
   vehicles,
   highlightedVehicleId,
@@ -136,11 +89,24 @@ export default function SchedulesMap({
 }: SchedulesMapProps) {
   const containerRef = useRef<HTMLDivElement>(null);
   const mapRef = useRef<maplibregl.Map | null>(null);
-  const onSelectRef = useRef(onSelectPlatform);
-  onSelectRef.current = onSelectPlatform;
-  const [is3d, setIs3d] = useState(false);
+  const onSelectPlatformRef = useRef(onSelectPlatform);
+  onSelectPlatformRef.current = onSelectPlatform;
+  const onSelectMapStopRef = useRef(onSelectMapStop);
+  onSelectMapStopRef.current = onSelectMapStop;
 
-  // Initialize MapLibre once with full-map sprites
+  // Refs used by one-shot focus effects so live polling NEVER snaps the user's camera back
+  const vehiclesRef = useRef(vehicles);
+  vehiclesRef.current = vehicles;
+  const is3dRef = useRef(false);
+  const viewportStopsByKeyRef = useRef<Map<string, MapStopPin>>(new Map());
+  const stopsFetchAbortRef = useRef<AbortController | null>(null);
+  const lastCityCenterRef = useRef<{ lat: number; lon: number } | null>(null);
+  const lastSelectedStopIdRef = useRef<string | null>(null);
+
+  const [is3d, setIs3d] = useState(false);
+  is3dRef.current = is3d;
+
+  // Initialize MapLibre once with full-map sprites + interactive viewport stops (identical to /map)
   useEffect(() => {
     if (!containerRef.current || mapRef.current) return;
 
@@ -148,18 +114,167 @@ export default function SchedulesMap({
       container: containerRef.current,
       style: 'https://tiles.openfreemap.org/styles/liberty',
       center: [center.lon, center.lat],
-      zoom: selectedStop ? 15.2 : 13.0,
+      zoom: selectedStop ? 15.2 : 14.2,
       pitch: 0,
       attributionControl: false,
     });
 
     map.addControl(new maplibregl.NavigationControl({ showCompass: true }), 'top-right');
+
+    const loadViewportStops = () => {
+      if (!map.isStyleLoaded()) return;
+      const z = map.getZoom();
+      if (z < STOP_PIN_STYLE.minZoomViewportStops) {
+        const src = map.getSource(VIEWPORT_STOPS_SOURCE_ID) as maplibregl.GeoJSONSource | undefined;
+        if (src) src.setData({ type: 'FeatureCollection', features: [] });
+        return;
+      }
+
+      const b = map.getBounds();
+      const sp = new URLSearchParams({
+        minLat: b.getSouth().toFixed(5),
+        maxLat: b.getNorth().toFixed(5),
+        minLon: b.getWest().toFixed(5),
+        maxLon: b.getEast().toFixed(5),
+      });
+
+      stopsFetchAbortRef.current?.abort();
+      const ac = new AbortController();
+      stopsFetchAbortRef.current = ac;
+
+      fetch(`${API_HTTP_BASE}/api/stops/bbox?${sp.toString()}`, { signal: ac.signal })
+        .then((r) => (r.ok ? (r.json() as Promise<{ stops?: MapStopPin[] }>) : Promise.reject()))
+        .then((json) => {
+          if (ac.signal.aborted) return;
+          ensureStaticMapSprites(map);
+          const pins = (json.stops || []).slice(0, 260);
+          const lookup = new Map<string, MapStopPin>();
+          const features = pins.map((s) => {
+            const key = `${s.feedId}::${s.stopId}`;
+            lookup.set(key, s);
+            const iconId = resolveStopMarkerIconId(
+              map,
+              s.vehicleType,
+              s.vehicleTypes,
+              s.lat,
+              s.lon,
+            );
+            return {
+              type: 'Feature' as const,
+              properties: {
+                stopKey: key,
+                iconId,
+                iconScale: STOP_PIN_STYLE.defaultScale,
+                label: z >= 15.0 ? formatStopMapLabel(s.stopName) : '',
+              },
+              geometry: { type: 'Point' as const, coordinates: [s.lon, s.lat] },
+            };
+          });
+          viewportStopsByKeyRef.current = lookup;
+
+          const data = { type: 'FeatureCollection' as const, features };
+          const existing = map.getSource(VIEWPORT_STOPS_SOURCE_ID) as maplibregl.GeoJSONSource | undefined;
+          if (existing) {
+            existing.setData(data);
+            return;
+          }
+
+          map.addSource(VIEWPORT_STOPS_SOURCE_ID, { type: 'geojson', data, maxzoom: 15, buffer: 32 });
+          const beforeLayer = map.getLayer(STOPS_ICONS_LAYER_ID)
+            ? STOPS_ICONS_LAYER_ID
+            : map.getLayer(VEHICLES_BADGE_CIRCLES_ID)
+              ? VEHICLES_BADGE_CIRCLES_ID
+              : undefined;
+
+          map.addLayer(
+            {
+              id: VIEWPORT_STOPS_ICONS_ID,
+              type: 'symbol',
+              source: VIEWPORT_STOPS_SOURCE_ID,
+              minzoom: STOP_PIN_STYLE.minZoomViewportStops,
+              layout: {
+                'icon-image': ['get', 'iconId'],
+                'icon-anchor': 'center',
+                'icon-size': [
+                  'interpolate',
+                  ['linear'],
+                  ['zoom'],
+                  10.5,
+                  ['*', STOP_PIN_STYLE.iconSizeStops.z10_5, ['get', 'iconScale']],
+                  13.5,
+                  ['*', STOP_PIN_STYLE.iconSizeStops.z13_5, ['get', 'iconScale']],
+                  15.5,
+                  ['*', STOP_PIN_STYLE.iconSizeStops.z15_5, ['get', 'iconScale']],
+                ],
+                'icon-allow-overlap': false,
+                'icon-padding': 4,
+              },
+            },
+            beforeLayer,
+          );
+
+          map.addLayer(
+            {
+              id: VIEWPORT_STOPS_LABELS_ID,
+              type: 'symbol',
+              source: VIEWPORT_STOPS_SOURCE_ID,
+              minzoom: 15.0,
+              filter: ['!=', ['get', 'label'], ''],
+              layout: {
+                'text-field': ['get', 'label'],
+                'text-font': STOP_PIN_STYLE.labelFont,
+                'text-size': STOP_PIN_STYLE.labelSize,
+                'text-offset': STOP_PIN_STYLE.labelOffset,
+                'text-anchor': 'top',
+                'text-max-width': STOP_PIN_STYLE.labelMaxWidth,
+                'text-optional': true,
+                'text-allow-overlap': false,
+              },
+              paint: {
+                'text-color': STOP_PIN_STYLE.labelColor,
+                'text-halo-color': STOP_PIN_STYLE.labelHaloColor,
+                'text-halo-width': STOP_PIN_STYLE.labelHaloWidth,
+                'text-halo-blur': STOP_PIN_STYLE.labelHaloBlur,
+              },
+            },
+            beforeLayer,
+          );
+
+          map.on('click', VIEWPORT_STOPS_ICONS_ID, (e) => {
+            const key = e.features?.[0]?.properties?.stopKey;
+            if (typeof key === 'string') {
+              const pin = viewportStopsByKeyRef.current.get(key);
+              if (pin) onSelectMapStopRef.current(pin);
+            }
+          });
+          map.on('mouseenter', VIEWPORT_STOPS_ICONS_ID, () => {
+            map.getCanvas().style.cursor = 'pointer';
+          });
+          map.on('mouseleave', VIEWPORT_STOPS_ICONS_ID, () => {
+            map.getCanvas().style.cursor = '';
+          });
+        })
+        .catch(() => {
+          // Ignore abort / transient error
+        });
+    };
+
+    let moveTimer: number | null = null;
+    const scheduleStops = () => {
+      if (moveTimer !== null) window.clearTimeout(moveTimer);
+      moveTimer = window.setTimeout(loadViewportStops, 240);
+    };
+
     map.on('load', () => {
       ensureStaticMapSprites(map);
+      loadViewportStops();
     });
+    map.on('moveend', scheduleStops);
     mapRef.current = map;
 
     return () => {
+      if (moveTimer !== null) window.clearTimeout(moveTimer);
+      stopsFetchAbortRef.current?.abort();
       map.remove();
       mapRef.current = null;
     };
@@ -177,25 +292,33 @@ export default function SchedulesMap({
     });
   }, [is3d]);
 
-  // Recenter when city or selected stop changes
+  // Recenter ONLY when the user picks a different city or a different stop (never on 3D toggle or polling)
   useEffect(() => {
     const map = mapRef.current;
     if (!map) return;
 
     if (selectedStop) {
-      map.flyTo({
-        center: [selectedStop.lon, selectedStop.lat],
-        zoom: Math.max(map.getZoom(), is3d ? 16 : 15.2),
-        duration: 650,
-      });
+      if (lastSelectedStopIdRef.current !== selectedStop.stopId) {
+        lastSelectedStopIdRef.current = selectedStop.stopId;
+        map.flyTo({
+          center: [selectedStop.lon, selectedStop.lat],
+          zoom: Math.max(map.getZoom(), 15.2),
+          duration: 600,
+        });
+      }
     } else {
-      map.flyTo({
-        center: [center.lon, center.lat],
-        zoom: 13.0,
-        duration: 650,
-      });
+      lastSelectedStopIdRef.current = null;
+      const prev = lastCityCenterRef.current;
+      if (!prev || prev.lat !== center.lat || prev.lon !== center.lon) {
+        lastCityCenterRef.current = { lat: center.lat, lon: center.lon };
+        map.flyTo({
+          center: [center.lon, center.lat],
+          zoom: 14.2,
+          duration: 600,
+        });
+      }
     }
-  }, [center.lat, center.lon, selectedStop?.stopId, selectedStop?.lat, selectedStop?.lon, is3d]);
+  }, [center.lat, center.lon, selectedStop?.stopId, selectedStop?.lat, selectedStop?.lon]);
 
   // Draw route polylines from lineShapes
   useEffect(() => {
@@ -243,7 +366,7 @@ export default function SchedulesMap({
     else map.once('load', apply);
   }, [lineShapes]);
 
-  // Render selected stop & clickable sibling platforms using exact full-map StopLayer sprites
+  // Render selected stop & clickable sibling platforms using exact shared STOP_PIN_STYLE
   useEffect(() => {
     const map = mapRef.current;
     if (!map) return;
@@ -272,15 +395,15 @@ export default function SchedulesMap({
           type: 'Feature',
           properties: {
             stopId: selectedStop.stopId,
-            iconId: resolveStopIconId(
+            iconId: resolveStopMarkerIconId(
               map,
               primaryType,
               selectedStop.vehicleTypes,
               selectedStop.lat,
               selectedStop.lon,
             ),
-            iconScale: isPrimaryActive ? 1.18 : 0.96,
-            label: selectedStop.stopCode || selectedStop.stopName,
+            iconScale: isPrimaryActive ? STOP_PIN_STYLE.selectedScale : STOP_PIN_STYLE.defaultScale,
+            label: selectedStop.stopCode || formatStopMapLabel(selectedStop.stopName),
             sortKey: isPrimaryActive ? 1 : 2,
           },
           geometry: { type: 'Point', coordinates: [selectedStop.lon, selectedStop.lat] },
@@ -294,13 +417,13 @@ export default function SchedulesMap({
           const shortLabel =
             sib.stopCode ||
             sib.directionLabel ||
-            (sib.headsigns[0] ? sib.headsigns[0].slice(0, 14) : sib.stopName);
+            (sib.headsigns[0] ? sib.headsigns[0].slice(0, 14) : formatStopMapLabel(sib.stopName));
           features.push({
             type: 'Feature',
             properties: {
               stopId: sib.stopId,
-              iconId: resolveStopIconId(map, primaryType, undefined, sib.lat, sib.lon),
-              iconScale: isActive ? 1.18 : 0.96,
+              iconId: resolveStopMarkerIconId(map, primaryType, undefined, sib.lat, sib.lon),
+              iconScale: isActive ? STOP_PIN_STYLE.selectedScale : STOP_PIN_STYLE.defaultScale,
               label: shortLabel,
               sortKey: isActive ? 1 : 3,
             },
@@ -329,11 +452,11 @@ export default function SchedulesMap({
             ['linear'],
             ['zoom'],
             10.5,
-            ['*', 0.625, ['get', 'iconScale']],
+            ['*', STOP_PIN_STYLE.iconSizeStops.z10_5, ['get', 'iconScale']],
             13.5,
-            ['*', 0.6875, ['get', 'iconScale']],
+            ['*', STOP_PIN_STYLE.iconSizeStops.z13_5, ['get', 'iconScale']],
             15.5,
-            ['*', 0.78, ['get', 'iconScale']],
+            ['*', STOP_PIN_STYLE.iconSizeStops.z15_5, ['get', 'iconScale']],
           ],
           'icon-allow-overlap': true,
           'icon-ignore-placement': true,
@@ -346,26 +469,26 @@ export default function SchedulesMap({
         source: STOPS_SOURCE_ID,
         layout: {
           'text-field': ['get', 'label'],
-          'text-font': ['Noto Sans Bold'],
-          'text-size': 10.5,
-          'text-offset': [0, 1.55],
+          'text-font': STOP_PIN_STYLE.labelFont,
+          'text-size': STOP_PIN_STYLE.labelSize,
+          'text-offset': STOP_PIN_STYLE.labelOffset,
           'text-anchor': 'top',
-          'text-max-width': 10,
+          'text-max-width': STOP_PIN_STYLE.labelMaxWidth,
           'text-allow-overlap': false,
           'text-optional': true,
           'symbol-sort-key': ['get', 'sortKey'],
         },
         paint: {
-          'text-color': '#171717',
-          'text-halo-color': 'rgba(255,255,255,0.95)',
-          'text-halo-width': 2.0,
-          'text-halo-blur': 0.3,
+          'text-color': STOP_PIN_STYLE.labelColor,
+          'text-halo-color': STOP_PIN_STYLE.labelHaloColor,
+          'text-halo-width': STOP_PIN_STYLE.labelHaloWidth,
+          'text-halo-blur': STOP_PIN_STYLE.labelHaloBlur,
         },
       });
 
       map.on('click', STOPS_ICONS_LAYER_ID, (e) => {
         const stopId = e.features?.[0]?.properties?.stopId;
-        if (typeof stopId === 'string' && stopId) onSelectRef.current(stopId);
+        if (typeof stopId === 'string' && stopId) onSelectPlatformRef.current(stopId);
       });
       map.on('mouseenter', STOPS_ICONS_LAYER_ID, () => {
         map.getCanvas().style.cursor = 'pointer';
@@ -379,11 +502,7 @@ export default function SchedulesMap({
     else map.once('load', apply);
   }, [selectedStop, siblingStops, activeStopFilterId]);
 
-  // Render live vehicles using the EXACT same MapLibre layers as /map (VehicleLayer.tsx):
-  // - 3D fill-extrusion models (when 3D active)
-  // - Heading cones (`cone:*`)
-  // - Native vector circle + centered SDF line number (`badge`) for bus/tram/metro
-  // - Operator medallion (`op:*`) + train number label for rail/FlixBus/ship
+  // Render live vehicles using the exact shared VEHICLE_BADGE_STYLE (identical to /map)
   useEffect(() => {
     const map = mapRef.current;
     if (!map) return;
@@ -408,8 +527,8 @@ export default function SchedulesMap({
 
         const badgeColor =
           vt === 'metro'
-            ? '#E30613'
-            : op?.roadmapColor || FALLBACK_TYPE_COLORS[vt] || '#2563EB';
+            ? VEHICLE_BADGE_STYLE.fallbackColors.metro
+            : op?.roadmapColor || VEHICLE_BADGE_STYLE.fallbackColors[vt] || '#2563EB';
         const badgeFgColor =
           vt === 'metro' ? '#FFFFFF' : op?.roadmapTextColor || getContrastTextColor(badgeColor);
 
@@ -435,21 +554,30 @@ export default function SchedulesMap({
             type: 'Feature',
             properties: {
               coneId: `cone:${coneType}`,
-              coneScale: isHi ? 0.92 : 0.72,
+              coneScale: isHi
+                ? VEHICLE_BADGE_STYLE.coneScaleSelected
+                : VEHICLE_BADGE_STYLE.coneScaleDefault,
               heading: v.heading,
             },
             geometry: { type: 'Point', coordinates: [v.lon, v.lat] },
           });
         }
 
-        // Exact VehicleLayer rule: rail / FlixBus / ship with operator logo -> medallion (`circle`),
-        // urban bus / tram / metro -> native vector circle with number inside (`badge`)!
         const useOpMedallion = Boolean(op && (op.isRailOrCoach || vt === 'train' || vt === 'ship'));
         const mode = useOpMedallion ? 'circle' : 'badge';
         const spriteId = useOpMedallion && op ? ensureOperatorSprite(map, op.key) : '';
-        const badgeText = cleanBadgeLine(v.line, vt, v.source);
-        const badgeRadius = isHi ? 12.8 : 10.2;
-        const badgeTextSize = badgeText.length >= 4 ? (isHi ? 8.5 : 7.5) : isHi ? 10.0 : 8.8;
+        const badgeText = cleanVehicleBadgeText(v.line, vt, v.source);
+        const badgeRadius = isHi
+          ? VEHICLE_BADGE_STYLE.circleRadiusSelected
+          : VEHICLE_BADGE_STYLE.circleRadiusDefault;
+        const badgeTextSize =
+          badgeText.length >= 4
+            ? isHi
+              ? VEHICLE_BADGE_STYLE.textSizeSelectedLong
+              : VEHICLE_BADGE_STYLE.textSizeLong
+            : isHi
+              ? VEHICLE_BADGE_STYLE.textSizeSelectedShort
+              : VEHICLE_BADGE_STYLE.textSizeShort;
 
         vehFeatures.push({
           type: 'Feature',
@@ -462,8 +590,10 @@ export default function SchedulesMap({
             badgeTextSize,
             badgeFgColor,
             spriteId,
-            iconScale: isHi ? 0.92 : 0.72,
-            opLabel: useOpMedallion ? (v.line || op?.shortCode || '') : '',
+            iconScale: isHi
+              ? VEHICLE_BADGE_STYLE.opIconScaleSelected
+              : VEHICLE_BADGE_STYLE.opIconScaleDefault,
+            opLabel: useOpMedallion ? v.line || op?.shortCode || '' : '',
             isSelected: isHi ? 1 : 0,
             priority: isHi ? 100 : 10,
           },
@@ -471,7 +601,6 @@ export default function SchedulesMap({
         });
       }
 
-      // 1. 3D Models
       const extData: GeoJSON.FeatureCollection = { type: 'FeatureCollection', features: extrusions };
       const existing3d = map.getSource(MODELS_3D_SOURCE_ID) as maplibregl.GeoJSONSource | undefined;
       if (existing3d) existing3d.setData(extData);
@@ -485,12 +614,11 @@ export default function SchedulesMap({
             'fill-extrusion-color': ['get', 'color'],
             'fill-extrusion-height': ['get', 'height'],
             'fill-extrusion-base': ['get', 'baseHeight'],
-            'fill-extrusion-opacity': 0.94,
+            'fill-extrusion-opacity': VEHICLE_BADGE_STYLE.extrusionOpacity,
           },
         });
       }
 
-      // 2. Heading Cones
       const coneData: GeoJSON.FeatureCollection = { type: 'FeatureCollection', features: coneFeatures };
       const existingCones = map.getSource(CONES_SOURCE_ID) as maplibregl.GeoJSONSource | undefined;
       if (existingCones) existingCones.setData(coneData);
@@ -512,7 +640,6 @@ export default function SchedulesMap({
         });
       }
 
-      // 3. Vehicles (native circles + SDF text + operator medallions)
       const vehData: GeoJSON.FeatureCollection = { type: 'FeatureCollection', features: vehFeatures };
       const existingVeh = map.getSource(VEHICLES_SOURCE_ID) as maplibregl.GeoJSONSource | undefined;
       if (existingVeh) {
@@ -530,8 +657,18 @@ export default function SchedulesMap({
         paint: {
           'circle-radius': ['get', 'badgeRadius'],
           'circle-color': ['get', 'color'],
-          'circle-stroke-color': ['case', ['==', ['get', 'isSelected'], 1], '#FFFFFF', '#18181B'],
-          'circle-stroke-width': ['case', ['==', ['get', 'isSelected'], 1], 2.5, 1.35],
+          'circle-stroke-color': [
+            'case',
+            ['==', ['get', 'isSelected'], 1],
+            VEHICLE_BADGE_STYLE.circleSelectedStrokeColor,
+            VEHICLE_BADGE_STYLE.circleStrokeColor,
+          ],
+          'circle-stroke-width': [
+            'case',
+            ['==', ['get', 'isSelected'], 1],
+            VEHICLE_BADGE_STYLE.circleSelectedStrokeWidth,
+            VEHICLE_BADGE_STYLE.circleStrokeWidth,
+          ],
         },
       });
       map.addLayer({
@@ -541,7 +678,7 @@ export default function SchedulesMap({
         filter: ['==', ['get', 'mode'], 'badge'],
         layout: {
           'text-field': ['get', 'badgeText'],
-          'text-font': ['Noto Sans Bold'],
+          'text-font': VEHICLE_BADGE_STYLE.textFont,
           'text-size': ['get', 'badgeTextSize'],
           'text-allow-overlap': true,
           'text-ignore-placement': true,
@@ -576,7 +713,7 @@ export default function SchedulesMap({
         ],
         layout: {
           'text-field': ['get', 'opLabel'],
-          'text-font': ['Noto Sans Bold'],
+          'text-font': VEHICLE_BADGE_STYLE.textFont,
           'text-size': 10,
           'text-offset': [0, 1.75],
           'text-anchor': 'top',
@@ -584,9 +721,9 @@ export default function SchedulesMap({
           'text-optional': true,
         },
         paint: {
-          'text-color': '#111111',
-          'text-halo-color': 'rgba(255,255,255,0.96)',
-          'text-halo-width': 2,
+          'text-color': VEHICLE_BADGE_STYLE.labelColor,
+          'text-halo-color': VEHICLE_BADGE_STYLE.labelHaloColor,
+          'text-halo-width': VEHICLE_BADGE_STYLE.labelHaloWidth,
         },
       });
     };
@@ -595,17 +732,19 @@ export default function SchedulesMap({
     else map.once('load', apply);
   }, [vehicles, highlightedVehicleId, is3d]);
 
-  // Smoothly fly to highlighted vehicle whenever clicked on the left
+  // One-shot flyTo ONLY when user explicitly clicks a vehicle on the left (focusVehicleTs changes).
+  // Moving/panning the map afterwards will NEVER snap back on polling updates.
   useEffect(() => {
-    if (!highlightedVehicleId || !mapRef.current) return;
-    const found = vehicles.find((v) => v.id === highlightedVehicleId);
+    if (!focusVehicleTs || !highlightedVehicleId || !mapRef.current) return;
+    const found = vehiclesRef.current.find((v) => v.id === highlightedVehicleId);
     if (!found) return;
     mapRef.current.flyTo({
       center: [found.lon, found.lat],
-      zoom: Math.max(mapRef.current.getZoom(), is3d ? 16 : 15),
+      zoom: Math.max(mapRef.current.getZoom(), is3dRef.current ? 16 : 15),
       duration: 550,
     });
-  }, [highlightedVehicleId, focusVehicleTs, vehicles, is3d]);
+    // Intentionally depend ONLY on focusVehicleTs and highlightedVehicleId
+  }, [focusVehicleTs, highlightedVehicleId]);
 
   return (
     <div className="sched-map-frame">
@@ -625,7 +764,7 @@ export default function SchedulesMap({
       <div className="sched-map-legend" aria-hidden="true">
         <span className="sched-legend-item">
           <span className="sched-legend-dot" style={{ background: '#1959ee' }} />
-          Fermata / banchina
+          Clicca una fermata per gli orari
         </span>
         <span className="sched-legend-item">
           <span className="sched-legend-dot" style={{ background: '#34d399' }} />

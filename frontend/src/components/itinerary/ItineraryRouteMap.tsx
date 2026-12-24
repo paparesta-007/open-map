@@ -30,26 +30,15 @@ import {
   buildVehicle3dFeatures,
   supports3dExtrusionModel,
 } from '../../utils/vehicle3dGeometry';
+import {
+  cleanVehicleBadgeText,
+  getContrastTextColor,
+  resolveStopMarkerIconId,
+  STOP_PIN_STYLE,
+  VEHICLE_BADGE_STYLE,
+} from '../../utils/mapMarkerTheme';
 import { resolveOperatorLogo } from '../../../../shared/utils/operatorLogos';
 import type { VehicleType } from '../../types';
-
-const FALLBACK_TYPE_COLORS: Record<string, string> = {
-  bus: '#2563EB',
-  tram: '#D97706',
-  metro: '#E30613',
-  train: '#008065',
-  ship: '#0284C7',
-  aircraft: '#0EA5E9',
-};
-
-function getContrastTextColor(hex: string): string {
-  const clean = hex.replace('#', '');
-  if (clean.length !== 6) return '#FFFFFF';
-  const r = parseInt(clean.slice(0, 2), 16);
-  const g = parseInt(clean.slice(2, 4), 16);
-  const b = parseInt(clean.slice(4, 6), 16);
-  return (r * 299 + g * 587 + b * 114) / 1000 >= 155 ? '#111111' : '#FFFFFF';
-}
 
 function getModeIcon(mode: ItineraryVisualMode) {
   switch (mode) {
@@ -130,23 +119,6 @@ function visualModeToVehicleType(mode: ItineraryVisualMode): VehicleType {
     default:
       return 'bus';
   }
-}
-
-function resolveStopSpriteId(mode: ItineraryVisualMode, lat: number, lon: number): string {
-  const vt = visualModeToVehicleType(mode);
-  const isItalianMetro = vt === 'metro' && lat >= 36.4 && lat <= 47.2 && lon >= 6.5 && lon <= 18.8;
-  return isItalianMetro ? 'stop:metro_it' : `stop:${vt}`;
-}
-
-function cleanBadgeLine(raw?: string, vType?: VehicleType): string {
-  const trimmed = (raw || '').trim();
-  if (!trimmed) {
-    if (vType === 'metro') return 'M';
-    if (vType === 'tram') return 'T';
-    if (vType === 'train') return 'R';
-    return 'B';
-  }
-  return trimmed.replace(/^(linea|line|bus|tram)\s+/i, '').trim().slice(0, 5);
 }
 
 interface ItineraryRouteMapProps {
@@ -336,7 +308,13 @@ export default function ItineraryRouteMap({
             iconId:
               leg.visualMode === 'walk' || leg.visualMode === 'car' || leg.visualMode === 'bike'
                 ? 'stop:bus'
-                : resolveStopSpriteId(leg.visualMode, leg.fromLat, leg.fromLon),
+                : resolveStopMarkerIconId(
+                    map,
+                    visualModeToVehicleType(leg.visualMode),
+                    undefined,
+                    leg.fromLat,
+                    leg.fromLon,
+                  ),
             isTransit:
               leg.visualMode !== 'walk' && leg.visualMode !== 'car' && leg.visualMode !== 'bike',
           },
@@ -356,7 +334,13 @@ export default function ItineraryRouteMap({
                       lastLeg.visualMode === 'car' ||
                       lastLeg.visualMode === 'bike'
                         ? 'stop:bus'
-                        : resolveStopSpriteId(lastLeg.visualMode, lastLeg.toLat, lastLeg.toLon),
+                        : resolveStopMarkerIconId(
+                            map,
+                            visualModeToVehicleType(lastLeg.visualMode),
+                            undefined,
+                            lastLeg.toLat,
+                            lastLeg.toLon,
+                          ),
                     isTransit:
                       lastLeg.visualMode !== 'walk' &&
                       lastLeg.visualMode !== 'car' &&
@@ -390,11 +374,11 @@ export default function ItineraryRouteMap({
             ['linear'],
             ['zoom'],
             10.5,
-            0.625,
+            STOP_PIN_STYLE.iconSizeStops.z10_5,
             13.5,
-            0.6875,
+            STOP_PIN_STYLE.iconSizeStops.z13_5,
             15.5,
-            0.78,
+            STOP_PIN_STYLE.iconSizeStops.z15_5,
           ],
           'icon-allow-overlap': true,
           'icon-ignore-placement': true,
@@ -420,18 +404,18 @@ export default function ItineraryRouteMap({
         source: 'itin-stops',
         layout: {
           'text-field': ['get', 'name'],
-          'text-font': ['Noto Sans Bold'],
-          'text-size': 10.5,
-          'text-offset': [0, 1.55],
+          'text-font': STOP_PIN_STYLE.labelFont,
+          'text-size': STOP_PIN_STYLE.labelSize,
+          'text-offset': STOP_PIN_STYLE.labelOffset,
           'text-anchor': 'top',
           'text-allow-overlap': false,
           'text-optional': true,
         },
         paint: {
-          'text-color': '#171717',
-          'text-halo-color': 'rgba(255,255,255,0.95)',
-          'text-halo-width': 2,
-          'text-halo-blur': 0.3,
+          'text-color': STOP_PIN_STYLE.labelColor,
+          'text-halo-color': STOP_PIN_STYLE.labelHaloColor,
+          'text-halo-width': STOP_PIN_STYLE.labelHaloWidth,
+          'text-halo-blur': STOP_PIN_STYLE.labelHaloBlur,
         },
       });
 
@@ -604,7 +588,7 @@ export default function ItineraryRouteMap({
             'fill-extrusion-color': ['get', 'color'],
             'fill-extrusion-height': ['get', 'height'],
             'fill-extrusion-base': ['get', 'baseHeight'],
-            'fill-extrusion-opacity': 0.94,
+            'fill-extrusion-opacity': VEHICLE_BADGE_STYLE.extrusionOpacity,
           },
         });
       }
@@ -620,12 +604,16 @@ export default function ItineraryRouteMap({
           line: lv.label,
           source: lv.source,
         });
-        const badgeColor = op?.roadmapColor || FALLBACK_TYPE_COLORS[vt] || '#2563EB';
-        const badgeFgColor = op?.roadmapTextColor || getContrastTextColor(badgeColor);
+        const badgeColor =
+          vt === 'metro'
+            ? VEHICLE_BADGE_STYLE.fallbackColors.metro
+            : op?.roadmapColor || VEHICLE_BADGE_STYLE.fallbackColors[vt] || '#2563EB';
+        const badgeFgColor =
+          vt === 'metro' ? '#FFFFFF' : op?.roadmapTextColor || getContrastTextColor(badgeColor);
         const useOpMedallion = Boolean(op && (op.isRailOrCoach || vt === 'train' || vt === 'ship'));
         const mode = useOpMedallion ? 'circle' : 'badge';
         const spriteId = useOpMedallion && op ? ensureOperatorSprite(map, op.key) : '';
-        const badgeText = cleanBadgeLine(lv.label, vt);
+        const badgeText = cleanVehicleBadgeText(lv.label, vt, lv.source);
         const speedStr =
           typeof lv.speedKmh === 'number' && lv.speedKmh > 0 ? ` · ${Math.round(lv.speedKmh)} km/h` : '';
         const label =
@@ -648,9 +636,12 @@ export default function ItineraryRouteMap({
             id,
             mode,
             color: badgeColor,
-            badgeRadius: 11.4,
+            badgeRadius: VEHICLE_BADGE_STYLE.circleRadiusSelected,
             badgeText,
-            badgeTextSize: badgeText.length >= 4 ? 8.2 : 9.4,
+            badgeTextSize:
+              badgeText.length >= 4
+                ? VEHICLE_BADGE_STYLE.textSizeSelectedLong
+                : VEHICLE_BADGE_STYLE.textSizeSelectedShort,
             badgeFgColor,
             spriteId,
             label,
@@ -700,8 +691,8 @@ export default function ItineraryRouteMap({
         paint: {
           'circle-radius': ['get', 'badgeRadius'],
           'circle-color': ['get', 'color'],
-          'circle-stroke-color': '#18181B',
-          'circle-stroke-width': 1.35,
+          'circle-stroke-color': VEHICLE_BADGE_STYLE.circleStrokeColor,
+          'circle-stroke-width': VEHICLE_BADGE_STYLE.circleStrokeWidth,
           'circle-opacity': ['get', 'opacity'],
         },
       });
@@ -712,7 +703,7 @@ export default function ItineraryRouteMap({
         filter: ['==', ['get', 'mode'], 'badge'],
         layout: {
           'text-field': ['get', 'badgeText'],
-          'text-font': ['Noto Sans Bold'],
+          'text-font': VEHICLE_BADGE_STYLE.textFont,
           'text-size': ['get', 'badgeTextSize'],
           'text-allow-overlap': true,
           'text-ignore-placement': true,
@@ -744,7 +735,7 @@ export default function ItineraryRouteMap({
         source: 'itin-live-vehicles',
         layout: {
           'text-field': ['get', 'label'],
-          'text-font': ['Noto Sans Bold'],
+          'text-font': VEHICLE_BADGE_STYLE.textFont,
           'text-size': 10,
           'text-offset': [0, 1.85],
           'text-anchor': 'top',
@@ -752,9 +743,9 @@ export default function ItineraryRouteMap({
           'text-optional': true,
         },
         paint: {
-          'text-color': '#111111',
-          'text-halo-color': 'rgba(255,255,255,0.95)',
-          'text-halo-width': 2,
+          'text-color': VEHICLE_BADGE_STYLE.labelColor,
+          'text-halo-color': VEHICLE_BADGE_STYLE.labelHaloColor,
+          'text-halo-width': VEHICLE_BADGE_STYLE.labelHaloWidth,
           'text-opacity': ['get', 'opacity'],
         },
       });

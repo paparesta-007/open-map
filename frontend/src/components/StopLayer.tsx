@@ -9,6 +9,7 @@ import {
   safeRemoveSource,
 } from '../utils/mapStyles';
 import { ensureMultiModeStopSprite, ensureStaticMapSprites } from '../utils/vehicleIcons';
+import { STOP_PIN_STYLE } from '../utils/mapMarkerTheme';
 
 import { API_HTTP_BASE as HTTP_BASE } from '../hooks/useStopArrivals';
 import { zoomToAltitudeMeters } from '../utils/cameraBounds';
@@ -59,7 +60,7 @@ export function buildStopIconLayerSpec(): LayerSpecification {
     id: STOPS_ICONS_LAYER_ID,
     type: 'symbol',
     source: STOPS_SOURCE_ID,
-    minzoom: STOP_ICONS_MIN_ZOOM,
+    minzoom: STOP_PIN_STYLE.minZoomIcons,
     layout: {
       'icon-image': ['get', 'iconId'],
       'icon-anchor': 'center',
@@ -68,11 +69,11 @@ export function buildStopIconLayerSpec(): LayerSpecification {
         ['linear'],
         ['zoom'],
         10.5,
-        ['*', 0.625, ['get', 'iconScale']],
+        ['*', STOP_PIN_STYLE.iconSizeStops.z10_5, ['get', 'iconScale']],
         13.5,
-        ['*', 0.6875, ['get', 'iconScale']],
+        ['*', STOP_PIN_STYLE.iconSizeStops.z13_5, ['get', 'iconScale']],
         15.5,
-        ['*', 0.75, ['get', 'iconScale']],
+        ['*', STOP_PIN_STYLE.iconSizeStops.z15_5, ['get', 'iconScale']],
       ],
       'icon-allow-overlap': true,
       'icon-ignore-placement': true,
@@ -87,25 +88,25 @@ export function buildStopLabelLayerSpec(): LayerSpecification {
     id: STOPS_LABELS_LAYER_ID,
     type: 'symbol',
     source: STOPS_SOURCE_ID,
-    minzoom: 12.2,
+    minzoom: STOP_PIN_STYLE.minZoomLabels,
     filter: ['!=', ['get', 'label'], ''],
     layout: {
       'text-field': ['get', 'label'],
-      'text-font': ['Noto Sans Bold'],
-      'text-size': 10.5,
-      'text-offset': [0, 1.45],
+      'text-font': STOP_PIN_STYLE.labelFont,
+      'text-size': STOP_PIN_STYLE.labelSize,
+      'text-offset': STOP_PIN_STYLE.labelOffset,
       'text-anchor': 'top',
-      'text-max-width': 9.5,
+      'text-max-width': STOP_PIN_STYLE.labelMaxWidth,
       'text-optional': true,
       'text-allow-overlap': false,
       'text-padding': 4,
       'symbol-sort-key': ['get', 'sortKey'],
     },
     paint: {
-      'text-color': '#171717',
-      'text-halo-color': 'rgba(255,255,255,0.95)',
-      'text-halo-width': 2.0,
-      'text-halo-blur': 0.3,
+      'text-color': STOP_PIN_STYLE.labelColor,
+      'text-halo-color': STOP_PIN_STYLE.labelHaloColor,
+      'text-halo-width': STOP_PIN_STYLE.labelHaloWidth,
+      'text-halo-blur': STOP_PIN_STYLE.labelHaloBlur,
     },
   };
 }
