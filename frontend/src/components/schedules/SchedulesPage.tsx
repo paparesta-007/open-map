@@ -1446,7 +1446,7 @@ export default function SchedulesPage({ onNavigate }: SchedulesPageProps) {
                         movementFilter === 'arrival' ? 'Arrivi domani' : 'Partenze domani';
 
                       return slice.map((a, idx) => {
-                        const showTomorrowDivider = firstTomorrowIdx > 0 && idx === firstTomorrowIdx;
+                        const showTomorrowDivider = firstTomorrowIdx >= 0 && idx === firstTomorrowIdx;
 
                       const vis = resolveTripLegVisual({
                         mode: 'transit',
