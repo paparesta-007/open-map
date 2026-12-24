@@ -3306,19 +3306,40 @@ export class RouteService {
     // Reserve dedicated hub slots for railway stations and metro stops so dense bus grids
     // never crowd out national rail or metro connections during A->B planning.
     if (options?.includeNationalRail || limit >= 10) {
-      let railAdded = 0;
+      // Round-robin train stops across all rail feeds so dense local feeds (e.g. fr-transilien/fr-sncf)
+      // never crowd out international/national rail operators (e.g. italia-trenitalia at Paris Gare de Lyon).
       const railQuota = options?.includeNationalRail
         ? maxRadiusMeters < 6_000
           ? 2
-          : Math.min(8, Math.ceil(limit / 2))
+          : Math.min(12, Math.ceil(limit / 2))
         : 2;
+      const railByFeed = new Map<string, Array<MapStopPin & { distanceMeters: number }>>();
       for (const item of rawList) {
         if (item.vehicleType !== 'train') continue;
-        if (dedupPush(picked, item)) {
-          railAdded++;
-          if (railAdded >= railQuota) break;
+        let bucket = railByFeed.get(item.feedId);
+        if (!bucket) {
+          bucket = [];
+          railByFeed.set(item.feedId, bucket);
         }
+        bucket.push(item);
       }
+      const railFeedBuckets = Array.from(railByFeed.values());
+      let railAdded = 0;
+      let railRound = 0;
+      while (railAdded < railQuota) {
+        let addedInRound = false;
+        for (const bucket of railFeedBuckets) {
+          if (railRound >= bucket.length) continue;
+          if (dedupPush(picked, bucket[railRound])) {
+            railAdded++;
+            addedInRound = true;
+            if (railAdded >= railQuota) break;
+          }
+        }
+        if (!addedInRound) break;
+        railRound++;
+      }
+
       let metroAdded = 0;
       const metroQuota = options?.keepAllDirections
         ? Math.min(8, Math.ceil(limit / 4))
@@ -3330,15 +3351,15 @@ export class RouteService {
           if (metroAdded >= metroQuota) break;
         }
       }
-      if (options?.includeNationalRail) {
-        let coachAdded = 0;
-        const coachQuota = Math.min(3, Math.ceil(limit / 5));
-        for (const item of rawList) {
-          if (!isIntercityCoachFeed(item.feedId, this.feedsById.get(item.feedId))) continue;
-          if (dedupPush(picked, item)) {
-            coachAdded++;
-            if (coachAdded >= coachQuota) break;
-          }
+
+      // Dedicated intercity coach reservation (e.g. FlixBus terminals) so dense urban grids never evict them.
+      let coachAdded = 0;
+      const coachQuota = options?.includeNationalRail ? 4 : 2;
+      for (const item of rawList) {
+        if (!isIntercityCoachFeed(item.feedId, this.feedsById.get(item.feedId))) continue;
+        if (dedupPush(picked, item)) {
+          coachAdded++;
+          if (coachAdded >= coachQuota) break;
         }
       }
     }
@@ -3406,7 +3427,7 @@ export class RouteService {
         .replace(/\s+/g, ' ')
         .trim();
 
-    const lockNamedRailEndpoint = <T extends { stopName: string; vehicleType?: string; distanceMeters: number }>(
+    const lockNamedRailEndpoint = <T extends { feedId: string; stopName: string; vehicleType?: string; distanceMeters: number }>(
       point: TripPlannerPoint,
       stops: T[],
     ): T[] => {
@@ -3423,12 +3444,17 @@ export class RouteService {
         }
         return false;
       };
-      const hasExactLocalRailHub = stops.some(
-        (s) => s.vehicleType === 'train' && s.distanceMeters <= 450 && matchesStation(s.stopName),
+      const matchedRailFeeds = new Set(
+        stops
+          .filter((s) => s.vehicleType === 'train' && s.distanceMeters <= 450 && matchesStation(s.stopName))
+          .map((s) => s.feedId),
       );
-      if (!hasExactLocalRailHub) return stops;
+      if (matchedRailFeeds.size === 0) return stops;
       return stops.filter(
-        (s) => s.vehicleType !== 'train' || (s.distanceMeters <= 550 && matchesStation(s.stopName)),
+        (s) =>
+          s.vehicleType !== 'train' ||
+          !matchedRailFeeds.has(s.feedId) ||
+          (s.distanceMeters <= 550 && matchesStation(s.stopName)),
       );
     };
 
@@ -4444,16 +4470,51 @@ export class RouteService {
         );
       };
 
-      const longDistanceRailHits: SchedStopHit[] = [];
-      const regionalRailHits: SchedStopHit[] = [];
+      const longDistanceByFeed = new Map<string, SchedStopHit[]>();
+      const regionalByFeed = new Map<string, SchedStopHit[]>();
+      const coachHits: SchedStopHit[] = [];
       const metroHits: SchedStopHit[] = [];
       const surfaceByCorridor = new Map<string, SchedStopHit[]>();
       const windowBucketCount = new Map<string, number>();
 
       const longDistanceCap = isIntercity ? 450 : 200;
       const regionalCap = isIntercity ? 350 : 180;
+      const coachCap = isIntercity ? 80 : 32;
       const metroCap = isLongTrip ? 56 : 32;
       const surfaceCap = isLongTrip ? 96 : 68;
+
+      const pushToFeedBucket = (
+        map: Map<string, SchedStopHit[]>,
+        feedId: string,
+        hit: SchedStopHit,
+        maxPerFeed: number,
+      ) => {
+        let bucket = map.get(feedId);
+        if (!bucket) {
+          bucket = [];
+          map.set(feedId, bucket);
+        }
+        if (bucket.length < maxPerFeed) bucket.push(hit);
+      };
+
+      const roundRobinBuckets = (map: Map<string, SchedStopHit[]>, cap: number): SchedStopHit[] => {
+        const buckets = Array.from(map.values());
+        const out: SchedStopHit[] = [];
+        let cursor = 0;
+        while (out.length < cap) {
+          let pushed = false;
+          for (const bucket of buckets) {
+            if (cursor < bucket.length) {
+              out.push(bucket[cursor]);
+              pushed = true;
+              if (out.length >= cap) break;
+            }
+          }
+          if (!pushed) break;
+          cursor++;
+        }
+        return out;
+      };
 
       for (const h of sorted) {
         if (h.vehicleType === 'train') {
@@ -4465,10 +4526,12 @@ export class RouteService {
           if (cnt >= (isLd ? 4 : 3)) continue;
           windowBucketCount.set(rk, cnt + 1);
           if (isLd) {
-            if (longDistanceRailHits.length < longDistanceCap) longDistanceRailHits.push(h);
+            pushToFeedBucket(longDistanceByFeed, h.feedId, h, longDistanceCap);
           } else {
-            if (regionalRailHits.length < regionalCap) regionalRailHits.push(h);
+            pushToFeedBucket(regionalByFeed, h.feedId, h, regionalCap);
           }
+        } else if (isIntercityCoachFeed(h.feedId, h.cfg)) {
+          if (coachHits.length < coachCap) coachHits.push(h);
         } else if (h.vehicleType === 'metro') {
           const winBucket = Math.floor(h.timeMs / (15 * 60_000));
           const mk = `${h.feedId}|${h.line}|${h.headsign}|${winBucket}`;
@@ -4489,6 +4552,9 @@ export class RouteService {
         }
       }
 
+      const longDistanceRailHits = roundRobinBuckets(longDistanceByFeed, longDistanceCap);
+      const regionalRailHits = roundRobinBuckets(regionalByFeed, regionalCap);
+
       // Round-robin across urban surface corridors so every bus/tram line (e.g. Tram 9 every 20m) gets fair coverage
       const surfaceHits: SchedStopHit[] = [];
       let sCursor = 0;
@@ -4506,7 +4572,7 @@ export class RouteService {
       }
 
       const railHits = [...longDistanceRailHits, ...regionalRailHits];
-      return [...railHits, ...metroHits, ...surfaceHits];
+      return [...railHits, ...coachHits, ...metroHits, ...surfaceHits];
     };
 
     // 2. 1-Transfer & Urban<->Rail Synchronization
