@@ -343,6 +343,15 @@ export const VehicleDetailSheet = React.memo(function VehicleDetailSheet({
   const hasSecondTrailingBtn = hasInfoBtn || canOpenTimetable;
   hasSecondTrailingRef.current = hasSecondTrailingBtn;
 
+  const highPriorityNotices = useMemo(
+    () => unifiedNotices.filter((n) => n.priority === 'high'),
+    [unifiedNotices],
+  );
+  const normalNotices = useMemo(
+    () => unifiedNotices.filter((n) => n.priority !== 'high'),
+    [unifiedNotices],
+  );
+
   if (!vehicle) return null;
 
   const roadmapColor = resolveRoadmapColor({
@@ -642,15 +651,6 @@ export const VehicleDetailSheet = React.memo(function VehicleDetailSheet({
     inputRange: [0, 1],
     outputRange: [44, -2],
   });
-
-  const highPriorityNotices = useMemo(
-    () => unifiedNotices.filter((n) => n.priority === 'high'),
-    [unifiedNotices],
-  );
-  const normalNotices = useMemo(
-    () => unifiedNotices.filter((n) => n.priority !== 'high'),
-    [unifiedNotices],
-  );
 
   const floatingFooterNode = (
     <>

@@ -321,7 +321,7 @@ export class GtfsSqliteStore {
       if (!needWrite) {
         let roDb = openSqliteDatabase(filePath, true);
         roDb.exec(
-          'PRAGMA cache_size = -2048; PRAGMA temp_store = MEMORY; PRAGMA mmap_size = 0; PRAGMA query_only = ON;',
+          'PRAGMA busy_timeout = 5000; PRAGMA cache_size = -2048; PRAGMA temp_store = MEMORY; PRAGMA mmap_size = 0; PRAGMA query_only = ON;',
         );
         let flags = inspectFlags(roDb);
         const needsSchemaUpgrade =
@@ -356,7 +356,7 @@ export class GtfsSqliteStore {
           }
           roDb = openSqliteDatabase(filePath, true);
           roDb.exec(
-            'PRAGMA cache_size = -2048; PRAGMA temp_store = MEMORY; PRAGMA mmap_size = 0; PRAGMA query_only = ON;',
+            'PRAGMA busy_timeout = 5000; PRAGMA cache_size = -2048; PRAGMA temp_store = MEMORY; PRAGMA mmap_size = 0; PRAGMA query_only = ON;',
           );
           flags = inspectFlags(roDb);
         }

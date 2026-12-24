@@ -597,11 +597,18 @@ export default function SchedulesPage({ onNavigate }: SchedulesPageProps) {
     return Array.from(set).sort((a, b) => a.localeCompare(b, 'it', { numeric: true })).slice(0, 12);
   }, [arrivalsData?.arrivals, platformFilter]);
 
-  // Filtered arrivals
+  // Filtered arrivals (normalized comparison so badge text clicks always match arrival.line)
   const visibleArrivals = useMemo(() => {
+    const filterNorm =
+      lineFilter === 'ALL' ? 'ALL' : cleanVehicleBadgeText(lineFilter).toLowerCase();
     return (arrivalsData?.arrivals || []).filter((a) => {
       if (platformFilter !== 'ALL' && a.stopId && a.stopId !== platformFilter) return false;
-      if (lineFilter !== 'ALL' && a.line !== lineFilter) return false;
+      if (filterNorm !== 'ALL') {
+        const aNorm = cleanVehicleBadgeText(a.line, a.vehicleType, a.source).toLowerCase();
+        if (aNorm !== filterNorm && (a.line || '').trim().toLowerCase() !== lineFilter.trim().toLowerCase()) {
+          return false;
+        }
+      }
       return true;
     });
   }, [arrivalsData?.arrivals, platformFilter, lineFilter]);
@@ -661,7 +668,7 @@ export default function SchedulesPage({ onNavigate }: SchedulesPageProps) {
           return;
         }
       }
-      const lineKey = (arrival.line || '').trim().toLowerCase();
+      const lineKey = cleanVehicleBadgeText(arrival.line).toLowerCase();
       if (!lineKey) return;
       const pool = displayedVehicles.length > 0 ? displayedVehicles : cityVehicles;
       const refLat = selectedStop?.lat ?? city.lat;
@@ -669,7 +676,7 @@ export default function SchedulesPage({ onNavigate }: SchedulesPageProps) {
       let best: LiveApproachingVehicle | null = null;
       let bestDist = Infinity;
       for (const v of pool) {
-        if ((v.line || '').trim().toLowerCase() !== lineKey) continue;
+        if (cleanVehicleBadgeText(v.line, v.vehicleType, v.source).toLowerCase() !== lineKey) continue;
         const d = Math.hypot(v.lat - refLat, v.lon - refLon);
         if (d < bestDist) {
           bestDist = d;

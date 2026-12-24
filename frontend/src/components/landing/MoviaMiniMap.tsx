@@ -237,7 +237,10 @@ export function MoviaMiniMap() {
           <div
             className="pointer-events-none absolute z-10 -translate-x-1/2 -translate-y-[calc(100%+12px)] rounded-xl border border-[#e5e7eb] bg-white px-3 py-2 text-[12px] shadow-[0_10px_28px_rgba(15,23,42,0.16)] whitespace-nowrap"
             style={{
-              left: Math.min(Math.max(hover.x, 70), 900),
+              left: Math.min(
+                Math.max(hover.x, 76),
+                Math.max(120, (containerRef.current?.clientWidth || 360) - 76),
+              ),
               top: Math.max(hover.y, 48),
             }}
           >

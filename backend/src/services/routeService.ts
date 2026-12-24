@@ -8478,6 +8478,9 @@ export class RouteService {
     let staticStops = primaryTripId
       ? await this.loadTripStopTimes(feedCfg, primaryTripId)
       : [];
+    if (staticStops.length === 0 && tuEntry?.tripId && tuEntry.tripId !== primaryTripId) {
+      staticStops = await this.loadTripStopTimes(feedCfg, tuEntry.tripId);
+    }
     if (staticStops.length === 0 && primaryTripId.endsWith('U') && primaryTripId.length > 2) {
       staticStops = await this.loadTripStopTimes(feedCfg, primaryTripId.slice(0, -1));
     }

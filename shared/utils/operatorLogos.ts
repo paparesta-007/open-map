@@ -745,8 +745,10 @@ function matchOperatorInText(
     return OPERATOR_LOGOS.eurostar;
   }
   if (
-    /frecciarossa|frecciargento|frecciabianca|fr-trenitalia|\b(fr|fa|fb)\s+\d/i.test(text) ||
-    (isRailLike && lineCandidates.some((c) => /^(FR|FA|FB)(?:\s+\d|$)/i.test(c)))
+    /frecciarossa|frecciargento|frecciabianca|fr-trenitalia/i.test(text) ||
+    (isRailLike &&
+      (/\b(fr|fa|fb)\s+\d/i.test(text) ||
+        lineCandidates.some((c) => /^(FR|FA|FB)(?:\s+\d|$)/i.test(c))))
   ) {
     return OPERATOR_LOGOS.frecciarossa;
   }
@@ -765,7 +767,7 @@ function matchOperatorInText(
   if (/\bsncf\b|fr-sncf|\bter\b|intercit[eé]s/i.test(text)) {
     return OPERATOR_LOGOS.sncf;
   }
-  if (/trenord|malpensa\s*express|\b(mxp|mpx)\b/i.test(text)) {
+  if (/trenord|malpensa\s*express/i.test(text) || (vehicleType === 'train' && /\b(mxp|mpx)\b/i.test(text))) {
     return OPERATOR_LOGOS.trenord;
   }
   if (/flixbus|europa-flixbus/i.test(text)) {
@@ -780,7 +782,10 @@ function matchOperatorInText(
   if (/\b(obb|oebb|öbb|railjet|rjx?)\b/i.test(text)) {
     return OPERATOR_LOGOS.obb;
   }
-  if (/intercity|eurocity|euronight|\b(ic|icn|ec|en)\s*\d|\b(ic|icn|ec|en)\b/i.test(text)) {
+  if (
+    /intercity|eurocity|euronight/i.test(text) ||
+    (isRailLike && /\b(ic|icn|ec|en)\s*\d|\b(ic|icn|ec)\b/i.test(text))
+  ) {
     return OPERATOR_LOGOS.intercity;
   }
   if (
@@ -875,13 +880,13 @@ function matchOperatorInText(
   if (/contram|marche-contram/i.test(text)) {
     return OPERATOR_LOGOS.contram;
   }
-  if (/grandabus|cuneo-grandabus/i.test(text)) {
+  if (/grandabus|granda\s*bus|cuneo-grandabus/i.test(text)) {
     return OPERATOR_LOGOS.grandabus;
   }
   if (/miccolis|puglia-miccolis/i.test(text)) {
     return OPERATOR_LOGOS.miccolis;
   }
-  if (/calabria-tpl/i.test(text)) {
+  if (/calabria-tpl|tpl\s*calabria/i.test(text)) {
     return OPERATOR_LOGOS.calabria_tpl;
   }
   if (/\bhsl\b|helsinki-hsl/i.test(text)) {
@@ -892,9 +897,6 @@ function matchOperatorInText(
   }
   if (/\btfl\b|london-tfl/i.test(text)) {
     return OPERATOR_LOGOS.tfl;
-  }
-  if (vehicleType === 'metro') {
-    return OPERATOR_LOGOS.metro_it;
   }
 
   return null;
@@ -914,7 +916,7 @@ export function resolveOperatorLogo(q: ResolveOperatorQuery): OperatorLogoInfo |
   const sourceText = (q.source || '').trim();
   const fallbackFeedText = (q.feedId || '').trim();
 
-  if (!ownIdentityText && !sourceText && !fallbackFeedText && q.vehicleType !== 'train') {
+  if (!ownIdentityText && !sourceText && !fallbackFeedText && q.vehicleType !== 'train' && q.vehicleType !== 'metro') {
     return null;
   }
 
@@ -931,6 +933,10 @@ export function resolveOperatorLogo(q: ResolveOperatorQuery): OperatorLogoInfo |
   if (fallbackFeedText) {
     const feedMatch = matchOperatorInText(fallbackFeedText, [], q.vehicleType);
     if (feedMatch) return feedMatch;
+  }
+
+  if (q.vehicleType === 'metro') {
+    return OPERATOR_LOGOS.metro_it;
   }
 
   if (q.vehicleType === 'train') {

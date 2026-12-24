@@ -478,6 +478,9 @@ function StopLayerImpl({ map, bbox, altitude, selectedStopId, visible = true }: 
     }
   }, [map, stops, altitude, selectedStopId, visible, syncLayers]);
 
+  const visibleRef = useRef(visible);
+  visibleRef.current = visible;
+
   const syncZoomVisibility = useCallback(() => {
     try {
       const iconsExists = Boolean(map.getLayer(STOPS_ICONS_LAYER_ID));
@@ -486,7 +489,7 @@ function StopLayerImpl({ map, bbox, altitude, selectedStopId, visible = true }: 
 
       const liveAlt = zoomToAltitudeMeters(map.getZoom(), map.getCenter().lat);
       const nextMode: 'all' | 'rail' | 'hidden' =
-        !visible || liveAlt > RAIL_STATION_MAX_ALTITUDE_M
+        !visibleRef.current || liveAlt > RAIL_STATION_MAX_ALTITUDE_M
           ? 'hidden'
           : liveAlt > STOP_LAYER_MAX_ALTITUDE_M
             ? 'rail'
@@ -510,17 +513,17 @@ function StopLayerImpl({ map, bbox, altitude, selectedStopId, visible = true }: 
         map.setLayoutProperty(
           STOPS_LABELS_LAYER_ID,
           'visibility',
-          nextMode === 'all' ? 'visible' : 'none',
+          nextMode === 'hidden' ? 'none' : 'visible',
         );
       }
     } catch {
       // Ignore while style is transitioning
     }
-  }, [map, visible]);
+  }, [map]);
 
   useEffect(() => {
     syncZoomVisibility();
-  }, [syncZoomVisibility, stops]);
+  }, [syncZoomVisibility, stops, visible]);
 
   useEffect(() => {
     const onStyleLoad = () => {

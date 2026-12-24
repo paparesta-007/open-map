@@ -859,7 +859,15 @@ export default function ItineraryRouteMap({
         aria-label="Mappa interattiva del percorso con ingressi stazione"
       />
       {createPortal(
-        <span style={{ background: pinBg, color: activeLeg?.visualMode === 'walk' ? '#ffffff' : activeLeg?.brandTextColor || '#ffffff' }}>
+        <span
+          style={{
+            background: pinBg,
+            color:
+              done || waiting || activeLeg?.visualMode === 'walk'
+                ? '#ffffff'
+                : activeLeg?.brandTextColor || '#ffffff',
+          }}
+        >
           <PinIcon size={20} />
         </span>,
         pinEl,

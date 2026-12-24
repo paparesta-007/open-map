@@ -57,6 +57,30 @@ export async function createServerApp(options?: {
     origin: corsOrigin === '*' ? true : corsOrigin.split(',').map((s) => s.trim()),
   });
 
+  const safeDecodeParam = (raw: string): string => {
+    try {
+      return decodeURIComponent(raw);
+    } catch {
+      return raw;
+    }
+  };
+
+  const appendVary = (reply: any, value: string): void => {
+    const existing = reply.getHeader('vary');
+    if (!existing) {
+      reply.header('vary', value);
+      return;
+    }
+    const list = String(existing)
+      .split(',')
+      .map((s) => s.trim())
+      .filter(Boolean);
+    if (!list.some((s) => s.toLowerCase() === value.toLowerCase())) {
+      list.push(value);
+      reply.header('vary', list.join(', '));
+    }
+  };
+
   // Production VM HTTP optimization: Brotli/gzip compression for JSON/text >= 1 KB + SWR Cache-Control for Cloudflare Edge Cache
   fastify.addHook('onSend', async (request, reply, payload) => {
     const urlPath = request.url.split('?')[0];
@@ -65,7 +89,7 @@ export async function createServerApp(options?: {
         urlPath === '/api/stops/bbox' ||
         urlPath === '/api/airports/bbox' ||
         urlPath === '/api/lines/shape' ||
-        urlPath === '/api/lines/bbox' ||
+        urlPath === '/api/lines/area' ||
         urlPath === '/api/lines/timetable'
       ) {
         reply.header('cache-control', 'public, max-age=300, stale-while-revalidate=3600');
@@ -117,14 +141,14 @@ export async function createServerApp(options?: {
         params: { [zlib.constants.BROTLI_PARAM_QUALITY]: 4 },
       });
       reply.header('content-encoding', 'br');
-      reply.header('vary', 'Accept-Encoding');
+      appendVary(reply, 'Accept-Encoding');
       reply.removeHeader('content-length');
       return compressed;
     }
 
     const compressed = await gzipAsync(rawBuf, { level: 6 });
     reply.header('content-encoding', 'gzip');
-    reply.header('vary', 'Accept-Encoding');
+    appendVary(reply, 'Accept-Encoding');
     reply.removeHeader('content-length');
     return compressed;
   });
@@ -194,7 +218,7 @@ export async function createServerApp(options?: {
   });
 
   fastify.get<{ Params: { id: string } }>('/api/vehicles/:id', async (req, reply) => {
-    const decodedId = decodeURIComponent(req.params.id);
+    const decodedId = safeDecodeParam(req.params.id);
     if (decodedId.startsWith('trip:')) {
       const rest = decodedId.slice(5);
       const colonIdx = rest.indexOf(':');
@@ -252,7 +276,7 @@ export async function createServerApp(options?: {
   });
 
   fastify.get<{ Params: { id: string } }>('/api/vehicles/:id/route', async (req, reply) => {
-    const decodedId = decodeURIComponent(req.params.id);
+    const decodedId = safeDecodeParam(req.params.id);
     const details = await routeService.getVehicleRoute(decodedId);
     if (!details) {
       return reply.code(404).send({ error: 'Veicolo non trovato o scaduto' });
@@ -428,7 +452,7 @@ export async function createServerApp(options?: {
       includeSiblings?: string;
     };
   }>('/api/stops/:stopId/arrivals', async (req, reply) => {
-    const stopId = decodeURIComponent(req.params.stopId);
+    const stopId = safeDecodeParam(req.params.stopId);
     const lat = req.query.lat !== undefined ? Number(req.query.lat) : undefined;
     const lon = req.query.lon !== undefined ? Number(req.query.lon) : undefined;
     const includeSiblings =
@@ -473,7 +497,7 @@ export async function createServerApp(options?: {
   });
 
   fastify.get<{ Params: { code: string } }>('/api/airports/:code/board', async (req, reply) => {
-    const board = await airportService.getAirportBoard(decodeURIComponent(req.params.code));
+    const board = await airportService.getAirportBoard(safeDecodeParam(req.params.code));
     if (!board) {
       return reply.code(404).send({ error: 'Aeroporto non trovato' });
     }
@@ -624,7 +648,7 @@ export async function createServerApp(options?: {
   });
 
   fastify.get<{ Params: { id: string } }>('/api/fuel/:id', async (req, reply) => {
-    const station = fuelPriceService.getStationById(decodeURIComponent(req.params.id));
+    const station = fuelPriceService.getStationById(safeDecodeParam(req.params.id));
     if (!station) {
       return reply.code(404).send({ error: 'Distributore non trovato' });
     }
@@ -658,7 +682,7 @@ export async function createServerApp(options?: {
   fastify.get<{ Params: { id: string }; Querystring: { t?: string; refresh?: string } }>(
     '/api/webcams/:id/preview',
     async (req, reply) => {
-      const id = decodeURIComponent(req.params.id);
+      const id = safeDecodeParam(req.params.id);
       const bypassCache = req.query.refresh === '1';
       const preview = await webcamService.getWebcamPreview(id, bypassCache);
       if (!preview) {
@@ -671,7 +695,7 @@ export async function createServerApp(options?: {
   );
 
   fastify.get<{ Params: { id: string } }>('/api/webcams/:id', async (req, reply) => {
-    const cam = await webcamService.getWebcamById(decodeURIComponent(req.params.id));
+    const cam = await webcamService.getWebcamById(safeDecodeParam(req.params.id));
     if (!cam) {
       return reply.code(404).send({ error: 'Webcam non trovata' });
     }
@@ -721,7 +745,7 @@ export async function createServerApp(options?: {
   });
 
   fastify.get<{ Params: { id: string } }>('/api/parkings/:id', async (req, reply) => {
-    const parking = parkingService.getParkingById(decodeURIComponent(req.params.id));
+    const parking = parkingService.getParkingById(safeDecodeParam(req.params.id));
     if (!parking) {
       return reply.code(404).send({ error: 'Parcheggio non trovato' });
     }
@@ -747,7 +771,7 @@ export async function createServerApp(options?: {
   });
 
   fastify.get<{ Params: { id: string } }>('/api/micromobility/:id', async (req, reply) => {
-    const item = gbfsService.getItemById(decodeURIComponent(req.params.id));
+    const item = gbfsService.getItemById(safeDecodeParam(req.params.id));
     if (!item) {
       return reply.code(404).send({ error: 'Veicolo o stazione micromobilità non trovato' });
     }
@@ -957,7 +981,7 @@ export async function createServerApp(options?: {
   });
 
   fastify.get<{ Params: { id: string } }>('/api/everyday/:id', async (req, reply) => {
-    const item = everydayService.getById(decodeURIComponent(req.params.id));
+    const item = everydayService.getById(safeDecodeParam(req.params.id));
     if (!item) {
       return reply.code(404).send({ error: 'Punto non trovato in cache' });
     }
@@ -982,8 +1006,9 @@ export async function createServerApp(options?: {
       const q = (req.query.q || '').trim();
       const limitNum = Number(req.query.limit);
       const limit = Number.isFinite(limitNum) ? Math.min(100, Math.max(1, Math.round(limitNum))) : 25;
+      const result = await rfiStationService.searchStations(q, limit);
       reply.header('cache-control', 'public, max-age=3600, stale-while-revalidate=86400');
-      return await rfiStationService.searchStations(q, limit);
+      return result;
     } catch (err) {
       return reply.code(502).send({
         error: err instanceof Error ? err.message : 'Errore caricamento stazioni RFI',

@@ -104,19 +104,26 @@ export function CompactOperatorBadge({
 
   if (!logo && !operator) return null;
 
+  const bgHex = logo?.mainColor ?? '#F1F5F9';
+  const fgHex = logo
+    ? logo.mainColor.toUpperCase() === '#FFFFFF'
+      ? logo.ringColor || '#111827'
+      : logo.roadmapTextColor || '#FFFFFF'
+    : '#334155';
+
   return (
     <View
       style={[
         styles.opBadge,
         {
-          backgroundColor: logo?.mainColor ?? '#F1F5F9',
+          backgroundColor: bgHex,
           borderColor: logo?.ringColor ?? '#CBD5E1',
         },
       ]}
     >
       <Text
         numberOfLines={1}
-        style={[styles.opBadgeText, { color: logo ? '#FFFFFF' : '#334155' }]}
+        style={[styles.opBadgeText, { color: fgHex }]}
       >
         {logo?.label ?? operator}
       </Text>
