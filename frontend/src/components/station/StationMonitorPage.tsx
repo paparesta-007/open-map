@@ -17,6 +17,11 @@ import {
   X,
 } from 'lucide-react';
 import { API_HTTP_BASE } from '../../hooks/useStopArrivals';
+import {
+  IsolatedTrainMap,
+  type IsolatedTrainRoute,
+  type IsolatedTrainVehicle,
+} from './IsolatedTrainMap';
 
 interface RfiStationEntry {
   id: number;
@@ -52,6 +57,12 @@ interface RfiBoardResult {
   avvisi?: string[];
   count: number;
   trains: RfiTrainEntry[];
+}
+
+interface RfiTrainTrackResponse {
+  found: boolean;
+  vehicle?: IsolatedTrainVehicle;
+  route?: IsolatedTrainRoute | null;
 }
 
 interface StationMonitorPageProps {
@@ -102,6 +113,9 @@ function getOperatorLogo(
   categoria: string,
   rfiVettoreImg?: string | null,
 ): { src: string; alt: string; isWide?: boolean } | null {
+  if (rfiVettoreImg) {
+    return { src: rfiVettoreImg, alt: vettore || 'Operatore', isWide: true };
+  }
   const vet = vettore.toUpperCase();
   const cat = categoria.toUpperCase();
   if (vet.includes('FRECCIAROSSA') || cat === 'FR') {
@@ -122,19 +136,9 @@ function getOperatorLogo(
   if (vet.includes('SNCF') || cat === 'TGV') {
     return { src: '/icons/rfi/sncf.png', alt: 'SNCF', isWide: true };
   }
-  if (rfiVettoreImg) {
-    return { src: rfiVettoreImg, alt: vettore || 'Operatore', isWide: true };
-  }
   if (vet.includes('TRENITALIA')) {
     return { src: '/icons/rfi/trenitalia-colors.png', alt: 'Trenitalia', isWide: true };
   }
-  if (vet.includes('OUIGO')) return { src: '/icons/operators/ouigo.png', alt: 'OUIGO' };
-  if (vet.includes('LYRIA')) return { src: '/icons/operators/lyria.png', alt: 'TGV Lyria' };
-  if (vet.includes('OBB') || vet.includes('ÖBB')) return { src: '/icons/operators/obb.png', alt: 'ÖBB' };
-  if (vet.includes('SBB') || vet.includes('CFF') || vet.includes('FFS')) {
-    return { src: '/icons/operators/sbb.png', alt: 'SBB CFF FFS' };
-  }
-  if (vet.includes('DB') || vet.includes('DEUTSCHE')) return { src: '/icons/operators/db.png', alt: 'Deutsche Bahn' };
   return null;
 }
 
@@ -315,8 +319,11 @@ export function StationMonitorPage({ onNavigate }: StationMonitorPageProps) {
   const [boardError, setBoardError] = useState<string | null>(null);
   const [page, setPage] = useState(0);
   const [expandedKey, setExpandedKey] = useState<string | null>(null);
+  const [expandedTrainNum, setExpandedTrainNum] = useState<string | null>(null);
+  const [trackState, setTrackState] = useState<Record<string, RfiTrainTrackResponse>>({});
 
   const boardCacheRef = useRef<Map<string, RfiBoardResult>>(new Map());
+  const trackAbortRef = useRef<AbortController | null>(null);
   const searchAbortRef = useRef<AbortController | null>(null);
   const boardAbortRef = useRef<AbortController | null>(null);
   const searchBoxRef = useRef<HTMLDivElement>(null);
@@ -468,12 +475,38 @@ export function StationMonitorPage({ onNavigate }: StationMonitorPageProps) {
     }
   }, [board?.stationName]);
 
+  useEffect(() => {
+    const num = expandedTrainNum?.trim();
+    if (!num) return;
+    if (trackState[num]) return;
+
+    trackAbortRef.current?.abort();
+    const ac = new AbortController();
+    trackAbortRef.current = ac;
+
+    fetch(`${API_HTTP_BASE}/api/rfi/train-track?numero=${encodeURIComponent(num)}`, {
+      signal: ac.signal,
+    })
+      .then((r) => (r.ok ? r.json() : { found: false }))
+      .then((data: RfiTrainTrackResponse) => {
+        setTrackState((prev) => ({ ...prev, [num]: data }));
+      })
+      .catch((err) => {
+        if (err?.name !== 'AbortError') {
+          setTrackState((prev) => ({ ...prev, [num]: { found: false } }));
+        }
+      });
+
+    return () => ac.abort();
+  }, [expandedTrainNum, trackState]);
+
   const selectStation = (station: RfiStationEntry) => {
     setSelectedPlaceId(station.id);
     setQuery(formatStationName(station.name));
     setDropdownOpen(false);
     setActiveIdx(-1);
     setExpandedKey(null);
+    setExpandedTrainNum(null);
     setPage(0);
   };
 
@@ -483,6 +516,7 @@ export function StationMonitorPage({ onNavigate }: StationMonitorPageProps) {
     setBoardError(null);
     setQuery('');
     setExpandedKey(null);
+    setExpandedTrainNum(null);
     setPage(0);
     window.history.replaceState({}, '', '/stazione');
   };
@@ -943,26 +977,27 @@ export function StationMonitorPage({ onNavigate }: StationMonitorPageProps) {
               </div>
             )}
 
-            {/* Intestazione colonne desktop */}
+            {/* Intestazione colonne desktop stile RFI (giallo/grigio ad alto contrasto) */}
             {pagedTrains.length > 0 && (
               <div
                 aria-hidden="true"
-                className="hidden lg:grid lg:grid-cols-[84px_124px_76px_78px_minmax(0,1fr)_165px_86px_32px] items-center gap-4 border-y border-[#111111] px-4 py-3.5 text-[12px] font-bold uppercase tracking-[0.08em] text-[#56585e]"
+                className="hidden lg:grid lg:grid-cols-[74px_118px_68px_72px_210px_138px_72px_minmax(0,1fr)_32px] items-center gap-3.5 rounded-t-[14px] bg-[#f6d200] px-4 py-3 text-[12px] font-extrabold uppercase tracking-[0.06em] text-[#111111]"
               >
                 <div>Orario</div>
                 <div>Vettore</div>
                 <div className="text-center">Categoria</div>
                 <div>Treno</div>
-                <div>{arrivals ? 'Provenienza e fermate' : 'Destinazione e fermate'}</div>
+                <div>{arrivals ? 'Provenienza' : 'Destinazione'}</div>
                 <div className="text-right">Stato</div>
                 <div className="text-center">Binario</div>
+                <div>Informazioni</div>
                 <div />
               </div>
             )}
 
-            {/* Lista treni (righe alternate bianco / azzurro tenue, velocità uniforme ticker) */}
+            {/* Lista treni (righe alternate giallo RFI / grigio scuro RFI + colonna Informazioni dopo Binario) */}
             {pagedTrains.length > 0 && (
-              <ul className="divide-y divide-[#e8e8e8] border-b border-[#e8e8e8]">
+              <ul className="divide-y divide-black/15 overflow-hidden rounded-b-[14px] border border-black/15">
                 {pagedTrains.map((t, idx) => {
                   const rowKey = `${t.numero}-${t.orario}-${pageStart + idx}`;
                   const panelId = `train-details-${pageStart + idx}`;
@@ -972,6 +1007,8 @@ export function StationMonitorPage({ onNavigate }: StationMonitorPageProps) {
                   const isCancelled = Boolean(t.ritardo && /cancell|soppr/i.test(t.ritardo));
                   const hasDetails = t.fermate.length > 0 || Boolean(t.note);
                   const destinationFormatted = formatStationName(t.destinazione);
+                  const isGreyRow = idx % 2 === 1;
+
                   const stopsLine = t.fermate
                     .map((f) =>
                       f.orario
@@ -984,25 +1021,43 @@ export function StationMonitorPage({ onNavigate }: StationMonitorPageProps) {
                     stopsLine ? `${arrivals ? 'Via: ' : 'Ferma a: '}${stopsLine}` : '',
                   ].filter(Boolean);
                   const tickerText = tickerParts.join(' · ');
-                  // Velocità costante (~45 px/s indipendentemente dal numero di fermate)
                   const tickerDurationSec = Math.max(12, Math.round(tickerText.length * 0.24));
 
+                  const rowBg = isCancelled
+                    ? 'bg-[#fee2e2] text-[#7f1d1d]'
+                    : isGreyRow
+                      ? 'bg-[#4a4d52] text-[#fce87b] hover:bg-[#565a60]'
+                      : 'bg-[#fce87b] text-[#141414] hover:bg-[#fae05c]';
+
+                  const mutedText = isCancelled
+                    ? 'text-[#7f1d1d]/85'
+                    : isGreyRow
+                      ? 'text-white/90'
+                      : 'text-[#2b2b2b]';
+
                   const delayBadge = isCancelled ? (
-                    <span className="inline-flex items-center gap-1.5 rounded-[8px] border border-[#fecaca] bg-[#fef2f2] px-2.5 py-1 text-[13px] font-bold text-[#b91c1c]">
-                      <AlertTriangle size={14} aria-hidden="true" />
+                    <span className="inline-flex items-center gap-1 rounded-[7px] bg-[#dc2626] px-2 py-0.5 text-[12px] font-bold text-white">
+                      <AlertTriangle size={12} aria-hidden="true" />
                       Cancellato
                     </span>
                   ) : delayMin !== null && delayMin > 0 ? (
-                    <span className="inline-flex items-center rounded-[8px] border border-[#fecaca] bg-[#fef2f2] px-2.5 py-1 text-[14px] font-bold tabular-nums text-[#b91c1c]">
-                      <span className="sr-only">Ritardo di </span>+{delayMin} min
+                    <span className="inline-flex items-center rounded-[7px] bg-[#dc2626] px-2 py-0.5 text-[13px] font-bold tabular-nums text-white">
+                      +{delayMin}&apos;
                     </span>
                   ) : t.ritardo ? (
-                    <span className="inline-flex items-center rounded-[8px] border border-[#fde68a] bg-[#fffbeb] px-2.5 py-1 text-[13px] font-bold text-[#92400e]">
+                    <span className="inline-flex items-center rounded-[7px] bg-[#111111]/80 px-2 py-0.5 text-[12px] font-bold text-[#fce87b]">
                       {t.ritardo}
                     </span>
                   ) : (
-                    <span className="inline-flex items-center gap-1.5 text-[14px] font-semibold text-[#116b34]">
-                      <span className="h-2 w-2 rounded-full bg-[#116b34]" aria-hidden="true" />
+                    <span
+                      className={`inline-flex items-center gap-1.5 text-[13px] font-bold ${
+                        isGreyRow ? 'text-[#86efac]' : 'text-[#14532d]'
+                      }`}
+                    >
+                      <span
+                        className={`h-2 w-2 rounded-full ${isGreyRow ? 'bg-[#4ade80]' : 'bg-[#15803d]'}`}
+                        aria-hidden="true"
+                      />
                       In orario
                     </span>
                   );
@@ -1010,9 +1065,13 @@ export function StationMonitorPage({ onNavigate }: StationMonitorPageProps) {
                   const statusBlock = (
                     <div className="flex flex-wrap items-center justify-end gap-1.5">
                       {t.inPartenza && (
-                        <span className="inline-flex items-center gap-1.5 rounded-full bg-[#ecfdf3] px-2.5 py-0.5 text-[11px] font-bold uppercase tracking-wide text-[#116b34]">
+                        <span
+                          className={`inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[10.5px] font-extrabold uppercase tracking-wide ${
+                            isGreyRow ? 'bg-[#16a34a] text-white' : 'bg-[#14532d] text-white'
+                          }`}
+                        >
                           <span
-                            className="h-2 w-2 rounded-full bg-[#116b34] motion-safe:animate-pulse"
+                            className="h-1.5 w-1.5 rounded-full bg-white motion-safe:animate-pulse"
                             aria-hidden="true"
                           />
                           {arrivals ? 'In arrivo' : 'In partenza'}
@@ -1026,7 +1085,7 @@ export function StationMonitorPage({ onNavigate }: StationMonitorPageProps) {
                     <img
                       src={t.categoriaImg}
                       alt={t.categoria || cat.label}
-                      className="h-7 w-auto max-w-[68px] object-contain"
+                      className="h-7 w-auto max-w-[64px] object-contain"
                     />
                   ) : (
                     <span
@@ -1036,31 +1095,30 @@ export function StationMonitorPage({ onNavigate }: StationMonitorPageProps) {
                     </span>
                   );
 
-                  const zebraRow = isCancelled
-                    ? 'bg-[#fef2f2]/50'
-                    : idx % 2 === 1
-                      ? 'bg-[#f6f8fc]'
-                      : 'bg-white';
+                  const trackInfo = trackState[t.numero];
+                  const showTrackMap = Boolean(trackInfo?.found && trackInfo.vehicle);
 
                   return (
-                    <li
-                      key={rowKey}
-                      className={`${zebraRow} transition-colors hover:bg-[#edf3ff]`}
-                    >
+                    <li key={rowKey} className={`${rowBg} transition-colors`}>
                       <button
                         type="button"
                         aria-expanded={hasDetails ? isExpanded : undefined}
                         aria-controls={hasDetails ? panelId : undefined}
-                        onClick={() => hasDetails && setExpandedKey(isExpanded ? null : rowKey)}
-                        className={`w-full px-3 sm:px-4 py-4 text-left focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-[#1959ee] ${
+                        onClick={() => {
+                          if (!hasDetails) return;
+                          const nextExpanded = isExpanded ? null : rowKey;
+                          setExpandedKey(nextExpanded);
+                          setExpandedTrainNum(nextExpanded ? t.numero : null);
+                        }}
+                        className={`w-full px-3 sm:px-4 py-3.5 text-left focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-[#1959ee] ${
                           hasDetails ? 'cursor-pointer' : 'cursor-default'
                         }`}
                       >
-                        <div className="flex flex-col gap-3 lg:grid lg:grid-cols-[84px_124px_76px_78px_minmax(0,1fr)_165px_86px_32px] lg:items-center lg:gap-4">
-                          {/* 1. ORARIO (+ stato e binario su mobile) */}
+                        <div className="flex flex-col gap-2.5 lg:grid lg:grid-cols-[74px_118px_68px_72px_210px_138px_72px_minmax(0,1fr)_32px] lg:items-center lg:gap-3.5">
+                          {/* 1. ORARIO */}
                           <div className="flex items-center justify-between gap-3 lg:block">
                             <time
-                              className="block text-[22px] sm:text-[24px] font-extrabold leading-none tabular-nums tracking-[-0.04em] text-[#111111]"
+                              className="block text-[20px] sm:text-[22px] font-extrabold leading-none tabular-nums tracking-[-0.03em]"
                               style={{ fontFamily: "'Manrope Variable', sans-serif" }}
                             >
                               {t.orario}
@@ -1073,23 +1131,27 @@ export function StationMonitorPage({ onNavigate }: StationMonitorPageProps) {
                                 aria-label={
                                   t.binario ? `Binario ${t.binario}` : 'Binario non assegnato'
                                 }
-                                className={`inline-flex min-h-[38px] min-w-[60px] flex-col items-center justify-center rounded-[10px] px-2.5 py-1 tabular-nums ${
+                                className={`inline-flex min-h-[34px] min-w-[56px] flex-col items-center justify-center rounded-[8px] px-2 py-0.5 tabular-nums ${
                                   t.binario
-                                    ? 'bg-[#111111] text-white'
-                                    : 'border border-dashed border-[#8a909e] bg-white text-[#56585e]'
+                                    ? isGreyRow
+                                      ? 'bg-[#fce87b] text-[#111111]'
+                                      : 'bg-[#111111] text-[#fce87b]'
+                                    : isGreyRow
+                                      ? 'border border-white/30 text-white/70'
+                                      : 'border border-black/25 text-black/50'
                                 }`}
                               >
-                                <span className="text-[9px] font-semibold uppercase tracking-wider opacity-80">
+                                <span className="text-[8.5px] font-bold uppercase tracking-wider opacity-80">
                                   Bin.
                                 </span>
-                                <span className="text-[15px] font-extrabold leading-tight">
+                                <span className="text-[14px] font-extrabold leading-tight">
                                   {t.binario || '—'}
                                 </span>
                               </span>
                             </div>
                           </div>
 
-                          {/* 2. VETTORE (Logo full-width caricato / fallback RFI) + Mobile Categoria & Treno */}
+                          {/* 2. VETTORE */}
                           <div className="flex items-center justify-between gap-3 lg:block">
                             <OperatorEmblem
                               vettore={t.vettore}
@@ -1099,79 +1161,62 @@ export function StationMonitorPage({ onNavigate }: StationMonitorPageProps) {
                             />
                             <div className="flex items-center gap-2.5 lg:hidden">
                               {categoryBadge}
-                              <span className="text-[16px] font-extrabold tabular-nums text-[#111111]">
+                              <span className="text-[16px] font-extrabold tabular-nums">
                                 {t.numero}
                               </span>
                             </div>
                           </div>
 
-                          {/* 3. CATEGORIA DESKTOP (icona RFI ufficiale / badge fallback) */}
+                          {/* 3. CATEGORIA DESKTOP */}
                           <div className="hidden lg:flex lg:items-center lg:justify-center">
                             {categoryBadge}
                           </div>
 
                           {/* 4. NUMERO TRENO DESKTOP */}
                           <div className="hidden lg:block">
-                            <span className="text-[17px] font-extrabold tabular-nums tracking-[-0.02em] text-[#111111]">
+                            <span className="text-[16px] font-extrabold tabular-nums">
                               {t.numero}
                             </span>
                           </div>
 
-                          {/* 5. DESTINAZIONE / PROVENIENZA + CAROUSEL ORIZZONTALE A VELOCITÀ COSTANTE */}
-                          <div className="min-w-0">
-                            <div className="flex items-start justify-between gap-2">
+                          {/* 5. DESTINAZIONE / PROVENIENZA (pulita, senza carosello sotto) */}
+                          <div className="flex items-center justify-between gap-2 min-w-0">
+                            <span
+                              className={`truncate text-[17px] sm:text-[18px] font-extrabold tracking-[-0.02em] ${
+                                isCancelled ? 'line-through' : ''
+                              }`}
+                              style={{ fontFamily: "'Manrope Variable', sans-serif" }}
+                            >
+                              {destinationFormatted}
+                            </span>
+                            {hasDetails && (
                               <span
-                                className={`text-[19px] sm:text-[20px] font-extrabold leading-snug tracking-[-0.03em] ${
-                                  isCancelled ? 'line-through text-[#991b1b]' : 'text-[#111111]'
-                                }`}
-                                style={{ fontFamily: "'Manrope Variable', sans-serif" }}
+                                aria-hidden="true"
+                                className="inline-flex items-center gap-1 text-[12px] font-bold lg:hidden shrink-0"
                               >
-                                {destinationFormatted}
+                                <span>{isExpanded ? 'Chiudi' : 'Info'}</span>
+                                {isExpanded ? <ChevronUp size={15} /> : <ChevronDown size={15} />}
                               </span>
-                              {hasDetails && (
-                                <span
-                                  aria-hidden="true"
-                                  className="mt-1 inline-flex items-center gap-1 text-[13px] font-semibold text-[#1959ee] lg:hidden shrink-0"
-                                >
-                                  <span>{isExpanded ? 'Chiudi' : 'Fermate'}</span>
-                                  {isExpanded ? <ChevronUp size={16} /> : <ChevronDown size={16} />}
-                                </span>
-                              )}
-                            </div>
-
-                            {tickerText && (
-                              <div className="station-ticker mt-1 w-full">
-                                <div
-                                  className="station-ticker-track"
-                                  style={{ animationDuration: `${tickerDurationSec}s` }}
-                                >
-                                  <span className="whitespace-nowrap text-[13px] font-medium text-[#56585e]">
-                                    {tickerText}
-                                  </span>
-                                  <span
-                                    aria-hidden="true"
-                                    className="station-ticker-dup whitespace-nowrap text-[13px] font-medium text-[#56585e]"
-                                  >
-                                    {tickerText}
-                                  </span>
-                                </div>
-                              </div>
                             )}
                           </div>
 
-                          {/* 4. STATO (In partenza + In orario/Ritardo) DESKTOP */}
+                          {/* 6. STATO DESKTOP */}
                           <div className="hidden lg:flex lg:justify-end">{statusBlock}</div>
 
-                          {/* 5. BINARIO DESKTOP */}
+                          {/* 7. BINARIO DESKTOP */}
                           <div className="hidden lg:flex lg:justify-center">
                             <span
                               aria-label={
                                 t.binario ? `Binario ${t.binario}` : 'Binario non assegnato'
                               }
-                              className={`inline-flex h-11 min-w-[54px] items-center justify-center rounded-[11px] px-3 text-[18px] font-extrabold tabular-nums ${
+                              className={`inline-flex h-10 min-w-[48px] items-center justify-center rounded-[9px] px-2.5 text-[16px] font-extrabold tabular-nums ${
                                 t.binario
-                                  ? 'bg-[#111111] text-white'
-                                  : 'border border-dashed border-[#8a909e] bg-white text-[#56585e]'
+                                  ? isGreyRow
+                                    ? 'bg-[#fce87b] text-[#111111]'
+                                    : 'bg-[#111111] text-[#fce87b]'
+                                  : isGreyRow
+                                    ? 'border border-dashed border-white/35 text-white/70'
+                                    : 'border border-dashed border-black/30 text-black/45'
                               }`}
                               style={{ fontFamily: "'Manrope Variable', sans-serif" }}
                             >
@@ -1179,73 +1224,119 @@ export function StationMonitorPage({ onNavigate }: StationMonitorPageProps) {
                             </span>
                           </div>
 
-                          {/* 6. INDICATORE ESPANSIONE DESKTOP */}
-                          <div className="hidden lg:flex lg:justify-end text-[#56585e]">
+                          {/* 8. COLONNA INFORMAZIONI (Carosello orizzontale note + fermate dopo Binario) */}
+                          <div className="min-w-0">
+                            {tickerText ? (
+                              <div className="station-ticker w-full">
+                                <div
+                                  className="station-ticker-track"
+                                  style={{ animationDuration: `${tickerDurationSec}s` }}
+                                >
+                                  <span className={`whitespace-nowrap text-[13px] font-semibold ${mutedText}`}>
+                                    {tickerText}
+                                  </span>
+                                  <span
+                                    aria-hidden="true"
+                                    className={`station-ticker-dup whitespace-nowrap text-[13px] font-semibold ${mutedText}`}
+                                  >
+                                    {tickerText}
+                                  </span>
+                                </div>
+                              </div>
+                            ) : (
+                              <span className={`text-[12px] opacity-50 ${mutedText}`}>—</span>
+                            )}
+                          </div>
+
+                          {/* 9. CHEVRON ESPANSIONE DESKTOP */}
+                          <div className="hidden lg:flex lg:justify-end">
                             {hasDetails && (
                               <span
                                 aria-hidden="true"
-                                className="inline-flex h-9 w-9 items-center justify-center rounded-lg transition-colors hover:bg-[#eff5ff] hover:text-[#1959ee]"
+                                className="inline-flex h-8 w-8 items-center justify-center rounded-lg transition-transform"
                               >
-                                {isExpanded ? <ChevronUp size={18} /> : <ChevronDown size={18} />}
+                                {isExpanded ? <ChevronUp size={17} /> : <ChevronDown size={17} />}
                               </span>
                             )}
                           </div>
                         </div>
                       </button>
 
-                      {/* Dettaglio espanso: Note + Timeline fermate stile MoviaJourney */}
-                      {isExpanded && hasDetails && (
+                      {/* Dettaglio espanso con transizione fluida: SX Fermate, DX Mappa isolata (solo se tracciato ViaggiaTreno) */}
+                      {hasDetails && (
                         <div
                           id={panelId}
-                          className="border-t border-[#e8e8e8] bg-white pb-6 pt-5 pl-0 lg:pl-[124px]"
+                          className={`grid transition-[grid-template-rows,opacity] duration-300 ease-out ${
+                            isExpanded ? 'grid-rows-[1fr] opacity-100' : 'grid-rows-[0fr] opacity-0'
+                          }`}
                         >
-                          {t.note && (
-                            <div className="mb-4 inline-flex items-start gap-2 rounded-[10px] border border-[#1959ee]/25 bg-[#eff5ff] px-3.5 py-2 text-[13.5px] font-semibold text-[#1346c4]">
-                              <Info size={16} className="mt-0.5 shrink-0" aria-hidden="true" />
-                              <span>{t.note}</span>
-                            </div>
-                          )}
+                          <div className="overflow-hidden">
+                            {isExpanded && (
+                              <div className="border-t border-black/15 bg-white px-4 py-5 text-[#111111] sm:px-6">
+                                <div
+                                  className={`grid gap-6 ${
+                                    showTrackMap ? 'lg:grid-cols-[minmax(0,1fr)_420px]' : 'grid-cols-1'
+                                  }`}
+                                >
+                                  {/* Sinistra: Note + Timeline fermate */}
+                                  <div className="min-w-0">
+                                    {t.note && (
+                                      <div className="mb-4 inline-flex items-start gap-2 rounded-[10px] border border-[#d6dae2] bg-[#f8fafc] px-3.5 py-2 text-[13.5px] font-semibold text-[#111111]">
+                                        <Info size={16} className="mt-0.5 shrink-0 text-[#1959ee]" aria-hidden="true" />
+                                        <span>{t.note}</span>
+                                      </div>
+                                    )}
 
-                          {t.fermate.length > 0 && (
-                            <div>
-                              <h3 className="mb-3.5 text-[12px] font-bold uppercase tracking-[0.09em] text-[#56585e]">
-                                {arrivals ? 'Fermate effettuate' : 'Tutte le fermate successive'} ({t.fermate.length})
-                              </h3>
+                                    {t.fermate.length > 0 && (
+                                      <div>
+                                        <h3 className="mb-3.5 text-[12px] font-bold uppercase tracking-[0.09em] text-[#56585e]">
+                                          {arrivals ? 'Fermate effettuate' : 'Tutte le fermate successive'} ({t.fermate.length})
+                                        </h3>
 
-                              <ol className="relative ml-2 border-l-[3px] border-[#d9e5ff] pl-6 space-y-2.5">
-                                {t.fermate.map((f, fIdx) => {
-                                  const isLast = fIdx === t.fermate.length - 1;
-                                  return (
-                                    <li
-                                      key={`${f.stazione}-${fIdx}`}
-                                      className="relative flex flex-wrap items-center gap-x-3 gap-y-1 text-[14.5px]"
-                                    >
-                                      <span
-                                        aria-hidden="true"
-                                        className={`absolute -left-[31.5px] top-1/2 -translate-y-1/2 h-3.5 w-3.5 rounded-full border-[3px] border-[#1959ee] ${
-                                          isLast ? 'bg-[#1959ee]' : 'bg-white'
-                                        }`}
+                                        <ol className="relative ml-2 border-l-[3px] border-[#d9e5ff] pl-6 space-y-2.5">
+                                          {t.fermate.map((f, fIdx) => {
+                                            const isLast = fIdx === t.fermate.length - 1;
+                                            return (
+                                              <li
+                                                key={`${f.stazione}-${fIdx}`}
+                                                className="relative flex flex-wrap items-center gap-x-3 gap-y-1 text-[14.5px]"
+                                              >
+                                                <span
+                                                  aria-hidden="true"
+                                                  className={`absolute -left-[31.5px] top-1/2 -translate-y-1/2 h-3.5 w-3.5 rounded-full border-[3px] border-[#1959ee] ${
+                                                    isLast ? 'bg-[#1959ee]' : 'bg-white'
+                                                  }`}
+                                                />
+                                                {f.orario && (
+                                                  <time className="inline-flex min-w-[54px] justify-center rounded-[7px] bg-[#eff5ff] px-2 py-0.5 text-[13px] font-bold tabular-nums text-[#1346c4]">
+                                                    {f.orario}
+                                                  </time>
+                                                )}
+                                                <span className={isLast ? 'font-bold text-[#111111]' : 'font-medium text-[#111111]'}>
+                                                  {formatStationName(f.stazione)}
+                                                </span>
+                                              </li>
+                                            );
+                                          })}
+                                        </ol>
+                                      </div>
+                                    )}
+                                  </div>
+
+                                  {/* Destra: Mappa isolata con itinerario + solo questo treno (nascosta se non tracciato) */}
+                                  {showTrackMap && trackInfo?.vehicle && (
+                                    <div className="min-w-0">
+                                      <IsolatedTrainMap
+                                        vehicle={trackInfo.vehicle}
+                                        route={trackInfo.route ?? null}
+                                        onOpenMap={(u) => onNavigate(u)}
                                       />
-                                      {f.orario && (
-                                        <time className="inline-flex min-w-[54px] justify-center rounded-[7px] bg-[#eff5ff] px-2 py-0.5 text-[13px] font-bold tabular-nums text-[#1346c4]">
-                                          {f.orario}
-                                        </time>
-                                      )}
-                                      <span
-                                        className={
-                                          isLast
-                                            ? 'font-bold text-[#111111]'
-                                            : 'font-medium text-[#111111]'
-                                        }
-                                      >
-                                        {formatStationName(f.stazione)}
-                                      </span>
-                                    </li>
-                                  );
-                                })}
-                              </ol>
-                            </div>
-                          )}
+                                    </div>
+                                  )}
+                                </div>
+                              </div>
+                            )}
+                          </div>
                         </div>
                       )}
                     </li>

@@ -1011,6 +1011,37 @@ export async function createServerApp(options?: {
     }
   });
 
+  fastify.get<{
+    Querystring: { numero?: string };
+  }>('/api/rfi/train-track', async (req) => {
+    const numero = (req.query.numero || '').trim();
+    if (!numero) return { found: false };
+    const candidates = geocodingService.searchLiveVehicles(store, numero, undefined, undefined, 12);
+    const escaped = numero.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    const numRe = new RegExp(`(?:^|\\D)${escaped}(?:$|\\D)`);
+    const matched = candidates.find(
+      (v) =>
+        v.type === 'train' &&
+        (numRe.test(v.callsign || '') || numRe.test(v.id) || numRe.test(v.meta?.routeId || '')),
+    );
+    if (!matched) return { found: false };
+    const route = await routeService.getVehicleRoute(matched.id);
+    return {
+      found: true,
+      vehicle: {
+        id: matched.id,
+        lat: matched.lat,
+        lon: matched.lon,
+        line: matched.callsign || numero,
+        callsign: matched.callsign,
+        operator: matched.meta?.operator,
+        speedKmh: Math.round((matched.speed || 0) * 3.6),
+        heading: matched.heading,
+      },
+      route,
+    };
+  });
+
   return {
     fastify,
     store,
