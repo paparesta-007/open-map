@@ -23,7 +23,6 @@ import {
   type NormalizedOption,
 } from './itineraryAdapter';
 import {
-  ensureNumberedCircleSprite,
   ensureOperatorSprite,
   ensureStaticMapSprites,
 } from '../../utils/vehicleIcons';
@@ -33,6 +32,24 @@ import {
 } from '../../utils/vehicle3dGeometry';
 import { resolveOperatorLogo } from '../../../../shared/utils/operatorLogos';
 import type { VehicleType } from '../../types';
+
+const FALLBACK_TYPE_COLORS: Record<string, string> = {
+  bus: '#2563EB',
+  tram: '#D97706',
+  metro: '#E30613',
+  train: '#008065',
+  ship: '#0284C7',
+  aircraft: '#0EA5E9',
+};
+
+function getContrastTextColor(hex: string): string {
+  const clean = hex.replace('#', '');
+  if (clean.length !== 6) return '#FFFFFF';
+  const r = parseInt(clean.slice(0, 2), 16);
+  const g = parseInt(clean.slice(2, 4), 16);
+  const b = parseInt(clean.slice(4, 6), 16);
+  return (r * 299 + g * 587 + b * 114) / 1000 >= 155 ? '#111111' : '#FFFFFF';
+}
 
 function getModeIcon(mode: ItineraryVisualMode) {
   switch (mode) {
@@ -121,22 +138,15 @@ function resolveStopSpriteId(mode: ItineraryVisualMode, lat: number, lon: number
   return isItalianMetro ? 'stop:metro_it' : `stop:${vt}`;
 }
 
-function resolveLiveVehicleSpriteId(map: maplibregl.Map, lv: LiveLegVehicle): string {
-  const vType = lv.vehicleType || 'train';
-  const op = resolveOperatorLogo({
-    vehicleType: vType,
-    operator: lv.operator,
-    line: lv.label,
-    source: lv.source,
-  });
-  if ((vType === 'bus' || vType === 'tram' || vType === 'metro') && lv.label) {
-    const clean = lv.label.trim().slice(0, 5);
-    if (clean && !/^(italo|freccia|flixbus)$/i.test(clean)) {
-      return ensureNumberedCircleSprite(map, vType, clean, op?.roadmapColor, op?.roadmapTextColor);
-    }
+function cleanBadgeLine(raw?: string, vType?: VehicleType): string {
+  const trimmed = (raw || '').trim();
+  if (!trimmed) {
+    if (vType === 'metro') return 'M';
+    if (vType === 'tram') return 'T';
+    if (vType === 'train') return 'R';
+    return 'B';
   }
-  if (op) return ensureOperatorSprite(map, op.key);
-  return `veh:${vType in { train: 1, tram: 1, metro: 1, bus: 1, ship: 1, aircraft: 1 } ? vType : 'bus'}`;
+  return trimmed.replace(/^(linea|line|bus|tram)\s+/i, '').trim().slice(0, 5);
 }
 
 interface ItineraryRouteMapProps {
@@ -599,30 +609,82 @@ export default function ItineraryRouteMap({
         });
       }
 
-      const features = entries.map(([id, lv]) => {
-        const iconId = resolveLiveVehicleSpriteId(map, lv);
+      const coneFeatures: GeoJSON.Feature[] = [];
+      const features: GeoJSON.Feature[] = [];
+
+      for (const [id, lv] of entries) {
+        const vt: VehicleType = lv.vehicleType || 'train';
+        const op = resolveOperatorLogo({
+          vehicleType: vt,
+          operator: lv.operator,
+          line: lv.label,
+          source: lv.source,
+        });
+        const badgeColor = op?.roadmapColor || FALLBACK_TYPE_COLORS[vt] || '#2563EB';
+        const badgeFgColor = op?.roadmapTextColor || getContrastTextColor(badgeColor);
+        const useOpMedallion = Boolean(op && (op.isRailOrCoach || vt === 'train' || vt === 'ship'));
+        const mode = useOpMedallion ? 'circle' : 'badge';
+        const spriteId = useOpMedallion && op ? ensureOperatorSprite(map, op.key) : '';
+        const badgeText = cleanBadgeLine(lv.label, vt);
         const speedStr =
           typeof lv.speedKmh === 'number' && lv.speedKmh > 0 ? ` · ${Math.round(lv.speedKmh)} km/h` : '';
         const label =
           lv.state === 'approaching'
             ? `${lv.label || 'Mezzo'} · in arrivo`
             : `${lv.label || 'Mezzo'}${speedStr}`;
-        return {
-          type: 'Feature' as const,
+
+        if (typeof lv.heading === 'number' && Number.isFinite(lv.heading)) {
+          const coneType = vt in { train: 1, tram: 1, metro: 1, bus: 1, ship: 1 } ? vt : 'bus';
+          coneFeatures.push({
+            type: 'Feature',
+            properties: { coneId: `cone:${coneType}`, heading: lv.heading },
+            geometry: { type: 'Point', coordinates: [lv.lon, lv.lat] },
+          });
+        }
+
+        features.push({
+          type: 'Feature',
           properties: {
             id,
-            iconId,
+            mode,
+            color: badgeColor,
+            badgeRadius: 11.4,
+            badgeText,
+            badgeTextSize: badgeText.length >= 4 ? 8.2 : 9.4,
+            badgeFgColor,
+            spriteId,
             label,
             opacity: lv.state === 'approaching' ? 0.72 : 1.0,
           },
           geometry: {
-            type: 'Point' as const,
+            type: 'Point',
             coordinates: [lv.lon, lv.lat],
           },
-        };
-      });
+        });
+      }
 
-      const data = { type: 'FeatureCollection' as const, features };
+      const coneData: GeoJSON.FeatureCollection = { type: 'FeatureCollection', features: coneFeatures };
+      const existingCones = map.getSource('itin-live-cones') as GeoJSONSource | undefined;
+      if (existingCones) existingCones.setData(coneData);
+      else {
+        map.addSource('itin-live-cones', { type: 'geojson', data: coneData });
+        map.addLayer({
+          id: 'itin-live-cones-layer',
+          type: 'symbol',
+          source: 'itin-live-cones',
+          layout: {
+            'icon-image': ['get', 'coneId'],
+            'icon-size': 0.8,
+            'icon-rotate': ['get', 'heading'],
+            'icon-rotation-alignment': 'map',
+            'icon-pitch-alignment': 'map',
+            'icon-allow-overlap': true,
+            'icon-ignore-placement': true,
+          },
+        });
+      }
+
+      const data: GeoJSON.FeatureCollection = { type: 'FeatureCollection', features };
       const existing = map.getSource('itin-live-vehicles') as GeoJSONSource | undefined;
       if (existing) {
         existing.setData(data);
@@ -631,13 +693,44 @@ export default function ItineraryRouteMap({
 
       map.addSource('itin-live-vehicles', { type: 'geojson', data });
       map.addLayer({
+        id: 'itin-live-vehicles-badge-circles',
+        type: 'circle',
+        source: 'itin-live-vehicles',
+        filter: ['==', ['get', 'mode'], 'badge'],
+        paint: {
+          'circle-radius': ['get', 'badgeRadius'],
+          'circle-color': ['get', 'color'],
+          'circle-stroke-color': '#18181B',
+          'circle-stroke-width': 1.35,
+          'circle-opacity': ['get', 'opacity'],
+        },
+      });
+      map.addLayer({
+        id: 'itin-live-vehicles-badge-texts',
+        type: 'symbol',
+        source: 'itin-live-vehicles',
+        filter: ['==', ['get', 'mode'], 'badge'],
+        layout: {
+          'text-field': ['get', 'badgeText'],
+          'text-font': ['Noto Sans Bold'],
+          'text-size': ['get', 'badgeTextSize'],
+          'text-allow-overlap': true,
+          'text-ignore-placement': true,
+        },
+        paint: {
+          'text-color': ['get', 'badgeFgColor'],
+          'text-opacity': ['get', 'opacity'],
+        },
+      });
+      map.addLayer({
         id: 'itin-live-vehicles-icons',
         type: 'symbol',
         source: 'itin-live-vehicles',
+        filter: ['==', ['get', 'mode'], 'circle'],
         layout: {
-          'icon-image': ['get', 'iconId'],
+          'icon-image': ['get', 'spriteId'],
           'icon-anchor': 'center',
-          'icon-size': 0.78,
+          'icon-size': 0.8,
           'icon-allow-overlap': true,
           'icon-ignore-placement': true,
         },
@@ -653,7 +746,7 @@ export default function ItineraryRouteMap({
           'text-field': ['get', 'label'],
           'text-font': ['Noto Sans Bold'],
           'text-size': 10,
-          'text-offset': [0, 1.8],
+          'text-offset': [0, 1.85],
           'text-anchor': 'top',
           'text-allow-overlap': true,
           'text-optional': true,
@@ -666,17 +759,23 @@ export default function ItineraryRouteMap({
         },
       });
 
-      map.on('click', 'itin-live-vehicles-icons', (e) => {
+      const onClickVeh = (e: maplibregl.MapLayerMouseEvent) => {
         const coords = (e.features?.[0]?.geometry as { coordinates?: [number, number] } | undefined)
           ?.coordinates;
-        if (coords) {
-          map.flyTo({ center: coords, zoom: 14.5, duration: 500 });
-        }
-      });
+        if (coords) map.flyTo({ center: coords, zoom: 14.8, duration: 500 });
+      };
+      map.on('click', 'itin-live-vehicles-icons', onClickVeh);
+      map.on('click', 'itin-live-vehicles-badge-circles', onClickVeh);
       map.on('mouseenter', 'itin-live-vehicles-icons', () => {
         map.getCanvas().style.cursor = 'pointer';
       });
       map.on('mouseleave', 'itin-live-vehicles-icons', () => {
+        map.getCanvas().style.cursor = '';
+      });
+      map.on('mouseenter', 'itin-live-vehicles-badge-circles', () => {
+        map.getCanvas().style.cursor = 'pointer';
+      });
+      map.on('mouseleave', 'itin-live-vehicles-badge-circles', () => {
         map.getCanvas().style.cursor = '';
       });
     };

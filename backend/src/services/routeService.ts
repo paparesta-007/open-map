@@ -2594,7 +2594,8 @@ export class RouteService {
     const rawNorm = normalizeStopName(query);
     const normQ = expandItalianStopQuery(rawNorm) || rawNorm;
     const rawLower = query.trim().toLowerCase();
-    if (normQ.length < 2) return [];
+    if (normQ.length < 1) return [];
+    if (normQ.length === 1 && (!Number.isFinite(lat) || !Number.isFinite(lon))) return [];
 
     const tokens = normQ.split(/\s+/).filter(Boolean);
     if (tokens.length === 0) return [];

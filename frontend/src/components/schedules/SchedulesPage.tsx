@@ -82,12 +82,12 @@ function getStopIcon(vehicleType?: string) {
   }
 }
 
-const STOP_MODE_META: Record<string, { label: string; bg: string; fg: string }> = {
-  train: { label: 'Treno', bg: '#e6f4f0', fg: '#006b55' },
-  metro: { label: 'Metro', bg: '#feecee', fg: '#c81e2b' },
-  tram: { label: 'Tram', bg: '#fef3e2', fg: '#b45309' },
-  bus: { label: 'Bus', bg: '#eff5ff', fg: '#1959ee' },
-  ship: { label: 'Nave', bg: '#e0f2fe', fg: '#0369a1' },
+const STOP_MODE_COLOR: Record<string, string> = {
+  train: '#008065',
+  metro: '#e30613',
+  tram: '#d97706',
+  bus: '#1959ee',
+  ship: '#0284c7',
 };
 
 function getStopModes(st: { vehicleType?: VehicleType; vehicleTypes?: VehicleType[] }): VehicleType[] {
@@ -99,29 +99,28 @@ function getStopModes(st: { vehicleType?: VehicleType; vehicleTypes?: VehicleTyp
         : ['bus'];
   const unique: VehicleType[] = [];
   for (const t of raw) {
-    if (t in STOP_MODE_META && !unique.includes(t)) unique.push(t);
+    if (t in STOP_MODE_COLOR && !unique.includes(t)) unique.push(t);
   }
   return unique.length > 0 ? unique : ['bus'];
 }
 
-function StopModeBadges({ st }: { st: { vehicleType?: VehicleType; vehicleTypes?: VehicleType[] } }) {
-  const modes = getStopModes(st);
+function StopIconBox({ st }: { st: { vehicleType?: VehicleType; vehicleTypes?: VehicleType[] } }) {
+  const modes = getStopModes(st).slice(0, 2);
+  if (modes.length >= 2) {
+    const IconA = getStopIcon(modes[0]);
+    const IconB = getStopIcon(modes[1]);
+    return (
+      <span className="sched-op-box gap-0.5 px-1" style={{ width: 42 }}>
+        <IconA size={14} style={{ color: STOP_MODE_COLOR[modes[0]] }} aria-hidden="true" />
+        <IconB size={14} style={{ color: STOP_MODE_COLOR[modes[1]] }} aria-hidden="true" />
+      </span>
+    );
+  }
+  const mode = modes[0];
+  const Icon = getStopIcon(mode);
   return (
-    <span className="inline-flex items-center gap-1 flex-wrap">
-      {modes.map((m) => {
-        const meta = STOP_MODE_META[m] || STOP_MODE_META.bus;
-        const Icon = getStopIcon(m);
-        return (
-          <span
-            key={m}
-            className="inline-flex items-center gap-1 rounded-md px-1.5 py-0.5 text-[10.5px] font-bold leading-none"
-            style={{ background: meta.bg, color: meta.fg }}
-          >
-            <Icon size={11} aria-hidden="true" />
-            <span>{meta.label}</span>
-          </span>
-        );
-      })}
+    <span className="sched-op-box">
+      <Icon size={17} style={{ color: STOP_MODE_COLOR[mode] || '#1959ee' }} aria-hidden="true" />
     </span>
   );
 }
@@ -153,11 +152,15 @@ export default function SchedulesPage({ onNavigate }: SchedulesPageProps) {
   const [selectedStop, setSelectedStop] = useState<StopSelection | null>(null);
   const [selectedStopModes, setSelectedStopModes] = useState<VehicleType[]>([]);
   const [cityStops, setCityStops] = useState<MapStopPin[]>([]);
+  const [cityStopsAll, setCityStopsAll] = useState<MapStopPin[]>([]);
   const [cityStopsLoading, setCityStopsLoading] = useState(false);
   const [platformFilter, setPlatformFilter] = useState<string>('ALL'); // 'ALL' or stopId
   const [lineFilter, setLineFilter] = useState<string>('ALL');
+  const [cityLineFilter, setCityLineFilter] = useState<string | null>(null);
   const [highlightedVehicleId, setHighlightedVehicleId] = useState<string | null>(null);
-  const [liveVehicles, setLiveVehicles] = useState<LiveApproachingVehicle[]>([]);
+  const [focusVehicleTs, setFocusVehicleTs] = useState<number>(0);
+  const [cityVehicles, setCityVehicles] = useState<LiveApproachingVehicle[]>([]);
+  const [stopLiveVehicles, setStopLiveVehicles] = useState<LiveApproachingVehicle[]>([]);
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [geoBusy, setGeoBusy] = useState(false);
 
@@ -166,12 +169,12 @@ export default function SchedulesPage({ onNavigate }: SchedulesPageProps) {
 
   const { data: arrivalsData, loading: arrivalsLoading } = useStopArrivals(selectedStop, true);
 
-  // Load popular/nearby stops for the chosen city right away so the page is never empty
+  // Load city-wide stops for instant 1-char search + 12 central popular stops
   useEffect(() => {
     const ac = new AbortController();
     setCityStopsLoading(true);
-    const padLat = 0.014;
-    const padLon = 0.02;
+    const padLat = 0.035;
+    const padLon = 0.045;
     const sp = new URLSearchParams({
       minLat: String(city.lat - padLat),
       maxLat: String(city.lat + padLat),
@@ -182,31 +185,89 @@ export default function SchedulesPage({ onNavigate }: SchedulesPageProps) {
       .then((r) => (r.ok ? (r.json() as Promise<{ stops?: MapStopPin[] }>) : Promise.reject()))
       .then((json) => {
         const raw = json.stops || [];
-        // Prefer unique stop names closer to the city center
-        const seenNames = new Set<string>();
         const sorted = [...raw].sort((a, b) => {
           const da = Math.hypot(a.lat - city.lat, a.lon - city.lon);
           const db = Math.hypot(b.lat - city.lat, b.lon - city.lon);
           return da - db;
         });
-        const unique: MapStopPin[] = [];
+        const seenNames = new Set<string>();
+        const uniqueAll: MapStopPin[] = [];
         for (const st of sorted) {
           const key = (st.stopName || '').trim().toLowerCase();
           if (!key || seenNames.has(key)) continue;
           seenNames.add(key);
-          unique.push(st);
-          if (unique.length >= 12) break;
+          uniqueAll.push(st);
+          if (uniqueAll.length >= 250) break;
         }
-        setCityStops(unique);
+        setCityStopsAll(uniqueAll);
+        setCityStops(uniqueAll.slice(0, 12));
         setCityStopsLoading(false);
       })
       .catch((err) => {
         if (err?.name !== 'AbortError') {
+          setCityStopsAll([]);
           setCityStops([]);
           setCityStopsLoading(false);
         }
       });
     return () => ac.abort();
+  }, [city.lat, city.lon]);
+
+  // Poll ALL live vehicles in the chosen city by default (filtered once user picks a stop or line)
+  useEffect(() => {
+    let cancelled = false;
+    const padLat = 0.05;
+    const padLon = 0.075;
+    const sp = new URLSearchParams({
+      minLat: String(city.lat - padLat),
+      maxLat: String(city.lat + padLat),
+      minLon: String(city.lon - padLon),
+      maxLon: String(city.lon + padLon),
+      limit: '180',
+    });
+
+    const pollCity = async () => {
+      try {
+        const res = await fetch(`${API_HTTP_BASE}/api/vehicles/bbox?${sp.toString()}`);
+        if (!res.ok) return;
+        const body = await res.json();
+        const arr = Array.isArray(body?.vehicles) ? body.vehicles : [];
+        const mapped: LiveApproachingVehicle[] = [];
+        for (const v of arr) {
+          if (!v || !Number.isFinite(v.lat) || !Number.isFinite(v.lon)) continue;
+          const speedKmh =
+            typeof v.speedKmh === 'number'
+              ? Math.round(v.speedKmh)
+              : typeof v.speed === 'number'
+                ? Math.round(v.speed * 3.6)
+                : undefined;
+          mapped.push({
+            id: v.id,
+            lat: v.lat,
+            lon: v.lon,
+            line: v.callsign || undefined,
+            speedKmh,
+            heading: typeof v.heading === 'number' ? v.heading : undefined,
+            vehicleType: v.type || undefined,
+            operator: v.operator || undefined,
+            source: v.source || undefined,
+          });
+        }
+        if (!cancelled) setCityVehicles(mapped);
+      } catch {
+        // Ignore transient poll errors
+      }
+    };
+
+    void pollCity();
+    const timer = window.setInterval(() => {
+      if (document.visibilityState === 'visible') void pollCity();
+    }, 8_000);
+
+    return () => {
+      cancelled = true;
+      window.clearInterval(timer);
+    };
   }, [city.lat, city.lon]);
 
   // Close dropdown on outside click
@@ -220,7 +281,7 @@ export default function SchedulesPage({ onNavigate }: SchedulesPageProps) {
     return () => window.removeEventListener('pointerdown', onDown);
   }, []);
 
-  // Autocomplete stops scoped to selected city (uses fast /api/stops/search)
+  // Autocomplete stops scoped to selected city (works even with 1 char like "9" or "4")
   useEffect(() => {
     if (!dropdownOpen) return;
     const raw = query.trim();
@@ -228,6 +289,20 @@ export default function SchedulesPage({ onNavigate }: SchedulesPageProps) {
       setResults(cityStops.slice(0, 8));
       setSearching(false);
       return;
+    }
+
+    const qLower = raw.toLowerCase();
+    const localMatches = cityStopsAll
+      .filter(
+        (st) =>
+          (st.stopName || '').toLowerCase().includes(qLower) ||
+          (st.stopCode || '').toLowerCase().includes(qLower),
+      )
+      .slice(0, 8);
+
+    // Show instant local matches immediately (critical for 1-char queries like "9" or "4")
+    if (localMatches.length > 0) {
+      setResults(localMatches);
     }
 
     setSearching(true);
@@ -243,34 +318,45 @@ export default function SchedulesPage({ onNavigate }: SchedulesPageProps) {
       fetch(`${API_HTTP_BASE}/api/stops/search?${sp.toString()}`, { signal: ac.signal })
         .then((r) => (r.ok ? (r.json() as Promise<{ stops?: MapStopPin[] }>) : Promise.reject()))
         .then((json) => {
-          const found = json.stops || [];
-          if (found.length > 0 || raw.length < 2) {
-            setResults(found);
+          const remote = json.stops || [];
+          const mergeUnique = (primary: MapStopPin[], secondary: MapStopPin[]) => {
+            const seen = new Set<string>();
+            const out: MapStopPin[] = [];
+            for (const s of [...primary, ...secondary]) {
+              const k = `${s.feedId}:${s.stopId}`;
+              if (seen.has(k)) continue;
+              seen.add(k);
+              out.push(s);
+              if (out.length >= 10) break;
+            }
+            return out;
+          };
+          if (remote.length > 0 || raw.length < 2) {
+            setResults(mergeUnique(remote, localMatches));
             setActiveIdx(-1);
             setSearching(false);
             return;
           }
-          // Fallback to /api/search if /api/stops/search returned empty
           return fetch(`${API_HTTP_BASE}/api/search?${sp.toString()}&limit=10`, { signal: ac.signal })
             .then((r) => (r.ok ? (r.json() as Promise<UnifiedSearchResponse>) : Promise.reject()))
             .then((u) => {
-              setResults(u.stops || []);
+              setResults(mergeUnique(u.stops || [], localMatches));
               setActiveIdx(-1);
               setSearching(false);
             });
         })
         .catch((err) => {
           if (err?.name !== 'AbortError') {
-            setResults([]);
+            setResults(localMatches);
             setSearching(false);
           }
         });
-    }, 180);
+    }, 150);
 
     return () => window.clearTimeout(timer);
-  }, [query, city.lat, city.lon, dropdownOpen, cityStops]);
+  }, [query, city.lat, city.lon, dropdownOpen, cityStops, cityStopsAll]);
 
-  // Poll live approaching vehicles for the current arrivals board
+  // Poll live approaching vehicles for the selected stop's arrivals board
   useEffect(() => {
     const idSet = new Set<string>();
     for (const a of arrivalsData?.arrivals || []) {
@@ -279,10 +365,10 @@ export default function SchedulesPage({ onNavigate }: SchedulesPageProps) {
     for (const vid of arrivalsData?.servingVehicleIds || []) {
       if (vid) idSet.add(vid);
     }
-    const ids = Array.from(idSet).slice(0, 12);
+    const ids = Array.from(idSet).slice(0, 16);
 
     if (ids.length === 0) {
-      setLiveVehicles([]);
+      setStopLiveVehicles([]);
       return;
     }
 
@@ -319,7 +405,7 @@ export default function SchedulesPage({ onNavigate }: SchedulesPageProps) {
           }
         }),
       );
-      if (!cancelled) setLiveVehicles(next);
+      if (!cancelled) setStopLiveVehicles(next);
     };
 
     void poll();
@@ -347,6 +433,7 @@ export default function SchedulesPage({ onNavigate }: SchedulesPageProps) {
     setDropdownOpen(false);
     setPlatformFilter('ALL');
     setLineFilter('ALL');
+    setCityLineFilter(null);
     setHighlightedVehicleId(null);
   }, []);
 
@@ -412,6 +499,92 @@ export default function SchedulesPage({ onNavigate }: SchedulesPageProps) {
       return true;
     });
   }, [arrivalsData?.arrivals, platformFilter, lineFilter]);
+
+  // Matching live city lines when user types a line code (even 1 char like "9" or "4")
+  const matchingCityLines = useMemo(() => {
+    const q = query.trim().toLowerCase();
+    if (!q || q.length > 6) return [];
+    const counts = new Map<string, number>();
+    for (const v of cityVehicles) {
+      const ln = (v.line || '').trim();
+      if (!ln) continue;
+      const low = ln.toLowerCase();
+      if (low === q || low.startsWith(q)) {
+        counts.set(ln, (counts.get(ln) || 0) + 1);
+      }
+    }
+    return Array.from(counts.entries())
+      .sort((a, b) => (a[0].toLowerCase() === q ? -1 : b[0].toLowerCase() === q ? 1 : b[1] - a[1]))
+      .slice(0, 4);
+  }, [query, cityVehicles]);
+
+  // Vehicles shown on the map:
+  // - By default (no stop selected): ALL live vehicles in the city (or filtered by cityLineFilter)
+  // - When a stop is selected: live vehicles serving that stop/lines (filtered by lineFilter if active)
+  const displayedVehicles = useMemo(() => {
+    if (!selectedStop) {
+      if (!cityLineFilter) return cityVehicles;
+      const target = cityLineFilter.toLowerCase();
+      return cityVehicles.filter((v) => (v.line || '').trim().toLowerCase() === target);
+    }
+
+    const byId = new Map<string, LiveApproachingVehicle>();
+    for (const v of stopLiveVehicles) byId.set(v.id, v);
+
+    const stopLineSet = new Set<string>();
+    for (const a of arrivalsData?.arrivals || []) {
+      if (platformFilter !== 'ALL' && a.stopId && a.stopId !== platformFilter) continue;
+      if (a.line) stopLineSet.add(a.line.trim().toLowerCase());
+    }
+    for (const v of cityVehicles) {
+      if (byId.has(v.id)) continue;
+      const ln = (v.line || '').trim().toLowerCase();
+      if (ln && stopLineSet.has(ln)) byId.set(v.id, v);
+    }
+
+    const merged = Array.from(byId.values());
+    if (lineFilter !== 'ALL') {
+      const target = lineFilter.trim().toLowerCase();
+      return merged.filter((v) => (v.line || '').trim().toLowerCase() === target);
+    }
+    return merged;
+  }, [selectedStop, cityLineFilter, cityVehicles, stopLiveVehicles, arrivalsData?.arrivals, platformFilter, lineFilter]);
+
+  // Locate & highlight a vehicle on the map when clicking an arrival row on the left
+  const focusArrivalVehicle = useCallback(
+    (arrival: { vehicleId?: string; line?: string }) => {
+      if (arrival.vehicleId) {
+        const direct =
+          displayedVehicles.find((v) => v.id === arrival.vehicleId) ||
+          cityVehicles.find((v) => v.id === arrival.vehicleId);
+        if (direct) {
+          setHighlightedVehicleId(direct.id);
+          setFocusVehicleTs(Date.now());
+          return;
+        }
+      }
+      const lineKey = (arrival.line || '').trim().toLowerCase();
+      if (!lineKey) return;
+      const pool = displayedVehicles.length > 0 ? displayedVehicles : cityVehicles;
+      const refLat = selectedStop?.lat ?? city.lat;
+      const refLon = selectedStop?.lon ?? city.lon;
+      let best: LiveApproachingVehicle | null = null;
+      let bestDist = Infinity;
+      for (const v of pool) {
+        if ((v.line || '').trim().toLowerCase() !== lineKey) continue;
+        const d = Math.hypot(v.lat - refLat, v.lon - refLon);
+        if (d < bestDist) {
+          bestDist = d;
+          best = v;
+        }
+      }
+      if (best) {
+        setHighlightedVehicleId(best.id);
+        setFocusVehicleTs(Date.now());
+      }
+    },
+    [displayedVehicles, cityVehicles, selectedStop?.lat, selectedStop?.lon, city.lat, city.lon],
+  );
 
   const mapCenter = useMemo(() => {
     if (selectedStop?.lat && selectedStop?.lon) {
@@ -610,7 +783,9 @@ export default function SchedulesPage({ onNavigate }: SchedulesPageProps) {
                 setResults([]);
                 setPlatformFilter('ALL');
                 setLineFilter('ALL');
-                setLiveVehicles([]);
+                setCityLineFilter(null);
+                setStopLiveVehicles([]);
+                setHighlightedVehicleId(null);
               }}
             >
               {c.name}
@@ -673,39 +848,62 @@ export default function SchedulesPage({ onNavigate }: SchedulesPageProps) {
             </button>
           </div>
 
-          {dropdownOpen && (searching || results.length > 0) && (
+          {dropdownOpen && (searching || results.length > 0 || matchingCityLines.length > 0) && (
             <div className="sched-dropdown" role="listbox">
-              {searching && results.length === 0 && (
+              {matchingCityLines.map(([ln, cnt]) => (
+                <button
+                  key={`line-${ln}`}
+                  type="button"
+                  className="sched-dropdown-item"
+                  onMouseDown={(ev) => ev.preventDefault()}
+                  onClick={() => {
+                    setSelectedStop(null);
+                    setCityLineFilter(ln);
+                    setQuery(`Linea ${ln}`);
+                    setDropdownOpen(false);
+                  }}
+                >
+                  <span
+                    className="sched-op-box font-extrabold text-[12.5px] text-white"
+                    style={{ background: '#1959ee', borderColor: '#1959ee' }}
+                  >
+                    {ln}
+                  </span>
+                  <div className="min-w-0 flex-1">
+                    <div className="text-[14px] font-semibold text-[#111111] truncate">
+                      Linea {ln} · Filtra sulla mappa
+                    </div>
+                    <div className="text-[12px] text-[#6b7280] truncate">
+                      {cnt} {cnt === 1 ? 'mezzo live' : 'mezzi live'} a {city.name}
+                    </div>
+                  </div>
+                </button>
+              ))}
+              {searching && results.length === 0 && matchingCityLines.length === 0 && (
                 <div className="px-4 py-3 text-[13px] text-[#6b7280]">Ricerca fermate…</div>
               )}
-              {results.map((st, idx) => {
-                const Icon = getStopIcon(st.vehicleType);
-                return (
-                  <button
-                    key={`${st.feedId}-${st.stopId}`}
-                    type="button"
-                    role="option"
-                    aria-selected={idx === activeIdx}
-                    className="sched-dropdown-item"
-                    onMouseDown={(ev) => ev.preventDefault()}
-                    onClick={() => selectStop(st)}
-                  >
-                    <span className="sched-op-box">
-                      <Icon size={16} className="text-[#1959ee]" />
-                    </span>
-                    <div className="min-w-0 flex-1">
-                      <div className="text-[14px] font-semibold text-[#111111] truncate">
-                        {st.stopName}
-                      </div>
-                      <div className="mt-1 flex items-center gap-2 flex-wrap text-[11.5px] text-[#6b7280]">
-                        <StopModeBadges st={st} />
-                        {st.stopCode && <span>Cod. {st.stopCode}</span>}
-                        {st.twinCount && st.twinCount > 1 && <span>{st.twinCount} banchine</span>}
-                      </div>
+              {results.map((st, idx) => (
+                <button
+                  key={`${st.feedId}-${st.stopId}`}
+                  type="button"
+                  role="option"
+                  aria-selected={idx === activeIdx}
+                  className="sched-dropdown-item"
+                  onMouseDown={(ev) => ev.preventDefault()}
+                  onClick={() => selectStop(st)}
+                >
+                  <StopIconBox st={st} />
+                  <div className="min-w-0 flex-1">
+                    <div className="text-[14px] font-semibold text-[#111111] truncate">
+                      {st.stopName}
                     </div>
-                  </button>
-                );
-              })}
+                    <div className="text-[12px] text-[#6b7280] truncate">
+                      {st.stopCode ? `Cod. ${st.stopCode}` : st.feedId}
+                      {st.twinCount && st.twinCount > 1 ? ` · ${st.twinCount} banchine` : ''}
+                    </div>
+                  </div>
+                </button>
+              ))}
             </div>
           )}
         </div>
@@ -719,9 +917,25 @@ export default function SchedulesPage({ onNavigate }: SchedulesPageProps) {
                   <div className="min-w-0">
                     <h2>Fermate principali · {city.name}</h2>
                     <div className="sched-board-sub">
-                      <span>Scegli una fermata per vedere orari e mezzi live</span>
+                      <span>
+                        {cityLineFilter
+                          ? `Mappa filtrata su linea ${cityLineFilter} (${displayedVehicles.length} live)`
+                          : `${displayedVehicles.length} mezzi live in mappa · scegli una fermata per filtrare`}
+                      </span>
                     </div>
                   </div>
+                  {cityLineFilter && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setCityLineFilter(null);
+                        setQuery('');
+                      }}
+                      className="inline-flex min-h-[32px] items-center gap-1 rounded-lg border border-[#d6dae2] bg-white px-2.5 text-[12px] font-semibold text-[#111111] hover:border-[#1959ee] hover:text-[#1959ee] cursor-pointer"
+                    >
+                      Mostra tutti
+                    </button>
+                  )}
                 </div>
                 {cityStopsLoading ? (
                   <div className="sched-empty">
@@ -735,38 +949,32 @@ export default function SchedulesPage({ onNavigate }: SchedulesPageProps) {
                       Cerca una fermata a {city.name}
                     </div>
                     <p className="m-0">
-                      Digita almeno 2 lettere qui sopra, oppure premi &ldquo;Vicino a me&rdquo;.
+                      Digita il nome o numero linea qui sopra, oppure premi &ldquo;Vicino a me&rdquo;.
                     </p>
                   </div>
                 ) : (
                   <ul className="sched-list">
-                    {cityStops.map((st) => {
-                      const Icon = getStopIcon(st.vehicleType);
-                      return (
-                        <li
-                          key={`${st.feedId}-${st.stopId}`}
-                          className="sched-row"
-                          onClick={() => selectStop(st)}
-                        >
-                          <span className="sched-op-box">
-                            <Icon size={16} className="text-[#1959ee]" />
-                          </span>
-                          <div className="sched-row-main">
-                            <div className="sched-row-dest">{st.stopName}</div>
-                            <div className="sched-row-meta">
-                              <StopModeBadges st={st} />
-                              {st.stopCode && <span>Cod. {st.stopCode}</span>}
-                              {st.twinCount && st.twinCount > 1 && (
-                                <span>{st.twinCount} banchine</span>
-                              )}
-                            </div>
+                    {cityStops.map((st) => (
+                      <li
+                        key={`${st.feedId}-${st.stopId}`}
+                        className="sched-row"
+                        onClick={() => selectStop(st)}
+                      >
+                        <StopIconBox st={st} />
+                        <div className="sched-row-main">
+                          <div className="sched-row-dest">{st.stopName}</div>
+                          <div className="sched-row-meta">
+                            {st.stopCode && <span>Cod. {st.stopCode}</span>}
+                            {st.twinCount && st.twinCount > 1 && (
+                              <span>{st.twinCount} banchine</span>
+                            )}
                           </div>
-                          <span className="text-[12.5px] font-semibold text-[#1959ee] shrink-0">
-                            Vedi orari →
-                          </span>
-                        </li>
-                      );
-                    })}
+                        </div>
+                        <span className="text-[12.5px] font-semibold text-[#1959ee] shrink-0">
+                          Vedi orari →
+                        </span>
+                      </li>
+                    ))}
                   </ul>
                 )}
               </div>
@@ -777,7 +985,7 @@ export default function SchedulesPage({ onNavigate }: SchedulesPageProps) {
                     <h2>{arrivalsData?.stopName || selectedStop.stopName}</h2>
                     <div className="sched-board-sub">
                       {selectedStop.stopCode && <span>Cod. {selectedStop.stopCode}</span>}
-                      <span>· {liveVehicles.length} mezzi live in mappa</span>
+                      <span>· {displayedVehicles.length} mezzi live in mappa</span>
                       {arrivalsLoading && (
                         <span className="inline-flex items-center gap-1 text-[#1959ee]">
                           <RefreshCw size={12} className="animate-spin" />
@@ -896,13 +1104,7 @@ export default function SchedulesPage({ onNavigate }: SchedulesPageProps) {
                         <li
                           key={rowKey}
                           className={`sched-row${a.isCancelled ? ' is-cancelled' : ''}${isSelectedVeh ? ' is-selected' : ''}`}
-                          onClick={() => {
-                            if (a.vehicleId) {
-                              setHighlightedVehicleId((prev) =>
-                                prev === a.vehicleId ? null : a.vehicleId!,
-                              );
-                            }
-                          }}
+                          onClick={() => focusArrivalVehicle(a)}
                         >
                           <span className="sched-op-box">
                             {vis.logo?.iconUrl ? (
@@ -983,8 +1185,9 @@ export default function SchedulesPage({ onNavigate }: SchedulesPageProps) {
                   setLineFilter('ALL');
                 }}
                 lineShapes={arrivalsData?.lineShapes || []}
-                vehicles={liveVehicles}
+                vehicles={displayedVehicles}
                 highlightedVehicleId={highlightedVehicleId}
+                focusVehicleTs={focusVehicleTs}
               />
             </Suspense>
           </aside>
