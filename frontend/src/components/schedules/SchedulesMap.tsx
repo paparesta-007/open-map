@@ -49,6 +49,8 @@ interface SchedulesMapProps {
   activeStopFilterId: string; // 'ALL' or specific stopId
   onSelectPlatform: (stopId: string) => void;
   onSelectMapStop: (pin: MapStopPin) => void;
+  onSelectVehicle?: (info: { id: string; line?: string }) => void;
+  onSelectLine?: (line: string) => void;
   onClearSelection?: () => void;
   onViewportChange?: (bbox: { minLat: number; maxLat: number; minLon: number; maxLon: number }) => void;
   lineShapes: StopLineShape[];
@@ -103,6 +105,8 @@ export default function SchedulesMap({
   activeStopFilterId,
   onSelectPlatform,
   onSelectMapStop,
+  onSelectVehicle,
+  onSelectLine,
   onClearSelection,
   onViewportChange,
   lineShapes,
@@ -116,6 +120,8 @@ export default function SchedulesMap({
   onSelectPlatformRef.current = onSelectPlatform;
   const onSelectMapStopRef = useRef(onSelectMapStop);
   onSelectMapStopRef.current = onSelectMapStop;
+  const onSelectVehicleRef = useRef(onSelectVehicle);
+  onSelectVehicleRef.current = onSelectVehicle;
   const onClearSelectionRef = useRef(onClearSelection);
   onClearSelectionRef.current = onClearSelection;
   const onViewportChangeRef = useRef(onViewportChange);
@@ -783,6 +789,34 @@ export default function SchedulesMap({
           'text-halo-width': VEHICLE_BADGE_STYLE.labelHaloWidth,
         },
       });
+
+      const handleVehicleClick = (e: maplibregl.MapLayerMouseEvent) => {
+        const props = e.features?.[0]?.properties;
+        if (!props) return;
+        const vid = typeof props.id === 'string' ? props.id : '';
+        const line = typeof props.badgeText === 'string' && props.badgeText
+          ? props.badgeText
+          : typeof props.opLabel === 'string' && props.opLabel
+            ? props.opLabel
+            : undefined;
+        if (vid) {
+          onSelectVehicleRef.current?.({ id: vid, line });
+        }
+      };
+      map.on('click', VEHICLES_BADGE_CIRCLES_ID, handleVehicleClick);
+      map.on('click', VEHICLES_OP_CIRCLES_ID, handleVehicleClick);
+      map.on('mouseenter', VEHICLES_BADGE_CIRCLES_ID, () => {
+        map.getCanvas().style.cursor = 'pointer';
+      });
+      map.on('mouseleave', VEHICLES_BADGE_CIRCLES_ID, () => {
+        map.getCanvas().style.cursor = '';
+      });
+      map.on('mouseenter', VEHICLES_OP_CIRCLES_ID, () => {
+        map.getCanvas().style.cursor = 'pointer';
+      });
+      map.on('mouseleave', VEHICLES_OP_CIRCLES_ID, () => {
+        map.getCanvas().style.cursor = '';
+      });
     };
 
     if (map.isStyleLoaded()) apply();
@@ -838,7 +872,12 @@ export default function SchedulesMap({
       {legendShapes.length > 0 && (
         <div className="sched-routes-legend" aria-label="Legenda linee">
           {legendShapes.map((ls, idx) => (
-            <span key={`${ls.line}-${ls.branchId || idx}`} className="sched-route-chip">
+            <button
+              key={`${ls.line}-${ls.branchId || idx}`}
+              type="button"
+              className="sched-route-chip"
+              onClick={() => onSelectLine?.(ls.line)}
+            >
               <span
                 className="sched-route-swatch"
                 style={{ background: SHAPE_COLORS[idx % SHAPE_COLORS.length] }}
@@ -850,7 +889,7 @@ export default function SchedulesMap({
                   → {ls.headsign}
                 </span>
               )}
-            </span>
+            </button>
           ))}
         </div>
       )}

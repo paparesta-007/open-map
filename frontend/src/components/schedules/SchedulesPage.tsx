@@ -1249,6 +1249,31 @@ export default function SchedulesPage({ onNavigate }: SchedulesPageProps) {
                   setLineFilter('ALL');
                 }}
                 onSelectMapStop={selectStop}
+                onSelectVehicle={({ id, line }) => {
+                  setHighlightedVehicleId(id);
+                  if (line) {
+                    if (selectedStop) {
+                      setLineFilter((prev) =>
+                        prev.toLowerCase() === line.toLowerCase() ? 'ALL' : line,
+                      );
+                    } else {
+                      setCityLineFilter((prev) =>
+                        prev && prev.toLowerCase() === line.toLowerCase() ? null : line,
+                      );
+                    }
+                  }
+                }}
+                onSelectLine={(line) => {
+                  if (selectedStop) {
+                    setLineFilter((prev) =>
+                      prev.toLowerCase() === line.toLowerCase() ? 'ALL' : line,
+                    );
+                  } else {
+                    setCityLineFilter((prev) =>
+                      prev && prev.toLowerCase() === line.toLowerCase() ? null : line,
+                    );
+                  }
+                }}
                 onClearSelection={() => {
                   setSelectedStop(null);
                   setCityLineFilter(null);

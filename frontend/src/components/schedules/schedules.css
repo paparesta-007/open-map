@@ -497,6 +497,13 @@
   font-size: 12px;
   color: #111111;
   max-width: 100%;
+  cursor: pointer;
+  transition: border-color 0.12s, background 0.12s;
+}
+
+.sched-route-chip:hover {
+  border-color: #1959ee;
+  background: #f5f8ff;
 }
 
 .sched-route-swatch {
