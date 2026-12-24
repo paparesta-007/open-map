@@ -61,7 +61,6 @@ const VIEWPORT_STOPS_SOURCE_ID = 'sched-viewport-stops-src';
 const VIEWPORT_STOPS_ICONS_ID = 'sched-viewport-stops-icons';
 const VIEWPORT_STOPS_LABELS_ID = 'sched-viewport-stops-labels';
 const STOPS_SOURCE_ID = 'sched-stops-src';
-const STOPS_SELECTED_HALO_ID = 'sched-stops-selected-halo';
 const STOPS_ICONS_LAYER_ID = 'sched-stops-icons';
 const STOPS_LABELS_LAYER_ID = 'sched-stops-labels';
 const MODELS_3D_SOURCE_ID = 'sched-vehicles-3d-src';
@@ -80,7 +79,7 @@ function inferSiblingVehicleType(sib: SiblingStopInfo, fallback: VehicleType): V
   if (/\bSTAZIONE\b|\bFS\b|\bRFI\b/.test(name)) return 'train';
   if (sib.lines?.some((l) => /^(M\d+|METRO)$/i.test(l.trim()))) return 'metro';
   if (sib.lines?.some((l) => /^(3|4|7|9|10|13|15|16CD|16CS)$/i.test(l.trim()))) return 'tram';
-  if (sib.lines && sib.lines.length > 0 && fallback === 'metro') return 'bus';
+  if (fallback === 'metro') return 'bus';
   return fallback;
 }
 
@@ -409,8 +408,8 @@ export default function SchedulesMap({
 
       if (selectedStop) {
         const seen = new Set<string>();
-        const isPrimaryActive =
-          activeStopFilterId === 'ALL' || activeStopFilterId === selectedStop.stopId;
+        const isAllMode = activeStopFilterId === 'ALL';
+        const isPrimaryActive = isAllMode || activeStopFilterId === selectedStop.stopId;
         const primaryType = selectedStop.vehicleType || 'bus';
         seen.add(selectedStop.stopId);
         features.push({
@@ -424,7 +423,7 @@ export default function SchedulesMap({
               selectedStop.lat,
               selectedStop.lon,
             ),
-            iconScale: isPrimaryActive ? 1.32 : STOP_PIN_STYLE.defaultScale,
+            iconScale: isPrimaryActive ? 1.24 : 0.92,
             label: buildStopCodeNameLabel(selectedStop.stopCode, selectedStop.stopName),
             sortKey: isPrimaryActive ? 1 : 2,
             isSelected: isPrimaryActive ? 1 : 0,
@@ -436,14 +435,14 @@ export default function SchedulesMap({
           if (seen.has(sib.stopId)) continue;
           if (!Number.isFinite(sib.lat) || !Number.isFinite(sib.lon)) continue;
           seen.add(sib.stopId);
-          const isActive = activeStopFilterId === sib.stopId;
+          const isActive = isAllMode || activeStopFilterId === sib.stopId;
           const sibType = inferSiblingVehicleType(sib, primaryType);
           features.push({
             type: 'Feature',
             properties: {
               stopId: sib.stopId,
               iconId: resolveStopMarkerIconId(map, sibType, undefined, sib.lat, sib.lon),
-              iconScale: isActive ? 1.32 : STOP_PIN_STYLE.defaultScale,
+              iconScale: isActive ? 1.2 : 0.92,
               label: buildStopCodeNameLabel(sib.stopCode, sib.stopName),
               sortKey: isActive ? 1 : 3,
               isSelected: isActive ? 1 : 0,
@@ -461,18 +460,6 @@ export default function SchedulesMap({
       }
 
       map.addSource(STOPS_SOURCE_ID, { type: 'geojson', data });
-      map.addLayer({
-        id: STOPS_SELECTED_HALO_ID,
-        type: 'circle',
-        source: STOPS_SOURCE_ID,
-        filter: ['==', ['get', 'isSelected'], 1],
-        paint: {
-          'circle-radius': 20,
-          'circle-color': 'rgba(25, 89, 238, 0.22)',
-          'circle-stroke-color': '#1959ee',
-          'circle-stroke-width': 2.5,
-        },
-      });
       map.addLayer({
         id: STOPS_ICONS_LAYER_ID,
         type: 'symbol',
@@ -495,6 +482,9 @@ export default function SchedulesMap({
           'icon-ignore-placement': true,
           'symbol-sort-key': ['get', 'sortKey'],
         },
+        paint: {
+          'icon-opacity': ['case', ['==', ['get', 'isSelected'], 1], 1.0, 0.55],
+        },
       });
       map.addLayer({
         id: STOPS_LABELS_LAYER_ID,
@@ -503,8 +493,8 @@ export default function SchedulesMap({
         layout: {
           'text-field': ['get', 'label'],
           'text-font': STOP_PIN_STYLE.labelFont,
-          'text-size': 11.2,
-          'text-offset': [0, 1.75],
+          'text-size': ['case', ['==', ['get', 'isSelected'], 1], 11.4, 10.0],
+          'text-offset': [0, 1.7],
           'text-anchor': 'top',
           'text-max-width': 12,
           'text-allow-overlap': true,
@@ -512,9 +502,9 @@ export default function SchedulesMap({
           'symbol-sort-key': ['get', 'sortKey'],
         },
         paint: {
-          'text-color': '#111111',
+          'text-color': ['case', ['==', ['get', 'isSelected'], 1], '#0b1220', '#525866'],
           'text-halo-color': 'rgba(255,255,255,0.98)',
-          'text-halo-width': 2.4,
+          'text-halo-width': ['case', ['==', ['get', 'isSelected'], 1], 2.8, 2.0],
           'text-halo-blur': 0.2,
         },
       });
@@ -779,31 +769,57 @@ export default function SchedulesMap({
     // Intentionally depend ONLY on focusVehicleTs and highlightedVehicleId
   }, [focusVehicleTs, highlightedVehicleId]);
 
+  const legendShapes = lineShapes
+    .filter((ls) => Array.isArray(ls.shape) && ls.shape.length >= 2)
+    .slice(0, 8);
+
   return (
-    <div className="sched-map-frame">
-      <div ref={containerRef} style={{ width: '100%', height: '100%' }} />
-      <button
-        type="button"
-        onClick={() => setIs3d((v) => !v)}
-        aria-pressed={is3d}
-        className={`absolute left-3 top-3 z-10 inline-flex h-9 items-center gap-1.5 rounded-lg border px-3 text-[12.5px] font-bold shadow-sm transition-colors cursor-pointer ${
-          is3d
-            ? 'border-[#1959ee] bg-[#1959ee] text-white'
-            : 'border-[#d6dae2] bg-white/95 text-[#111111] hover:border-[#1959ee] hover:text-[#1959ee]'
-        }`}
-      >
-        {is3d ? '3D attivo' : 'Vista 3D'}
-      </button>
-      <div className="sched-map-legend" aria-hidden="true">
-        <span className="sched-legend-item">
-          <span className="sched-legend-dot" style={{ background: '#1959ee' }} />
-          Clicca una fermata per gli orari
-        </span>
-        <span className="sched-legend-item">
-          <span className="sched-legend-dot" style={{ background: '#34d399' }} />
-          Mezzi live ({vehicles.length})
-        </span>
+    <div>
+      <div className="sched-map-frame">
+        <div ref={containerRef} style={{ width: '100%', height: '100%' }} />
+        <button
+          type="button"
+          onClick={() => setIs3d((v) => !v)}
+          aria-pressed={is3d}
+          className={`absolute left-3 top-3 z-10 inline-flex h-9 items-center gap-1.5 rounded-lg border px-3 text-[12.5px] font-bold shadow-sm transition-colors cursor-pointer ${
+            is3d
+              ? 'border-[#1959ee] bg-[#1959ee] text-white'
+              : 'border-[#d6dae2] bg-white/95 text-[#111111] hover:border-[#1959ee] hover:text-[#1959ee]'
+          }`}
+        >
+          {is3d ? '3D attivo' : 'Vista 3D'}
+        </button>
+        <div className="sched-map-legend" aria-hidden="true">
+          <span className="sched-legend-item">
+            <span className="sched-legend-dot" style={{ background: '#1959ee' }} />
+            Clicca una fermata per gli orari
+          </span>
+          <span className="sched-legend-item">
+            <span className="sched-legend-dot" style={{ background: '#34d399' }} />
+            Mezzi live ({vehicles.length})
+          </span>
+        </div>
       </div>
+
+      {legendShapes.length > 0 && (
+        <div className="sched-routes-legend" aria-label="Legenda linee">
+          {legendShapes.map((ls, idx) => (
+            <span key={`${ls.line}-${ls.branchId || idx}`} className="sched-route-chip">
+              <span
+                className="sched-route-swatch"
+                style={{ background: SHAPE_COLORS[idx % SHAPE_COLORS.length] }}
+                aria-hidden="true"
+              />
+              <span className="sched-route-code">{ls.line}</span>
+              {ls.headsign && (
+                <span className="sched-route-dir" title={ls.headsign}>
+                  → {ls.headsign}
+                </span>
+              )}
+            </span>
+          ))}
+        </div>
+      )}
     </div>
   );
 }

@@ -911,10 +911,11 @@ export default function SchedulesPage({ onNavigate }: SchedulesPageProps) {
                     <div className="text-[14px] font-semibold text-[#111111] truncate">
                       {st.stopName}
                     </div>
-                    <div className="text-[12px] text-[#6b7280] truncate">
-                      {st.stopCode ? `Cod. ${st.stopCode}` : st.feedId}
-                      {st.twinCount && st.twinCount > 1 ? ` · ${st.twinCount} banchine` : ''}
-                    </div>
+                    {st.twinCount && st.twinCount > 1 && (
+                      <div className="text-[12px] text-[#6b7280] truncate">
+                        {st.twinCount} banchine
+                      </div>
+                    )}
                   </div>
                 </button>
               ))}
@@ -977,12 +978,11 @@ export default function SchedulesPage({ onNavigate }: SchedulesPageProps) {
                         <StopIconBox st={st} />
                         <div className="sched-row-main">
                           <div className="sched-row-dest">{st.stopName}</div>
-                          <div className="sched-row-meta">
-                            {st.stopCode && <span>Cod. {st.stopCode}</span>}
-                            {st.twinCount && st.twinCount > 1 && (
+                          {st.twinCount && st.twinCount > 1 && (
+                            <div className="sched-row-meta">
                               <span>{st.twinCount} banchine</span>
-                            )}
-                          </div>
+                            </div>
+                          )}
                         </div>
                         <span className="text-[12.5px] font-semibold text-[#1959ee] shrink-0">
                           Vedi orari →
@@ -998,8 +998,7 @@ export default function SchedulesPage({ onNavigate }: SchedulesPageProps) {
                   <div className="min-w-0">
                     <h2>{arrivalsData?.stopName || selectedStop.stopName}</h2>
                     <div className="sched-board-sub">
-                      {selectedStop.stopCode && <span>Cod. {selectedStop.stopCode}</span>}
-                      <span>· {displayedVehicles.length} mezzi live in mappa</span>
+                      <span>{displayedVehicles.length} mezzi live in mappa</span>
                       {arrivalsLoading && (
                         <span className="inline-flex items-center gap-1 text-[#1959ee]">
                           <RefreshCw size={12} className="animate-spin" />
