@@ -1,7 +1,13 @@
 import { useEffect, useRef } from 'react';
 import maplibregl from 'maplibre-gl';
 import 'maplibre-gl/dist/maplibre-gl.css';
-import type { SiblingStopInfo, StopLineShape } from '../../types';
+import type { SiblingStopInfo, StopLineShape, VehicleType } from '../../types';
+import {
+  ensureNumberedCircleSprite,
+  ensureOperatorSprite,
+  ensureStaticMapSprites,
+} from '../../utils/vehicleIcons';
+import { resolveOperatorLogo } from '../../../../shared/utils/operatorLogos';
 
 export interface LiveApproachingVehicle {
   id: string;
@@ -10,11 +16,22 @@ export interface LiveApproachingVehicle {
   line?: string;
   speedKmh?: number;
   heading?: number;
+  vehicleType?: VehicleType;
+  operator?: string;
+  source?: string;
 }
 
 interface SchedulesMapProps {
   center: { lat: number; lon: number };
-  selectedStop: { stopId: string; stopName: string; lat: number; lon: number; stopCode?: string } | null;
+  selectedStop: {
+    stopId: string;
+    stopName: string;
+    lat: number;
+    lon: number;
+    stopCode?: string;
+    vehicleType?: VehicleType;
+    feedId?: string;
+  } | null;
   siblingStops: SiblingStopInfo[];
   activeStopFilterId: string; // 'ALL' or specific stopId
   onSelectPlatform: (stopId: string) => void;
@@ -25,8 +42,52 @@ interface SchedulesMapProps {
 
 const ROUTES_SOURCE_ID = 'sched-routes-src';
 const ROUTES_LAYER_ID = 'sched-routes-layer';
+const STOPS_SOURCE_ID = 'sched-stops-src';
+const STOPS_ICONS_LAYER_ID = 'sched-stops-icons';
+const STOPS_LABELS_LAYER_ID = 'sched-stops-labels';
+const VEHICLES_SOURCE_ID = 'sched-vehicles-src';
+const VEHICLES_ICONS_LAYER_ID = 'sched-vehicles-icons';
+const VEHICLES_LABELS_LAYER_ID = 'sched-vehicles-labels';
 
 const SHAPE_COLORS = ['#1959ee', '#008065', '#d97706', '#754ccf', '#c52840', '#0284c7'];
+
+function resolveStopIconId(
+  vehicleType: VehicleType | undefined,
+  lat: number,
+  lon: number,
+): string {
+  const valid = vehicleType && vehicleType in { aircraft: 1, train: 1, tram: 1, metro: 1, bus: 1, ship: 1 };
+  const isItalianMetro =
+    vehicleType === 'metro' && lat >= 36.4 && lat <= 47.2 && lon >= 6.5 && lon <= 18.8;
+  if (isItalianMetro) return 'stop:metro_it';
+  return `stop:${valid ? vehicleType : 'bus'}`;
+}
+
+function resolveVehicleSpriteId(
+  map: maplibregl.Map,
+  v: LiveApproachingVehicle,
+): string {
+  const vType = v.vehicleType || 'bus';
+  const op = resolveOperatorLogo({
+    vehicleType: vType,
+    operator: v.operator,
+    line: v.line,
+    source: v.source,
+  });
+  if (op && (vType === 'train' || vType === 'metro' || vType === 'ship' || op.key === 'flixbus' || op.key === 'italo' || op.key === 'frecciarossa')) {
+    return ensureOperatorSprite(map, op.key);
+  }
+  if ((vType === 'bus' || vType === 'tram' || vType === 'metro') && v.line) {
+    const clean = v.line.trim().slice(0, 5);
+    if (clean) {
+      return ensureNumberedCircleSprite(map, vType, clean, op?.roadmapColor, op?.roadmapTextColor);
+    }
+  }
+  if (op) {
+    return ensureOperatorSprite(map, op.key);
+  }
+  return `veh:${vType in { train: 1, tram: 1, metro: 1, bus: 1, ship: 1, aircraft: 1 } ? vType : 'bus'}`;
+}
 
 export default function SchedulesMap({
   center,
@@ -40,12 +101,10 @@ export default function SchedulesMap({
 }: SchedulesMapProps) {
   const containerRef = useRef<HTMLDivElement>(null);
   const mapRef = useRef<maplibregl.Map | null>(null);
-  const stopMarkersRef = useRef<maplibregl.Marker[]>([]);
-  const vehMarkersRef = useRef<maplibregl.Marker[]>([]);
   const onSelectRef = useRef(onSelectPlatform);
   onSelectRef.current = onSelectPlatform;
 
-  // Initialize MapLibre once
+  // Initialize MapLibre once with full-map sprites
   useEffect(() => {
     if (!containerRef.current || mapRef.current) return;
 
@@ -58,13 +117,12 @@ export default function SchedulesMap({
     });
 
     map.addControl(new maplibregl.NavigationControl({ showCompass: false }), 'top-right');
+    map.on('load', () => {
+      ensureStaticMapSprites(map);
+    });
     mapRef.current = map;
 
     return () => {
-      stopMarkersRef.current.forEach((m) => m.remove());
-      stopMarkersRef.current = [];
-      vehMarkersRef.current.forEach((m) => m.remove());
-      vehMarkersRef.current = [];
       map.remove();
       mapRef.current = null;
     };
@@ -146,114 +204,227 @@ export default function SchedulesMap({
     }
   }, [lineShapes]);
 
-  // Render selected stop & clickable sibling platforms
+  // Render selected stop & clickable sibling platforms using exact full-map StopLayer sprites
   useEffect(() => {
     const map = mapRef.current;
     if (!map) return;
 
-    stopMarkersRef.current.forEach((m) => m.remove());
-    stopMarkersRef.current = [];
+    const apply = () => {
+      ensureStaticMapSprites(map);
+      const features: Array<{
+        type: 'Feature';
+        properties: {
+          stopId: string;
+          iconId: string;
+          iconScale: number;
+          label: string;
+          sortKey: number;
+        };
+        geometry: { type: 'Point'; coordinates: [number, number] };
+      }> = [];
 
-    if (!selectedStop) return;
+      if (selectedStop) {
+        const seen = new Set<string>();
+        const isPrimaryActive =
+          activeStopFilterId === 'ALL' || activeStopFilterId === selectedStop.stopId;
+        const primaryType = selectedStop.vehicleType || 'bus';
+        seen.add(selectedStop.stopId);
+        features.push({
+          type: 'Feature',
+          properties: {
+            stopId: selectedStop.stopId,
+            iconId: resolveStopIconId(primaryType, selectedStop.lat, selectedStop.lon),
+            iconScale: isPrimaryActive ? 1.18 : 0.96,
+            label: selectedStop.stopCode || selectedStop.stopName,
+            sortKey: isPrimaryActive ? 1 : 2,
+          },
+          geometry: {
+            type: 'Point',
+            coordinates: [selectedStop.lon, selectedStop.lat],
+          },
+        });
 
-    // Sibling / opposite platforms (clickable!)
-    const seen = new Set<string>();
-    const allPlatforms: Array<{
-      stopId: string;
-      lat: number;
-      lon: number;
-      label: string;
-      title: string;
-    }> = [];
+        for (const sib of siblingStops) {
+          if (seen.has(sib.stopId)) continue;
+          if (!Number.isFinite(sib.lat) || !Number.isFinite(sib.lon)) continue;
+          seen.add(sib.stopId);
+          const isActive = activeStopFilterId === sib.stopId;
+          const shortLabel =
+            sib.stopCode ||
+            sib.directionLabel ||
+            (sib.headsigns[0] ? sib.headsigns[0].slice(0, 14) : sib.stopName);
+          features.push({
+            type: 'Feature',
+            properties: {
+              stopId: sib.stopId,
+              iconId: resolveStopIconId(primaryType, sib.lat, sib.lon),
+              iconScale: isActive ? 1.18 : 0.96,
+              label: shortLabel,
+              sortKey: isActive ? 1 : 3,
+            },
+            geometry: {
+              type: 'Point',
+              coordinates: [sib.lon, sib.lat],
+            },
+          });
+        }
+      }
 
-    // Primary stop
-    seen.add(selectedStop.stopId);
-    allPlatforms.push({
-      stopId: selectedStop.stopId,
-      lat: selectedStop.lat,
-      lon: selectedStop.lon,
-      label: selectedStop.stopCode || 'A',
-      title: selectedStop.stopName,
-    });
+      const data = { type: 'FeatureCollection' as const, features };
+      const existing = map.getSource(STOPS_SOURCE_ID) as maplibregl.GeoJSONSource | undefined;
+      if (existing) {
+        existing.setData(data);
+        return;
+      }
 
-    for (const sib of siblingStops) {
-      if (seen.has(sib.stopId)) continue;
-      if (!Number.isFinite(sib.lat) || !Number.isFinite(sib.lon)) continue;
-      seen.add(sib.stopId);
-      const shortDir = sib.stopCode || sib.directionLabel || (sib.headsigns[0] ? sib.headsigns[0].slice(0, 12) : 'Banchina');
-      allPlatforms.push({
-        stopId: sib.stopId,
-        lat: sib.lat,
-        lon: sib.lon,
-        label: shortDir,
-        title: `${sib.stopName}${sib.directionLabel ? ` · Dir. ${sib.directionLabel}` : sib.headsigns[0] ? ` · Dir. ${sib.headsigns[0]}` : ''}`,
+      map.addSource(STOPS_SOURCE_ID, { type: 'geojson', data });
+      map.addLayer({
+        id: STOPS_ICONS_LAYER_ID,
+        type: 'symbol',
+        source: STOPS_SOURCE_ID,
+        layout: {
+          'icon-image': ['get', 'iconId'],
+          'icon-anchor': 'center',
+          'icon-size': [
+            'interpolate',
+            ['linear'],
+            ['zoom'],
+            10.5,
+            ['*', 0.625, ['get', 'iconScale']],
+            13.5,
+            ['*', 0.6875, ['get', 'iconScale']],
+            15.5,
+            ['*', 0.78, ['get', 'iconScale']],
+          ],
+          'icon-allow-overlap': true,
+          'icon-ignore-placement': true,
+          'symbol-sort-key': ['get', 'sortKey'],
+        },
       });
-    }
-
-    if (allPlatforms.length === 1) {
-      const el = document.createElement('div');
-      el.className = 'sched-stop-pin';
-      el.title = selectedStop.stopName;
-      stopMarkersRef.current.push(
-        new maplibregl.Marker({ element: el, anchor: 'center' })
-          .setLngLat([selectedStop.lon, selectedStop.lat])
-          .addTo(map),
-      );
-      return;
-    }
-
-    for (const plat of allPlatforms) {
-      const btn = document.createElement('button');
-      btn.type = 'button';
-      const isActive = activeStopFilterId === plat.stopId || (activeStopFilterId === 'ALL' && plat.stopId === selectedStop.stopId);
-      btn.className = `sched-sibling-pin${isActive ? ' is-active' : ''}`;
-      btn.textContent = plat.label;
-      btn.title = plat.title;
-      btn.addEventListener('click', (e) => {
-        e.stopPropagation();
-        onSelectRef.current(plat.stopId);
+      map.addLayer({
+        id: STOPS_LABELS_LAYER_ID,
+        type: 'symbol',
+        source: STOPS_SOURCE_ID,
+        layout: {
+          'text-field': ['get', 'label'],
+          'text-font': ['Noto Sans Bold'],
+          'text-size': 10.5,
+          'text-offset': [0, 1.55],
+          'text-anchor': 'top',
+          'text-max-width': 10,
+          'text-allow-overlap': false,
+          'text-optional': true,
+          'symbol-sort-key': ['get', 'sortKey'],
+        },
+        paint: {
+          'text-color': '#171717',
+          'text-halo-color': 'rgba(255,255,255,0.95)',
+          'text-halo-width': 2.0,
+          'text-halo-blur': 0.3,
+        },
       });
-      stopMarkersRef.current.push(
-        new maplibregl.Marker({ element: btn, anchor: 'center' })
-          .setLngLat([plat.lon, plat.lat])
-          .addTo(map),
-      );
+
+      map.on('click', STOPS_ICONS_LAYER_ID, (e) => {
+        const stopId = e.features?.[0]?.properties?.stopId;
+        if (typeof stopId === 'string' && stopId) {
+          onSelectRef.current(stopId);
+        }
+      });
+      map.on('mouseenter', STOPS_ICONS_LAYER_ID, () => {
+        map.getCanvas().style.cursor = 'pointer';
+      });
+      map.on('mouseleave', STOPS_ICONS_LAYER_ID, () => {
+        map.getCanvas().style.cursor = '';
+      });
+    };
+
+    if (map.isStyleLoaded()) {
+      apply();
+    } else {
+      map.once('load', apply);
     }
   }, [selectedStop, siblingStops, activeStopFilterId]);
 
-  // Render live approaching vehicles
+  // Render live approaching vehicles using exact full-map operator/numbered-circle sprites
   useEffect(() => {
     const map = mapRef.current;
     if (!map) return;
 
-    vehMarkersRef.current.forEach((m) => m.remove());
-    vehMarkersRef.current = [];
+    const apply = () => {
+      ensureStaticMapSprites(map);
+      const features = vehicles
+        .filter((v) => Number.isFinite(v.lat) && Number.isFinite(v.lon))
+        .map((v) => {
+          const isHi = highlightedVehicleId === v.id;
+          const iconId = resolveVehicleSpriteId(map, v);
+          const label = v.line
+            ? v.speedKmh
+              ? `${v.line} · ${v.speedKmh} km/h`
+              : v.line
+            : '';
+          return {
+            type: 'Feature' as const,
+            properties: {
+              id: v.id,
+              iconId,
+              iconScale: isHi ? 1.18 : 0.96,
+              label,
+              sortKey: isHi ? 1 : 2,
+            },
+            geometry: {
+              type: 'Point' as const,
+              coordinates: [v.lon, v.lat],
+            },
+          };
+        });
 
-    for (const v of vehicles) {
-      if (!Number.isFinite(v.lat) || !Number.isFinite(v.lon)) continue;
-      const el = document.createElement('div');
-      const isHi = highlightedVehicleId === v.id;
-      el.className = `sched-veh-pin${isHi ? ' is-highlighted' : ''}`;
+      const data = { type: 'FeatureCollection' as const, features };
+      const existing = map.getSource(VEHICLES_SOURCE_ID) as maplibregl.GeoJSONSource | undefined;
+      if (existing) {
+        existing.setData(data);
+        return;
+      }
 
-      const dot = document.createElement('span');
-      dot.style.width = '7px';
-      dot.style.height = '7px';
-      dot.style.borderRadius = '999px';
-      dot.style.background = isHi ? '#86efac' : '#34d399';
-      el.appendChild(dot);
+      map.addSource(VEHICLES_SOURCE_ID, { type: 'geojson', data });
+      map.addLayer({
+        id: VEHICLES_ICONS_LAYER_ID,
+        type: 'symbol',
+        source: VEHICLES_SOURCE_ID,
+        layout: {
+          'icon-image': ['get', 'iconId'],
+          'icon-anchor': 'center',
+          'icon-size': ['*', 0.72, ['get', 'iconScale']],
+          'icon-allow-overlap': true,
+          'icon-ignore-placement': true,
+          'symbol-sort-key': ['get', 'sortKey'],
+        },
+      });
+      map.addLayer({
+        id: VEHICLES_LABELS_LAYER_ID,
+        type: 'symbol',
+        source: VEHICLES_SOURCE_ID,
+        filter: ['!=', ['get', 'label'], ''],
+        layout: {
+          'text-field': ['get', 'label'],
+          'text-font': ['Noto Sans Bold'],
+          'text-size': 10,
+          'text-offset': [0, 1.75],
+          'text-anchor': 'top',
+          'text-allow-overlap': false,
+          'text-optional': true,
+        },
+        paint: {
+          'text-color': '#111111',
+          'text-halo-color': 'rgba(255,255,255,0.95)',
+          'text-halo-width': 2,
+        },
+      });
+    };
 
-      const label = document.createElement('span');
-      label.textContent = v.line
-        ? v.speedKmh
-          ? `${v.line} · ${v.speedKmh} km/h`
-          : v.line
-        : 'Live';
-      el.appendChild(label);
-
-      const marker = new maplibregl.Marker({ element: el, anchor: 'center' })
-        .setLngLat([v.lon, v.lat])
-        .addTo(map);
-      vehMarkersRef.current.push(marker);
+    if (map.isStyleLoaded()) {
+      apply();
+    } else {
+      map.once('load', apply);
     }
   }, [vehicles, highlightedVehicleId]);
 

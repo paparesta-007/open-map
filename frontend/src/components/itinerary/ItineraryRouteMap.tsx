@@ -22,6 +22,13 @@ import {
   type ItineraryVisualMode,
   type NormalizedOption,
 } from './itineraryAdapter';
+import {
+  ensureNumberedCircleSprite,
+  ensureOperatorSprite,
+  ensureStaticMapSprites,
+} from '../../utils/vehicleIcons';
+import { resolveOperatorLogo } from '../../../../shared/utils/operatorLogos';
+import type { VehicleType } from '../../types';
 
 function getModeIcon(mode: ItineraryVisualMode) {
   switch (mode) {
@@ -80,6 +87,53 @@ export interface LiveLegVehicle {
   heading?: number;
   label?: string;
   state: 'approaching' | 'active';
+  vehicleType?: VehicleType;
+  operator?: string;
+  source?: string;
+}
+
+function visualModeToVehicleType(mode: ItineraryVisualMode): VehicleType {
+  switch (mode) {
+    case 'metro':
+      return 'metro';
+    case 'tram':
+      return 'tram';
+    case 'bus':
+      return 'bus';
+    case 'ferry':
+      return 'ship';
+    case 'express':
+    case 'intercity':
+    case 'regional':
+      return 'train';
+    default:
+      return 'bus';
+  }
+}
+
+function resolveStopSpriteId(mode: ItineraryVisualMode, lat: number, lon: number): string {
+  const vt = visualModeToVehicleType(mode);
+  const isItalianMetro = vt === 'metro' && lat >= 36.4 && lat <= 47.2 && lon >= 6.5 && lon <= 18.8;
+  return isItalianMetro ? 'stop:metro_it' : `stop:${vt}`;
+}
+
+function resolveLiveVehicleSpriteId(map: maplibregl.Map, lv: LiveLegVehicle): string {
+  const vType = lv.vehicleType || 'train';
+  const op = resolveOperatorLogo({
+    vehicleType: vType,
+    operator: lv.operator,
+    line: lv.label,
+    source: lv.source,
+  });
+  if (op && (vType === 'train' || vType === 'metro' || vType === 'ship' || op.key === 'flixbus' || op.key === 'italo' || op.key === 'frecciarossa')) {
+    return ensureOperatorSprite(map, op.key);
+  }
+  if ((vType === 'bus' || vType === 'tram' || vType === 'metro') && lv.label) {
+    const clean = lv.label.trim().slice(0, 5);
+    if (clean) return ensureNumberedCircleSprite(map, vType, clean, op?.roadmapColor, op?.roadmapTextColor);
+  }
+  if (op) return ensureOperatorSprite(map, op.key);
+  return `veh:${vType in { train: 1, tram: 1, metro: 1, bus: 1, ship: 1, aircraft: 1 } ? vType : 'bus'}`;
 }
 
 interface ItineraryRouteMapProps {
@@ -102,7 +156,6 @@ export default function ItineraryRouteMap({
   const containerRef = useRef<HTMLDivElement>(null);
   const mapRef = useRef<maplibregl.Map | null>(null);
   const markerRef = useRef<maplibregl.Marker | null>(null);
-  const liveMarkersRef = useRef<Map<string, maplibregl.Marker>>(new Map());
   const onJumpRef = useRef(onJump);
   onJumpRef.current = onJump;
 
@@ -174,9 +227,10 @@ export default function ItineraryRouteMap({
     map.addControl(new maplibregl.NavigationControl({ showCompass: false }), 'bottom-right');
     mapRef.current = map;
 
-    const entranceMarkers: maplibregl.Marker[] = [];
-
     map.on('load', () => {
+      // Register exact full-map stop & vehicle sprites
+      ensureStaticMapSprites(map);
+
       // 1. Multi-color route polylines per leg
       const lineFeatures = option.legs
         .map((leg, i) => ({
@@ -258,30 +312,49 @@ export default function ItineraryRouteMap({
         map.getCanvas().style.cursor = '';
       });
 
-      // 2. Stop / transfer nodes
+      // 2. Stop / transfer nodes (using exact full-map StopLayer sprites)
       const stopFeatures = [
         ...option.legs.map((leg) => ({
           type: 'Feature' as const,
-          properties: { name: leg.fromName, jumpMin: leg.start },
+          properties: {
+            name: leg.fromName,
+            jumpMin: leg.start,
+            iconId:
+              leg.visualMode === 'walk' || leg.visualMode === 'car' || leg.visualMode === 'bike'
+                ? 'stop:bus'
+                : resolveStopSpriteId(leg.visualMode, leg.fromLat, leg.fromLon),
+            isTransit:
+              leg.visualMode !== 'walk' && leg.visualMode !== 'car' && leg.visualMode !== 'bike',
+          },
           geometry: { type: 'Point' as const, coordinates: [leg.fromLon, leg.fromLat] },
         })),
         ...(option.legs.length > 0
-          ? [
-              {
-                type: 'Feature' as const,
-                properties: {
-                  name: option.legs[option.legs.length - 1].toName,
-                  jumpMin: option.totalMinutes,
+          ? (() => {
+              const lastLeg = option.legs[option.legs.length - 1];
+              return [
+                {
+                  type: 'Feature' as const,
+                  properties: {
+                    name: lastLeg.toName,
+                    jumpMin: option.totalMinutes,
+                    iconId:
+                      lastLeg.visualMode === 'walk' ||
+                      lastLeg.visualMode === 'car' ||
+                      lastLeg.visualMode === 'bike'
+                        ? 'stop:bus'
+                        : resolveStopSpriteId(lastLeg.visualMode, lastLeg.toLat, lastLeg.toLon),
+                    isTransit:
+                      lastLeg.visualMode !== 'walk' &&
+                      lastLeg.visualMode !== 'car' &&
+                      lastLeg.visualMode !== 'bike',
+                  },
+                  geometry: {
+                    type: 'Point' as const,
+                    coordinates: [lastLeg.toLon, lastLeg.toLat],
+                  },
                 },
-                geometry: {
-                  type: 'Point' as const,
-                  coordinates: [
-                    option.legs[option.legs.length - 1].toLon,
-                    option.legs[option.legs.length - 1].toLat,
-                  ],
-                },
-              },
-            ]
+              ];
+            })()
           : []),
       ];
 
@@ -291,13 +364,38 @@ export default function ItineraryRouteMap({
       });
 
       map.addLayer({
+        id: 'itin-stops-icons',
+        type: 'symbol',
+        source: 'itin-stops',
+        filter: ['==', ['get', 'isTransit'], true],
+        layout: {
+          'icon-image': ['get', 'iconId'],
+          'icon-anchor': 'center',
+          'icon-size': [
+            'interpolate',
+            ['linear'],
+            ['zoom'],
+            10.5,
+            0.625,
+            13.5,
+            0.6875,
+            15.5,
+            0.78,
+          ],
+          'icon-allow-overlap': true,
+          'icon-ignore-placement': true,
+        },
+      });
+
+      map.addLayer({
         id: 'itin-stops-circle',
         type: 'circle',
         source: 'itin-stops',
+        filter: ['!=', ['get', 'isTransit'], true],
         paint: {
-          'circle-radius': 6,
+          'circle-radius': 5,
           'circle-color': '#ffffff',
-          'circle-stroke-width': 3,
+          'circle-stroke-width': 2.5,
           'circle-stroke-color': '#15203a',
         },
       });
@@ -308,19 +406,25 @@ export default function ItineraryRouteMap({
         source: 'itin-stops',
         layout: {
           'text-field': ['get', 'name'],
-          'text-size': 11.5,
-          'text-offset': [0, 1.2],
+          'text-font': ['Noto Sans Bold'],
+          'text-size': 10.5,
+          'text-offset': [0, 1.55],
           'text-anchor': 'top',
           'text-allow-overlap': false,
           'text-optional': true,
         },
         paint: {
-          'text-color': '#15203a',
-          'text-halo-color': '#ffffff',
+          'text-color': '#171717',
+          'text-halo-color': 'rgba(255,255,255,0.95)',
           'text-halo-width': 2,
+          'text-halo-blur': 0.3,
         },
       });
 
+      map.on('click', 'itin-stops-icons', (e) => {
+        const jumpMin = e.features?.[0]?.properties?.jumpMin;
+        if (typeof jumpMin === 'number') onJumpRef.current(jumpMin);
+      });
       map.on('click', 'itin-stops-circle', (e) => {
         const jumpMin = e.features?.[0]?.properties?.jumpMin;
         if (typeof jumpMin === 'number') onJumpRef.current(jumpMin);
@@ -388,37 +492,7 @@ export default function ItineraryRouteMap({
         });
       }
 
-      // 3. Explicit Station Entrance / Exit markers (train & metro) vs subtle street stops (tram & bus)
-      const seenEntranceKeys = new Set<string>();
-      for (const ep of option.entrancePoints) {
-        const k = `${ep.lat.toFixed(4)}:${ep.lon.toFixed(4)}:${ep.kind}`;
-        if (seenEntranceKeys.has(k)) continue;
-        seenEntranceKeys.add(k);
-
-        const btn = document.createElement('button');
-        btn.type = 'button';
-        if (ep.kind === 'stop') {
-          btn.className = 'entrance-pin is-stop';
-          btn.title = `Fermata ${ep.name}${ep.terminus ? ` · dir. ${ep.terminus}` : ''}`;
-          btn.setAttribute('aria-label', btn.title);
-          btn.innerHTML = `<span class="entrance-pin-dot"></span><span class="entrance-pin-label">Fermata</span>`;
-        } else {
-          const verb = ep.kind === 'entry' ? 'Ingresso' : 'Uscita';
-          btn.className = 'entrance-pin';
-          btn.title = `${verb} ${ep.mode === 'metro' ? 'metro' : 'stazione'} · ${ep.name}${ep.platform ? ` (${ep.platform})` : ''}`;
-          btn.setAttribute('aria-label', btn.title);
-          btn.innerHTML = `<span class="entrance-pin-dot"></span><span class="entrance-pin-label">${verb}</span>`;
-        }
-        btn.addEventListener('click', (ev) => {
-          ev.stopPropagation();
-          map.flyTo({ center: [ep.lon, ep.lat], zoom: 16.4, duration: 550 });
-        });
-
-        const em = new maplibregl.Marker({ element: btn, anchor: 'bottom' })
-          .setLngLat([ep.lon, ep.lat])
-          .addTo(map);
-        entranceMarkers.push(em);
-      }
+      // 3. Entrance / Exit / Stop points now share the exact full-map StopLayer sprites above (no mismatched HTML pins).
 
       // 4. Moving active pin
       const marker = new maplibregl.Marker({ element: pinEl, anchor: 'center' })
@@ -445,9 +519,6 @@ export default function ItineraryRouteMap({
 
     return () => {
       resizeObserver.disconnect();
-      entranceMarkers.forEach((m) => m.remove());
-      liveMarkersRef.current.forEach((m) => m.remove());
-      liveMarkersRef.current.clear();
       markerRef.current?.remove();
       markerRef.current = null;
       map.remove();
@@ -455,50 +526,101 @@ export default function ItineraryRouteMap({
     };
   }, [option.id, allCoords, legLngLats, option.legs, option.entrancePoints, option.totalMinutes, pinEl]);
 
-  // Render real-time live vehicles (faded dashed pill when approaching boarding stop)
+  // Render real-time live vehicles using exact full-map operator/numbered-circle sprites
   useEffect(() => {
     const map = mapRef.current;
     if (!map) return;
 
-    const existing = liveMarkersRef.current;
-    const seen = new Set<string>();
+    const apply = () => {
+      ensureStaticMapSprites(map);
+      const features = Object.entries(liveVehicles || {})
+        .filter(([, lv]) => Number.isFinite(lv.lat) && Number.isFinite(lv.lon))
+        .map(([id, lv]) => {
+          const iconId = resolveLiveVehicleSpriteId(map, lv);
+          const speedStr =
+            typeof lv.speedKmh === 'number' && lv.speedKmh > 0 ? ` · ${Math.round(lv.speedKmh)} km/h` : '';
+          const label =
+            lv.state === 'approaching'
+              ? `${lv.label || 'Mezzo'} · in arrivo`
+              : `${lv.label || 'Mezzo'}${speedStr}`;
+          return {
+            type: 'Feature' as const,
+            properties: {
+              id,
+              iconId,
+              label,
+              opacity: lv.state === 'approaching' ? 0.72 : 1.0,
+            },
+            geometry: {
+              type: 'Point' as const,
+              coordinates: [lv.lon, lv.lat],
+            },
+          };
+        });
 
-    if (liveVehicles) {
-      for (const [id, lv] of Object.entries(liveVehicles)) {
-        if (!Number.isFinite(lv.lat) || !Number.isFinite(lv.lon)) continue;
-        seen.add(id);
-        const speedStr = typeof lv.speedKmh === 'number' && lv.speedKmh > 0 ? ` · ${Math.round(lv.speedKmh)} km/h` : '';
-        const text = lv.state === 'approaching' ? `${lv.label || 'Mezzo'} · in arrivo` : `${lv.label || 'Mezzo'}${speedStr}`;
+      const data = { type: 'FeatureCollection' as const, features };
+      const existing = map.getSource('itin-live-vehicles') as GeoJSONSource | undefined;
+      if (existing) {
+        existing.setData(data);
+        return;
+      }
 
-        const prev = existing.get(id);
-        if (prev) {
-          prev.setLngLat([lv.lon, lv.lat]);
-          const el = prev.getElement();
-          el.className = `live-vehicle-pin ${lv.state === 'approaching' ? 'is-approaching' : ''}`;
-          el.innerHTML = `<span class="live-dot"></span><span>${text}</span>`;
-        } else {
-          const btn = document.createElement('button');
-          btn.type = 'button';
-          btn.className = `live-vehicle-pin ${lv.state === 'approaching' ? 'is-approaching' : ''}`;
-          btn.title = text;
-          btn.innerHTML = `<span class="live-dot"></span><span>${text}</span>`;
-          btn.addEventListener('click', (ev) => {
-            ev.stopPropagation();
-            map.flyTo({ center: [lv.lon, lv.lat], zoom: 14.5, duration: 500 });
-          });
-          const m = new maplibregl.Marker({ element: btn, anchor: 'bottom' })
-            .setLngLat([lv.lon, lv.lat])
-            .addTo(map);
-          existing.set(id, m);
+      map.addSource('itin-live-vehicles', { type: 'geojson', data });
+      map.addLayer({
+        id: 'itin-live-vehicles-icons',
+        type: 'symbol',
+        source: 'itin-live-vehicles',
+        layout: {
+          'icon-image': ['get', 'iconId'],
+          'icon-anchor': 'center',
+          'icon-size': 0.78,
+          'icon-allow-overlap': true,
+          'icon-ignore-placement': true,
+        },
+        paint: {
+          'icon-opacity': ['get', 'opacity'],
+        },
+      });
+      map.addLayer({
+        id: 'itin-live-vehicles-labels',
+        type: 'symbol',
+        source: 'itin-live-vehicles',
+        layout: {
+          'text-field': ['get', 'label'],
+          'text-font': ['Noto Sans Bold'],
+          'text-size': 10,
+          'text-offset': [0, 1.8],
+          'text-anchor': 'top',
+          'text-allow-overlap': true,
+          'text-optional': true,
+        },
+        paint: {
+          'text-color': '#111111',
+          'text-halo-color': 'rgba(255,255,255,0.95)',
+          'text-halo-width': 2,
+          'text-opacity': ['get', 'opacity'],
+        },
+      });
+
+      map.on('click', 'itin-live-vehicles-icons', (e) => {
+        const coords = (e.features?.[0]?.geometry as { coordinates?: [number, number] } | undefined)
+          ?.coordinates;
+        if (coords) {
+          map.flyTo({ center: coords, zoom: 14.5, duration: 500 });
         }
-      }
-    }
+      });
+      map.on('mouseenter', 'itin-live-vehicles-icons', () => {
+        map.getCanvas().style.cursor = 'pointer';
+      });
+      map.on('mouseleave', 'itin-live-vehicles-icons', () => {
+        map.getCanvas().style.cursor = '';
+      });
+    };
 
-    for (const [id, m] of existing.entries()) {
-      if (!seen.has(id)) {
-        m.remove();
-        existing.delete(id);
-      }
+    if (map.isStyleLoaded()) {
+      apply();
+    } else {
+      map.once('load', apply);
     }
   }, [liveVehicles]);
 

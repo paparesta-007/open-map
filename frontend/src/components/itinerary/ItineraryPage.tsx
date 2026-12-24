@@ -486,6 +486,17 @@ export default function ItineraryPage({ onNavigate }: ItineraryPageProps) {
               heading: typeof v.heading === 'number' ? v.heading : undefined,
               label: leg.code || v.callsign,
               state: isApproaching ? 'approaching' : 'active',
+              vehicleType:
+                leg.visualMode === 'metro'
+                  ? 'metro'
+                  : leg.visualMode === 'tram'
+                    ? 'tram'
+                    : leg.visualMode === 'bus'
+                      ? 'bus'
+                      : leg.visualMode === 'ferry'
+                        ? 'ship'
+                        : 'train',
+              operator: leg.operator || leg.operatorLabel,
             };
           } catch {
             // Silent ignore on transient poll error

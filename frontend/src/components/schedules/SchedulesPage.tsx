@@ -262,6 +262,9 @@ export default function SchedulesPage({ onNavigate }: SchedulesPageProps) {
               line: v.callsign || undefined,
               speedKmh,
               heading: typeof v.heading === 'number' ? v.heading : undefined,
+              vehicleType: v.type || undefined,
+              operator: v.operator || undefined,
+              source: v.source || undefined,
             });
           } catch {
             // Ignore transient poll errors
@@ -370,14 +373,17 @@ export default function SchedulesPage({ onNavigate }: SchedulesPageProps) {
 
   const mapSelectedStop = useMemo(() => {
     if (!selectedStop || selectedStop.lat === undefined || selectedStop.lon === undefined) return null;
+    const firstType = arrivalsData?.arrivals?.[0]?.vehicleType;
     return {
       stopId: selectedStop.stopId,
       stopName: selectedStop.stopName,
       stopCode: selectedStop.stopCode,
       lat: selectedStop.lat,
       lon: selectedStop.lon,
+      vehicleType: firstType,
+      feedId: selectedStop.feedId,
     };
-  }, [selectedStop]);
+  }, [selectedStop, arrivalsData?.arrivals]);
 
   return (
     <div className="movia-sched-root">
