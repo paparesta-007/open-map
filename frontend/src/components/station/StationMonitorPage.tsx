@@ -255,7 +255,7 @@ function OperatorEmblem({
 
   if (logo && !failed) {
     return (
-      <div className="relative flex h-10 w-24 sm:h-11 sm:w-28 shrink-0 items-center justify-center overflow-hidden rounded-[10px]">
+      <div className="relative flex h-7 w-24 shrink-0 items-center justify-center overflow-hidden rounded-[6px]">
         <img
           src={logo.src}
           alt={logo.alt}
@@ -268,10 +268,10 @@ function OperatorEmblem({
 
   return (
     <div
-      className={`flex h-10 w-10 shrink-0 items-center justify-center rounded-[10px] ${bgClass} text-white`}
+      className={`flex h-7 w-7 shrink-0 items-center justify-center rounded-[7px] ${bgClass} text-white`}
       aria-hidden="true"
     >
-      <TrainFront size={20} strokeWidth={2.2} />
+      <TrainFront size={16} strokeWidth={2.2} />
     </div>
   );
 }
@@ -977,27 +977,28 @@ export function StationMonitorPage({ onNavigate }: StationMonitorPageProps) {
               </div>
             )}
 
-            {/* Intestazione colonne desktop stile RFI (giallo/grigio ad alto contrasto) */}
+            {/* Intestazione colonne desktop stile RFI (slim, giallo/grigio) */}
             {pagedTrains.length > 0 && (
               <div
                 aria-hidden="true"
-                className="hidden lg:grid lg:grid-cols-[74px_118px_68px_72px_210px_138px_72px_minmax(0,1fr)_32px] items-center gap-3.5 rounded-t-[14px] bg-[#f6d200] px-4 py-3 text-[12px] font-extrabold uppercase tracking-[0.06em] text-[#111111]"
+                className="hidden lg:grid lg:grid-cols-[64px_104px_60px_64px_200px_84px_64px_88px_minmax(0,1fr)_28px] items-center gap-3 rounded-t-[12px] bg-[#f6d200] px-3.5 py-2 text-[11px] font-extrabold uppercase tracking-[0.06em] text-[#111111]"
               >
                 <div>Orario</div>
                 <div>Vettore</div>
-                <div className="text-center">Categoria</div>
+                <div className="text-center">Cat.</div>
                 <div>Treno</div>
                 <div>{arrivals ? 'Provenienza' : 'Destinazione'}</div>
-                <div className="text-right">Stato</div>
+                <div className="text-center">Ritardo</div>
                 <div className="text-center">Binario</div>
+                <div className="text-center">{arrivals ? 'In arrivo' : 'In partenza'}</div>
                 <div>Informazioni</div>
                 <div />
               </div>
             )}
 
-            {/* Lista treni (righe alternate giallo RFI / grigio scuro RFI + colonna Informazioni dopo Binario) */}
+            {/* Lista treni slim (righe alternate giallo RFI / grigio scuro RFI) */}
             {pagedTrains.length > 0 && (
-              <ul className="divide-y divide-black/15 overflow-hidden rounded-b-[14px] border border-black/15">
+              <ul className="divide-y divide-black/15 overflow-hidden rounded-b-[12px] border border-black/15">
                 {pagedTrains.map((t, idx) => {
                   const rowKey = `${t.numero}-${t.orario}-${pageStart + idx}`;
                   const panelId = `train-details-${pageStart + idx}`;
@@ -1035,61 +1036,44 @@ export function StationMonitorPage({ onNavigate }: StationMonitorPageProps) {
                       ? 'text-white/90'
                       : 'text-[#2b2b2b]';
 
+                  // Se in orario -> vuoto; se ritardo -> +X' o Cancellato
                   const delayBadge = isCancelled ? (
-                    <span className="inline-flex items-center gap-1 rounded-[7px] bg-[#dc2626] px-2 py-0.5 text-[12px] font-bold text-white">
-                      <AlertTriangle size={12} aria-hidden="true" />
+                    <span className="inline-flex items-center gap-1 rounded-[6px] bg-[#dc2626] px-2 py-0.5 text-[11px] font-bold text-white">
                       Cancellato
                     </span>
                   ) : delayMin !== null && delayMin > 0 ? (
-                    <span className="inline-flex items-center rounded-[7px] bg-[#dc2626] px-2 py-0.5 text-[13px] font-bold tabular-nums text-white">
+                    <span className="inline-flex items-center rounded-[6px] bg-[#dc2626] px-2 py-0.5 text-[12px] font-bold tabular-nums text-white">
                       +{delayMin}&apos;
                     </span>
                   ) : t.ritardo ? (
-                    <span className="inline-flex items-center rounded-[7px] bg-[#111111]/80 px-2 py-0.5 text-[12px] font-bold text-[#fce87b]">
+                    <span className="inline-flex items-center rounded-[6px] bg-[#111111]/80 px-2 py-0.5 text-[11px] font-bold text-[#fce87b]">
                       {t.ritardo}
                     </span>
-                  ) : (
+                  ) : null;
+
+                  const departingDot = t.inPartenza ? (
                     <span
-                      className={`inline-flex items-center gap-1.5 text-[13px] font-bold ${
-                        isGreyRow ? 'text-[#86efac]' : 'text-[#14532d]'
-                      }`}
+                      title={arrivals ? 'In arrivo' : 'In partenza'}
+                      aria-label={arrivals ? 'In arrivo' : 'In partenza'}
+                      className="inline-flex items-center justify-center"
                     >
                       <span
-                        className={`h-2 w-2 rounded-full ${isGreyRow ? 'bg-[#4ade80]' : 'bg-[#15803d]'}`}
-                        aria-hidden="true"
+                        className={`h-3 w-3 rounded-full motion-safe:animate-pulse ${
+                          isGreyRow ? 'bg-[#fce87b] ring-2 ring-[#fce87b]/35' : 'bg-[#16a34a] ring-2 ring-[#16a34a]/30'
+                        }`}
                       />
-                      In orario
                     </span>
-                  );
-
-                  const statusBlock = (
-                    <div className="flex flex-wrap items-center justify-end gap-1.5">
-                      {t.inPartenza && (
-                        <span
-                          className={`inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[10.5px] font-extrabold uppercase tracking-wide ${
-                            isGreyRow ? 'bg-[#16a34a] text-white' : 'bg-[#14532d] text-white'
-                          }`}
-                        >
-                          <span
-                            className="h-1.5 w-1.5 rounded-full bg-white motion-safe:animate-pulse"
-                            aria-hidden="true"
-                          />
-                          {arrivals ? 'In arrivo' : 'In partenza'}
-                        </span>
-                      )}
-                      {delayBadge}
-                    </div>
-                  );
+                  ) : null;
 
                   const categoryBadge = t.categoriaImg ? (
                     <img
                       src={t.categoriaImg}
                       alt={t.categoria || cat.label}
-                      className="h-7 w-auto max-w-[64px] object-contain"
+                      className="h-5 w-auto max-w-[54px] object-contain"
                     />
                   ) : (
                     <span
-                      className={`inline-flex shrink-0 items-center rounded-[7px] px-2 py-0.5 text-[12px] font-extrabold tracking-wide ${cat.bg} ${cat.text}`}
+                      className={`inline-flex shrink-0 items-center rounded-[6px] px-1.5 py-0.5 text-[11px] font-extrabold tracking-wide ${cat.bg} ${cat.text}`}
                     >
                       {cat.label}
                     </span>
@@ -1110,28 +1094,29 @@ export function StationMonitorPage({ onNavigate }: StationMonitorPageProps) {
                           setExpandedKey(nextExpanded);
                           setExpandedTrainNum(nextExpanded ? t.numero : null);
                         }}
-                        className={`w-full px-3 sm:px-4 py-3.5 text-left focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-[#1959ee] ${
+                        className={`w-full px-3 sm:px-3.5 py-2 text-left focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-[#1959ee] ${
                           hasDetails ? 'cursor-pointer' : 'cursor-default'
                         }`}
                       >
-                        <div className="flex flex-col gap-2.5 lg:grid lg:grid-cols-[74px_118px_68px_72px_210px_138px_72px_minmax(0,1fr)_32px] lg:items-center lg:gap-3.5">
+                        <div className="flex flex-col gap-1.5 lg:grid lg:grid-cols-[64px_104px_60px_64px_200px_84px_64px_88px_minmax(0,1fr)_28px] lg:items-center lg:gap-3">
                           {/* 1. ORARIO */}
-                          <div className="flex items-center justify-between gap-3 lg:block">
+                          <div className="flex items-center justify-between gap-2 lg:block">
                             <time
-                              className="block text-[20px] sm:text-[22px] font-extrabold leading-none tabular-nums tracking-[-0.03em]"
+                              className="block text-[17px] sm:text-[18px] font-extrabold leading-none tabular-nums tracking-[-0.02em]"
                               style={{ fontFamily: "'Manrope Variable', sans-serif" }}
                             >
                               {t.orario}
                             </time>
 
-                            {/* Stato + Binario su Mobile */}
+                            {/* Mobile: In partenza + Ritardo + Binario */}
                             <div className="flex items-center gap-2 lg:hidden">
-                              {statusBlock}
+                              {departingDot}
+                              {delayBadge}
                               <span
                                 aria-label={
                                   t.binario ? `Binario ${t.binario}` : 'Binario non assegnato'
                                 }
-                                className={`inline-flex min-h-[34px] min-w-[56px] flex-col items-center justify-center rounded-[8px] px-2 py-0.5 tabular-nums ${
+                                className={`inline-flex h-7 min-w-[44px] items-center justify-center rounded-[7px] px-2 text-[12px] font-extrabold tabular-nums ${
                                   t.binario
                                     ? isGreyRow
                                       ? 'bg-[#fce87b] text-[#111111]'
@@ -1141,27 +1126,22 @@ export function StationMonitorPage({ onNavigate }: StationMonitorPageProps) {
                                       : 'border border-black/25 text-black/50'
                                 }`}
                               >
-                                <span className="text-[8.5px] font-bold uppercase tracking-wider opacity-80">
-                                  Bin.
-                                </span>
-                                <span className="text-[14px] font-extrabold leading-tight">
-                                  {t.binario || '—'}
-                                </span>
+                                {t.binario ? `Bin. ${t.binario}` : '—'}
                               </span>
                             </div>
                           </div>
 
                           {/* 2. VETTORE */}
-                          <div className="flex items-center justify-between gap-3 lg:block">
+                          <div className="flex items-center justify-between gap-2 lg:block">
                             <OperatorEmblem
                               vettore={t.vettore}
                               categoria={t.categoria}
                               vettoreImg={t.vettoreImg}
                               bgClass={cat.bg}
                             />
-                            <div className="flex items-center gap-2.5 lg:hidden">
+                            <div className="flex items-center gap-2 lg:hidden">
                               {categoryBadge}
-                              <span className="text-[16px] font-extrabold tabular-nums">
+                              <span className="text-[15px] font-extrabold tabular-nums">
                                 {t.numero}
                               </span>
                             </div>
@@ -1174,15 +1154,15 @@ export function StationMonitorPage({ onNavigate }: StationMonitorPageProps) {
 
                           {/* 4. NUMERO TRENO DESKTOP */}
                           <div className="hidden lg:block">
-                            <span className="text-[16px] font-extrabold tabular-nums">
+                            <span className="text-[15px] font-extrabold tabular-nums">
                               {t.numero}
                             </span>
                           </div>
 
-                          {/* 5. DESTINAZIONE / PROVENIENZA (pulita, senza carosello sotto) */}
+                          {/* 5. DESTINAZIONE / PROVENIENZA */}
                           <div className="flex items-center justify-between gap-2 min-w-0">
                             <span
-                              className={`truncate text-[17px] sm:text-[18px] font-extrabold tracking-[-0.02em] ${
+                              className={`truncate text-[15px] sm:text-[16px] font-extrabold tracking-[-0.02em] ${
                                 isCancelled ? 'line-through' : ''
                               }`}
                               style={{ fontFamily: "'Manrope Variable', sans-serif" }}
@@ -1195,13 +1175,13 @@ export function StationMonitorPage({ onNavigate }: StationMonitorPageProps) {
                                 className="inline-flex items-center gap-1 text-[12px] font-bold lg:hidden shrink-0"
                               >
                                 <span>{isExpanded ? 'Chiudi' : 'Info'}</span>
-                                {isExpanded ? <ChevronUp size={15} /> : <ChevronDown size={15} />}
+                                {isExpanded ? <ChevronUp size={14} /> : <ChevronDown size={14} />}
                               </span>
                             )}
                           </div>
 
-                          {/* 6. STATO DESKTOP */}
-                          <div className="hidden lg:flex lg:justify-end">{statusBlock}</div>
+                          {/* 6. RITARDO DESKTOP (vuoto se in orario) */}
+                          <div className="hidden lg:flex lg:justify-center">{delayBadge}</div>
 
                           {/* 7. BINARIO DESKTOP */}
                           <div className="hidden lg:flex lg:justify-center">
@@ -1209,22 +1189,25 @@ export function StationMonitorPage({ onNavigate }: StationMonitorPageProps) {
                               aria-label={
                                 t.binario ? `Binario ${t.binario}` : 'Binario non assegnato'
                               }
-                              className={`inline-flex h-10 min-w-[48px] items-center justify-center rounded-[9px] px-2.5 text-[16px] font-extrabold tabular-nums ${
+                              className={`inline-flex h-7 min-w-[36px] items-center justify-center rounded-[7px] px-2 text-[14px] font-extrabold tabular-nums ${
                                 t.binario
                                   ? isGreyRow
                                     ? 'bg-[#fce87b] text-[#111111]'
                                     : 'bg-[#111111] text-[#fce87b]'
-                                  : isGreyRow
-                                    ? 'border border-dashed border-white/35 text-white/70'
-                                    : 'border border-dashed border-black/30 text-black/45'
+                                  : ''
                               }`}
                               style={{ fontFamily: "'Manrope Variable', sans-serif" }}
                             >
-                              {t.binario || '—'}
+                              {t.binario || ''}
                             </span>
                           </div>
 
-                          {/* 8. COLONNA INFORMAZIONI (Carosello orizzontale note + fermate dopo Binario) */}
+                          {/* 8. COLONNA IN PARTENZA / IN ARRIVO DESKTOP */}
+                          <div className="hidden lg:flex lg:items-center lg:justify-center">
+                            {departingDot}
+                          </div>
+
+                          {/* 9. COLONNA INFORMAZIONI (Carosello orizzontale note + fermate dopo Binario/In partenza) */}
                           <div className="min-w-0">
                             {tickerText ? (
                               <div className="station-ticker w-full">
@@ -1232,30 +1215,28 @@ export function StationMonitorPage({ onNavigate }: StationMonitorPageProps) {
                                   className="station-ticker-track"
                                   style={{ animationDuration: `${tickerDurationSec}s` }}
                                 >
-                                  <span className={`whitespace-nowrap text-[13px] font-semibold ${mutedText}`}>
+                                  <span className={`whitespace-nowrap text-[12.5px] font-semibold ${mutedText}`}>
                                     {tickerText}
                                   </span>
                                   <span
                                     aria-hidden="true"
-                                    className={`station-ticker-dup whitespace-nowrap text-[13px] font-semibold ${mutedText}`}
+                                    className={`station-ticker-dup whitespace-nowrap text-[12.5px] font-semibold ${mutedText}`}
                                   >
                                     {tickerText}
                                   </span>
                                 </div>
                               </div>
-                            ) : (
-                              <span className={`text-[12px] opacity-50 ${mutedText}`}>—</span>
-                            )}
+                            ) : null}
                           </div>
 
-                          {/* 9. CHEVRON ESPANSIONE DESKTOP */}
+                          {/* 10. CHEVRON ESPANSIONE DESKTOP */}
                           <div className="hidden lg:flex lg:justify-end">
                             {hasDetails && (
                               <span
                                 aria-hidden="true"
-                                className="inline-flex h-8 w-8 items-center justify-center rounded-lg transition-transform"
+                                className="inline-flex h-7 w-7 items-center justify-center rounded-md transition-transform"
                               >
-                                {isExpanded ? <ChevronUp size={17} /> : <ChevronDown size={17} />}
+                                {isExpanded ? <ChevronUp size={15} /> : <ChevronDown size={15} />}
                               </span>
                             )}
                           </div>
