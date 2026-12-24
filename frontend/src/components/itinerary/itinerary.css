@@ -750,13 +750,17 @@
 }
 
 .movia-itin-root .leg-button time {
-  font-weight: 650;
-  font-size: 15px;
-  color: #3c424d;
+  font-weight: 700;
+  font-size: 14.5px;
+  color: #111111;
   white-space: nowrap;
+  display: flex;
+  flex-direction: column;
+  line-height: 1.18;
+  font-variant-numeric: tabular-nums;
 }
 
-.movia-itin-root .leg-button span {
+.movia-itin-root .leg-button > span {
   display: grid;
   place-items: center;
   border-radius: 11px;
@@ -828,7 +832,60 @@
   background: #e2e8f0;
 }
 
-.movia-itin-root .leg-button span.leg-op-wrap {
+.movia-itin-root .live-vehicle-pin {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 3px 8px;
+  border-radius: 999px;
+  background: #111111;
+  color: #ffffff;
+  font-size: 11px;
+  font-weight: 700;
+  border: 2px solid #ffffff;
+  box-shadow: 0 3px 10px rgba(15, 23, 42, 0.3);
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.movia-itin-root .live-vehicle-pin .live-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: #22c55e;
+  flex-shrink: 0;
+}
+
+.movia-itin-root .live-vehicle-pin.is-approaching {
+  opacity: 0.62;
+  background: #475569;
+  border-style: dashed;
+}
+
+.movia-itin-root .live-vehicle-pin.is-approaching .live-dot {
+  background: #facc15;
+}
+
+.movia-itin-root .leg-live-state {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 2px 8px;
+  border-radius: 999px;
+  font-size: 11.5px;
+  font-weight: 650;
+  background: #ecfdf3;
+  color: #15803d;
+}
+
+.movia-itin-root .leg-live-state.is-approaching {
+  opacity: 0.78;
+  background: #f1f5f9;
+  color: #475569;
+  border: 1px dashed #cbd5e1;
+}
+
+.movia-itin-root .leg-button > span.leg-op-wrap {
   display: flex;
   align-items: center;
   justify-content: center;

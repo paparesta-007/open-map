@@ -51,6 +51,7 @@ import {
 } from './itineraryAdapter';
 import './itinerary.css';
 
+import type { LiveLegVehicle } from './ItineraryRouteMap';
 const ItineraryRouteMap = lazy(() => import('./ItineraryRouteMap'));
 
 interface ItineraryPageProps {
@@ -203,6 +204,7 @@ export default function ItineraryPage({ onNavigate }: ItineraryPageProps) {
   const [manualLink, setManualLink] = useState('');
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [focusCoord, setFocusCoord] = useState<{ lat: number; lon: number; ts: number } | null>(null);
+  const [liveVehicles, setLiveVehicles] = useState<Record<string, LiveLegVehicle>>({});
 
   const areaRef = useRef<HTMLDivElement>(null);
   const detailRef = useRef<HTMLElement>(null);
@@ -418,25 +420,114 @@ export default function ItineraryPage({ onNavigate }: ItineraryPageProps) {
     return () => media.revert();
   }, [options]);
 
-  // GSAP playback animation
+  // Poll live positions for transit legs that expose a vehicleId
+  useEffect(() => {
+    if (!selected) {
+      setLiveVehicles({});
+      return;
+    }
+    const legsWithId = selected.legs.filter((l) => Boolean(l.vehicleId));
+    if (legsWithId.length === 0) {
+      setLiveVehicles({});
+      return;
+    }
+
+    let cancelled = false;
+    const poll = async () => {
+      const nextMap: Record<string, LiveLegVehicle> = {};
+      await Promise.all(
+        legsWithId.map(async (leg) => {
+          const vid = leg.vehicleId!;
+          try {
+            const res = await fetch(`${API_HTTP_BASE}/api/vehicles/${encodeURIComponent(vid)}`);
+            if (!res.ok) return;
+            const body = await res.json();
+            const v = body?.vehicle;
+            if (!v || !Number.isFinite(v.lat) || !Number.isFinite(v.lon)) return;
+            const nowMs = Date.now();
+            // Vehicle is "approaching" if its scheduled/live departure at boarding stop is still in the future
+            const isApproaching = nowMs < leg.departureMs - 45_000;
+            nextMap[vid] = {
+              id: vid,
+              lat: v.lat,
+              lon: v.lon,
+              speedKmh: typeof v.speed === 'number' ? Math.round(v.speed * 3.6) : undefined,
+              heading: typeof v.heading === 'number' ? v.heading : undefined,
+              label: leg.code || v.callsign,
+              state: isApproaching ? 'approaching' : 'active',
+            };
+          } catch {
+            // Silent ignore on transient poll error
+          }
+        }),
+      );
+      if (!cancelled) setLiveVehicles(nextMap);
+    };
+
+    void poll();
+    const timer = window.setInterval(() => {
+      if (document.visibilityState === 'visible') void poll();
+    }, 15_000);
+
+    return () => {
+      cancelled = true;
+      window.clearInterval(timer);
+    };
+  }, [selected]);
+
+  // Balanced non-linear GSAP playback timeline:
+  // short walks/waits stay clearly visible (~1.6–2.4s), long trains stay brisk (~3.6–5.0s)
   useLayoutEffect(() => {
     if (!playing || !selected) return;
     const startVal = minute >= totalMin ? 0 : minute;
     const target = { value: startVal };
-    const anim = gsap.to(target, {
-      value: totalMin,
-      ease: 'none',
-      duration: Math.max(4, (18 * (totalMin - startVal)) / totalMin),
+    const tl = gsap.timeline({
       onUpdate() {
         setMinute(target.value);
       },
       onComplete: () => setPlaying(false),
     });
+
+    const segments: Array<{ from: number; to: number; dur: number }> = [];
+    for (const leg of selected.legs) {
+      if (leg.wait > 0) {
+        const wStart = leg.start - leg.wait;
+        const wEnd = leg.start;
+        if (wEnd > startVal) {
+          const from = Math.max(startVal, wStart);
+          const frac = (wEnd - from) / Math.max(1, wEnd - wStart);
+          segments.push({ from, to: wEnd, dur: Math.max(0.6, 1.5 * frac) });
+        }
+      }
+      if (leg.end > startVal) {
+        const from = Math.max(startVal, leg.start);
+        const frac = (leg.end - from) / Math.max(1, leg.end - leg.start);
+        const baseDur =
+          leg.visualMode === 'walk'
+            ? 1.9
+            : leg.visualMode === 'bike'
+              ? 2.2
+              : leg.visualMode === 'metro' || leg.visualMode === 'tram' || leg.visualMode === 'bus'
+                ? 2.9
+                : 4.2;
+        segments.push({ from, to: leg.end, dur: Math.max(0.7, baseDur * frac) });
+      }
+    }
+
+    if (segments.length === 0) {
+      setPlaying(false);
+      return;
+    }
+
+    for (const seg of segments) {
+      tl.to(target, { value: seg.to, duration: seg.dur, ease: 'none' });
+    }
+
     return () => {
-      anim.kill();
+      tl.kill();
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [playing, totalMin]);
+  }, [playing, selected]);
 
   // Keep mobile carousel scrolled to selected option
   useLayoutEffect(() => {
@@ -1131,6 +1222,7 @@ export default function ItineraryPage({ onNavigate }: ItineraryPageProps) {
                   playing={playing}
                   onJump={jump}
                   focusCoord={focusCoord}
+                  liveVehicles={liveVehicles}
                 />
               </Suspense>
 
@@ -1317,6 +1409,18 @@ export default function ItineraryPage({ onNavigate }: ItineraryPageProps) {
                               <span>{isStationLeg ? 'Vedi ingresso' : 'Vedi fermata'}</span>
                             </button>
                           )}
+                          {!isWalk && leg.vehicleId && liveVehicles[leg.vehicleId] && (() => {
+                            const lv = liveVehicles[leg.vehicleId!];
+                            return (
+                              <span
+                                className={`leg-live-state ${lv.state === 'approaching' ? 'is-approaching' : ''}`}
+                              >
+                                {lv.state === 'approaching'
+                                  ? 'In avvicinamento'
+                                  : `In viaggio${lv.speedKmh ? ` · ${lv.speedKmh} km/h` : ''}`}
+                              </span>
+                            );
+                          })()}
                           {!isWalk && leg.vehicleId && (
                             <button
                               type="button"

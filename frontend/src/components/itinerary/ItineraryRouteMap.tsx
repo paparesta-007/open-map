@@ -72,12 +72,23 @@ function interpolateLngLat(coords: Array<[number, number]>, progress: number): [
   return [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t];
 }
 
+export interface LiveLegVehicle {
+  id: string;
+  lat: number;
+  lon: number;
+  speedKmh?: number;
+  heading?: number;
+  label?: string;
+  state: 'approaching' | 'active';
+}
+
 interface ItineraryRouteMapProps {
   option: NormalizedOption;
   minute: number;
   playing: boolean;
   onJump: (min: number) => void;
   focusCoord?: { lat: number; lon: number; ts: number } | null;
+  liveVehicles?: Record<string, LiveLegVehicle>;
 }
 
 export default function ItineraryRouteMap({
@@ -86,10 +97,12 @@ export default function ItineraryRouteMap({
   playing,
   onJump,
   focusCoord,
+  liveVehicles,
 }: ItineraryRouteMapProps) {
   const containerRef = useRef<HTMLDivElement>(null);
   const mapRef = useRef<maplibregl.Map | null>(null);
   const markerRef = useRef<maplibregl.Marker | null>(null);
+  const liveMarkersRef = useRef<Map<string, maplibregl.Marker>>(new Map());
   const onJumpRef = useRef(onJump);
   onJumpRef.current = onJump;
 
@@ -421,12 +434,61 @@ export default function ItineraryRouteMap({
     return () => {
       resizeObserver.disconnect();
       entranceMarkers.forEach((m) => m.remove());
+      liveMarkersRef.current.forEach((m) => m.remove());
+      liveMarkersRef.current.clear();
       markerRef.current?.remove();
       markerRef.current = null;
       map.remove();
       mapRef.current = null;
     };
   }, [option.id, allCoords, legLngLats, option.legs, option.entrancePoints, option.totalMinutes, pinEl]);
+
+  // Render real-time live vehicles (faded dashed pill when approaching boarding stop)
+  useEffect(() => {
+    const map = mapRef.current;
+    if (!map) return;
+
+    const existing = liveMarkersRef.current;
+    const seen = new Set<string>();
+
+    if (liveVehicles) {
+      for (const [id, lv] of Object.entries(liveVehicles)) {
+        if (!Number.isFinite(lv.lat) || !Number.isFinite(lv.lon)) continue;
+        seen.add(id);
+        const speedStr = typeof lv.speedKmh === 'number' && lv.speedKmh > 0 ? ` · ${Math.round(lv.speedKmh)} km/h` : '';
+        const text = lv.state === 'approaching' ? `${lv.label || 'Mezzo'} · in arrivo` : `${lv.label || 'Mezzo'}${speedStr}`;
+
+        const prev = existing.get(id);
+        if (prev) {
+          prev.setLngLat([lv.lon, lv.lat]);
+          const el = prev.getElement();
+          el.className = `live-vehicle-pin ${lv.state === 'approaching' ? 'is-approaching' : ''}`;
+          el.innerHTML = `<span class="live-dot"></span><span>${text}</span>`;
+        } else {
+          const btn = document.createElement('button');
+          btn.type = 'button';
+          btn.className = `live-vehicle-pin ${lv.state === 'approaching' ? 'is-approaching' : ''}`;
+          btn.title = text;
+          btn.innerHTML = `<span class="live-dot"></span><span>${text}</span>`;
+          btn.addEventListener('click', (ev) => {
+            ev.stopPropagation();
+            map.flyTo({ center: [lv.lon, lv.lat], zoom: 14.5, duration: 500 });
+          });
+          const m = new maplibregl.Marker({ element: btn, anchor: 'bottom' })
+            .setLngLat([lv.lon, lv.lat])
+            .addTo(map);
+          existing.set(id, m);
+        }
+      }
+    }
+
+    for (const [id, m] of existing.entries()) {
+      if (!seen.has(id)) {
+        m.remove();
+        existing.delete(id);
+      }
+    }
+  }, [liveVehicles]);
 
   // Keep moving marker synced to scrub/play minute
   useEffect(() => {
