@@ -111,6 +111,14 @@ export interface RouteStopInfo {
   arrivalTimeMs?: number;
   scheduledTimeMs?: number;
   realTimeMs?: number;
+  /** Scheduled arrival epoch ms (e.g. ViaggiaTreno arrivo_teorico) */
+  scheduledArrivalMs?: number;
+  /** Live/estimated arrival epoch ms (e.g. ViaggiaTreno arrivoReale) */
+  realArrivalMs?: number;
+  /** Scheduled departure epoch ms (e.g. ViaggiaTreno partenza_teorica) */
+  scheduledDepartureMs?: number;
+  /** Live/estimated departure epoch ms (e.g. ViaggiaTreno partenzaReale) */
+  realDepartureMs?: number;
   delaySec?: number;
   isPassed?: boolean;
   isNext?: boolean;

@@ -54,6 +54,10 @@ export interface ViaggiatrenoDetailedStatus {
     name: string;
     scheduledTimeMs?: number;
     realTimeMs?: number;
+    scheduledArrivalMs?: number;
+    realArrivalMs?: number;
+    scheduledDepartureMs?: number;
+    realDepartureMs?: number;
     delaySec?: number;
     platform?: string;
     scheduledPlatform?: string;
@@ -611,7 +615,16 @@ export class ViaggiatrenoService {
       for (const f of rawFermate) {
         const sName = typeof f.stazione === 'string' ? f.stazione.trim() : '';
         if (!sName) continue;
-        const sched = Number(f.partenza_teorica ?? f.arrivo_teorica ?? f.programmata ?? NaN);
+        const rawSchedArr = Number(f.arrivo_teorico ?? f.arrivo_teorica ?? NaN);
+        const rawEffArr = Number(f.arrivoReale ?? NaN);
+        const rawSchedDep = Number(f.partenza_teorica ?? NaN);
+        const rawEffDep = Number(f.partenzaReale ?? NaN);
+        const validMs = (v: number) => (Number.isFinite(v) && v > 1_000_000_000_000 ? v : undefined);
+        const scheduledArrivalMs = validMs(rawSchedArr);
+        const realArrivalMs = validMs(rawEffArr);
+        const scheduledDepartureMs = validMs(rawSchedDep);
+        const realDepartureMs = validMs(rawEffDep);
+        const sched = Number(f.partenza_teorica ?? f.arrivo_teorico ?? f.arrivo_teorica ?? f.programmata ?? NaN);
         const eff = Number(f.partenzaReale ?? f.arrivoReale ?? f.effettiva ?? NaN);
         const fDelay =
           typeof f.ritardo === 'number' && Number.isFinite(f.ritardo)
@@ -635,8 +648,12 @@ export class ViaggiatrenoService {
         const scheduled = fmtPlat(progPlat);
         stops.push({
           name: sName,
-          scheduledTimeMs: Number.isFinite(sched) && sched > 1_000_000_000_000 ? sched : undefined,
-          realTimeMs: Number.isFinite(eff) && eff > 1_000_000_000_000 ? eff : undefined,
+          scheduledTimeMs: validMs(sched),
+          realTimeMs: validMs(eff),
+          scheduledArrivalMs,
+          realArrivalMs,
+          scheduledDepartureMs,
+          realDepartureMs,
           delaySec: fDelay,
           platform: confirmed || scheduled,
           scheduledPlatform: scheduled,

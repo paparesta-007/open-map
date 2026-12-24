@@ -2556,6 +2556,37 @@ export class GtfsSqliteStore {
         }
       }
 
+      // Apostrophe-insensitive + minor-typo fallback (e.g. "d'azeglio", "dazeglio", "d'azelio")
+      if (rowMap.size === 0 && ftsClean.length >= 3) {
+        const noSpace = ftsClean.toLowerCase().replace(/\s+/g, '');
+        const fallbackRows = this.getStmt(
+          entry,
+          'stops_search_compact',
+          "SELECT stop_id, code, name, desc_text, lat, lon, location_type, parent_station, is_metro FROM stops WHERE REPLACE(REPLACE(REPLACE(LOWER(name), '''', ''), '-', ''), ' ', '') LIKE ? LIMIT ?",
+        ).all(`%${noSpace}%`, limit) as RawStop[];
+        for (const r of fallbackRows) {
+          if (!rowMap.has(r.stop_id)) rowMap.set(r.stop_id, r);
+        }
+
+        if (rowMap.size === 0) {
+          const mainTok = ftsClean
+            .toLowerCase()
+            .split(/\s+/)
+            .sort((a, b) => b.length - a.length)[0];
+          if (mainTok && mainTok.length >= 5) {
+            const wild = `%${mainTok.slice(0, 3)}%${mainTok.slice(-2)}%`;
+            const fuzzyRows = this.getStmt(
+              entry,
+              'stops_search_fuzzy',
+              'SELECT stop_id, code, name, desc_text, lat, lon, location_type, parent_station, is_metro FROM stops WHERE LOWER(name) LIKE ? LIMIT ?',
+            ).all(wild, limit) as RawStop[];
+            for (const r of fuzzyRows) {
+              if (!rowMap.has(r.stop_id)) rowMap.set(r.stop_id, r);
+            }
+          }
+        }
+      }
+
       return Array.from(rowMap.values())
         .slice(0, limit)
         .map((r) => ({

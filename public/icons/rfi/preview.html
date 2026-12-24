@@ -1,0 +1,472 @@
+<!DOCTYPE html>
+<html lang="it">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Loghi Vettori e Categorie RFI — Anteprima</title>
+  <style>
+    :root {
+      --card-bg: #ffffff;
+      --page-bg: #f4f6fa;
+      --text: #111827;
+      --muted: #6b7280;
+      --border: #e5e7eb;
+      --accent: #0f4c81;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      padding: 24px;
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+      background: var(--page-bg);
+      color: var(--text);
+    }
+    header {
+      max-width: 1200px;
+      margin: 0 auto 24px;
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 16px;
+    }
+    h1 {
+      font-size: 22px;
+      margin: 0;
+    }
+    .subtitle {
+      font-size: 13px;
+      color: var(--muted);
+      margin-top: 4px;
+    }
+    .bg-toggle {
+      display: flex;
+      gap: 8px;
+      align-items: center;
+      background: #ffffff;
+      padding: 6px;
+      border-radius: 10px;
+      border: 1px solid var(--border);
+    }
+    .bg-toggle button {
+      border: 1px solid transparent;
+      background: transparent;
+      padding: 6px 12px;
+      border-radius: 7px;
+      font-size: 13px;
+      cursor: pointer;
+      color: var(--text);
+      display: flex;
+      align-items: center;
+      gap: 6px;
+    }
+    .bg-toggle button.active {
+      background: #eef2ff;
+      border-color: #c7d2fe;
+      font-weight: 600;
+      color: var(--accent);
+    }
+    .swatch {
+      width: 12px;
+      height: 12px;
+      border-radius: 3px;
+      border: 1px solid #cbd5e1;
+      display: inline-block;
+    }
+    main {
+      max-width: 1200px;
+      margin: 0 auto;
+    }
+    section {
+      margin-bottom: 32px;
+    }
+    h2 {
+      font-size: 16px;
+      margin: 0 0 12px;
+      padding-bottom: 6px;
+      border-bottom: 1px solid var(--border);
+    }
+    .grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fill, minmax(190px, 1fr));
+      gap: 14px;
+    }
+    .card {
+      background: #ffffff;
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      overflow: hidden;
+      display: flex;
+      flex-direction: column;
+    }
+    .preview-box {
+      background: var(--card-bg);
+      height: 96px;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      padding: 14px;
+      border-bottom: 1px solid var(--border);
+      transition: background 0.15s ease;
+    }
+    .preview-box img {
+      max-width: 100%;
+      max-height: 60px;
+      object-fit: contain;
+    }
+    .meta {
+      padding: 10px 12px;
+      display: flex;
+      flex-direction: column;
+      gap: 4px;
+    }
+    .label {
+      font-size: 13px;
+      font-weight: 600;
+    }
+    .file-row {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 6px;
+    }
+    .filename {
+      font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+      font-size: 11px;
+      color: var(--accent);
+      background: #f1f5f9;
+      padding: 2px 6px;
+      border-radius: 4px;
+      cursor: pointer;
+      border: none;
+      text-align: left;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+    }
+    .filename:hover {
+      background: #e2e8f0;
+    }
+    .badge {
+      font-size: 10px;
+      font-weight: 700;
+      text-transform: uppercase;
+      color: #475569;
+      background: #e2e8f0;
+      padding: 2px 5px;
+      border-radius: 4px;
+      flex-shrink: 0;
+    }
+    .missing-list {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 8px;
+    }
+    .missing-chip {
+      font-size: 12px;
+      padding: 4px 10px;
+      border-radius: 999px;
+      background: #fef2f2;
+      color: #991b1b;
+      border: 1px solid #fecaca;
+    }
+    .toast {
+      position: fixed;
+      bottom: 20px;
+      right: 20px;
+      background: #111827;
+      color: #ffffff;
+      padding: 10px 14px;
+      border-radius: 8px;
+      font-size: 13px;
+      opacity: 0;
+      transform: translateY(8px);
+      transition: all 0.2s ease;
+      pointer-events: none;
+    }
+    .toast.show {
+      opacity: 1;
+      transform: translateY(0);
+    }
+    .board {
+      width: 100%;
+      border-collapse: collapse;
+      border-radius: 10px;
+      overflow: hidden;
+      border: 1px solid var(--border);
+      background: #ffffff;
+      font-size: 13px;
+    }
+    .board thead th {
+      background: #ffd400;
+      color: #111827;
+      text-align: left;
+      padding: 10px 12px;
+      font-size: 11px;
+      letter-spacing: 0.4px;
+      text-transform: uppercase;
+      font-weight: 800;
+    }
+    .board tbody td {
+      padding: 10px 12px;
+      border-top: 1px solid #e5e7eb;
+      vertical-align: middle;
+    }
+    .board tbody tr:nth-child(even) {
+      background: #f8fafc;
+    }
+    .board .time {
+      font-weight: 700;
+      font-variant-numeric: tabular-nums;
+      white-space: nowrap;
+    }
+    .board .op-logo {
+      height: 22px;
+      max-width: 120px;
+      object-fit: contain;
+      display: block;
+    }
+    .board .cat-logo {
+      height: 22px;
+      max-width: 68px;
+      object-fit: contain;
+      display: block;
+    }
+    .board .bin {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      min-width: 28px;
+      height: 24px;
+      border-radius: 5px;
+      background: #111827;
+      color: #ffffff;
+      font-weight: 700;
+      font-size: 12px;
+      padding: 0 6px;
+    }
+    .board .delay {
+      font-weight: 700;
+      color: #b91c1c;
+    }
+    .board .ontime {
+      font-weight: 600;
+      color: #15803d;
+    }
+  </style>
+</head>
+<body>
+  <header>
+    <div>
+      <h1>Loghi Vettori e Categorie RFI</h1>
+      <div class="subtitle">Ottimizzati per sfondo chiaro &middot; Clicca sul nome file per copiare il path <code>/icons/rfi/...</code></div>
+    </div>
+    <div class="bg-toggle" role="group" aria-label="Sfondo anteprima">
+      <button class="active" data-bg="#ffffff"><span class="swatch" style="background:#ffffff"></span>Bianco</button>
+      <button data-bg="#f4f6fa"><span class="swatch" style="background:#f4f6fa"></span>Grigio chiaro</button>
+      <button data-bg="#2b2e33"><span class="swatch" style="background:#2b2e33"></span>Scuro</button>
+    </div>
+  </header>
+
+  <main>
+    <section id="sec-board">
+      <h2>Simulazione Tabellone Stazione — Comparazione (sfondo chiaro)</h2>
+      <table class="board">
+        <thead>
+          <tr>
+            <th>Orario</th>
+            <th>Vettore</th>
+            <th>Cat.</th>
+            <th>Treno</th>
+            <th>Destinazione</th>
+            <th>Binario</th>
+            <th>Ritardo</th>
+          </tr>
+        </thead>
+        <tbody id="board-body"></tbody>
+      </table>
+    </section>
+
+    <section id="sec-av">
+      <h2>1. Vettori — Alta Velocità e Lunga Percorrenza (8)</h2>
+      <div class="grid" id="grid-av"></div>
+    </section>
+
+    <section id="sec-reg">
+      <h2>2. Vettori — Regionali e Locali (8)</h2>
+      <div class="grid" id="grid-reg"></div>
+    </section>
+
+    <section id="sec-int">
+      <h2>3. Vettori — Internazionali (6)</h2>
+      <div class="grid" id="grid-int"></div>
+    </section>
+
+    <section id="sec-cat">
+      <h2>4. Categorie Treni e SFM (originale RFI / Wikipedia) (30)</h2>
+      <div class="grid" id="grid-cat"></div>
+    </section>
+
+    <section id="sec-missing">
+      <h2>Mancanti da integrare manualmente (8)</h2>
+      <div class="missing-list" id="missing-list"></div>
+    </section>
+  </main>
+
+  <div class="toast" id="toast">Copiato negli appunti</div>
+
+  <script>
+    const av = [
+      { label: "Frecciarossa (SVG)", file: "vettori/frecciarossa.svg", size: "10.0 KB" },
+      { label: "Frecciarossa (nuovo PNG)", file: "vettori/frecciarossa-new.png", size: "caricato" },
+      { label: "Frecciargento", file: "vettori/frecciargento.png", size: "caricato" },
+      { label: "Frecciabianca", file: "vettori/frecciabianca.png", size: "caricato" },
+      { label: "Italo", file: "vettori/italo.svg", size: "2.8 KB" },
+      { label: "InterCity", file: "vettori/intercity.svg", size: "6.3 KB" },
+      { label: "Trenitalia", file: "vettori/trenitalia.svg", size: "10.6 KB" },
+      { label: "Arenaways", file: "vettori/arenaways.svg", size: "13.2 KB" }
+    ];
+    const reg = [
+      { label: "Regionale (nuovo verde)", file: "vettori/regionale.png", size: "caricato" },
+      { label: "Trenord", file: "vettori/trenord.svg", size: "5.0 KB" },
+      { label: "Trenitalia Tper", file: "vettori/trenitalia-tper.svg", size: "5.8 KB" },
+      { label: "TPER", file: "vettori/tper.svg", size: "26.1 KB" },
+      { label: "Ferrovie del Sud Est", file: "vettori/fse.svg", size: "28.0 KB" },
+      { label: "SAD Trasporto Locale", file: "vettori/sad.svg", size: "1.6 KB" },
+      { label: "TILO", file: "vettori/tilo.svg", size: "4.9 KB" },
+      { label: "Busitalia", file: "vettori/busitalia.svg", size: "8.8 KB" }
+    ];
+    const intl = [
+      { label: "TGV inOui", file: "vettori/tgv-inoui.png", size: "caricato" },
+      { label: "SNCF", file: "vettori/sncf.png", size: "caricato" },
+      { label: "SBB CFF FFS", file: "vettori/sbb.svg", size: "2.4 KB" },
+      { label: "ÖBB", file: "vettori/obb.svg", size: "1.6 KB" },
+      { label: "Deutsche Bahn", file: "vettori/db.svg", size: "0.8 KB" },
+      { label: "Slovenske železnice", file: "vettori/sz.svg", size: "1.2 KB" }
+    ];
+    const cats = [
+      { label: "AV (Alta Velocità)", file: "categorie/cat-av.svg", size: "0.4 KB" },
+      { label: "FR (Frecciarossa)", file: "categorie/cat-fr.svg", size: "0.4 KB" },
+      { label: "FA (Frecciargento)", file: "categorie/cat-fa.svg", size: "0.4 KB" },
+      { label: "FB (Frecciabianca)", file: "categorie/cat-fb.svg", size: "0.4 KB" },
+      { label: "IC (InterCity)", file: "categorie/cat-ic.svg", size: "0.4 KB" },
+      { label: "ICN (InterCity Notte)", file: "categorie/cat-icn.svg", size: "0.4 KB" },
+      { label: "EXP (Espresso)", file: "categorie/cat-exp.svg", size: "0.4 KB" },
+      { label: "EC (EuroCity)", file: "categorie/cat-ec.svg", size: "0.4 KB" },
+      { label: "EN (EuroNight)", file: "categorie/cat-en.svg", size: "0.4 KB" },
+      { label: "NJ (Nightjet)", file: "categorie/cat-nj.svg", size: "0.4 KB" },
+      { label: "RJ (Railjet)", file: "categorie/cat-rj.svg", size: "0.4 KB" },
+      { label: "TGV (TGV INOUI)", file: "categorie/cat-tgv.svg", size: "0.4 KB" },
+      { label: "R (Regionale)", file: "categorie/cat-r.svg", size: "0.4 KB" },
+      { label: "RV (Regionale Veloce)", file: "categorie/cat-rv.svg", size: "0.4 KB" },
+      { label: "RE (RegioExpress)", file: "categorie/cat-re.svg", size: "0.4 KB" },
+      { label: "S (Suburbano)", file: "categorie/cat-s.svg", size: "0.4 KB" },
+      { label: "SFM (Torino)", file: "categorie/cat-sfm.svg", size: "32.5 KB" },
+      { label: "SFM 1", file: "categorie/cat-sfm1.svg", size: "3.2 KB" },
+      { label: "SFM 2", file: "categorie/cat-sfm2.svg", size: "3.9 KB" },
+      { label: "SFM 3", file: "categorie/cat-sfm3.svg", size: "4.3 KB" },
+      { label: "SFM 4 (SVG)", file: "categorie/cat-sfm4.svg", size: "3.3 KB" },
+      { label: "SFM 4 (PNG)", file: "categorie/cat-sfm4.png", size: "caricato" },
+      { label: "SFM 5", file: "categorie/cat-sfm5.svg", size: "4.4 KB" },
+      { label: "SFM 6", file: "categorie/cat-sfm6.svg", size: "2.8 KB" },
+      { label: "SFM 7", file: "categorie/cat-sfm7.svg", size: "3.0 KB" },
+      { label: "FL (Ferrovie Laziali)", file: "categorie/cat-fl.svg", size: "0.4 KB" },
+      { label: "MET (Metropolitano)", file: "categorie/cat-met.svg", size: "0.4 KB" },
+      { label: "MXP (Malpensa Express)", file: "categorie/cat-mxp.svg", size: "0.4 KB" },
+      { label: "LEO (Leonardo Express)", file: "categorie/cat-leo.svg", size: "0.4 KB" },
+      { label: "BUS (Bus sostitutivo)", file: "categorie/cat-bus.svg", size: "0.4 KB" }
+    ];
+    const missing = [
+      "treni-turistici", "trentino-trasporti", "fuc", "tft",
+      "tua", "ferrotramviaria", "ferrovie-gargano", "eav"
+    ];
+
+    const boardRows = [
+      { time: "18:40", op: "vettori/regionale.png", opAlt: "Regionale", cat: "categorie/cat-rv.svg", num: "2004", dest: "Torino Porta Nuova", bin: "4", delay: "" },
+      { time: "18:43", op: "vettori/regionale.png", opAlt: "Regionale", cat: "categorie/cat-sfm1.svg", num: "26152", dest: "Chieri", bin: "2", delay: "" },
+      { time: "18:45", op: "vettori/frecciarossa-new.png", opAlt: "Frecciarossa", cat: "categorie/cat-av.svg", num: "9759", dest: "Trieste Centrale", bin: "7", delay: "+5'" },
+      { time: "18:50", op: "vettori/frecciargento.png", opAlt: "Frecciargento", cat: "categorie/cat-fa.svg", num: "8312", dest: "Roma Termini", bin: "9", delay: "" },
+      { time: "18:54", op: "vettori/frecciabianca.png", opAlt: "Frecciabianca", cat: "categorie/cat-fb.svg", num: "8620", dest: "Genova Piazza Principe", bin: "5", delay: "+10'" },
+      { time: "18:58", op: "vettori/italo.svg", opAlt: "Italo", cat: "categorie/cat-av.svg", num: "9951", dest: "Napoli Centrale", bin: "8", delay: "" },
+      { time: "19:02", op: "vettori/intercity.svg", opAlt: "InterCity", cat: "categorie/cat-ic.svg", num: "673", dest: "Livorno Centrale", bin: "6", delay: "" },
+      { time: "19:06", op: "vettori/tgv-inoui.png", opAlt: "TGV inOui", cat: "categorie/cat-tgv.svg", num: "9248", dest: "Paris Gare de Lyon", bin: "11", delay: "" },
+      { time: "19:10", op: "vettori/sncf.png", opAlt: "SNCF", cat: "categorie/cat-tgv.svg", num: "9250", dest: "Lyon Part-Dieu", bin: "12", delay: "" },
+      { time: "19:15", op: "vettori/trenord.svg", opAlt: "Trenord", cat: "categorie/cat-r.svg", num: "2134", dest: "Milano Centrale", bin: "3", delay: "" },
+      { time: "19:20", op: "vettori/trenitalia-tper.svg", opAlt: "Trenitalia Tper", cat: "categorie/cat-rv.svg", num: "3912", dest: "Bologna Centrale", bin: "1", delay: "" },
+      { time: "19:25", op: "vettori/regionale.png", opAlt: "Regionale", cat: "categorie/cat-sfm4.svg", num: "26410", dest: "Bra", bin: "2", delay: "" },
+      { time: "19:30", op: "vettori/regionale.png", opAlt: "Regionale", cat: "categorie/cat-sfm7.svg", num: "26778", dest: "Fossano", bin: "4", delay: "" }
+    ];
+
+    const boardBody = document.getElementById('board-body');
+    boardRows.forEach(r => {
+      const tr = document.createElement('tr');
+      tr.innerHTML = `
+        <td class="time">${r.time}</td>
+        <td><img class="op-logo" src="${r.op}" alt="${r.opAlt}"></td>
+        <td><img class="cat-logo" src="${r.cat}" alt=""></td>
+        <td style="font-weight:700">${r.num}</td>
+        <td style="font-weight:600">${r.dest}</td>
+        <td><span class="bin">${r.bin}</span></td>
+        <td class="${r.delay ? 'delay' : 'ontime'}">${r.delay || 'In orario'}</td>
+      `;
+      boardBody.appendChild(tr);
+    });
+
+    function renderGrid(id, items) {
+      const el = document.getElementById(id);
+      items.forEach(item => {
+        const ext = item.file.split('.').pop().toUpperCase();
+        const card = document.createElement('div');
+        card.className = 'card';
+        const shortName = item.file.split('/').pop();
+        card.innerHTML = `
+          <div class="preview-box"><img src="${item.file}" alt="${item.label}" loading="lazy"></div>
+          <div class="meta">
+            <div class="label">${item.label}</div>
+            <div class="file-row">
+              <button class="filename" title="Copia /icons/rfi/${item.file}" data-path="/icons/rfi/${item.file}">${shortName}</button>
+              <span class="badge">${ext}</span>
+            </div>
+            <div style="font-size:11px;color:#6b7280">${item.size}</div>
+          </div>
+        `;
+        el.appendChild(card);
+      });
+    }
+
+    renderGrid('grid-av', av);
+    renderGrid('grid-reg', reg);
+    renderGrid('grid-int', intl);
+    renderGrid('grid-cat', cats);
+
+    const missingEl = document.getElementById('missing-list');
+    missing.forEach(name => {
+      const chip = document.createElement('span');
+      chip.className = 'missing-chip';
+      chip.textContent = name;
+      missingEl.appendChild(chip);
+    });
+
+    const toast = document.getElementById('toast');
+    let toastTimer;
+    document.addEventListener('click', (e) => {
+      const btn = e.target.closest('.filename');
+      if (!btn) return;
+      const path = btn.dataset.path;
+      navigator.clipboard?.writeText(path).catch(() => {});
+      toast.textContent = `Copiato: ${path}`;
+      toast.classList.add('show');
+      clearTimeout(toastTimer);
+      toastTimer = setTimeout(() => toast.classList.remove('show'), 1800);
+    });
+
+    document.querySelectorAll('.bg-toggle button').forEach(btn => {
+      btn.addEventListener('click', () => {
+        document.querySelectorAll('.bg-toggle button').forEach(b => b.classList.remove('active'));
+        btn.classList.add('active');
+        document.documentElement.style.setProperty('--card-bg', btn.dataset.bg);
+      });
+    });
+  </script>
+</body>
+</html>

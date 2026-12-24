@@ -145,11 +145,51 @@ function StopLeftClock({
   isCancelled?: boolean;
   routeDelaySec?: number;
 }) {
-  const { scheduledStr, actualStr, isDelayed, showStruckScheduled } = computeStopTiming(
+  const { scheduledStr, actualStr, isDelayed, isEarly, showStruckScheduled } = computeStopTiming(
     stop,
     isCancelled,
     routeDelaySec,
   );
+  const arrSchedStr = formatClockTime(stop.scheduledArrivalMs);
+  const arrRealStr = formatClockTime(stop.realArrivalMs);
+  const depSchedStr = formatClockTime(stop.scheduledDepartureMs);
+  const depRealStr = formatClockTime(stop.realDepartureMs);
+  const hasSeparateArrDep =
+    Boolean(arrSchedStr || depSchedStr) &&
+    Boolean(arrSchedStr && depSchedStr && arrSchedStr !== depSchedStr);
+
+  if (hasSeparateArrDep) {
+    const arrDisplay = arrRealStr ?? arrSchedStr ?? '--:--';
+    const depDisplay = depRealStr ?? depSchedStr ?? '--:--';
+    const arrChanged = Boolean(arrSchedStr && arrRealStr && arrSchedStr !== arrRealStr);
+    const depChanged = Boolean(depSchedStr && depRealStr && depSchedStr !== depRealStr);
+    const activeColor =
+      isDelayed && mode === 'upcoming'
+        ? 'font-bold text-[#DC2626]'
+        : isEarly && mode === 'upcoming'
+          ? 'font-bold text-[#1959ee]'
+          : mode === 'upcoming'
+            ? 'font-semibold text-[#1D1D1F]'
+            : 'font-medium text-[#8E8E93]';
+
+    return (
+      <div className="pointer-events-none absolute -left-[58px] top-1/2 -translate-y-1/2 w-[48px] flex flex-col items-end font-mono tabular-nums leading-[1.12]">
+        <span className={`text-[10.5px] ${activeColor}`}>
+          {arrChanged && arrSchedStr && (
+            <span className="mr-0.5 text-[9px] line-through text-[#8E8E93]/80">{arrSchedStr}</span>
+          )}
+          {arrDisplay}
+        </span>
+        <span className="text-[9.5px] text-[#64748b] font-semibold">
+          {depChanged && depSchedStr && (
+            <span className="mr-0.5 text-[8.5px] line-through text-[#8E8E93]/80">{depSchedStr}</span>
+          )}
+          P {depDisplay}
+        </span>
+      </div>
+    );
+  }
+
   const primaryTime = actualStr ?? scheduledStr ?? '--:--';
 
   return (

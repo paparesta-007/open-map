@@ -999,11 +999,19 @@ export class RouteService {
           s.scheduledTimeMs = undefined;
           s.realTimeMs = undefined;
           s.arrivalTimeMs = undefined;
+          s.scheduledArrivalMs = undefined;
+          s.realArrivalMs = undefined;
+          s.scheduledDepartureMs = undefined;
+          s.realDepartureMs = undefined;
         }
         continue;
       }
       const hit = matched.stop;
-      const effDelaySec = hit.delaySec ?? trainDelaySec;
+      const isUpcomingLiveStop = hit.realArrivalMs === undefined && hit.realDepartureMs === undefined && hit.realTimeMs === undefined;
+      const effDelaySec =
+        isUpcomingLiveStop && (!hit.delaySec || hit.delaySec === 0) && trainDelaySec && trainDelaySec !== 0
+          ? trainDelaySec
+          : hit.delaySec ?? trainDelaySec;
       if (effDelaySec !== undefined) s.delaySec = effDelaySec;
       if (hit.scheduledTimeMs !== undefined) {
         s.scheduledTimeMs = hit.scheduledTimeMs;
@@ -1015,6 +1023,20 @@ export class RouteService {
         const predicted = hit.scheduledTimeMs + (effDelaySec ?? 0) * 1000;
         s.realTimeMs = predicted;
         s.arrivalTimeMs = predicted;
+      }
+      if (hit.scheduledArrivalMs !== undefined) {
+        s.scheduledArrivalMs = hit.scheduledArrivalMs;
+        s.realArrivalMs =
+          hit.realArrivalMs ?? hit.scheduledArrivalMs + (effDelaySec ?? 0) * 1000;
+      } else if (hit.realArrivalMs !== undefined) {
+        s.realArrivalMs = hit.realArrivalMs;
+      }
+      if (hit.scheduledDepartureMs !== undefined) {
+        s.scheduledDepartureMs = hit.scheduledDepartureMs;
+        s.realDepartureMs =
+          hit.realDepartureMs ?? hit.scheduledDepartureMs + (effDelaySec ?? 0) * 1000;
+      } else if (hit.realDepartureMs !== undefined) {
+        s.realDepartureMs = hit.realDepartureMs;
       }
       if (hit.confirmedPlatform) {
         s.confirmedPlatform = hit.confirmedPlatform;
@@ -1875,6 +1897,14 @@ export class RouteService {
           : 7.68;
         vtStatus.stops.forEach((vs, i) => {
           const plat = vs.confirmedPlatform || vs.scheduledPlatform || vs.platform;
+          const isUpcomingLiveStop =
+            vs.realArrivalMs === undefined &&
+            vs.realDepartureMs === undefined &&
+            vs.realTimeMs === undefined;
+          const delaySecEff =
+            isUpcomingLiveStop && (!vs.delaySec || vs.delaySec === 0) && vtStatus?.delaySec && vtStatus.delaySec !== 0
+              ? vtStatus.delaySec
+              : vs.delaySec ?? vtStatus?.delaySec;
           allStops.push({
             id: `vt:${trainNum}:${i}`,
             name: vs.name,
@@ -1883,8 +1913,20 @@ export class RouteService {
             sequence: i + 1,
             scheduledTimeMs: vs.scheduledTimeMs,
             realTimeMs: vs.realTimeMs ?? vs.scheduledTimeMs,
-            arrivalTimeMs: vs.realTimeMs ?? vs.scheduledTimeMs,
-            delaySec: vs.delaySec ?? vtStatus?.delaySec,
+            arrivalTimeMs: vs.realArrivalMs ?? vs.realTimeMs ?? vs.scheduledArrivalMs ?? vs.scheduledTimeMs,
+            scheduledArrivalMs: vs.scheduledArrivalMs,
+            realArrivalMs:
+              vs.realArrivalMs ??
+              (vs.scheduledArrivalMs !== undefined
+                ? vs.scheduledArrivalMs + (delaySecEff ?? 0) * 1000
+                : undefined),
+            scheduledDepartureMs: vs.scheduledDepartureMs,
+            realDepartureMs:
+              vs.realDepartureMs ??
+              (vs.scheduledDepartureMs !== undefined
+                ? vs.scheduledDepartureMs + (delaySecEff ?? 0) * 1000
+                : undefined),
+            delaySec: delaySecEff,
             platformLabel: plat,
             scheduledPlatform: vs.scheduledPlatform,
             confirmedPlatform: vs.confirmedPlatform,

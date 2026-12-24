@@ -130,15 +130,16 @@ export function StopArrivalsCard({
     [allArrivals, effectiveMovementTab, hasMovementTabs],
   );
 
-  const lineFiltered = useMemo(
-    () =>
-      selectedLine
-        ? movementScopedArrivals.filter(
-            (a) => a.line.toUpperCase() === selectedLine.toUpperCase(),
-          )
-        : movementScopedArrivals,
-    [movementScopedArrivals, selectedLine],
-  );
+  const lineFiltered = useMemo(() => {
+    if (!selectedLine) return movementScopedArrivals;
+    const sel = selectedLine.trim().toUpperCase();
+    return movementScopedArrivals.filter((a) => {
+      const raw = a.line.trim().toUpperCase();
+      if (raw === sel) return true;
+      const prefix = raw.match(/^([A-ZÀ-ÿ]+)\s+\d+/)?.[1];
+      return Boolean(prefix && prefix === sel);
+    });
+  }, [movementScopedArrivals, selectedLine]);
   const { passedArrivals, upcomingArrivals } = useMemo(() => {
     const passed: typeof lineFiltered = [];
     const upcoming: typeof lineFiltered = [];
@@ -192,6 +193,25 @@ export function StopArrivalsCard({
     if (filtered.length > 0) return filtered;
     return Array.from(new Set(movementScopedArrivals.map((a) => a.line)));
   }, [hasMovementTabs, movementScopedArrivals, rawLines]);
+  const filterChipLines = useMemo(() => {
+    const seen = new Set<string>();
+    const out: string[] = [];
+    for (const rawLine of lines) {
+      const trimmed = rawLine.trim();
+      if (!trimmed) continue;
+      // Hide raw internal hash IDs like "620083_f4a4781b0f83ab1e"
+      if (/^\d+_[0-9a-f]{6,}$/i.test(trimmed)) continue;
+      const upper = trimmed.toUpperCase();
+      // Collapse train codes with numbers ("FR 9308", "RV 2147", "SFM 26934", "ITALO 9958") to category only
+      const prefix = upper.match(/^([A-ZÀ-Ÿ]{1,6})\s+\d+[A-Z0-9]*$/)?.[1] ?? trimmed;
+      const key = prefix.toUpperCase();
+      if (!seen.has(key)) {
+        seen.add(key);
+        out.push(prefix);
+      }
+    }
+    return out;
+  }, [lines]);
   const stationLat = data?.lat ?? stop.lat;
   const stationLon = data?.lon ?? stop.lon;
   const stationFeedId = data?.feedId || stop.feedId;
@@ -410,7 +430,7 @@ export function StopArrivalsCard({
           className="flex-1 overflow-y-auto pb-20 divide-y divide-black/[0.06]"
         >
         {/* Line Filter Chips (minimal, borderless inactive chips for clear focus) */}
-        {lines.length > 0 && (
+        {filterChipLines.length > 0 && (
           <div className="flex items-center gap-1 overflow-x-auto no-scrollbar px-4 py-2">
             <button
               type="button"
@@ -424,7 +444,7 @@ export function StopArrivalsCard({
             >
               Tutte
             </button>
-            {lines.map((line) => {
+            {filterChipLines.map((line) => {
               const active = selectedLine?.toUpperCase() === line.toUpperCase();
               const metroVis = metroVisualByLine.get(line.toUpperCase());
               return (

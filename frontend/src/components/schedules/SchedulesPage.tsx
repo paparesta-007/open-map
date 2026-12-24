@@ -1,4 +1,4 @@
-import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { Fragment, lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   ArrowUpRight,
   BusFront,
@@ -165,13 +165,14 @@ export default function SchedulesPage({ onNavigate }: SchedulesPageProps) {
   const [activeIdx, setActiveIdx] = useState(-1);
 
   const [selectedStop, setSelectedStop] = useState<StopSelection | null>(null);
+  const [redirectingStation, setRedirectingStation] = useState<string | null>(null);
   const [selectedStopModes, setSelectedStopModes] = useState<VehicleType[]>([]);
   const [cityStops, setCityStops] = useState<MapStopPin[]>([]);
   const [cityStopsAll, setCityStopsAll] = useState<MapStopPin[]>([]);
   const [cityStopsLoading, setCityStopsLoading] = useState(false);
   const [platformFilter, setPlatformFilter] = useState<string>('ALL'); // 'ALL' or stopId
   const [lineFilter, setLineFilter] = useState<string>('ALL');
-  const [movementFilter, setMovementFilter] = useState<'ALL' | 'departure' | 'arrival'>('ALL');
+  const [movementFilter, setMovementFilter] = useState<'ALL' | 'departure' | 'arrival'>('departure');
   const [cityLineFilter, setCityLineFilter] = useState<string | null>(null);
   const [cityLineShapes, setCityLineShapes] = useState<StopLineShape[]>([]);
   const [viewportBbox, setViewportBbox] = useState<{
@@ -527,23 +528,68 @@ export default function SchedulesPage({ onNavigate }: SchedulesPageProps) {
   }, [arrivalsData?.arrivals, arrivalsData?.servingVehicleIds]);
 
   const selectStop = useCallback((pin: MapStopPin) => {
-    setSelectedStop({
-      stopId: pin.stopId,
-      stopCode: pin.stopCode,
-      stopName: pin.stopName,
-      feedId: pin.feedId,
-      lat: pin.lat,
-      lon: pin.lon,
-    });
-    setSelectedStopModes(getStopModes(pin));
+    const modes = getStopModes(pin);
     setQuery(pin.stopName);
     setDropdownOpen(false);
-    setPlatformFilter('ALL');
-    setLineFilter('ALL');
-    setMovementFilter('ALL');
     setCityLineFilter(null);
     setHighlightedVehicleId(null);
-  }, []);
+
+    const applyLocalStop = () => {
+      setSelectedStop({
+        stopId: pin.stopId,
+        stopCode: pin.stopCode,
+        stopName: pin.stopName,
+        feedId: pin.feedId,
+        lat: pin.lat,
+        lon: pin.lon,
+      });
+      setSelectedStopModes(modes);
+      setPlatformFilter('ALL');
+      setLineFilter('ALL');
+      setMovementFilter('departure');
+    };
+
+    // Se è una stazione ferroviaria, NON mostrare il tabellone di /orari (evita il flash):
+    // cerca in background l'id RFI, precarica il monitor e passa direttamente a /stazione?placeId=...
+    const isTrainStop =
+      modes.includes('train') ||
+      pin.vehicleType === 'train' ||
+      /^(?:stazione\s+)?(?:torino|milano|roma|napoli|bologna|firenze|venezia|genova|bari|verona|padova|brescia|palermo|catania)\b/i.test(
+        pin.stopName.trim(),
+      );
+    if (isTrainStop) {
+      const cleanName = pin.stopName
+        .replace(/^(?:stazione(?:\s+di)?|staz\.)\s+/i, '')
+        .replace(/\s*\([^)]*\)\s*/g, ' ')
+        .trim();
+      if (cleanName.length >= 3) {
+        setRedirectingStation(pin.stopName);
+        fetch(`${API_HTTP_BASE}/api/rfi/stations?q=${encodeURIComponent(cleanName)}&limit=1`)
+          .then((r) => (r.ok ? r.json() : null))
+          .then(async (payload) => {
+            const match = payload?.stations?.[0];
+            if (!match?.id) {
+              setRedirectingStation(null);
+              applyLocalStop();
+              return;
+            }
+            try {
+              await fetch(`${API_HTTP_BASE}/api/rfi/monitor?placeId=${match.id}&arrivals=false`);
+            } catch {
+              // procede comunque al redirect
+            }
+            onNavigate(`/stazione?placeId=${match.id}`);
+          })
+          .catch(() => {
+            setRedirectingStation(null);
+            applyLocalStop();
+          });
+        return;
+      }
+    }
+
+    applyLocalStop();
+  }, [onNavigate]);
 
   const handleGeolocate = () => {
     if (!navigator.geolocation) return;
@@ -589,26 +635,39 @@ export default function SchedulesPage({ onNavigate }: SchedulesPageProps) {
     return tabs;
   }, [arrivalsData]);
 
-  // Available lines for filter chips
+  // Available lines for filter chips (collapse train numbers to category only, hide raw hash IDs)
   const availableLines = useMemo(() => {
     const set = new Set<string>();
     for (const a of arrivalsData?.arrivals || []) {
       if (platformFilter !== 'ALL' && a.stopId && a.stopId !== platformFilter) continue;
-      if (a.line) set.add(a.line);
+      if (movementFilter !== 'ALL' && a.movement && a.movement !== movementFilter) continue;
+      if (!a.line) continue;
+      const trimmed = a.line.trim();
+      if (/^\d+_[0-9a-f]{6,}$/i.test(trimmed)) continue;
+      const upper = trimmed.toUpperCase();
+      const prefix = upper.match(/^([A-ZÀ-Ÿ]{1,6})\s+\d+[A-Z0-9]*$/)?.[1] ?? trimmed;
+      set.add(prefix);
     }
     return Array.from(set).sort((a, b) => a.localeCompare(b, 'it', { numeric: true })).slice(0, 12);
-  }, [arrivalsData?.arrivals, platformFilter]);
+  }, [arrivalsData?.arrivals, platformFilter, movementFilter]);
 
-  // Filtered arrivals (normalized comparison so badge text clicks always match arrival.line)
+  // Filtered arrivals (supports category-prefix matching for trains without numbers)
   const visibleArrivals = useMemo(() => {
     const filterNorm =
       lineFilter === 'ALL' ? 'ALL' : cleanVehicleBadgeText(lineFilter).toLowerCase();
+    const filterUpper = lineFilter.trim().toUpperCase();
     return (arrivalsData?.arrivals || []).filter((a) => {
       if (platformFilter !== 'ALL' && a.stopId && a.stopId !== platformFilter) return false;
       if (movementFilter !== 'ALL' && a.movement && a.movement !== movementFilter) return false;
       if (filterNorm !== 'ALL') {
+        const aRawUpper = (a.line || '').trim().toUpperCase();
+        const aPrefixUpper = aRawUpper.match(/^([A-ZÀ-Ÿ]{1,6})\s+\d+[A-Z0-9]*$/)?.[1];
         const aNorm = cleanVehicleBadgeText(a.line, a.vehicleType, a.source).toLowerCase();
-        if (aNorm !== filterNorm && (a.line || '').trim().toLowerCase() !== lineFilter.trim().toLowerCase()) {
+        if (
+          aNorm !== filterNorm &&
+          aRawUpper !== filterUpper &&
+          (!aPrefixUpper || aPrefixUpper !== filterUpper)
+        ) {
           return false;
         }
       }
@@ -1047,10 +1106,23 @@ export default function SchedulesPage({ onNavigate }: SchedulesPageProps) {
                   </div>
                 </button>
               ))}
-              {searching && results.length === 0 && matchingCityLines.length === 0 && (
-                <div className="px-4 py-3 text-[13px] text-[#6b7280]">Ricerca fermate…</div>
+              {searching && (
+                <div className="space-y-1 p-2" aria-label="Ricerca fermate in corso">
+                  {[0, 1, 2, 3].map((i) => (
+                    <div
+                      key={i}
+                      className="flex items-center gap-3 rounded-[10px] px-2.5 py-2 motion-safe:animate-pulse"
+                    >
+                      <span className="h-8 w-8 shrink-0 rounded-[8px] bg-[#e5e7eb]" />
+                      <div className="min-w-0 flex-1 space-y-1.5">
+                        <span className="block h-3.5 w-3/5 rounded bg-[#e5e7eb]" />
+                        <span className="block h-2.5 w-2/5 rounded bg-[#f1f5f9]" />
+                      </div>
+                    </div>
+                  ))}
+                </div>
               )}
-              {results.map((st, idx) => (
+              {!searching && results.map((st, idx) => (
                 <button
                   key={`${st.feedId}-${st.stopId}`}
                   type="button"
@@ -1150,6 +1222,37 @@ export default function SchedulesPage({ onNavigate }: SchedulesPageProps) {
                     })}
                   </ul>
                 )}
+              </div>
+            ) : redirectingStation ? (
+              <div className="p-5 motion-safe:animate-pulse" aria-label={`Caricamento ${redirectingStation}`}>
+                <div className="mb-5 flex items-center justify-between gap-3">
+                  <div className="space-y-2">
+                    <div className="h-6 w-52 rounded bg-[#e5e7eb]" />
+                    <div className="h-3.5 w-36 rounded bg-[#f1f5f9]" />
+                  </div>
+                  <div className="h-9 w-24 rounded-[10px] bg-[#e5e7eb]" />
+                </div>
+                <div className="space-y-3">
+                  {[0, 1, 2, 3, 4, 5].map((i) => (
+                    <div
+                      key={i}
+                      className="flex items-center justify-between gap-4 border-t border-[#f1f5f9] pt-3"
+                    >
+                      <div className="flex items-center gap-3">
+                        <div className="h-8 w-8 rounded-[8px] bg-[#e5e7eb]" />
+                        <div className="h-6 w-16 rounded-[7px] bg-[#e5e7eb]" />
+                        <div className="space-y-1.5">
+                          <div className="h-4 w-44 rounded bg-[#e5e7eb]" />
+                          <div className="h-3 w-28 rounded bg-[#f1f5f9]" />
+                        </div>
+                      </div>
+                      <div className="space-y-1.5 text-right">
+                        <div className="ml-auto h-4 w-12 rounded bg-[#e5e7eb]" />
+                        <div className="ml-auto h-3 w-16 rounded bg-[#f1f5f9]" />
+                      </div>
+                    </div>
+                  ))}
+                </div>
               </div>
             ) : !selectedStop ? (
               <div>
@@ -1327,7 +1430,24 @@ export default function SchedulesPage({ onNavigate }: SchedulesPageProps) {
                   </div>
                 ) : (
                   <ul className="sched-list">
-                    {visibleArrivals.slice(0, 35).map((a, idx) => {
+                    {(() => {
+                      const slice = visibleArrivals.slice(0, 35);
+                      const nowDate = new Date();
+                      const endOfTodayMs = new Date(
+                        nowDate.getFullYear(),
+                        nowDate.getMonth(),
+                        nowDate.getDate() + 1,
+                      ).getTime();
+                      const firstTomorrowIdx = slice.findIndex((item) => {
+                        const ms = item.realTimeMs ?? item.scheduledTimeMs;
+                        return typeof ms === 'number' && ms >= endOfTodayMs;
+                      });
+                      const dividerLabel =
+                        movementFilter === 'arrival' ? 'Arrivi domani' : 'Partenze domani';
+
+                      return slice.map((a, idx) => {
+                        const showTomorrowDivider = firstTomorrowIdx > 0 && idx === firstTomorrowIdx;
+
                       const vis = resolveTripLegVisual({
                         mode: 'transit',
                         vehicleType: a.vehicleType,
@@ -1347,8 +1467,17 @@ export default function SchedulesPage({ onNavigate }: SchedulesPageProps) {
                       const Icon = getStopIcon(a.vehicleType);
 
                       return (
+                        <Fragment key={rowKey}>
+                          {showTomorrowDivider && (
+                            <li
+                              aria-label={dividerLabel}
+                              className="flex items-center gap-3 bg-[#f8fafc] px-4 py-2 text-[11px] font-bold uppercase tracking-[0.08em] text-[#475569] border-y border-[#e2e8f0]"
+                            >
+                              <span>{dividerLabel}</span>
+                              <span className="h-px flex-1 bg-[#cbd5e1]" />
+                            </li>
+                          )}
                         <li
-                          key={rowKey}
                           className={`sched-row${a.isCancelled ? ' is-cancelled' : ''}${isSelectedVeh ? ' is-selected' : ''}`}
                           onClick={() => focusArrivalVehicle(a)}
                         >
@@ -1430,8 +1559,10 @@ export default function SchedulesPage({ onNavigate }: SchedulesPageProps) {
                             </div>
                           </div>
                         </li>
-                      );
-                    })}
+                        </Fragment>
+                        );
+                      });
+                    })()}
                   </ul>
                 )}
               </>

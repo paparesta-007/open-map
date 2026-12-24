@@ -22,6 +22,10 @@ export interface IsolatedRouteStop {
   arrivalTimeMs?: number;
   scheduledTimeMs?: number;
   realTimeMs?: number;
+  scheduledArrivalMs?: number;
+  realArrivalMs?: number;
+  scheduledDepartureMs?: number;
+  realDepartureMs?: number;
   delaySec?: number;
   isPassed?: boolean;
   isNext?: boolean;
@@ -242,10 +246,8 @@ export function IsolatedTrainMap({ vehicle, route, onOpenMap }: IsolatedTrainMap
           )}
           {delayMin !== null && delayMin !== 0 && (
             <span
-              className={`rounded-md px-2 py-0.5 text-[11px] font-bold tabular-nums ${
-                delayMin > 0
-                  ? 'bg-[#fef2f2] text-[#b91c1c]'
-                  : 'bg-[#eff5ff] text-[#1959ee]'
+              className={`text-[12px] font-extrabold tabular-nums ${
+                delayMin > 0 ? 'text-[#dc2626]' : 'text-[#1959ee]'
               }`}
             >
               {delayMin > 0 ? `+${delayMin}'` : `${delayMin}'`}

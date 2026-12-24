@@ -81,7 +81,7 @@ export default function App() {
     );
   }
 
-  if (resolved.view === 'station') {
+  if (resolved.view === 'station' || resolved.view === 'station-v2') {
     return <StationMonitorPage onNavigate={(to, opts) => navigate(to, opts)} />;
   }
 
