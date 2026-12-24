@@ -250,7 +250,16 @@ export function MoviaLanding({ onNavigate }: { onNavigate: (to: string) => void 
             <a href="#funzioni">Funzionalità</a>
             <a href="#come">Come funziona</a>
             <a href="#viaggio">Itinerari</a>
-            <a href="#operatori">Rete Italia</a>
+            <a
+              href="/stazione"
+              onClick={(e) => {
+                e.preventDefault();
+                setMenu(false);
+                onNavigate('/stazione');
+              }}
+            >
+              Stazioni
+            </a>
             <a href="#faq">FAQ</a>
           </nav>
           <button className="small-btn" onClick={openMap}>

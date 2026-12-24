@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useState } from 'react';
 import { MoviaLanding } from './components/landing/MoviaLanding';
+import { StationMonitorPage } from './components/station/StationMonitorPage';
 import MapApp from './MapApp';
 import { resolveRouteView } from './utils/urlRouting';
 
@@ -35,6 +36,8 @@ export default function App() {
   useEffect(() => {
     if (resolved.view === 'landing') {
       document.title = 'LiveTracking · Trasporti in tempo reale';
+    } else if (resolved.view === 'station') {
+      document.title = 'Tabellone Stazioni RFI · Movia';
     } else if (!window.location.search.includes('inizio=') && !window.location.search.includes('fromLat=')) {
       document.title = 'Mappa Live · LiveTracking';
     }
@@ -53,6 +56,10 @@ export default function App() {
 
   if (resolved.view === 'landing') {
     return <MoviaLanding onNavigate={(to) => navigate(to)} />;
+  }
+
+  if (resolved.view === 'station') {
+    return <StationMonitorPage onNavigate={(to, opts) => navigate(to, opts)} />;
   }
 
   return <MapApp onNavigateHome={() => navigate('/')} />;

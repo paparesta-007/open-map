@@ -14,6 +14,7 @@ import { GbfsService } from './services/gbfsService.js';
 import { GeocodingService } from './services/geocodingService.js';
 import { ParkingService } from './services/parkingService.js';
 import { RouteService } from './services/routeService.js';
+import { RfiStationService } from './services/rfiStationService.js';
 import { TripPlannerService } from './services/tripPlannerService.js';
 import { WebcamService } from './services/webcamService.js';
 import type { EverydayEssentialsSubfilter, EverydayLayerKey } from './types.js';
@@ -144,6 +145,7 @@ export async function createServerApp(options?: {
   const webcamService = options?.webcamService ?? new WebcamService();
   const geocodingService = options?.geocodingService ?? new GeocodingService();
   const everydayService = options?.everydayService ?? new EverydayService();
+  const rfiStationService = new RfiStationService();
   const tripPlannerService =
     options?.tripPlannerService ??
     new TripPlannerService({
@@ -971,6 +973,41 @@ export async function createServerApp(options?: {
       return reply.code(400).send({ error: 'Coordinate non valide' });
     }
     return everydayService.getEnvironmentPoint(lat, lon);
+  });
+
+  fastify.get<{
+    Querystring: { q?: string; limit?: string };
+  }>('/api/rfi/stations', async (req, reply) => {
+    try {
+      const q = (req.query.q || '').trim();
+      const limitNum = Number(req.query.limit);
+      const limit = Number.isFinite(limitNum) ? Math.min(100, Math.max(1, Math.round(limitNum))) : 25;
+      reply.header('cache-control', 'public, max-age=3600, stale-while-revalidate=86400');
+      return await rfiStationService.searchStations(q, limit);
+    } catch (err) {
+      return reply.code(502).send({
+        error: err instanceof Error ? err.message : 'Errore caricamento stazioni RFI',
+      });
+    }
+  });
+
+  fastify.get<{
+    Querystring: { placeId?: string; arrivals?: string };
+  }>('/api/rfi/monitor', async (req, reply) => {
+    const placeId = Number(req.query.placeId);
+    if (!Number.isInteger(placeId) || placeId <= 0) {
+      return reply.code(400).send({ error: 'Parametro placeId non valido' });
+    }
+    const arrivals = req.query.arrivals === 'true' || req.query.arrivals === '1';
+    try {
+      const board = await rfiStationService.getMonitor(placeId, arrivals);
+      reply.header('cache-control', 'public, max-age=15, stale-while-revalidate=30');
+      return board;
+    } catch (err) {
+      return reply.code(502).send({
+        error: err instanceof Error ? err.message : 'Errore caricamento tabellone RFI',
+      });
+    }
   });
 
   return {

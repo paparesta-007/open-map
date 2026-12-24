@@ -1,6 +1,6 @@
 import type { TripModeFilter, TripPlannerPoint, TripSortMode } from '../types';
 
-export type AppRouteView = 'landing' | 'map';
+export type AppRouteView = 'landing' | 'map' | 'station';
 export type TimingMode = 'now' | 'depart_at' | 'arrive_by';
 
 export interface ParsedMapRouteParams {
@@ -349,6 +349,9 @@ export function resolveRouteView(
   search: string,
 ): { view: AppRouteView; shouldCanonicalizeToMap: boolean } {
   const cleanPath = (pathname || '/').replace(/\/+$/, '') || '/';
+  if (cleanPath === '/stazione' || cleanPath.startsWith('/stazione/')) {
+    return { view: 'station', shouldCanonicalizeToMap: false };
+  }
   if (cleanPath === '/map' || cleanPath.startsWith('/map/')) {
     return { view: 'map', shouldCanonicalizeToMap: false };
   }
