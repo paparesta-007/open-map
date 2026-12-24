@@ -7,6 +7,7 @@ import {
   Menu,
   RefreshCw,
   Search,
+  Ship,
   TrainFront,
   TrainFrontTunnel,
   TramFront,
@@ -15,7 +16,7 @@ import {
 import { API_HTTP_BASE, lookupNearbyStop, useStopArrivals } from '../../hooks/useStopArrivals';
 import { resolveTripLegVisual } from '../../../../shared/utils/operatorLogos';
 import { buildMapUrl } from '../../utils/urlRouting';
-import type { MapStopPin, StopSelection, UnifiedSearchResponse } from '../../types';
+import type { MapStopPin, StopSelection, UnifiedSearchResponse, VehicleType } from '../../types';
 import type { LiveApproachingVehicle } from './SchedulesMap';
 import './schedules.css';
 
@@ -74,9 +75,55 @@ function getStopIcon(vehicleType?: string) {
       return TramFront;
     case 'train':
       return TrainFront;
+    case 'ship':
+      return Ship;
     default:
       return BusFront;
   }
+}
+
+const STOP_MODE_META: Record<string, { label: string; bg: string; fg: string }> = {
+  train: { label: 'Treno', bg: '#e6f4f0', fg: '#006b55' },
+  metro: { label: 'Metro', bg: '#feecee', fg: '#c81e2b' },
+  tram: { label: 'Tram', bg: '#fef3e2', fg: '#b45309' },
+  bus: { label: 'Bus', bg: '#eff5ff', fg: '#1959ee' },
+  ship: { label: 'Nave', bg: '#e0f2fe', fg: '#0369a1' },
+};
+
+function getStopModes(st: { vehicleType?: VehicleType; vehicleTypes?: VehicleType[] }): VehicleType[] {
+  const raw: VehicleType[] =
+    Array.isArray(st.vehicleTypes) && st.vehicleTypes.length > 0
+      ? st.vehicleTypes
+      : st.vehicleType
+        ? [st.vehicleType]
+        : ['bus'];
+  const unique: VehicleType[] = [];
+  for (const t of raw) {
+    if (t in STOP_MODE_META && !unique.includes(t)) unique.push(t);
+  }
+  return unique.length > 0 ? unique : ['bus'];
+}
+
+function StopModeBadges({ st }: { st: { vehicleType?: VehicleType; vehicleTypes?: VehicleType[] } }) {
+  const modes = getStopModes(st);
+  return (
+    <span className="inline-flex items-center gap-1 flex-wrap">
+      {modes.map((m) => {
+        const meta = STOP_MODE_META[m] || STOP_MODE_META.bus;
+        const Icon = getStopIcon(m);
+        return (
+          <span
+            key={m}
+            className="inline-flex items-center gap-1 rounded-md px-1.5 py-0.5 text-[10.5px] font-bold leading-none"
+            style={{ background: meta.bg, color: meta.fg }}
+          >
+            <Icon size={11} aria-hidden="true" />
+            <span>{meta.label}</span>
+          </span>
+        );
+      })}
+    </span>
+  );
 }
 
 function formatClock(ms?: number): string {
@@ -104,6 +151,7 @@ export default function SchedulesPage({ onNavigate }: SchedulesPageProps) {
   const [activeIdx, setActiveIdx] = useState(-1);
 
   const [selectedStop, setSelectedStop] = useState<StopSelection | null>(null);
+  const [selectedStopModes, setSelectedStopModes] = useState<VehicleType[]>([]);
   const [cityStops, setCityStops] = useState<MapStopPin[]>([]);
   const [cityStopsLoading, setCityStopsLoading] = useState(false);
   const [platformFilter, setPlatformFilter] = useState<string>('ALL'); // 'ALL' or stopId
@@ -294,6 +342,7 @@ export default function SchedulesPage({ onNavigate }: SchedulesPageProps) {
       lat: pin.lat,
       lon: pin.lon,
     });
+    setSelectedStopModes(getStopModes(pin));
     setQuery(pin.stopName);
     setDropdownOpen(false);
     setPlatformFilter('ALL');
@@ -373,17 +422,22 @@ export default function SchedulesPage({ onNavigate }: SchedulesPageProps) {
 
   const mapSelectedStop = useMemo(() => {
     if (!selectedStop || selectedStop.lat === undefined || selectedStop.lon === undefined) return null;
-    const firstType = arrivalsData?.arrivals?.[0]?.vehicleType;
+    const derivedTypes = new Set<VehicleType>(selectedStopModes);
+    for (const a of arrivalsData?.arrivals || []) {
+      if (a.vehicleType) derivedTypes.add(a.vehicleType);
+    }
+    const modesArr = Array.from(derivedTypes);
     return {
       stopId: selectedStop.stopId,
       stopName: selectedStop.stopName,
       stopCode: selectedStop.stopCode,
       lat: selectedStop.lat,
       lon: selectedStop.lon,
-      vehicleType: firstType,
+      vehicleType: modesArr[0] || arrivalsData?.arrivals?.[0]?.vehicleType,
+      vehicleTypes: modesArr,
       feedId: selectedStop.feedId,
     };
-  }, [selectedStop, arrivalsData?.arrivals]);
+  }, [selectedStop, selectedStopModes, arrivalsData?.arrivals]);
 
   return (
     <div className="movia-sched-root">
@@ -643,9 +697,10 @@ export default function SchedulesPage({ onNavigate }: SchedulesPageProps) {
                       <div className="text-[14px] font-semibold text-[#111111] truncate">
                         {st.stopName}
                       </div>
-                      <div className="text-[12px] text-[#6b7280] truncate">
-                        {st.stopCode ? `Cod. ${st.stopCode}` : st.feedId}
-                        {st.twinCount && st.twinCount > 1 ? ` · ${st.twinCount} banchine` : ''}
+                      <div className="mt-1 flex items-center gap-2 flex-wrap text-[11.5px] text-[#6b7280]">
+                        <StopModeBadges st={st} />
+                        {st.stopCode && <span>Cod. {st.stopCode}</span>}
+                        {st.twinCount && st.twinCount > 1 && <span>{st.twinCount} banchine</span>}
                       </div>
                     </div>
                   </button>
@@ -699,6 +754,7 @@ export default function SchedulesPage({ onNavigate }: SchedulesPageProps) {
                           <div className="sched-row-main">
                             <div className="sched-row-dest">{st.stopName}</div>
                             <div className="sched-row-meta">
+                              <StopModeBadges st={st} />
                               {st.stopCode && <span>Cod. {st.stopCode}</span>}
                               {st.twinCount && st.twinCount > 1 && (
                                 <span>{st.twinCount} banchine</span>

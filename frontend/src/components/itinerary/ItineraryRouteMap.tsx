@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import maplibregl, { type GeoJSONSource } from 'maplibre-gl';
 import 'maplibre-gl/dist/maplibre-gl.css';
@@ -27,6 +27,10 @@ import {
   ensureOperatorSprite,
   ensureStaticMapSprites,
 } from '../../utils/vehicleIcons';
+import {
+  buildVehicle3dFeatures,
+  supports3dExtrusionModel,
+} from '../../utils/vehicle3dGeometry';
 import { resolveOperatorLogo } from '../../../../shared/utils/operatorLogos';
 import type { VehicleType } from '../../types';
 
@@ -125,12 +129,11 @@ function resolveLiveVehicleSpriteId(map: maplibregl.Map, lv: LiveLegVehicle): st
     line: lv.label,
     source: lv.source,
   });
-  if (op && (vType === 'train' || vType === 'metro' || vType === 'ship' || op.key === 'flixbus' || op.key === 'italo' || op.key === 'frecciarossa')) {
-    return ensureOperatorSprite(map, op.key);
-  }
   if ((vType === 'bus' || vType === 'tram' || vType === 'metro') && lv.label) {
     const clean = lv.label.trim().slice(0, 5);
-    if (clean) return ensureNumberedCircleSprite(map, vType, clean, op?.roadmapColor, op?.roadmapTextColor);
+    if (clean && !/^(italo|freccia|flixbus)$/i.test(clean)) {
+      return ensureNumberedCircleSprite(map, vType, clean, op?.roadmapColor, op?.roadmapTextColor);
+    }
   }
   if (op) return ensureOperatorSprite(map, op.key);
   return `veh:${vType in { train: 1, tram: 1, metro: 1, bus: 1, ship: 1, aircraft: 1 } ? vType : 'bus'}`;
@@ -158,6 +161,7 @@ export default function ItineraryRouteMap({
   const markerRef = useRef<maplibregl.Marker | null>(null);
   const onJumpRef = useRef(onJump);
   onJumpRef.current = onJump;
+  const [is3d, setIs3d] = useState(false);
 
   const [pinEl] = useMemo(() => {
     const el = document.createElement('div');
@@ -526,37 +530,97 @@ export default function ItineraryRouteMap({
     };
   }, [option.id, allCoords, legLngLats, option.legs, option.entrancePoints, option.totalMinutes, pinEl]);
 
-  // Render real-time live vehicles using exact full-map operator/numbered-circle sprites
+  // Toggle 3D pitch cleanly
+  useEffect(() => {
+    const map = mapRef.current;
+    if (!map) return;
+    map.easeTo({
+      pitch: is3d ? 54 : 0,
+      bearing: is3d ? -12 : 0,
+      duration: 550,
+    });
+  }, [is3d]);
+
+  // Render real-time live vehicles using exact full-map numbered/operator sprites + 3D fill-extrusion models
   useEffect(() => {
     const map = mapRef.current;
     if (!map) return;
 
     const apply = () => {
       ensureStaticMapSprites(map);
-      const features = Object.entries(liveVehicles || {})
-        .filter(([, lv]) => Number.isFinite(lv.lat) && Number.isFinite(lv.lon))
-        .map(([id, lv]) => {
-          const iconId = resolveLiveVehicleSpriteId(map, lv);
-          const speedStr =
-            typeof lv.speedKmh === 'number' && lv.speedKmh > 0 ? ` · ${Math.round(lv.speedKmh)} km/h` : '';
-          const label =
-            lv.state === 'approaching'
-              ? `${lv.label || 'Mezzo'} · in arrivo`
-              : `${lv.label || 'Mezzo'}${speedStr}`;
-          return {
-            type: 'Feature' as const,
-            properties: {
+      const entries = Object.entries(liveVehicles || {}).filter(
+        ([, lv]) => Number.isFinite(lv.lat) && Number.isFinite(lv.lon),
+      );
+
+      // 3D fill-extrusion models (identical to VehicleLayer.tsx)
+      const extrusions: GeoJSON.Feature[] = [];
+      if (is3d) {
+        for (const [id, lv] of entries) {
+          const vt = lv.vehicleType || 'train';
+          if (!supports3dExtrusionModel(vt)) continue;
+          const op = resolveOperatorLogo({
+            vehicleType: vt,
+            operator: lv.operator,
+            line: lv.label,
+            source: lv.source,
+          });
+          extrusions.push(
+            ...buildVehicle3dFeatures({
               id,
-              iconId,
-              label,
-              opacity: lv.state === 'approaching' ? 0.72 : 1.0,
-            },
-            geometry: {
-              type: 'Point' as const,
-              coordinates: [lv.lon, lv.lat],
-            },
-          };
+              type: vt,
+              lat: lv.lat,
+              lon: lv.lon,
+              heading: lv.heading ?? 0,
+              isSelected: true,
+              isHovered: false,
+              mainColor: op?.mainColor,
+              crownColor: op?.crownColor,
+            }),
+          );
+        }
+      }
+
+      const extData: GeoJSON.FeatureCollection = { type: 'FeatureCollection', features: extrusions };
+      const existing3d = map.getSource('itin-live-vehicles-3d') as GeoJSONSource | undefined;
+      if (existing3d) {
+        existing3d.setData(extData);
+      } else {
+        map.addSource('itin-live-vehicles-3d', { type: 'geojson', data: extData, maxzoom: 14, buffer: 32 });
+        map.addLayer({
+          id: 'itin-live-vehicles-3d-layer',
+          type: 'fill-extrusion',
+          source: 'itin-live-vehicles-3d',
+          paint: {
+            'fill-extrusion-color': ['get', 'color'],
+            'fill-extrusion-height': ['get', 'height'],
+            'fill-extrusion-base': ['get', 'baseHeight'],
+            'fill-extrusion-opacity': 0.94,
+          },
         });
+      }
+
+      const features = entries.map(([id, lv]) => {
+        const iconId = resolveLiveVehicleSpriteId(map, lv);
+        const speedStr =
+          typeof lv.speedKmh === 'number' && lv.speedKmh > 0 ? ` · ${Math.round(lv.speedKmh)} km/h` : '';
+        const label =
+          lv.state === 'approaching'
+            ? `${lv.label || 'Mezzo'} · in arrivo`
+            : `${lv.label || 'Mezzo'}${speedStr}`;
+        return {
+          type: 'Feature' as const,
+          properties: {
+            id,
+            iconId,
+            label,
+            opacity: lv.state === 'approaching' ? 0.72 : 1.0,
+          },
+          geometry: {
+            type: 'Point' as const,
+            coordinates: [lv.lon, lv.lat],
+          },
+        };
+      });
 
       const data = { type: 'FeatureCollection' as const, features };
       const existing = map.getSource('itin-live-vehicles') as GeoJSONSource | undefined;
@@ -622,7 +686,7 @@ export default function ItineraryRouteMap({
     } else {
       map.once('load', apply);
     }
-  }, [liveVehicles]);
+  }, [liveVehicles, is3d]);
 
   // Keep moving marker synced to scrub/play minute
   useEffect(() => {
@@ -720,6 +784,18 @@ export default function ItineraryRouteMap({
           <span>Ingressi stazione</span>
         </div>
       )}
+      <button
+        type="button"
+        onClick={() => setIs3d((v) => !v)}
+        aria-pressed={is3d}
+        className={`absolute right-12 top-3 z-10 inline-flex h-8 items-center gap-1 rounded-lg border px-2.5 text-[12px] font-bold shadow-sm transition-colors cursor-pointer ${
+          is3d
+            ? 'border-[#1959ee] bg-[#1959ee] text-white'
+            : 'border-[#d6dae2] bg-white/95 text-[#111111] hover:border-[#1959ee] hover:text-[#1959ee]'
+        }`}
+      >
+        {is3d ? '3D attivo' : '3D'}
+      </button>
       <button
         type="button"
         className="overview"
