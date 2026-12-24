@@ -17,6 +17,7 @@
     "dotenv": "^16.4.7",
     "fastify": "^5.2.1",
     "gtfs-realtime-bindings": "^1.1.1",
+    "node-html-parser": "^9.0.23",
     "ws": "^8.18.1"
   },
   "devDependencies": {

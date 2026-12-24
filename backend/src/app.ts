@@ -992,16 +992,17 @@ export async function createServerApp(options?: {
   });
 
   fastify.get<{
-    Querystring: { placeId?: string; arrivals?: string };
+    Querystring: { placeId?: string; arrivals?: string; refresh?: string };
   }>('/api/rfi/monitor', async (req, reply) => {
     const placeId = Number(req.query.placeId);
     if (!Number.isInteger(placeId) || placeId <= 0) {
       return reply.code(400).send({ error: 'Parametro placeId non valido' });
     }
     const arrivals = req.query.arrivals === 'true' || req.query.arrivals === '1';
+    const forceRefresh = req.query.refresh === '1' || req.query.refresh === 'true';
     try {
-      const board = await rfiStationService.getMonitor(placeId, arrivals);
-      reply.header('cache-control', 'public, max-age=15, stale-while-revalidate=30');
+      const board = await rfiStationService.getMonitor(placeId, arrivals, forceRefresh);
+      reply.header('cache-control', 'public, max-age=15, stale-while-revalidate=45');
       return board;
     } catch (err) {
       return reply.code(502).send({

@@ -1,3 +1,5 @@
+import { parse as parseHtml, type HTMLElement } from 'node-html-parser';
+
 export interface RfiStationEntry {
   id: number;
   name: string;
@@ -27,6 +29,7 @@ export interface RfiBoardResult {
   arrivals: boolean;
   updatedAt: string | null;
   fetchedAt: number;
+  avvisi: string[];
   count: number;
   trains: RfiTrainEntry[];
 }
@@ -35,36 +38,27 @@ const RFI_HOME_URL = 'https://iechub.rfi.it/ArriviPartenze/ArrivalsDepartures/';
 const RFI_MONITOR_BASE = 'https://iechub.rfi.it/ArriviPartenze/ArrivalsDepartures/Monitor';
 
 const STATIONS_TTL_MS = 24 * 60 * 60 * 1000; // 24h
-const BOARD_TTL_MS = 20 * 1000; // 20s live cache
-const BOARD_STALE_MAX_MS = 2 * 60 * 1000; // 2m fallback on upstream error
-const MAX_BOARD_CACHE_ENTRIES = 16; // ~6 MB max board cache on 1 GiB VM
-const FETCH_TIMEOUT_MS = 15_000;
+const BOARD_TTL_MS = 30 * 1000; // 30s fresh cache
+const BOARD_SWR_MAX_MS = 5 * 60 * 1000; // 5m stale-while-revalidate window
+const MAX_BOARD_CACHE_ENTRIES = 16; // bounded LRU for 1 GiB VM
+const FETCH_TIMEOUT_MS = 25_000; // big hubs like Milano P. Garibaldi can take 10-20s on RFI
 
-function decodeHtmlEntities(raw: string): string {
+function cleanText(raw: string | undefined | null): string {
   if (!raw) return '';
-  return raw
-    .replace(/&#(\d+);/g, (_, code) => String.fromCharCode(Number(code)))
-    .replace(/&#x([0-9a-f]+);/gi, (_, hex) => String.fromCharCode(parseInt(hex, 16)))
-    .replace(/&apos;|&#39;/gi, "'")
-    .replace(/&quot;/gi, '"')
-    .replace(/&amp;/gi, '&')
-    .replace(/&lt;/gi, '<')
-    .replace(/&gt;/gi, '>')
-    .replace(/&nbsp;/gi, ' ')
-    .replace(/\s+/g, ' ')
-    .trim();
+  return raw.replace(/\u00a0/g, ' ').replace(/\s+/g, ' ').trim();
 }
 
-function stripTagsAndDecode(raw: string): string {
-  if (!raw) return '';
-  return decodeHtmlEntities(raw.replace(/<[^>]*>/g, ' '));
+function pickCell(row: HTMLElement, selectors: string[]): HTMLElement | null {
+  for (const sel of selectors) {
+    const el = row.querySelector(sel);
+    if (el) return el;
+  }
+  return null;
 }
 
 /**
- * Low-memory RFI Arrivi & Partenze scraper + bounded LRU/TTL cache.
- * - Stations directory (~2,437 stations): lazy-loaded once/24h (~150 KB RAM).
- * - Monitor boards: bounded 24-entry LRU cache with 20s TTL + in-flight dedup.
- * - Immediately strips base64 data URIs before parsing so V8 never pins 350 KB HTML buffers.
+ * Resilient, low-memory RFI Arrivi & Partenze DOM parser (node-html-parser)
+ * with bounded LRU + Stale-While-Revalidate cache and in-flight deduplication.
  */
 export class RfiStationService {
   private stations: RfiStationEntry[] = [];
@@ -113,17 +107,20 @@ export class RfiStationService {
       throw new Error(`RFI home HTTP ${res.status}`);
     }
     const html = await res.text();
-    const selectMatch = html.match(/<select[^>]*id=["']ElencoLocalita["'][^>]*>([\s\S]*?)<\/select>/i);
-    if (!selectMatch) return [];
+    const root = parseHtml(html, {
+      lowerCaseTagName: true,
+      comment: false,
+      blockTextElements: { script: false, style: false, noscript: false },
+    });
 
-    const optionsHtml = selectMatch[1];
+    const selectEl = root.querySelector('#ElencoLocalita') ?? root.querySelector('select[name="PlaceId"]');
+    const options = selectEl ? selectEl.querySelectorAll('option') : root.querySelectorAll('select option');
+
     const result: RfiStationEntry[] = [];
-    const optRe = /<option\s+value=["'](\d+)["'][^>]*>([\s\S]*?)<\/option>/gi;
-    let m: RegExpExecArray | null;
-    while ((m = optRe.exec(optionsHtml)) !== null) {
-      const id = Number(m[1]);
-      const name = decodeHtmlEntities(m[2]);
-      if (Number.isFinite(id) && id > 0 && name) {
+    for (const opt of options) {
+      const id = Number(opt.getAttribute('value'));
+      const name = cleanText(opt.text);
+      if (Number.isInteger(id) && id > 0 && name) {
         result.push({ id, name });
       }
     }
@@ -141,10 +138,10 @@ export class RfiStationService {
         'TORINO PORTA SUSA',
         'TORINO LINGOTTO',
         'MILANO CENTRALE',
+        'MILANO PORTA GARIBALDI',
         'ROMA TERMINI',
         'BOLOGNA CENTRALE',
         'FIRENZE S. M. NOVELLA',
-        'FIRENZE SMN',
         'NAPOLI CENTRALE',
         'VENEZIA S. LUCIA',
       ];
@@ -179,16 +176,13 @@ export class RfiStationService {
       } else if (s.name.includes(q)) {
         contains.push(s);
       }
-      if (exact.length + prefix.length >= cappedLimit && exact.length + prefix.length + wordPrefix.length >= cappedLimit) {
-        // Still cheap to finish scan or break early once exact+prefix fill limit
-      }
     }
 
     const merged = [...exact, ...prefix, ...wordPrefix, ...contains].slice(0, cappedLimit);
     return { total: list.length, stations: merged };
   }
 
-  async getMonitor(placeId: number, arrivals: boolean): Promise<RfiBoardResult> {
+  async getMonitor(placeId: number, arrivals: boolean, forceRefresh = false): Promise<RfiBoardResult> {
     if (!Number.isInteger(placeId) || placeId <= 0) {
       throw new Error('placeId non valido');
     }
@@ -196,13 +190,30 @@ export class RfiStationService {
     const key = `${placeId}:${arrivals ? '1' : '0'}`;
     const now = Date.now();
     const cached = this.boardCache.get(key);
-    if (cached && now - cached.fetchedAt < BOARD_TTL_MS) {
-      // Refresh LRU order
-      this.boardCache.delete(key);
-      this.boardCache.set(key, cached);
-      return cached;
+
+    if (!forceRefresh && cached) {
+      const age = now - cached.fetchedAt;
+      if (age < BOARD_TTL_MS) {
+        this.touchBoardCache(key, cached);
+        return cached;
+      }
+      // Stale-while-revalidate: serve immediately & refresh in background
+      if (age < BOARD_SWR_MAX_MS) {
+        this.touchBoardCache(key, cached);
+        void this.triggerBoardFetch(key, placeId, arrivals).catch(() => {});
+        return cached;
+      }
     }
 
+    return this.triggerBoardFetch(key, placeId, arrivals, cached);
+  }
+
+  private triggerBoardFetch(
+    key: string,
+    placeId: number,
+    arrivals: boolean,
+    fallback?: RfiBoardResult,
+  ): Promise<RfiBoardResult> {
     const existingFlight = this.inFlightBoards.get(key);
     if (existingFlight) return existingFlight;
 
@@ -212,8 +223,8 @@ export class RfiStationService {
         return board;
       })
       .catch((err) => {
-        if (cached && Date.now() - cached.fetchedAt < BOARD_STALE_MAX_MS) {
-          return cached;
+        if (fallback && Date.now() - fallback.fetchedAt < BOARD_SWR_MAX_MS) {
+          return fallback;
         }
         throw err;
       })
@@ -223,6 +234,11 @@ export class RfiStationService {
 
     this.inFlightBoards.set(key, promise);
     return promise;
+  }
+
+  private touchBoardCache(key: string, value: RfiBoardResult): void {
+    this.boardCache.delete(key);
+    this.boardCache.set(key, value);
   }
 
   private setBoardCache(key: string, value: RfiBoardResult): void {
@@ -250,70 +266,104 @@ export class RfiStationService {
       throw new Error(`RFI monitor HTTP ${res.status}`);
     }
 
-    // Drop embedded base64 GIFs/PNGs immediately to minimize string retention
-    const rawHtml = (await res.text()).replace(/src=["']data:[^"']*["']/gi, '');
+    // Strip inline base64 images before DOM parsing to minimize peak RAM
+    const cleanedHtml = (await res.text()).replace(/src=["']data:[^"']*["']/gi, '');
+    const root = parseHtml(cleanedHtml, {
+      lowerCaseTagName: true,
+      comment: false,
+      blockTextElements: { script: false, style: false, noscript: false },
+    });
 
-    const titleMatch = rawHtml.match(/<title>\s*Stazione di\s*([\s\S]*?)\s*<\/title>/i);
+    const titleText = cleanText(root.querySelector('title')?.text);
+    const titleStation = titleText.replace(/^Stazione di\s+/i, '').trim();
     const stationName =
-      (titleMatch ? decodeHtmlEntities(titleMatch[1]) : '') ||
+      titleStation ||
+      cleanText(root.querySelector('#nomeStazioneId')?.text) ||
       this.stationNameById.get(placeId) ||
       `Stazione #${placeId}`;
 
-    const updatedMatch = rawHtml.match(
-      /aggiornato il\s*<\/span>\s*([\d/]+)\s*<span[^>]*>\s*alle ore\s*<\/span>\s*([\d:]+)/i,
-    );
-    const updatedAt = updatedMatch ? `${updatedMatch[1].trim()} ${updatedMatch[2].trim()}` : null;
+    const lastUpdateText = cleanText(root.querySelector('#UltimoaggiData, #lastUpdateId')?.text);
+    const updMatch = lastUpdateText.match(/(\d{2}\/\d{2}\/\d{4})\s+alle ore\s+(\d{2}:\d{2}:\d{2})/i);
+    const updatedAt = updMatch ? `${updMatch[1]} ${updMatch[2]}` : null;
 
-    const tbodyMatch = rawHtml.match(/<tbody[^>]*id=["']bodyTabId["'][^>]*>([\s\S]*?)<\/tbody>/i);
-    const tbody = tbodyMatch?.[1] || '';
+    // Extract station-level yellow "Avvisi" notices (#barraInformazioneId / #barraInfoStazioneId)
+    const avvisiSet = new Set<string>();
+    const avvisiNodes = root.querySelectorAll(
+      '#barraInformazioneId .marqueeinfosupp div, #barraInfoStazioneId .marqueeinfosupp div, #barraInformazioneId .footer div',
+    );
+    for (const node of avvisiNodes) {
+      // Skip wrapper divs if they have child divs with the actual text
+      if (node.querySelector('div')) continue;
+      const txt = cleanText(node.text);
+      if (txt && txt.length > 3) avvisiSet.add(txt);
+    }
+    if (avvisiSet.size === 0) {
+      const fallbackFooter = cleanText(root.querySelector('#barraInformazioneId .footer, #barraInfoStazioneId .footer')?.text);
+      if (fallbackFooter && fallbackFooter.length > 3) avvisiSet.add(fallbackFooter);
+    }
+    const avvisi = Array.from(avvisiSet);
+
+    // Extract rows from #bodyTabId (with resilient fallback to table#monitor tbody)
+    const rows =
+      root.querySelectorAll('#bodyTabId tr').length > 0
+        ? root.querySelectorAll('#bodyTabId tr')
+        : root.querySelectorAll('table#monitor tbody tr, table.monitors tbody tr');
 
     const trains: RfiTrainEntry[] = [];
-    const rowRe = /<tr\b[^>]*>([\s\S]*?)<\/tr>/gi;
-    let rowMatch: RegExpExecArray | null;
 
-    while ((rowMatch = rowRe.exec(tbody)) !== null) {
-      const tr = rowMatch[1];
-      const td = (id: string): string => {
-        const m = tr.match(new RegExp(`<td[^>]*id=["']${id}["'][^>]*>([\\s\\S]*?)<\\/td>`, 'i'));
-        return m ? m[1] : '';
-      };
+    for (const row of rows) {
+      const vettoreCell = pickCell(row, ['#RVettore', 'td[headers="HVettore"]', 'td.Vettore_classtd']);
+      const catCell = pickCell(row, ['#RCategoria', 'td[headers="HCategoria"]', 'td.Categoria_classtd']);
+      const trenoCell = pickCell(row, ['#RTreno', 'td[headers="HTreno"]']);
+      const stazioneCell = pickCell(row, ['#RStazione', 'td[headers="HStazione"]', 'td.Stazione_classtd']);
+      const orarioCell = pickCell(row, ['#ROrario', 'td[headers="HOrario"]', 'td.Orario_classtd']);
+      const ritardoCell = pickCell(row, ['#RRitardo', 'td[headers="HRitardo"]', 'td.Ritardo_classtd']);
+      const binarioCell = pickCell(row, ['#RBinario', 'td[headers="HBinario"]', 'td.Binario_classtd']);
+      const lampCell = pickCell(row, ['#RExLampeggio', 'td[headers="HInArrivo"]', 'td.ExLampeggio_classtd']);
+      const detCell = pickCell(row, ['#RDettagli', 'td[headers="HDettagli"]', 'td.Dettagli_classtd']);
 
-      const vettore = decodeHtmlEntities(td('RVettore').match(/alt=["']([^"']*)["']/i)?.[1] || '');
-      const catAlt = decodeHtmlEntities(td('RCategoria').match(/alt=["']([^"']*)["']/i)?.[1] || '');
+      const vettore =
+        cleanText(vettoreCell?.querySelector('img')?.getAttribute('alt')) ||
+        cleanText(vettoreCell?.text);
+      const catAlt =
+        cleanText(catCell?.querySelector('img')?.getAttribute('alt')) ||
+        cleanText(catCell?.text);
       const categoria = catAlt.replace(/^Categoria\s+/i, '').trim();
-      const numero = stripTagsAndDecode(td('RTreno'));
-      const destinazione = stripTagsAndDecode(td('RStazione'));
-      const orario = stripTagsAndDecode(td('ROrario'));
-      const ritardoRaw = stripTagsAndDecode(td('RRitardo'));
+      const numero = cleanText(trenoCell?.text) || cleanText(row.getAttribute('id'));
+      const destinazione = cleanText(stazioneCell?.text);
+      const orario = cleanText(orarioCell?.text);
+      const ritardoRaw = cleanText(ritardoCell?.text);
       const ritardo = ritardoRaw || null;
-      const binarioRaw = stripTagsAndDecode(td('RBinario'));
+      const binarioRaw = cleanText(binarioCell?.text);
       const binario = binarioRaw || null;
-      const inPartenza = /alt=["']Si["']/i.test(td('RExLampeggio'));
+      const lampAlt = cleanText(lampCell?.querySelector('img')?.getAttribute('alt'));
+      const inPartenza = /^s[iì]$/i.test(lampAlt);
 
-      const det = td('RDettagli');
       let fermate: RfiTrainStop[] = [];
-      let note: string | null = null;
+      let noteParts: string[] = [];
 
-      const infoRe =
-        /<div class=["']titoloInfoAggiuntive["'][^>]*>([\s\S]*?)<\/div>\s*<div class=["']testoinfoaggiuntive["'][^>]*>([\s\S]*?)<\/div>/gi;
-      let infoMatch: RegExpExecArray | null;
-      while ((infoMatch = infoRe.exec(det)) !== null) {
-        const title = stripTagsAndDecode(infoMatch[1]);
-        const body = stripTagsAndDecode(infoMatch[2]);
-        if (!body) continue;
-        if (/fermate/i.test(title)) {
-          fermate = body
-            .replace(/^FERMA A:\s*/i, '')
-            .split(/\s+-\s+/)
-            .filter(Boolean)
-            .map((part) => {
-              const pm = part.match(/^(.*?)\s*\(([^)]+)\)\s*$/);
-              return pm
-                ? { stazione: pm[1].trim(), orario: pm[2].trim() }
-                : { stazione: part.trim(), orario: null };
-            });
-        } else if (/informazioni/i.test(title)) {
-          note = body;
+      if (detCell) {
+        const titles = detCell.querySelectorAll('.titoloInfoAggiuntive');
+        const bodies = detCell.querySelectorAll('.testoinfoaggiuntive');
+        const pairCount = Math.min(titles.length, bodies.length);
+        for (let i = 0; i < pairCount; i++) {
+          const title = cleanText(titles[i].text);
+          const body = cleanText(bodies[i].text);
+          if (!body) continue;
+          if (/fermate/i.test(title)) {
+            fermate = body
+              .replace(/^FERMA A:\s*/i, '')
+              .split(/\s+-\s+/)
+              .filter(Boolean)
+              .map((part) => {
+                const pm = part.match(/^(.*?)\s*\(([^)]+)\)\s*$/);
+                return pm
+                  ? { stazione: pm[1].trim(), orario: pm[2].trim() }
+                  : { stazione: part.trim(), orario: null };
+              });
+          } else {
+            noteParts.push(body);
+          }
         }
       }
 
@@ -329,7 +379,7 @@ export class RfiStationService {
         binario,
         inPartenza,
         fermate,
-        note,
+        note: noteParts.length > 0 ? noteParts.join(' · ') : null,
       });
     }
 
@@ -339,6 +389,7 @@ export class RfiStationService {
       arrivals,
       updatedAt,
       fetchedAt: Date.now(),
+      avvisi,
       count: trains.length,
       trains,
     };
