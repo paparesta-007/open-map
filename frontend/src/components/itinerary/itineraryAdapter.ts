@@ -64,6 +64,8 @@ export interface NormalizedLeg {
   distanceMeters: number;
   departureMs: number;
   arrivalMs: number;
+  scheduledDepartureMs?: number;
+  scheduledArrivalMs?: number;
   code: string;
   operator: string;
   terminus: string;
@@ -78,6 +80,8 @@ export interface NormalizedLeg {
   shape: Array<[number, number]>;
   tip: string;
   vehicleId?: string;
+  monitorUrl?: string;
+  monitorLabel?: string;
 }
 
 export interface NormalizedOption {
@@ -92,6 +96,8 @@ export interface NormalizedOption {
   totalMinutes: number;
   transfers: number;
   hasLiveData: boolean;
+  liveSummaryKind: 'delayed' | 'early' | 'on_time' | 'cancelled' | 'scheduled';
+  liveSummaryText?: string;
   legs: NormalizedLeg[];
   entrancePoints: EntrancePoint[];
   comparisonHint?: string;
@@ -359,6 +365,31 @@ export function normalizeTripOptions(options: TripOption[]): NormalizedOption[] 
         bearingDeg = ((Math.atan2(y, x) * 180) / Math.PI + 360) % 360;
       }
 
+      const opKey = `${legVisual.logo?.label || ''} ${leg.operator || ''} ${leg.source || ''}`.toLowerCase();
+      let monitorUrl: string | undefined;
+      let monitorLabel: string | undefined;
+      if (opKey.includes('flixbus')) {
+        monitorUrl = 'https://www.flixbus.it/track';
+        monitorLabel = 'FlixBus Track';
+      } else if (opKey.includes('italo')) {
+        monitorUrl = 'https://www.italotreno.it/it/italo-in-tempo-reale';
+        monitorLabel = 'Italo Live';
+      } else if (opKey.includes('trenord')) {
+        monitorUrl = 'https://www.trenord.it/linee-e-orari/circolazione/stato-del-servizio/';
+        monitorLabel = 'Trenord Live';
+      } else if (
+        opKey.includes('trenitalia') ||
+        visualMode === 'express' ||
+        visualMode === 'intercity' ||
+        visualMode === 'regional'
+      ) {
+        const numMatch = (leg.line || '').match(/\d{2,6}/);
+        monitorUrl = numMatch
+          ? `http://www.viaggiatreno.it/infomobilitamobile/pages/cercaTreno/cercaTreno.jsp?treno=${encodeURIComponent(numMatch[0])}`
+          : 'http://www.viaggiatreno.it/infomobilitamobile/';
+        monitorLabel = 'ViaggiaTreno';
+      }
+
       return {
         index: idx,
         visualMode,
@@ -382,6 +413,8 @@ export function normalizeTripOptions(options: TripOption[]): NormalizedOption[] 
         distanceMeters: leg.distanceMeters || 0,
         departureMs: legDepMs,
         arrivalMs: legArrMs,
+        scheduledDepartureMs: leg.scheduledDepartureMs,
+        scheduledArrivalMs: leg.scheduledArrivalMs,
         code: isTransitVisualMode(visualMode)
           ? legVisual.lineCode || leg.line || MODE_META[visualMode].name
           : MODE_META[visualMode].name,
@@ -398,6 +431,8 @@ export function normalizeTripOptions(options: TripOption[]): NormalizedOption[] 
         shape,
         tip: buildLegTip(leg, visualMode, opt),
         vehicleId: leg.vehicleId,
+        monitorUrl,
+        monitorLabel,
       };
     });
 
@@ -460,6 +495,33 @@ export function normalizeTripOptions(options: TripOption[]): NormalizedOption[] 
       }
     }
 
+    const hasLiveData = Boolean(opt.hasLiveData || legs.some((l) => l.isLive));
+    const transitLegs = legs.filter((l) => isTransitVisualMode(l.visualMode));
+    let liveSummaryKind: NormalizedOption['liveSummaryKind'] = 'scheduled';
+    let liveSummaryText: string | undefined;
+
+    if (transitLegs.some((l) => l.liveStatus === 'cancelled')) {
+      liveSummaryKind = 'cancelled';
+      liveSummaryText = 'Cancellato';
+    } else {
+      let maxDelay = 0;
+      let minEarly = 0;
+      for (const l of transitLegs) {
+        if (l.delaySec > maxDelay) maxDelay = l.delaySec;
+        if (l.delaySec < minEarly) minEarly = l.delaySec;
+      }
+      if (maxDelay >= 60) {
+        liveSummaryKind = 'delayed';
+        liveSummaryText = `+${Math.round(maxDelay / 60)}' ritardo`;
+      } else if (minEarly <= -60) {
+        liveSummaryKind = 'early';
+        liveSummaryText = `${Math.round(minEarly / 60)}' anticipo`;
+      } else if (hasLiveData) {
+        liveSummaryKind = 'on_time';
+        liveSummaryText = 'Live · In orario';
+      }
+    }
+
     return {
       id: opt.id || `opt-${optIdx}`,
       raw: opt,
@@ -471,7 +533,9 @@ export function normalizeTripOptions(options: TripOption[]): NormalizedOption[] 
       arrivalMs: opt.arrivalMs || baseMs + totalMinutes * 60_000,
       totalMinutes,
       transfers: opt.transfers ?? 0,
-      hasLiveData: Boolean(opt.hasLiveData || legs.some((l) => l.isLive)),
+      hasLiveData,
+      liveSummaryKind,
+      liveSummaryText,
       legs,
       entrancePoints,
     };

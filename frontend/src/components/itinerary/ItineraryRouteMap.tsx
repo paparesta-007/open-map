@@ -152,7 +152,7 @@ export default function ItineraryRouteMap({
       container: el,
       style: 'https://tiles.openfreemap.org/styles/liberty',
       center: allCoords[0],
-      zoom: 12,
+      zoom: 14.5,
       attributionControl: false,
       pitchWithRotate: false,
     });
@@ -312,6 +312,68 @@ export default function ItineraryRouteMap({
         if (typeof jumpMin === 'number') onJumpRef.current(jumpMin);
       });
 
+      // 2b. Intermediate stops along transit legs
+      const intermediateFeatures = option.legs.flatMap((leg) =>
+        (leg.via || [])
+          .filter(
+            (v): v is { name: string; lat: number; lon: number } =>
+              typeof v.lat === 'number' &&
+              typeof v.lon === 'number' &&
+              Number.isFinite(v.lat) &&
+              Number.isFinite(v.lon),
+          )
+          .map((v) => ({
+            type: 'Feature' as const,
+            properties: {
+              name: v.name,
+              color: leg.visualMode === 'walk' ? '#64748b' : leg.brandColor || MODE_META[leg.visualMode].color,
+            },
+            geometry: {
+              type: 'Point' as const,
+              coordinates: [v.lon, v.lat],
+            },
+          })),
+      );
+
+      if (intermediateFeatures.length > 0) {
+        map.addSource('itin-intermediate-stops', {
+          type: 'geojson',
+          data: { type: 'FeatureCollection', features: intermediateFeatures },
+        });
+
+        map.addLayer({
+          id: 'itin-intermediate-circle',
+          type: 'circle',
+          source: 'itin-intermediate-stops',
+          paint: {
+            'circle-radius': 3.8,
+            'circle-color': '#ffffff',
+            'circle-stroke-width': 2,
+            'circle-stroke-color': ['get', 'color'],
+          },
+        });
+
+        map.addLayer({
+          id: 'itin-intermediate-labels',
+          type: 'symbol',
+          source: 'itin-intermediate-stops',
+          minzoom: 12,
+          layout: {
+            'text-field': ['get', 'name'],
+            'text-size': 10.5,
+            'text-offset': [0, 0.9],
+            'text-anchor': 'top',
+            'text-allow-overlap': false,
+            'text-optional': true,
+          },
+          paint: {
+            'text-color': '#334155',
+            'text-halo-color': '#ffffff',
+            'text-halo-width': 1.8,
+          },
+        });
+      }
+
       // 3. Explicit Station Entrance / Exit markers (train & metro) vs subtle street stops (tram & bus)
       const seenEntranceKeys = new Set<string>();
       for (const ep of option.entrancePoints) {
@@ -344,20 +406,11 @@ export default function ItineraryRouteMap({
         entranceMarkers.push(em);
       }
 
-      // 4. Moving active pin
+      // 4. Moving active pin (starts zoomed at departure point; Overview button fits full route)
       const marker = new maplibregl.Marker({ element: pinEl, anchor: 'center' })
         .setLngLat(currentPos)
         .addTo(map);
       markerRef.current = marker;
-
-      // Fit full itinerary bounds initially
-      const bounds = new maplibregl.LngLatBounds(allCoords[0], allCoords[0]);
-      for (const c of allCoords) bounds.extend(c);
-      map.fitBounds(bounds, {
-        padding: { top: 76, bottom: 48, left: 44, right: 56 },
-        maxZoom: 15,
-        duration: 0,
-      });
     });
 
     const resizeObserver = new ResizeObserver(() => {

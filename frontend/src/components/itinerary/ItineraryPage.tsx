@@ -31,7 +31,14 @@ import {
 } from 'lucide-react';
 import { API_HTTP_BASE } from '../../hooks/useStopArrivals';
 import { buildMapUrl } from '../../utils/urlRouting';
-import type { TripModeFilter, TripPlanResponse, TripPlannerPoint, UnifiedSearchResponse } from '../../types';
+import { resolveOperatorLogo } from '../../../../shared/utils/operatorLogos';
+import type {
+  TripModeFilter,
+  TripPlanResponse,
+  TripPlannerPoint,
+  UnifiedSearchResponse,
+  VehicleType,
+} from '../../types';
 import {
   buildDynamicAdvice,
   formatClockFromMs,
@@ -57,7 +64,12 @@ interface SearchChoice {
   lat: number;
   lon: number;
   kind: 'stop' | 'place' | 'airport';
+  iconUrl?: string;
+  vehicleType?: VehicleType;
 }
+
+const STATION_NAME_RE = /\b(stazione|porta nuova|porta susa|centrale|termini|garibaldi|lingotto|smn|bovisa|tiburtina|ostien[sz]e|cadorna|brignole|principe)\b/i;
+const METRO_NAME_RE = /\b(metro|metropolitana|m[1-5])\b/i;
 
 const MODE_FILTERS: Array<{ id: TripModeFilter; label: string }> = [
   { id: 'all', label: 'Tutti' },
@@ -232,13 +244,25 @@ export default function ItineraryPage({ onNavigate }: ItineraryPageProps) {
         .then((json) => {
           const items: SearchChoice[] = [];
           for (const st of (json.stops || []).slice(0, 4)) {
+            const logo = resolveOperatorLogo({
+              vehicleType: st.vehicleType,
+              feedId: st.feedId,
+              operator: st.stopName,
+            });
+            const isMetro = st.vehicleType === 'metro' || METRO_NAME_RE.test(st.stopName);
+            const isTrain = st.vehicleType === 'train' || STATION_NAME_RE.test(st.stopName);
+            const iconUrl = isMetro
+              ? '/icons/operators/metro_it.png'
+              : logo?.iconUrl || (isTrain ? '/icons/operators/trenitalia.png' : undefined);
             items.push({
               id: `stop-${st.feedId}-${st.stopId}`,
               name: st.stopName,
-              subtitle: st.desc || 'Fermata / Stazione',
+              subtitle: st.desc || (isMetro ? 'Stazione Metro' : isTrain ? 'Stazione ferroviaria' : 'Fermata'),
               lat: st.lat,
               lon: st.lon,
               kind: 'stop',
+              iconUrl,
+              vehicleType: st.vehicleType,
             });
           }
           for (const ap of (json.airports || []).slice(0, 2)) {
@@ -252,6 +276,14 @@ export default function ItineraryPage({ onNavigate }: ItineraryPageProps) {
             });
           }
           for (const pl of (json.places || []).slice(0, 6)) {
+            const isMetro = pl.vehicleType === 'metro' || METRO_NAME_RE.test(pl.name);
+            const isStation =
+              pl.kind === 'station' || pl.vehicleType === 'train' || STATION_NAME_RE.test(pl.name);
+            const iconUrl = isMetro
+              ? '/icons/operators/metro_it.png'
+              : isStation
+                ? '/icons/operators/trenitalia.png'
+                : undefined;
             items.push({
               id: `place-${pl.id}`,
               name: pl.name,
@@ -259,6 +291,8 @@ export default function ItineraryPage({ onNavigate }: ItineraryPageProps) {
               lat: pl.lat,
               lon: pl.lon,
               kind: 'place',
+              iconUrl,
+              vehicleType: pl.vehicleType,
             });
           }
           setSuggestions(items);
@@ -737,7 +771,11 @@ export default function ItineraryPage({ onNavigate }: ItineraryPageProps) {
                     onMouseDown={(ev) => ev.preventDefault()}
                     onClick={() => pickSuggestion('from', s)}
                   >
-                    <MapPin size={15} className="shrink-0 text-[#1959ee]" />
+                    {s.iconUrl ? (
+                      <img src={s.iconUrl} alt="" className="h-6 w-6 shrink-0 rounded-md object-contain bg-white border border-black/5 p-0.5" />
+                    ) : (
+                      <MapPin size={15} className="shrink-0 text-[#1959ee]" />
+                    )}
                     <span className="min-w-0">
                       <span className="block truncate text-[14px] font-semibold">{s.name}</span>
                       {s.subtitle && (
@@ -799,7 +837,11 @@ export default function ItineraryPage({ onNavigate }: ItineraryPageProps) {
                     onMouseDown={(ev) => ev.preventDefault()}
                     onClick={() => pickSuggestion('to', s)}
                   >
-                    <MapPin size={15} className="shrink-0 text-[#ec573c]" />
+                    {s.iconUrl ? (
+                      <img src={s.iconUrl} alt="" className="h-6 w-6 shrink-0 rounded-md object-contain bg-white border border-black/5 p-0.5" />
+                    ) : (
+                      <MapPin size={15} className="shrink-0 text-[#ec573c]" />
+                    )}
                     <span className="min-w-0">
                       <span className="block truncate text-[14px] font-semibold">{s.name}</span>
                       {s.subtitle && (
@@ -918,22 +960,67 @@ export default function ItineraryPage({ onNavigate }: ItineraryPageProps) {
           </section>
         )}
 
-        {/* Loading skeleton */}
-        {loading && !plan && (
-          <div className="py-12 text-center text-[15px] font-semibold text-[#56585e]">
-            Calcolo dei migliori percorsi in corso…
+        {/* Loading shimmer skeleton matching the two-column layout */}
+        {loading && (
+          <div className="trip-layout animate-pulse" aria-busy="true" aria-label="Caricamento itinerari">
+            <aside className="alternatives">
+              <div className="h-7 w-32 rounded-lg bg-[#e8ecf3]" />
+              <div className="mt-2 h-4 w-48 rounded-md bg-[#eef2f7]" />
+              <div className="trip-options">
+                {Array.from({ length: 4 }).map((_, i) => (
+                  <div key={i} className="rounded-[13px] border border-[#e5e9f0] p-3.5 space-y-2.5">
+                    <div className="flex justify-between">
+                      <div className="h-4 w-24 rounded bg-[#e8ecf3]" />
+                      <div className="h-4 w-12 rounded bg-[#e8ecf3]" />
+                    </div>
+                    <div className="flex justify-between items-center">
+                      <div className="h-6 w-36 rounded bg-[#e8ecf3]" />
+                      <div className="h-4 w-16 rounded bg-[#eef2f7]" />
+                    </div>
+                    <div className="flex gap-1.5">
+                      <div className="h-7 w-16 rounded-md bg-[#e8ecf3]" />
+                      <div className="h-7 flex-1 rounded-md bg-[#e8ecf3]" />
+                    </div>
+                  </div>
+                ))}
+              </div>
+            </aside>
+            <section className="trip-detail space-y-4">
+              <div className="flex justify-between items-center gap-3">
+                <div className="space-y-2">
+                  <div className="h-8 w-64 rounded-lg bg-[#e8ecf3]" />
+                  <div className="h-4 w-44 rounded-md bg-[#eef2f7]" />
+                </div>
+                <div className="h-10 w-36 rounded-[11px] bg-[#e8ecf3]" />
+              </div>
+              <div className="h-[320px] w-full rounded-[16px] bg-[#eef2f7]" />
+              <div className="h-12 w-full rounded-xl bg-[#eef2f7]" />
+              <div className="h-14 w-full rounded-xl bg-[#f2f6ff]" />
+              <div className="space-y-4 pt-2">
+                {Array.from({ length: 3 }).map((_, i) => (
+                  <div key={i} className="flex gap-4">
+                    <div className="h-5 w-14 rounded bg-[#e8ecf3]" />
+                    <div className="h-9 w-9 rounded-[10px] bg-[#e8ecf3]" />
+                    <div className="flex-1 space-y-2">
+                      <div className="h-5 w-52 rounded bg-[#e8ecf3]" />
+                      <div className="h-4 w-full max-w-md rounded bg-[#eef2f7]" />
+                    </div>
+                  </div>
+                ))}
+              </div>
+            </section>
           </div>
         )}
 
         {/* Main Figma-style split layout */}
-        {plan && options.length === 0 && !loading && (
+        {!loading && plan && options.length === 0 && (
           <section className="itin-empty">
             <h2>Nessuna opzione trovata per questo filtro</h2>
             <p>Prova a selezionare “Tutti” oppure cambia l’orario di partenza.</p>
           </section>
         )}
 
-        {options.length > 0 && selected && (
+        {!loading && options.length > 0 && selected && (
           <div className="trip-layout" ref={areaRef}>
             {/* Left column: Alternatives */}
             <aside className="alternatives">
@@ -985,7 +1072,7 @@ export default function ItineraryPage({ onNavigate }: ItineraryPageProps) {
                         );
                       })}
                     </div>
-                    <div className="flex justify-between gap-2">
+                    <div className="flex items-center justify-between gap-2 flex-wrap">
                       <small>
                         {opt.transfers === 0
                           ? 'Diretto'
@@ -993,7 +1080,13 @@ export default function ItineraryPage({ onNavigate }: ItineraryPageProps) {
                             ? '1 cambio'
                             : `${opt.transfers} cambi`}
                       </small>
-                      {opt.comparisonHint && <small>{opt.comparisonHint}</small>}
+                      {opt.liveSummaryText ? (
+                        <span className={`opt-live-chip is-${opt.liveSummaryKind}`}>
+                          {opt.liveSummaryText}
+                        </span>
+                      ) : opt.comparisonHint ? (
+                        <small>{opt.comparisonHint}</small>
+                      ) : null}
                     </div>
                   </button>
                 ))}
@@ -1140,7 +1233,15 @@ export default function ItineraryPage({ onNavigate }: ItineraryPageProps) {
                         className="leg-button"
                         onClick={() => showStep(leg.start)}
                       >
-                        <time>{formatClockFromMs(leg.departureMs)}</time>
+                        <time className="flex flex-col leading-tight">
+                          <span>{formatClockFromMs(leg.departureMs)}</span>
+                          {leg.scheduledDepartureMs &&
+                            Math.abs(leg.departureMs - leg.scheduledDepartureMs) >= 60_000 && (
+                              <span className="text-[11px] font-medium line-through text-[#8a909e]">
+                                {formatClockFromMs(leg.scheduledDepartureMs)}
+                              </span>
+                            )}
+                        </time>
                         {!isWalk && leg.operatorLogoUrl ? (
                           <span className="leg-op-wrap">
                             <img
@@ -1174,13 +1275,14 @@ export default function ItineraryPage({ onNavigate }: ItineraryPageProps) {
                           >
                             {leg.code}
                           </span>
-                          <span className="leg-op-dir">
-                            {leg.operator && !isWalk && (
-                              <>
-                                <b className="text-[#111111] font-semibold">{leg.operator}</b> ·{' '}
-                              </>
-                            )}
-                            verso {leg.terminus}
+                          {leg.operator && !isWalk && (
+                            <b className="text-[13.5px] text-[#111111] font-semibold">
+                              {leg.operator}
+                            </b>
+                          )}
+                          <span className="leg-dir-pill">
+                            <ArrowRight size={12} aria-hidden="true" />
+                            <span>Dir. {leg.terminus}</span>
                           </span>
                           <span
                             className={`leg-live-pill ${
@@ -1214,6 +1316,31 @@ export default function ItineraryPage({ onNavigate }: ItineraryPageProps) {
                               {isStationLeg ? <DoorOpen size={13} /> : <MapPin size={13} />}
                               <span>{isStationLeg ? 'Vedi ingresso' : 'Vedi fermata'}</span>
                             </button>
+                          )}
+                          {!isWalk && leg.vehicleId && (
+                            <button
+                              type="button"
+                              className="leg-action-link"
+                              onClick={() =>
+                                onNavigate(
+                                  `/map?vehicle=${encodeURIComponent(leg.vehicleId!)}&lat=${leg.fromLat}&lon=${leg.fromLon}`,
+                                )
+                              }
+                            >
+                              <span>Segui live</span>
+                              <ArrowUpRight size={12} />
+                            </button>
+                          )}
+                          {!isWalk && leg.monitorUrl && (
+                            <a
+                              href={leg.monitorUrl}
+                              target="_blank"
+                              rel="noreferrer"
+                              className="leg-action-link external"
+                            >
+                              <span>Monitora ({leg.monitorLabel})</span>
+                              <ArrowUpRight size={12} />
+                            </a>
                           )}
                         </div>
 
