@@ -1,0 +1,1245 @@
+import { lazy, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import gsap from 'gsap';
+import {
+  ArrowLeftRight,
+  ArrowRight,
+  ArrowUpRight,
+  Bike,
+  BusFront,
+  Car,
+  Check,
+  ChevronDown,
+  ChevronRight,
+  CircleDot,
+  Clock3,
+  Copy,
+  DoorOpen,
+  Footprints,
+  Lightbulb,
+  LocateFixed,
+  MapPin,
+  Menu,
+  Pause,
+  Play,
+  RefreshCw,
+  RotateCcw,
+  Ship,
+  TrainFront,
+  TrainFrontTunnel,
+  TramFront,
+  X,
+} from 'lucide-react';
+import { API_HTTP_BASE } from '../../hooks/useStopArrivals';
+import { buildMapUrl } from '../../utils/urlRouting';
+import type { TripModeFilter, TripPlanResponse, TripPlannerPoint, UnifiedSearchResponse } from '../../types';
+import {
+  buildDynamicAdvice,
+  formatClockFromMs,
+  formatClockOffset,
+  formatDistance,
+  formatDurationMin,
+  MODE_META,
+  normalizeTripOptions,
+  type ItineraryVisualMode,
+} from './itineraryAdapter';
+import './itinerary.css';
+
+const ItineraryRouteMap = lazy(() => import('./ItineraryRouteMap'));
+
+interface ItineraryPageProps {
+  onNavigate: (to: string, opts?: { replace?: boolean }) => void;
+}
+
+interface SearchChoice {
+  id: string;
+  name: string;
+  subtitle?: string;
+  lat: number;
+  lon: number;
+  kind: 'stop' | 'place' | 'airport';
+}
+
+const MODE_FILTERS: Array<{ id: TripModeFilter; label: string }> = [
+  { id: 'all', label: 'Tutti' },
+  { id: 'transit', label: 'Mezzi & Treni' },
+  { id: 'train', label: 'Solo treni' },
+  { id: 'car', label: 'Auto' },
+  { id: 'bike', label: 'Bici' },
+  { id: 'walk', label: 'A piedi' },
+];
+
+const QUICK_ROUTES: Array<{ from: TripPlannerPoint; to: TripPlannerPoint; label: string }> = [
+  {
+    label: 'Torino Porta Nuova → Milano Centrale',
+    from: { name: 'Torino Porta Nuova', lat: 45.0623, lon: 7.6783 },
+    to: { name: 'Milano Centrale', lat: 45.4859, lon: 9.2043 },
+  },
+  {
+    label: 'Torino Lingotto → Piazza Castello',
+    from: { name: 'Torino Lingotto', lat: 45.0309, lon: 7.6644 },
+    to: { name: 'Piazza Castello, Torino', lat: 45.0713, lon: 7.6856 },
+  },
+  {
+    label: 'Milano Centrale → Roma Termini',
+    from: { name: 'Milano Centrale', lat: 45.4859, lon: 9.2043 },
+    to: { name: 'Roma Termini', lat: 41.9009, lon: 12.502 },
+  },
+];
+
+function getModeIcon(mode: ItineraryVisualMode) {
+  switch (mode) {
+    case 'metro':
+      return TrainFrontTunnel;
+    case 'tram':
+      return TramFront;
+    case 'bus':
+      return BusFront;
+    case 'ferry':
+      return Ship;
+    case 'car':
+      return Car;
+    case 'bike':
+      return Bike;
+    case 'walk':
+      return Footprints;
+    default:
+      return TrainFront;
+  }
+}
+
+function toLocalDateStr(d: Date): string {
+  const y = d.getFullYear();
+  const m = String(d.getMonth() + 1).padStart(2, '0');
+  const day = String(d.getDate()).padStart(2, '0');
+  return `${y}-${m}-${day}`;
+}
+
+function toLocalTimeStr(d: Date): string {
+  return `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`;
+}
+
+function readInitialFromUrl() {
+  const sp = new URLSearchParams(window.location.search);
+  const fLat = Number(sp.get('daLat'));
+  const fLon = Number(sp.get('daLon'));
+  const tLat = Number(sp.get('aLat'));
+  const tLon = Number(sp.get('aLon'));
+  const from: TripPlannerPoint | null =
+    Number.isFinite(fLat) && Number.isFinite(fLon) && fLat !== 0 && fLon !== 0
+      ? { lat: fLat, lon: fLon, name: sp.get('daNome') || `${fLat.toFixed(4)}, ${fLon.toFixed(4)}` }
+      : null;
+  const to: TripPlannerPoint | null =
+    Number.isFinite(tLat) && Number.isFinite(tLon) && tLat !== 0 && tLon !== 0
+      ? { lat: tLat, lon: tLon, name: sp.get('aNome') || `${tLat.toFixed(4)}, ${tLon.toFixed(4)}` }
+      : null;
+  const now = new Date();
+  const date = /^\d{4}-\d{2}-\d{2}$/.test(sp.get('data') || '') ? sp.get('data')! : toLocalDateStr(now);
+  const time = /^([01]\d|2[0-3]):[0-5]\d$/.test(sp.get('ora') || '') ? sp.get('ora')! : toLocalTimeStr(now);
+  const via = Math.max(0, Number(sp.get('via')) || 0);
+  return { from, to, date, time, via };
+}
+
+function MoviaLogo({ onNavigate }: { onNavigate: (to: string) => void }) {
+  return (
+    <a
+      href="/"
+      onClick={(e) => {
+        e.preventDefault();
+        onNavigate('/');
+      }}
+      className="inline-flex items-center gap-2 text-[26px] sm:text-[30px] font-extrabold tracking-[-0.065em] text-[#111111] hover:text-[#1959ee] transition-colors shrink-0"
+      style={{ fontFamily: "'Manrope Variable', sans-serif" }}
+    >
+      <svg width="36" height="30" viewBox="0 0 42 36" fill="none" aria-hidden="true">
+        <path
+          d="M4 29L15 8Q18 3 20 9L23 17M16 29L28 7Q31 2 33 9L39 29"
+          stroke="#1959ee"
+          strokeWidth="6.5"
+          strokeLinecap="round"
+        />
+      </svg>
+      <span>Movia</span>
+    </a>
+  );
+}
+
+export default function ItineraryPage({ onNavigate }: ItineraryPageProps) {
+  const initial = useMemo(() => readInitialFromUrl(), []);
+
+  // Empty fields by default unless URL query parameters are provided
+  const [fromPoint, setFromPoint] = useState<TripPlannerPoint | null>(initial.from);
+  const [toPoint, setToPoint] = useState<TripPlannerPoint | null>(initial.to);
+  const [fromText, setFromText] = useState(initial.from?.name || '');
+  const [toText, setToText] = useState(initial.to?.name || '');
+  const [dateStr, setDateStr] = useState(initial.date);
+  const [timeStr, setTimeStr] = useState(initial.time);
+  const [modeFilter, setModeFilter] = useState<TripModeFilter>('all');
+
+  const [activeField, setActiveField] = useState<'from' | 'to' | null>(null);
+  const [suggestions, setSuggestions] = useState<SearchChoice[]>([]);
+  const [searchBusy, setSearchBusy] = useState(false);
+  const [activeIdx, setActiveIdx] = useState(-1);
+
+  const [plan, setPlan] = useState<TripPlanResponse | null>(null);
+  const [loading, setLoading] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [choice, setChoice] = useState(initial.via);
+
+  const [minute, setMinute] = useState(0);
+  const [playing, setPlaying] = useState(false);
+  const [copied, setCopied] = useState(false);
+  const [manualLink, setManualLink] = useState('');
+  const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
+  const [focusCoord, setFocusCoord] = useState<{ lat: number; lon: number; ts: number } | null>(null);
+
+  const areaRef = useRef<HTMLDivElement>(null);
+  const detailRef = useRef<HTMLElement>(null);
+  const choicesRef = useRef<HTMLDivElement>(null);
+  const formRef = useRef<HTMLFormElement>(null);
+  const searchAbortRef = useRef<AbortController | null>(null);
+  const planAbortRef = useRef<AbortController | null>(null);
+
+  // Close autocomplete dropdown on outside click
+  useEffect(() => {
+    const onDown = (e: PointerEvent) => {
+      if (formRef.current && !formRef.current.contains(e.target as Node)) {
+        setActiveField(null);
+      }
+    };
+    window.addEventListener('pointerdown', onDown);
+    return () => window.removeEventListener('pointerdown', onDown);
+  }, []);
+
+  // Live autocomplete via /api/search
+  useEffect(() => {
+    if (!activeField) return;
+    const raw = (activeField === 'from' ? fromText : toText).trim();
+    if (raw.length < 2) {
+      setSuggestions([]);
+      setSearchBusy(false);
+      return;
+    }
+
+    setSearchBusy(true);
+    const timer = window.setTimeout(() => {
+      searchAbortRef.current?.abort();
+      const ac = new AbortController();
+      searchAbortRef.current = ac;
+      fetch(`${API_HTTP_BASE}/api/search?q=${encodeURIComponent(raw)}&limit=8`, {
+        signal: ac.signal,
+      })
+        .then((r) => (r.ok ? (r.json() as Promise<UnifiedSearchResponse>) : Promise.reject()))
+        .then((json) => {
+          const items: SearchChoice[] = [];
+          for (const st of (json.stops || []).slice(0, 4)) {
+            items.push({
+              id: `stop-${st.feedId}-${st.stopId}`,
+              name: st.stopName,
+              subtitle: st.desc || 'Fermata / Stazione',
+              lat: st.lat,
+              lon: st.lon,
+              kind: 'stop',
+            });
+          }
+          for (const ap of (json.airports || []).slice(0, 2)) {
+            items.push({
+              id: `air-${ap.iata || ap.icao}`,
+              name: ap.name,
+              subtitle: `Aeroporto (${ap.iata || ap.icao})`,
+              lat: ap.lat,
+              lon: ap.lon,
+              kind: 'airport',
+            });
+          }
+          for (const pl of (json.places || []).slice(0, 6)) {
+            items.push({
+              id: `place-${pl.id}`,
+              name: pl.name,
+              subtitle: pl.subtitle,
+              lat: pl.lat,
+              lon: pl.lon,
+              kind: 'place',
+            });
+          }
+          setSuggestions(items);
+          setActiveIdx(-1);
+        })
+        .catch(() => {
+          if (!ac.signal.aborted) setSuggestions([]);
+        })
+        .finally(() => {
+          if (!ac.signal.aborted) setSearchBusy(false);
+        });
+    }, 250);
+
+    return () => window.clearTimeout(timer);
+  }, [activeField, fromText, toText]);
+
+  const runPlan = useCallback(
+    async (
+      f: TripPlannerPoint,
+      t: TripPlannerPoint,
+      dStr: string,
+      tStr: string,
+      mode: TripModeFilter,
+      keepChoiceIdx?: number,
+    ) => {
+      planAbortRef.current?.abort();
+      const ac = new AbortController();
+      planAbortRef.current = ac;
+
+      setLoading(true);
+      setError(null);
+      setPlaying(false);
+      setMinute(0);
+
+      const [yy, mm, dd] = dStr.split('-').map(Number);
+      const [hh, min] = tStr.split(':').map(Number);
+      const targetMs = new Date(yy, mm - 1, dd, hh, min, 0, 0).getTime();
+
+      const sp = new URLSearchParams({
+        fromLat: String(f.lat),
+        fromLon: String(f.lon),
+        toLat: String(t.lat),
+        toLon: String(t.lon),
+        mode,
+      });
+      if (f.name) sp.set('fromName', f.name);
+      if (t.name) sp.set('toName', t.name);
+      if (Number.isFinite(targetMs)) sp.set('departureMs', String(targetMs));
+
+      try {
+        const res = await fetch(`${API_HTTP_BASE}/api/plan?${sp.toString()}`, {
+          signal: ac.signal,
+        });
+        if (!res.ok) {
+          const body = await res.json().catch(() => null);
+          throw new Error(body?.error || `Errore calcolo percorso (${res.status})`);
+        }
+        const data = (await res.json()) as TripPlanResponse;
+        setPlan(data);
+        const nextIdx =
+          typeof keepChoiceIdx === 'number' && keepChoiceIdx < data.options.length
+            ? keepChoiceIdx
+            : 0;
+        setChoice(nextIdx);
+      } catch (err) {
+        if ((err as Error)?.name === 'AbortError') return;
+        setError(err instanceof Error ? err.message : 'Impossibile calcolare gli itinerari.');
+      } finally {
+        if (!ac.signal.aborted) setLoading(false);
+      }
+    },
+    [],
+  );
+
+  // Auto-run only if URL explicitly passed origin & destination
+  useEffect(() => {
+    if (initial.from && initial.to) {
+      void runPlan(initial.from, initial.to, initial.date, initial.time, 'all', initial.via);
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  const options = useMemo(() => normalizeTripOptions(plan?.options || []), [plan?.options]);
+  const safeChoice = Math.min(choice, Math.max(0, options.length - 1));
+  const selected = options[safeChoice] ?? null;
+
+  const totalMin = selected?.totalMinutes || 1;
+  const currentLeg =
+    selected?.legs.find((l) => l.end > minute) ??
+    selected?.legs[selected.legs.length - 1] ??
+    null;
+  const waiting = currentLeg ? minute < currentLeg.start : false;
+  const done = selected ? minute >= totalMin : false;
+  const nextLeg =
+    selected && currentLeg ? selected.legs[selected.legs.indexOf(currentLeg) + 1] : undefined;
+  const elapsed = Math.floor(minute);
+
+  const advice = useMemo(() => {
+    if (!selected || !currentLeg) return '';
+    return buildDynamicAdvice({
+      option: selected,
+      currentLeg,
+      nextLeg,
+      waiting,
+      done,
+      elapsedMin: elapsed,
+    });
+  }, [selected, currentLeg, nextLeg, waiting, done, elapsed]);
+
+  // Animate proportional segment bars with GSAP when options load
+  useLayoutEffect(() => {
+    if (!areaRef.current || options.length === 0) return;
+    const media = gsap.matchMedia();
+    media.add('(prefers-reduced-motion: no-preference)', () => {
+      gsap.from(areaRef.current!.querySelectorAll('.segment'), {
+        scaleX: 0,
+        transformOrigin: 'left',
+        stagger: 0.04,
+        duration: 0.36,
+        ease: 'power2.out',
+      });
+    });
+    return () => media.revert();
+  }, [options]);
+
+  // GSAP playback animation
+  useLayoutEffect(() => {
+    if (!playing || !selected) return;
+    const startVal = minute >= totalMin ? 0 : minute;
+    const target = { value: startVal };
+    const anim = gsap.to(target, {
+      value: totalMin,
+      ease: 'none',
+      duration: Math.max(4, (18 * (totalMin - startVal)) / totalMin),
+      onUpdate() {
+        setMinute(target.value);
+      },
+      onComplete: () => setPlaying(false),
+    });
+    return () => {
+      anim.kill();
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [playing, totalMin]);
+
+  // Keep mobile carousel scrolled to selected option
+  useLayoutEffect(() => {
+    const list = choicesRef.current;
+    if (!list) return;
+    const btn = list.children[safeChoice] as HTMLElement | undefined;
+    if (btn && window.innerWidth < 800) {
+      list.scrollTo({ left: btn.offsetLeft - 16, behavior: 'smooth' });
+    }
+  }, [safeChoice]);
+
+  const jump = (t: number) => {
+    setPlaying(false);
+    setMinute(Math.max(0, Math.min(totalMin, t)));
+  };
+
+  const showStep = (t: number) => {
+    jump(t);
+    detailRef.current?.scrollIntoView({ block: 'start', behavior: 'smooth' });
+  };
+
+  const chooseOption = (idx: number) => {
+    setChoice(idx);
+    setPlaying(false);
+    setMinute(0);
+    setCopied(false);
+    setManualLink('');
+  };
+
+  const pickSuggestion = (field: 'from' | 'to', item: SearchChoice) => {
+    const pt: TripPlannerPoint = { name: item.name, lat: item.lat, lon: item.lon };
+    if (field === 'from') {
+      setFromPoint(pt);
+      setFromText(item.name);
+    } else {
+      setToPoint(pt);
+      setToText(item.name);
+    }
+    setActiveField(null);
+    setSuggestions([]);
+  };
+
+  const handleGeolocate = () => {
+    if (!navigator.geolocation) return;
+    navigator.geolocation.getCurrentPosition(
+      (pos) => {
+        const pt: TripPlannerPoint = {
+          name: 'La mia posizione',
+          lat: pos.coords.latitude,
+          lon: pos.coords.longitude,
+        };
+        setFromPoint(pt);
+        setFromText('La mia posizione');
+        setActiveField(null);
+      },
+      () => {},
+      { enableHighAccuracy: true, timeout: 8000 },
+    );
+  };
+
+  const handleSwap = () => {
+    const pf = fromPoint;
+    const pt = toPoint;
+    const tf = fromText;
+    const tt = toText;
+    setFromPoint(pt);
+    setToPoint(pf);
+    setFromText(tt);
+    setToText(tf);
+  };
+
+  const handleShare = async () => {
+    if (!fromPoint || !toPoint) return;
+    const sp = new URLSearchParams({
+      daLat: fromPoint.lat.toFixed(5),
+      daLon: fromPoint.lon.toFixed(5),
+      daNome: fromPoint.name || '',
+      aLat: toPoint.lat.toFixed(5),
+      aLon: toPoint.lon.toFixed(5),
+      aNome: toPoint.name || '',
+      data: dateStr,
+      ora: timeStr,
+      via: String(safeChoice),
+    });
+    const shareUrl = `${window.location.origin}/itinerario?${sp.toString()}`;
+    try {
+      await navigator.clipboard.writeText(shareUrl);
+      setCopied(true);
+      window.setTimeout(() => setCopied(false), 2400);
+    } catch {
+      setManualLink(shareUrl);
+    }
+  };
+
+  const handleSubmit = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!fromPoint || !toPoint) {
+      setError('Seleziona partenza e destinazione dai suggerimenti per calcolare l’itinerario.');
+      return;
+    }
+    const sp = new URLSearchParams({
+      daLat: fromPoint.lat.toFixed(5),
+      daLon: fromPoint.lon.toFixed(5),
+      daNome: fromPoint.name || '',
+      aLat: toPoint.lat.toFixed(5),
+      aLon: toPoint.lon.toFixed(5),
+      aNome: toPoint.name || '',
+      data: dateStr,
+      ora: timeStr,
+    });
+    window.history.replaceState({}, '', `/itinerario?${sp.toString()}`);
+    void runPlan(fromPoint, toPoint, dateStr, timeStr, modeFilter);
+    if (window.innerWidth < 800) {
+      window.setTimeout(() => areaRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' }), 150);
+    }
+  };
+
+  const handleQuickRoute = (qr: (typeof QUICK_ROUTES)[number]) => {
+    setFromPoint(qr.from);
+    setToPoint(qr.to);
+    setFromText(qr.from.name || '');
+    setToText(qr.to.name || '');
+    void runPlan(qr.from, qr.to, dateStr, timeStr, 'all');
+  };
+
+  const availableModes = plan?.availableModes;
+
+  return (
+    <div className="movia-itin-root">
+      {/* Shared page-based navbar */}
+      <header className="sticky top-0 z-30 border-b border-[#e8e8e8] bg-white">
+        <div className="mx-auto flex h-[70px] sm:h-[84px] w-[min(91%,1410px)] items-center justify-between gap-4">
+          <MoviaLogo onNavigate={onNavigate} />
+
+          <nav
+            aria-label="Navigazione principale"
+            className="hidden md:flex items-center gap-10 text-[15px] font-medium text-[#222222]"
+          >
+            <a
+              href="/"
+              onClick={(e) => {
+                e.preventDefault();
+                onNavigate('/');
+              }}
+              className="py-2 hover:text-[#1959ee] transition-colors"
+            >
+              Home
+            </a>
+            <a
+              href="/itinerario"
+              aria-current="page"
+              onClick={(e) => {
+                e.preventDefault();
+              }}
+              className="py-2 font-semibold text-[#1959ee]"
+            >
+              Itinerari
+            </a>
+            <a
+              href="/stazione"
+              onClick={(e) => {
+                e.preventDefault();
+                onNavigate('/stazione');
+              }}
+              className="py-2 hover:text-[#1959ee] transition-colors"
+            >
+              Stazioni
+            </a>
+          </nav>
+
+          <div className="flex items-center gap-2.5">
+            <button
+              type="button"
+              onClick={() => onNavigate('/map')}
+              className="inline-flex min-h-[44px] items-center gap-2 rounded-[11px] bg-[#121212] px-5 py-2.5 text-[14px] font-semibold text-white hover:bg-[#1959ee] transition-colors cursor-pointer"
+            >
+              <span>Apri mappa</span>
+              <ArrowUpRight size={17} aria-hidden="true" />
+            </button>
+            <button
+              type="button"
+              className="inline-flex h-11 w-11 items-center justify-center rounded-[11px] border border-[#cfd4dc] text-[#111111] md:hidden cursor-pointer"
+              aria-label={mobileMenuOpen ? 'Chiudi menu' : 'Apri menu'}
+              aria-expanded={mobileMenuOpen}
+              onClick={() => setMobileMenuOpen((v) => !v)}
+            >
+              {mobileMenuOpen ? <X size={20} /> : <Menu size={20} />}
+            </button>
+          </div>
+        </div>
+
+        {mobileMenuOpen && (
+          <nav aria-label="Menu mobile" className="border-t border-[#e8e8e8] bg-white px-[4.5%] py-4 md:hidden">
+            <ul className="flex flex-col gap-1 text-[16px] font-medium">
+              <li>
+                <a
+                  href="/"
+                  onClick={(e) => {
+                    e.preventDefault();
+                    setMobileMenuOpen(false);
+                    onNavigate('/');
+                  }}
+                  className="block py-2.5 text-[#111111]"
+                >
+                  Home
+                </a>
+              </li>
+              <li>
+                <a
+                  href="/itinerario"
+                  aria-current="page"
+                  onClick={(e) => {
+                    e.preventDefault();
+                    setMobileMenuOpen(false);
+                  }}
+                  className="block py-2.5 font-semibold text-[#1959ee]"
+                >
+                  Itinerari
+                </a>
+              </li>
+              <li>
+                <a
+                  href="/stazione"
+                  onClick={(e) => {
+                    e.preventDefault();
+                    setMobileMenuOpen(false);
+                    onNavigate('/stazione');
+                  }}
+                  className="block py-2.5 text-[#111111]"
+                >
+                  Stazioni
+                </a>
+              </li>
+            </ul>
+          </nav>
+        )}
+      </header>
+
+      <main className="trip-page wrap">
+        <div className="trip-title">
+          <h1>
+            Il tuo{' '}
+            <em>
+              itinerario.
+              <svg viewBox="0 0 310 16" aria-hidden="true">
+                <path
+                  d="M4 13 Q110 -2 305 8 Q238 8 195 13"
+                  stroke="currentColor"
+                  fill="none"
+                  strokeWidth="4.5"
+                  strokeLinecap="round"
+                />
+              </svg>
+            </em>
+          </h1>
+
+          {fromPoint && toPoint && (
+            <button type="button" className="share" onClick={handleShare}>
+              {copied ? <Check size={17} /> : <Copy size={17} />}
+              <span>{copied ? 'Link copiato' : 'Copia link'}</span>
+            </button>
+          )}
+        </div>
+
+        {manualLink && (
+          <input
+            className="manual-link"
+            aria-label="Link da copiare"
+            readOnly
+            onFocus={(e) => e.target.select()}
+            value={manualLink}
+          />
+        )}
+
+        {/* Search Form (starts empty) */}
+        <form className="trip-form" onSubmit={handleSubmit} ref={formRef}>
+          {/* FROM */}
+          <div className="trip-field from-field">
+            <CircleDot size={20} className="trip-field-icon" aria-hidden="true" />
+            <label htmlFor="itin-from" className="trip-field-label">
+              Partenza
+            </label>
+            <input
+              id="itin-from"
+              type="text"
+              autoComplete="off"
+              placeholder="Cerca indirizzo, fermata o stazione"
+              value={fromText}
+              onFocus={() => setActiveField('from')}
+              onChange={(e) => {
+                setFromText(e.target.value);
+                setFromPoint(null);
+                setActiveField('from');
+              }}
+              onKeyDown={(e) => {
+                if (activeField !== 'from' || suggestions.length === 0) return;
+                if (e.key === 'ArrowDown') {
+                  e.preventDefault();
+                  setActiveIdx((i) => Math.min(suggestions.length - 1, i + 1));
+                } else if (e.key === 'ArrowUp') {
+                  e.preventDefault();
+                  setActiveIdx((i) => Math.max(0, i - 1));
+                } else if (e.key === 'Enter' && activeIdx >= 0) {
+                  e.preventDefault();
+                  pickSuggestion('from', suggestions[activeIdx]);
+                } else if (e.key === 'Escape') {
+                  setActiveField(null);
+                }
+              }}
+            />
+            <button
+              type="button"
+              className="trip-geo-btn"
+              title="Usa posizione attuale"
+              aria-label="Usa posizione attuale"
+              onClick={handleGeolocate}
+            >
+              <LocateFixed size={16} />
+            </button>
+
+            {activeField === 'from' && (searchBusy || suggestions.length > 0) && (
+              <div className="trip-dropdown" role="listbox">
+                {searchBusy && suggestions.length === 0 && (
+                  <div className="px-3 py-2.5 text-[13px] text-[#56585e]">Ricerca in corso…</div>
+                )}
+                {suggestions.map((s, idx) => (
+                  <button
+                    key={s.id}
+                    type="button"
+                    role="option"
+                    aria-selected={idx === activeIdx}
+                    onMouseDown={(ev) => ev.preventDefault()}
+                    onClick={() => pickSuggestion('from', s)}
+                  >
+                    <MapPin size={15} className="shrink-0 text-[#1959ee]" />
+                    <span className="min-w-0">
+                      <span className="block truncate text-[14px] font-semibold">{s.name}</span>
+                      {s.subtitle && (
+                        <span className="block truncate text-[12px] text-[#56585e]">{s.subtitle}</span>
+                      )}
+                    </span>
+                  </button>
+                ))}
+              </div>
+            )}
+          </div>
+
+          {/* TO */}
+          <div className="trip-field to-field">
+            <MapPin size={20} className="trip-field-icon" aria-hidden="true" />
+            <label htmlFor="itin-to" className="trip-field-label">
+              Destinazione
+            </label>
+            <input
+              id="itin-to"
+              type="text"
+              autoComplete="off"
+              placeholder="Dove vuoi andare?"
+              value={toText}
+              onFocus={() => setActiveField('to')}
+              onChange={(e) => {
+                setToText(e.target.value);
+                setToPoint(null);
+                setActiveField('to');
+              }}
+              onKeyDown={(e) => {
+                if (activeField !== 'to' || suggestions.length === 0) return;
+                if (e.key === 'ArrowDown') {
+                  e.preventDefault();
+                  setActiveIdx((i) => Math.min(suggestions.length - 1, i + 1));
+                } else if (e.key === 'ArrowUp') {
+                  e.preventDefault();
+                  setActiveIdx((i) => Math.max(0, i - 1));
+                } else if (e.key === 'Enter' && activeIdx >= 0) {
+                  e.preventDefault();
+                  pickSuggestion('to', suggestions[activeIdx]);
+                } else if (e.key === 'Escape') {
+                  setActiveField(null);
+                }
+              }}
+            />
+
+            {activeField === 'to' && (searchBusy || suggestions.length > 0) && (
+              <div className="trip-dropdown" role="listbox">
+                {searchBusy && suggestions.length === 0 && (
+                  <div className="px-3 py-2.5 text-[13px] text-[#56585e]">Ricerca in corso…</div>
+                )}
+                {suggestions.map((s, idx) => (
+                  <button
+                    key={s.id}
+                    type="button"
+                    role="option"
+                    aria-selected={idx === activeIdx}
+                    onMouseDown={(ev) => ev.preventDefault()}
+                    onClick={() => pickSuggestion('to', s)}
+                  >
+                    <MapPin size={15} className="shrink-0 text-[#ec573c]" />
+                    <span className="min-w-0">
+                      <span className="block truncate text-[14px] font-semibold">{s.name}</span>
+                      {s.subtitle && (
+                        <span className="block truncate text-[12px] text-[#56585e]">{s.subtitle}</span>
+                      )}
+                    </span>
+                  </button>
+                ))}
+              </div>
+            )}
+          </div>
+
+          {/* Swap button */}
+          <button
+            className="reverse"
+            type="button"
+            aria-label="Inverti partenza e destinazione"
+            onClick={handleSwap}
+          >
+            <ArrowLeftRight size={16} />
+          </button>
+
+          {/* Date */}
+          <div className="trip-field">
+            <Clock3 size={18} className="trip-field-icon" aria-hidden="true" />
+            <label htmlFor="itin-date" className="trip-field-label">
+              Data
+            </label>
+            <input
+              id="itin-date"
+              type="date"
+              value={dateStr}
+              onChange={(e) => setDateStr(e.target.value)}
+            />
+          </div>
+
+          {/* Time */}
+          <div className="trip-field">
+            <label htmlFor="itin-time" className="trip-field-label">
+              Parti alle
+            </label>
+            <input
+              id="itin-time"
+              type="time"
+              required
+              value={timeStr}
+              onChange={(e) => setTimeStr(e.target.value)}
+            />
+          </div>
+
+          <button className="primary" type="submit" disabled={loading || !fromPoint || !toPoint}>
+            {loading ? <RefreshCw size={17} className="animate-spin" /> : null}
+            <span>{loading ? 'Cerco…' : 'Cerca'}</span>
+            {!loading && <ArrowRight size={18} />}
+          </button>
+        </form>
+
+        {/* Mode filter strip */}
+        {plan && (
+          <div className="mode-strip" role="group" aria-label="Filtra modalità di trasporto">
+            {MODE_FILTERS.map((mf) => {
+              const info = availableModes?.find((m) => m.id === mf.id);
+              const count = info?.count;
+              return (
+                <button
+                  key={mf.id}
+                  type="button"
+                  className="mode-chip"
+                  aria-pressed={modeFilter === mf.id}
+                  onClick={() => {
+                    setModeFilter(mf.id);
+                    if (fromPoint && toPoint) {
+                      void runPlan(fromPoint, toPoint, dateStr, timeStr, mf.id);
+                    }
+                  }}
+                >
+                  {mf.label}
+                  {typeof count === 'number' && <span>{count}</span>}
+                </button>
+              );
+            })}
+          </div>
+        )}
+
+        {error && (
+          <div
+            role="alert"
+            className="mb-6 rounded-[14px] border border-[#fecaca] bg-[#fef2f2] px-4 py-3 text-[14px] font-semibold text-[#b91c1c]"
+          >
+            {error}
+          </div>
+        )}
+
+        {/* Empty State */}
+        {!plan && !loading && (
+          <section className="itin-empty">
+            <h2>Dove vuoi andare?</h2>
+            <p>
+              Inserisci partenza e destinazione per confrontare treni alta velocità, regionali,
+              metro, bus, auto, bici e percorsi a piedi con consigli dinamici e mappa degli
+              ingressi stazione.
+            </p>
+            <div className="quick-routes">
+              {QUICK_ROUTES.map((qr) => (
+                <button
+                  key={qr.label}
+                  type="button"
+                  className="quick-route-btn"
+                  onClick={() => handleQuickRoute(qr)}
+                >
+                  <span>{qr.label}</span>
+                  <ArrowRight size={14} />
+                </button>
+              ))}
+            </div>
+          </section>
+        )}
+
+        {/* Loading skeleton */}
+        {loading && !plan && (
+          <div className="py-12 text-center text-[15px] font-semibold text-[#56585e]">
+            Calcolo dei migliori percorsi in corso…
+          </div>
+        )}
+
+        {/* Main Figma-style split layout */}
+        {plan && options.length === 0 && !loading && (
+          <section className="itin-empty">
+            <h2>Nessuna opzione trovata per questo filtro</h2>
+            <p>Prova a selezionare “Tutti” oppure cambia l’orario di partenza.</p>
+          </section>
+        )}
+
+        {options.length > 0 && selected && (
+          <div className="trip-layout" ref={areaRef}>
+            {/* Left column: Alternatives */}
+            <aside className="alternatives">
+              <h2>
+                {options.length} {options.length === 1 ? 'percorso' : 'percorsi'}
+              </h2>
+              <small>Orari, ritardi live e costi indicativi</small>
+
+              <div className="trip-options" ref={choicesRef}>
+                {options.map((opt, i) => (
+                  <button
+                    key={opt.id}
+                    type="button"
+                    aria-pressed={safeChoice === i}
+                    onClick={() => chooseOption(i)}
+                  >
+                    <div className="flex items-center justify-between gap-2">
+                      <strong>{opt.label}</strong>
+                      {opt.priceEur !== undefined && (
+                        <b>
+                          {opt.priceEur === 0 ? 'Gratis' : `~${opt.priceEur.toFixed(opt.priceEur >= 10 ? 0 : 1)} €`}
+                        </b>
+                      )}
+                    </div>
+                    <div className="time-row">
+                      {formatClockFromMs(opt.departureMs)} <ArrowRight size={15} />{' '}
+                      {formatClockFromMs(opt.arrivalMs)}{' '}
+                      <span>{formatDurationMin(opt.totalMinutes)}</span>
+                    </div>
+                    <div className="segments">
+                      {opt.legs.map((leg, j) => {
+                        const Icon = getModeIcon(leg.visualMode);
+                        return (
+                          <div
+                            className="segment"
+                            key={j}
+                            style={{
+                              background: MODE_META[leg.visualMode].color,
+                              flexGrow: leg.minutes,
+                            }}
+                          >
+                            <Icon size={15} />
+                            {leg.minutes / opt.totalMinutes > 0.28 &&
+                              (leg.code || MODE_META[leg.visualMode].name)}
+                          </div>
+                        );
+                      })}
+                    </div>
+                    <div className="flex justify-between gap-2">
+                      <small>
+                        {opt.transfers === 0
+                          ? 'Diretto'
+                          : opt.transfers === 1
+                            ? '1 cambio'
+                            : `${opt.transfers} cambi`}
+                      </small>
+                      {opt.comparisonHint && <small>{opt.comparisonHint}</small>}
+                    </div>
+                  </button>
+                ))}
+              </div>
+            </aside>
+
+            {/* Right column: Detail, Map, Scrub, Tips & Timeline */}
+            <section className="trip-detail" key={selected.id} ref={detailRef}>
+              <div className="trip-heading flex-wrap">
+                <div className="min-w-0">
+                  <h2>
+                    {plan?.from.name || fromText} <em className="not-italic text-[#1959ee]">→</em> {plan?.to.name || toText}
+                  </h2>
+                  <small>
+                    {formatDurationMin(selected.totalMinutes)} · Arrivo alle{' '}
+                    {formatClockFromMs(selected.arrivalMs)}
+                    {selected.priceEur !== undefined
+                      ? ` · ${selected.priceEur === 0 ? 'Gratis' : `~${selected.priceEur.toFixed(1)} €`}`
+                      : ''}
+                    {selected.co2Grams !== undefined && selected.co2Grams > 0
+                      ? ` · ${(selected.co2Grams / 1000).toFixed(1)} kg CO₂`
+                      : ''}
+                  </small>
+                </div>
+
+                {fromPoint && toPoint && (
+                  <button
+                    type="button"
+                    onClick={() => onNavigate(buildMapUrl({ from: fromPoint, to: toPoint }))}
+                    className="inline-flex min-h-[40px] items-center gap-1.5 rounded-[11px] border border-[#d6dae2] bg-white px-3.5 text-[13px] font-semibold text-[#111111] hover:border-[#1959ee] hover:text-[#1959ee] transition-colors cursor-pointer"
+                  >
+                    <span>Apri su mappa live</span>
+                    <ArrowUpRight size={15} />
+                  </button>
+                )}
+              </div>
+
+              <Suspense fallback={<div className="route-map" />}>
+                <ItineraryRouteMap
+                  option={selected}
+                  minute={minute}
+                  playing={playing}
+                  onJump={jump}
+                  focusCoord={focusCoord}
+                />
+              </Suspense>
+
+              {/* Playback Scrub Bar */}
+              <div className="scrub">
+                <button
+                  type="button"
+                  aria-label={playing ? 'Pausa' : done ? 'Rivedi viaggio' : 'Riproduci viaggio'}
+                  onClick={() => {
+                    if (done) setMinute(0);
+                    setPlaying((p) => !p);
+                  }}
+                >
+                  {playing ? <Pause /> : done ? <RotateCcw /> : <Play />}
+                </button>
+                <div className="scale">
+                  <div className="travel-rule">
+                    {selected.legs.map((leg, i) => (
+                      <i
+                        key={i}
+                        style={{
+                          left: `${(100 * leg.start) / totalMin}%`,
+                          width: `${(100 * (leg.end - leg.start)) / totalMin}%`,
+                          background: MODE_META[leg.visualMode].color,
+                        }}
+                      />
+                    ))}
+                  </div>
+                  <input
+                    type="range"
+                    aria-label="Esplora il viaggio"
+                    aria-valuetext={formatClockOffset(selected.departureMs, elapsed)}
+                    min={0}
+                    max={totalMin}
+                    value={elapsed}
+                    onChange={(e) => jump(Number(e.target.value))}
+                  />
+                  <div className="flex justify-between">
+                    <small>{formatClockFromMs(selected.departureMs)}</small>
+                    <small>{formatClockFromMs(selected.arrivalMs)}</small>
+                  </div>
+                </div>
+              </div>
+
+              <div className="travel-status">
+                {done && currentLeg
+                  ? `Sei arrivato a ${currentLeg.toName}.`
+                  : waiting && currentLeg
+                    ? `A ${currentLeg.fromName}: ${Math.max(0, Math.round(currentLeg.start - elapsed))} min per il cambio.`
+                    : currentLeg
+                      ? `Verso ${currentLeg.toName} · ${formatDurationMin(Math.max(0, currentLeg.end - elapsed))} all’arrivo`
+                      : ''}
+              </div>
+
+              {/* Dynamic contextual advice */}
+              {advice && (
+                <aside className="trip-tip">
+                  <Lightbulb size={20} />
+                  <span>{advice}</span>
+                </aside>
+              )}
+
+              {/* Step-by-step timeline */}
+              <ol className="trip-steps">
+                {selected.legs.map((leg, i) => {
+                  const Icon = getModeIcon(leg.visualMode);
+                  const isDelayed = leg.delaySec >= 120 || leg.liveStatus === 'cancelled';
+                  const isTight = leg.wait > 0 && leg.wait <= 5;
+                  const entryPoint = selected.entrancePoints.find(
+                    (ep) =>
+                      ep.kind === 'entry' &&
+                      Math.abs(ep.lat - leg.fromLat) < 0.0005 &&
+                      Math.abs(ep.lon - leg.fromLon) < 0.0005,
+                  );
+
+                  return (
+                    <li
+                      key={`${selected.id}-leg-${i}`}
+                      aria-current={!done && currentLeg === leg ? 'step' : undefined}
+                    >
+                      {leg.wait > 0 && (
+                        <button
+                          type="button"
+                          className={`wait ${isTight ? 'tight' : ''}`}
+                          onClick={() => showStep(leg.start - leg.wait)}
+                        >
+                          <Footprints size={15} />
+                          {formatClockOffset(selected.departureMs, leg.start - leg.wait)} ·{' '}
+                          {leg.wait} min {isTight ? '(cambio stretto)' : 'per il cambio'}
+                        </button>
+                      )}
+
+                      <button
+                        type="button"
+                        className="leg-button"
+                        onClick={() => showStep(leg.start)}
+                      >
+                        <time>{formatClockFromMs(leg.departureMs)}</time>
+                        <span style={{ background: MODE_META[leg.visualMode].color }}>
+                          <Icon size={18} />
+                        </span>
+                        <b>{leg.fromName}</b>
+                        <ChevronRight size={17} />
+                      </button>
+
+                      <div className="leg-copy">
+                        <div className="leg-rich-head">
+                          <span
+                            className="leg-code-pill"
+                            style={{ background: MODE_META[leg.visualMode].color }}
+                          >
+                            {leg.code}
+                          </span>
+                          <span className="leg-op-dir">
+                            {leg.operator && (
+                              <>
+                                <b className="text-[#111111] font-semibold">{leg.operator}</b> ·{' '}
+                              </>
+                            )}
+                            verso {leg.terminus}
+                          </span>
+                          <span className={`leg-live-pill ${isDelayed ? 'delayed' : ''}`}>
+                            <i /> {leg.status}
+                          </span>
+                        </div>
+
+                        <div className="leg-rich-meta">
+                          <span>
+                            {leg.platform ? `${leg.platform} · ` : ''}
+                            {formatDurationMin(leg.minutes)}
+                            {leg.distanceMeters > 0 ? ` · ${formatDistance(leg.distanceMeters)}` : ''}
+                          </span>
+                          {entryPoint && (
+                            <button
+                              type="button"
+                              className="entrance-jump-btn"
+                              onClick={() => {
+                                setFocusCoord({
+                                  lat: entryPoint.lat,
+                                  lon: entryPoint.lon,
+                                  ts: Date.now(),
+                                });
+                                detailRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+                              }}
+                            >
+                              <DoorOpen size={13} />
+                              <span>Vedi ingresso sulla mappa</span>
+                            </button>
+                          )}
+                        </div>
+
+                        <p>{leg.tip}</p>
+
+                        {leg.via.length > 0 && (
+                          <details className="leg-via-details">
+                            <summary>
+                              {leg.via.length}{' '}
+                              {leg.via.length === 1 ? 'fermata intermedia' : 'fermate intermedie'}
+                              <ChevronDown size={14} />
+                            </summary>
+                            <ul>
+                              {leg.via.map((v, vIdx) => (
+                                <li key={`${v.name}-${vIdx}`}>{v.name}</li>
+                              ))}
+                            </ul>
+                          </details>
+                        )}
+
+                        {leg.via.length === 0 && leg.steps.length > 0 && (
+                          <details className="leg-via-details">
+                            <summary>
+                              Indicazioni ({leg.steps.length})
+                              <ChevronDown size={14} />
+                            </summary>
+                            <ul>
+                              {leg.steps.map((st, sIdx) => (
+                                <li key={sIdx}>
+                                  {st.instruction}{' '}
+                                  {st.distanceMeters > 0 && (
+                                    <span className="text-[#56585e]">({formatDistance(st.distanceMeters)})</span>
+                                  )}
+                                </li>
+                              ))}
+                            </ul>
+                          </details>
+                        )}
+                      </div>
+                    </li>
+                  );
+                })}
+
+                <li aria-current={done ? 'step' : undefined}>
+                  <button type="button" className="leg-button" onClick={() => showStep(totalMin)}>
+                    <time>{formatClockFromMs(selected.arrivalMs)}</time>
+                    <span>
+                      <MapPin size={18} />
+                    </span>
+                    <b>{plan?.to.name || toText}</b>
+                  </button>
+                </li>
+              </ol>
+            </section>
+          </div>
+        )}
+      </main>
+    </div>
+  );
+}

@@ -247,9 +247,26 @@ export function MoviaLanding({ onNavigate }: { onNavigate: (to: string) => void 
         <div className="wrap flex justify-between items-center">
           <Logo />
           <nav className={menu ? 'show' : ''} onClick={() => setMenu(false)}>
-            <a href="#funzioni">Funzionalità</a>
-            <a href="#come">Come funziona</a>
-            <a href="#viaggio">Itinerari</a>
+            <a
+              href="/"
+              onClick={(e) => {
+                e.preventDefault();
+                setMenu(false);
+                onNavigate('/');
+              }}
+            >
+              Home
+            </a>
+            <a
+              href="/itinerario"
+              onClick={(e) => {
+                e.preventDefault();
+                setMenu(false);
+                onNavigate('/itinerario');
+              }}
+            >
+              Itinerari
+            </a>
             <a
               href="/stazione"
               onClick={(e) => {
@@ -260,7 +277,6 @@ export function MoviaLanding({ onNavigate }: { onNavigate: (to: string) => void 
             >
               Stazioni
             </a>
-            <a href="#faq">FAQ</a>
           </nav>
           <button className="small-btn" onClick={openMap}>
             Apri mappa <ArrowUpRight size={18} />

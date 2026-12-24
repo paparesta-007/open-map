@@ -1,0 +1,476 @@
+import type { TripLeg, TripOption } from '../../types';
+
+export type ItineraryVisualMode =
+  | 'express'
+  | 'intercity'
+  | 'regional'
+  | 'metro'
+  | 'tram'
+  | 'bus'
+  | 'ferry'
+  | 'car'
+  | 'bike'
+  | 'walk';
+
+export const MODE_META: Record<ItineraryVisualMode, { name: string; color: string }> = {
+  express: { name: 'Alta Velocità', color: '#c52840' },
+  intercity: { name: 'Intercity', color: '#1d4ed8' },
+  regional: { name: 'Regionale', color: '#008065' },
+  metro: { name: 'Metro', color: '#1959ee' },
+  tram: { name: 'Tram', color: '#d97706' },
+  bus: { name: 'Bus / Pullman', color: '#754ccf' },
+  ferry: { name: 'Nave / Traghetto', color: '#0284c7' },
+  car: { name: 'Auto', color: '#334155' },
+  bike: { name: 'Bici / Sharing', color: '#16a34a' },
+  walk: { name: 'A piedi', color: '#64748b' },
+};
+
+export interface EntrancePoint {
+  id: string;
+  lat: number;
+  lon: number;
+  name: string;
+  kind: 'entry' | 'exit';
+  mode: ItineraryVisualMode;
+  platform?: string;
+}
+
+export interface NormalizedLeg {
+  index: number;
+  visualMode: ItineraryVisualMode;
+  rawMode: TripLeg['mode'];
+  fromName: string;
+  toName: string;
+  fromLat: number;
+  fromLon: number;
+  toLat: number;
+  toLon: number;
+  /** Relative start minute from option departure */
+  start: number;
+  /** Relative end minute from option departure */
+  end: number;
+  /** Duration in minutes (minimum 1) */
+  minutes: number;
+  /** Waiting minutes right before boarding this leg */
+  wait: number;
+  distanceMeters: number;
+  departureMs: number;
+  arrivalMs: number;
+  code: string;
+  operator: string;
+  terminus: string;
+  platform: string;
+  status: string;
+  liveStatus?: TripLeg['liveTimingStatus'];
+  delaySec: number;
+  isLive: boolean;
+  stopCount?: number;
+  via: Array<{ name: string; lat?: number; lon?: number }>;
+  steps: Array<{ instruction: string; distanceMeters: number; durationSec: number }>;
+  shape: Array<[number, number]>;
+  tip: string;
+  vehicleId?: string;
+}
+
+export interface NormalizedOption {
+  id: string;
+  raw: TripOption;
+  label: string;
+  modeSummary: TripOption['modeSummary'];
+  priceEur?: number;
+  co2Grams?: number;
+  departureMs: number;
+  arrivalMs: number;
+  totalMinutes: number;
+  transfers: number;
+  hasLiveData: boolean;
+  legs: NormalizedLeg[];
+  entrancePoints: EntrancePoint[];
+  comparisonHint?: string;
+}
+
+export function formatClockFromMs(ms: number): string {
+  if (!Number.isFinite(ms) || ms <= 0) return '--:--';
+  const d = new Date(ms);
+  const hh = String(d.getHours()).padStart(2, '0');
+  const mm = String(d.getMinutes()).padStart(2, '0');
+  return `${hh}:${mm}`;
+}
+
+export function formatClockOffset(baseMs: number, offsetMin: number): string {
+  return formatClockFromMs(baseMs + Math.round(offsetMin) * 60_000);
+}
+
+export function formatDurationMin(totalMin: number): string {
+  const min = Math.max(0, Math.round(totalMin));
+  const h = Math.floor(min / 60);
+  const m = min % 60;
+  if (h === 0) return `${m} min`;
+  if (m === 0) return `${h} h`;
+  return `${h} h ${m} min`;
+}
+
+export function formatDistance(meters: number): string {
+  if (!Number.isFinite(meters) || meters <= 0) return '';
+  if (meters < 1000) return `${Math.round(meters)} m`;
+  return `${(meters / 1000).toFixed(meters >= 10_000 ? 0 : 1)} km`;
+}
+
+function classifyLegMode(leg: TripLeg): ItineraryVisualMode {
+  if (leg.mode === 'walk') return 'walk';
+  if (leg.mode === 'car') return 'car';
+  if (leg.mode === 'bike' || leg.mode === 'micromobility') return 'bike';
+  if (leg.vehicleType === 'ship') return 'ferry';
+
+  const lineUpper = (leg.line || '').toUpperCase();
+  const opUpper = (leg.operator || '').toUpperCase();
+
+  if (leg.vehicleType === 'metro' || /\bM[1-5]\b/.test(lineUpper) || /METRO/i.test(lineUpper)) {
+    return 'metro';
+  }
+  if (leg.vehicleType === 'tram' || /TRAM/i.test(lineUpper)) {
+    return 'tram';
+  }
+  if (leg.vehicleType === 'train') {
+    if (
+      /\b(FR|FA|FB|AV|TGV|ITALO|FRECCIAROSSA|FRECCIARGENTO|FRECCIABIANCA|OUIGO|LYRIA)\b/.test(
+        lineUpper,
+      ) ||
+      /ITALO|FRECCIAROSSA|NTV/.test(opUpper)
+    ) {
+      return 'express';
+    }
+    if (/\b(IC|ICN|EC|EN|INTERCITY|EUROCITY)\b/.test(lineUpper)) {
+      return 'intercity';
+    }
+    return 'regional';
+  }
+  return 'bus';
+}
+
+function isTransitVisualMode(mode: ItineraryVisualMode): boolean {
+  return (
+    mode === 'express' ||
+    mode === 'intercity' ||
+    mode === 'regional' ||
+    mode === 'metro' ||
+    mode === 'tram' ||
+    mode === 'bus' ||
+    mode === 'ferry'
+  );
+}
+
+function buildPlatformText(leg: TripLeg, mode: ItineraryVisualMode): string {
+  if (leg.confirmedPlatform) return `Bin. ${leg.confirmedPlatform} (confermato)`;
+  if (leg.platformLabel) return leg.platformLabel;
+  if (leg.scheduledPlatform) return `Bin. ${leg.scheduledPlatform} (previsto)`;
+  if (mode === 'metro') return 'Ingresso banchina metro';
+  if (mode === 'bus') return 'Fermata / stallo bus';
+  if (mode === 'tram') return 'Banchina tram';
+  if (mode === 'ferry') return 'Imbarco / molo';
+  return '';
+}
+
+function buildLiveStatusText(leg: TripLeg): string {
+  if (leg.liveTimingStatus === 'cancelled') return 'Cancellato';
+  const delayMin =
+    typeof leg.delaySec === 'number' && Number.isFinite(leg.delaySec)
+      ? Math.round(leg.delaySec / 60)
+      : 0;
+  if (delayMin >= 1) return `+${delayMin} min`;
+  if (delayMin <= -1) return `${delayMin} min anticipo`;
+  if (leg.isLive) return 'In orario';
+  return 'Programmato';
+}
+
+function buildLegTip(leg: TripLeg, mode: ItineraryVisualMode, option: TripOption): string {
+  if (leg.liveNote) return leg.liveNote;
+
+  const delayMin =
+    typeof leg.delaySec === 'number' && Number.isFinite(leg.delaySec)
+      ? Math.round(leg.delaySec / 60)
+      : 0;
+  const distStr = formatDistance(leg.distanceMeters);
+
+  if (mode === 'walk') {
+    return distStr
+      ? `Cammina per ${distStr} verso ${leg.toName}. Segui gli ingressi pedonali indicati sulla mappa.`
+      : `Raggiungi a piedi ${leg.toName}.`;
+  }
+  if (mode === 'bike') {
+    return distStr
+      ? `Pedala per ${distStr} fino a ${leg.toName}. Controlla piste ciclabili e rastrelliere in arrivo.`
+      : `Prosegui in bici verso ${leg.toName}.`;
+  }
+  if (mode === 'car') {
+    const fuel = option.fuelEstimate
+      ? ` Carburante stimato: ~${option.fuelEstimate.estimatedEur.toFixed(2)} € (${option.fuelEstimate.liters.toFixed(1)} L).`
+      : '';
+    const park = option.parkingSuggestions?.[0]
+      ? ` Parcheggio vicino: ${option.parkingSuggestions[0].name}.`
+      : '';
+    return `Guida verso ${leg.toName}${distStr ? ` (${distStr})` : ''}.${fuel}${park}`;
+  }
+
+  const delayHint =
+    delayMin >= 2 ? ` Attenzione: corsa segnalata con +${delayMin} min di ritardo.` : '';
+
+  if (mode === 'metro') {
+    return `Accedi dall'ingresso metro di ${leg.fromName} e prendi la direzione ${leg.headsign || leg.toName}. Scendi a ${leg.toName}.${delayHint}`;
+  }
+  if (mode === 'tram') {
+    return `Raggiungi la fermata tram ${leg.fromName} e sali sul mezzo diretto a ${leg.headsign || leg.toName}.${delayHint}`;
+  }
+  if (mode === 'bus') {
+    return `Controlla la destinazione "${leg.headsign || leg.toName}" sul display del pullman a ${leg.fromName}.${delayHint}`;
+  }
+  if (mode === 'ferry') {
+    return `Presentati al molo di imbarco a ${leg.fromName} con qualche minuto di anticipo.${delayHint}`;
+  }
+  const plat = leg.confirmedPlatform || leg.scheduledPlatform;
+  const platText = plat ? ` al binario ${plat}` : ' sul tabellone di stazione';
+  return `Verifica il numero ${leg.line || 'del treno'}${platText} a ${leg.fromName} e scendi a ${leg.toName}.${delayHint}`;
+}
+
+export function buildOptionLabel(opt: TripOption, index: number): string {
+  if (opt.recommendationLabel) return opt.recommendationLabel;
+  if (opt.modeSummary === 'car') return 'In auto';
+  if (opt.modeSummary === 'bike') return 'In bici';
+  if (opt.modeSummary === 'walk') return 'A piedi';
+  if (opt.modeSummary === 'micromobility') return 'Sharing';
+  if (opt.modeSummary === 'car_park') return 'Auto + Mezzi';
+  if (opt.tags.includes('fastest')) return 'Più veloce';
+  if (opt.tags.includes('cheapest')) return 'Più economico';
+  if (opt.tags.includes('greenest')) return 'Più sostenibile';
+  if (opt.tags.includes('direct')) return 'Diretto';
+  if (index === 0) return 'Consigliato';
+  return opt.title || `Opzione ${index + 1}`;
+}
+
+export function normalizeTripOptions(options: TripOption[]): NormalizedOption[] {
+  if (!options.length) return [];
+
+  const normalized: NormalizedOption[] = options.map((opt, optIdx) => {
+    const baseMs = Number.isFinite(opt.departureMs) && opt.departureMs > 0
+      ? opt.departureMs
+      : opt.legs[0]?.departureMs || Date.now();
+    const rawTotalMin = Math.max(1, Math.round((opt.totalDurationSec || 60) / 60));
+
+    let cursorMin = 0;
+    const legs: NormalizedLeg[] = opt.legs.map((leg, idx) => {
+      const visualMode = classifyLegMode(leg);
+      const legDurMin = Math.max(1, Math.round((leg.durationSec || 60) / 60));
+      let waitMin = 0;
+      let startMin = cursorMin;
+
+      if (idx > 0 && leg.departureMs && baseMs) {
+        const computedStart = Math.round((leg.departureMs - baseMs) / 60_000);
+        if (computedStart > cursorMin && computedStart - cursorMin <= 180) {
+          waitMin = computedStart - cursorMin;
+          startMin = computedStart;
+        }
+      }
+
+      const endMin = startMin + legDurMin;
+      cursorMin = endMin;
+
+      const legDepMs = leg.departureMs || baseMs + startMin * 60_000;
+      const legArrMs = leg.arrivalMs || baseMs + endMin * 60_000;
+
+      const shape: Array<[number, number]> =
+        Array.isArray(leg.shape) && leg.shape.length >= 2
+          ? leg.shape
+          : [
+              [leg.fromLat, leg.fromLon],
+              [leg.toLat, leg.toLon],
+            ];
+
+      const via = (leg.intermediateStops || []).map((s) => ({
+        name: s.name,
+        lat: s.lat,
+        lon: s.lon,
+      }));
+
+      const steps = (leg.steps || []).map((st) => ({
+        instruction: st.instruction,
+        distanceMeters: st.distanceMeters,
+        durationSec: st.durationSec,
+      }));
+
+      return {
+        index: idx,
+        visualMode,
+        rawMode: leg.mode,
+        fromName: leg.fromName,
+        toName: leg.toName,
+        fromLat: leg.fromLat,
+        fromLon: leg.fromLon,
+        toLat: leg.toLat,
+        toLon: leg.toLon,
+        start: startMin,
+        end: endMin,
+        minutes: legDurMin,
+        wait: waitMin,
+        distanceMeters: leg.distanceMeters || 0,
+        departureMs: legDepMs,
+        arrivalMs: legArrMs,
+        code: leg.line || MODE_META[visualMode].name,
+        operator: leg.operator || (isTransitVisualMode(visualMode) ? 'Trasporto pubblico' : ''),
+        terminus: leg.headsign || leg.toName,
+        platform: buildPlatformText(leg, visualMode),
+        status: buildLiveStatusText(leg),
+        liveStatus: leg.liveTimingStatus,
+        delaySec: typeof leg.delaySec === 'number' ? leg.delaySec : 0,
+        isLive: Boolean(leg.isLive),
+        stopCount: leg.stopCount,
+        via,
+        steps,
+        shape,
+        tip: buildLegTip(leg, visualMode, opt),
+        vehicleId: leg.vehicleId,
+      };
+    });
+
+    const totalMinutes = Math.max(rawTotalMin, cursorMin, 1);
+
+    // Derive station entrance / exit access markers for every walk <-> transit transition
+    const entrancePoints: EntrancePoint[] = [];
+    for (let i = 0; i < legs.length; i++) {
+      const leg = legs[i];
+      if (!isTransitVisualMode(leg.visualMode)) continue;
+
+      const prev = legs[i - 1];
+      const next = legs[i + 1];
+
+      if (!prev || prev.visualMode === 'walk' || prev.visualMode === 'bike' || prev.visualMode === 'car') {
+        entrancePoints.push({
+          id: `${opt.id}-entry-${i}`,
+          lat: leg.fromLat,
+          lon: leg.fromLon,
+          name: leg.fromName,
+          kind: 'entry',
+          mode: leg.visualMode,
+          platform: leg.platform || undefined,
+        });
+      }
+      if (!next || next.visualMode === 'walk' || next.visualMode === 'bike' || next.visualMode === 'car') {
+        entrancePoints.push({
+          id: `${opt.id}-exit-${i}`,
+          lat: leg.toLat,
+          lon: leg.toLon,
+          name: leg.toName,
+          kind: 'exit',
+          mode: leg.visualMode,
+          platform: leg.platform || undefined,
+        });
+      }
+    }
+
+    return {
+      id: opt.id || `opt-${optIdx}`,
+      raw: opt,
+      label: buildOptionLabel(opt, optIdx),
+      modeSummary: opt.modeSummary,
+      priceEur: typeof opt.estimatedCostEur === 'number' ? opt.estimatedCostEur : undefined,
+      co2Grams: typeof opt.co2Grams === 'number' ? opt.co2Grams : undefined,
+      departureMs: baseMs,
+      arrivalMs: opt.arrivalMs || baseMs + totalMinutes * 60_000,
+      totalMinutes,
+      transfers: opt.transfers ?? 0,
+      hasLiveData: Boolean(opt.hasLiveData || legs.some((l) => l.isLive)),
+      legs,
+      entrancePoints,
+    };
+  });
+
+  // Compute comparison hints (time/cost savings vs best reference)
+  const fastest = normalized.reduce((best, cur) =>
+    cur.totalMinutes < best.totalMinutes ? cur : best,
+  );
+  const priciest = normalized.reduce(
+    (max, cur) => ((cur.priceEur ?? 0) > (max.priceEur ?? 0) ? cur : max),
+    normalized[0],
+  );
+
+  for (const item of normalized) {
+    if (item === fastest && normalized.length > 1) {
+      const runnerUp = normalized
+        .filter((x) => x !== item)
+        .reduce((min, cur) => (cur.totalMinutes < min.totalMinutes ? cur : min));
+      const saved = runnerUp.totalMinutes - item.totalMinutes;
+      if (saved >= 2) {
+        item.comparisonHint = `${formatDurationMin(saved)} più veloce`;
+      }
+    } else if (
+      item.priceEur !== undefined &&
+      priciest.priceEur !== undefined &&
+      priciest.priceEur - item.priceEur >= 1
+    ) {
+      const savedEur = priciest.priceEur - item.priceEur;
+      item.comparisonHint = `Risparmi ~${savedEur.toFixed(savedEur >= 10 ? 0 : 1)} €`;
+    } else if (item.hasLiveData) {
+      item.comparisonHint = 'Dati live attivi';
+    }
+  }
+
+  return normalized;
+}
+
+export function buildDynamicAdvice(params: {
+  option: NormalizedOption;
+  currentLeg: NormalizedLeg;
+  nextLeg?: NormalizedLeg;
+  waiting: boolean;
+  done: boolean;
+  elapsedMin: number;
+}): string {
+  const { option, currentLeg, nextLeg, waiting, done, elapsedMin } = params;
+
+  if (done) {
+    return `Sei arrivato a ${currentLeg.toName}. Per pianificare il ritorno, inverti partenza e destinazione e scegli il nuovo orario.`;
+  }
+
+  if (waiting) {
+    const leftMin = Math.max(0, Math.round(currentLeg.start - elapsedMin));
+    const depStr = formatClockOffset(option.departureMs, currentLeg.start);
+    const tight = currentLeg.wait > 0 && currentLeg.wait <= 5;
+    const tightNote = tight ? ' Cambio stretto: muoviti subito verso l’accesso.' : '';
+    const platNote = currentLeg.platform ? ` (${currentLeg.platform})` : '';
+    return `Riparti alle ${depStr} (tra ${leftMin} min)${platNote}.${tightNote} ${currentLeg.tip}`;
+  }
+
+  const remainingOnLeg = Math.max(0, Math.round(currentLeg.end - elapsedMin));
+
+  if (nextLeg) {
+    const nextDep = formatClockOffset(option.departureMs, nextLeg.start);
+    const modeHint =
+      nextLeg.visualMode === 'bus'
+        ? 'Cerca lo stallo del pullman'
+        : nextLeg.visualMode === 'metro'
+          ? 'Segui l’ingresso metro sulla mappa'
+          : nextLeg.visualMode === 'walk'
+            ? 'Esci dalla stazione e prosegui a piedi'
+            : 'Controlla il binario sul tabellone';
+    const waitText = nextLeg.wait > 0 ? `${nextLeg.wait} min di cambio` : 'cambio diretto';
+    const delayWarn =
+      currentLeg.delaySec >= 120
+        ? ` Ritardo attuale +${Math.round(currentLeg.delaySec / 60)} min su questa tratta: verifica la coincidenza.`
+        : '';
+    return `A ${currentLeg.toName} avrai ${waitText}. ${modeHint} prima delle ${nextDep}.${delayWarn}`;
+  }
+
+  if (remainingOnLeg <= 5 && isTransitVisualMode(currentLeg.visualMode)) {
+    return `Ultima tratta per ${currentLeg.toName}: preparati a scendere tra ${remainingOnLeg} min.`;
+  }
+
+  if (currentLeg.visualMode === 'car') {
+    return currentLeg.tip;
+  }
+
+  if (currentLeg.visualMode === 'walk' || currentLeg.visualMode === 'bike') {
+    return `${currentLeg.tip} Arrivo stimato alle ${formatClockFromMs(option.arrivalMs)}.`;
+  }
+
+  const alarmTime = formatClockOffset(option.departureMs, Math.max(0, currentLeg.end - 5));
+  return `Ultima tratta verso ${currentLeg.toName}. Punta una sveglia alle ${alarmTime}, cinque minuti prima dell’arrivo.`;
+}

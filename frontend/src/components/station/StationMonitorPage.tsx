@@ -568,6 +568,16 @@ export function StationMonitorPage({ onNavigate }: StationMonitorPageProps) {
               Home
             </a>
             <a
+              href="/itinerario"
+              onClick={(e) => {
+                e.preventDefault();
+                onNavigate('/itinerario');
+              }}
+              className="py-2 transition-colors hover:text-[#1959ee] focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-[#1959ee] rounded"
+            >
+              Itinerari
+            </a>
+            <a
               href="/stazione"
               aria-current="page"
               onClick={(e) => {
@@ -577,16 +587,6 @@ export function StationMonitorPage({ onNavigate }: StationMonitorPageProps) {
               className="py-2 font-semibold text-[#1959ee] focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-[#1959ee] rounded"
             >
               Stazioni
-            </a>
-            <a
-              href="/map"
-              onClick={(e) => {
-                e.preventDefault();
-                onNavigate('/map');
-              }}
-              className="py-2 transition-colors hover:text-[#1959ee] focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-[#1959ee] rounded"
-            >
-              Mappa live
             </a>
           </nav>
 
@@ -628,6 +628,19 @@ export function StationMonitorPage({ onNavigate }: StationMonitorPageProps) {
                   className="block py-2.5 text-[#111111] hover:text-[#1959ee]"
                 >
                   Home
+                </a>
+              </li>
+              <li>
+                <a
+                  href="/itinerario"
+                  onClick={(e) => {
+                    e.preventDefault();
+                    setMobileMenuOpen(false);
+                    onNavigate('/itinerario');
+                  }}
+                  className="block py-2.5 text-[#111111] hover:text-[#1959ee]"
+                >
+                  Itinerari
                 </a>
               </li>
               <li>

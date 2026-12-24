@@ -1,0 +1,1042 @@
+/* Dedicated /itinerario page styles derived from the Figma design, scoped under .movia-itin-root */
+.movia-itin-root {
+  --blue: #1959ee;
+  --bg: #ffffff;
+  --line: #e8e8e8;
+  --muted: #56585e;
+  background: var(--bg);
+  color: #111111;
+  font-family: "Inter Variable", system-ui, -apple-system, sans-serif;
+  height: 100dvh;
+  width: 100%;
+  overflow-y: auto;
+  overflow-x: clip;
+  color-scheme: light;
+}
+
+.movia-itin-root .wrap {
+  width: min(91%, 1410px);
+  margin: 0 auto;
+}
+
+.movia-itin-root .trip-page {
+  padding: clamp(22px, 3vw, 44px) 0 76px;
+  font-variant-numeric: tabular-nums;
+}
+
+.movia-itin-root .trip-title,
+.movia-itin-root .trip-heading,
+.movia-itin-root .time-row,
+.movia-itin-root .scrub,
+.movia-itin-root .share,
+.movia-itin-root .scene-time,
+.movia-itin-root .wait,
+.movia-itin-root .segment {
+  display: flex;
+  align-items: center;
+}
+
+.movia-itin-root .trip-title,
+.movia-itin-root .trip-heading {
+  justify-content: space-between;
+  gap: 16px;
+}
+
+.movia-itin-root .trip-title h1 {
+  margin: 0;
+  font: 800 clamp(34px, 3.8vw, 56px)/1.08 "Manrope Variable", "Inter Variable", sans-serif;
+  letter-spacing: -0.055em;
+}
+
+.movia-itin-root .trip-title h1 em {
+  position: relative;
+  font-style: normal;
+  color: var(--blue);
+  white-space: nowrap;
+}
+
+.movia-itin-root .trip-title em svg {
+  position: absolute;
+  left: 0;
+  top: 95%;
+  width: 100%;
+  height: auto;
+  pointer-events: none;
+}
+
+.movia-itin-root .share {
+  gap: 8px;
+  font-weight: 600;
+  font-size: 14px;
+  padding: 10px 15px;
+  border-radius: 11px;
+  background: #f5f6f8;
+  color: #111111;
+  border: 1px solid transparent;
+  cursor: pointer;
+  transition: color 0.2s, border-color 0.2s, background 0.2s;
+  flex-shrink: 0;
+}
+
+.movia-itin-root .share:hover {
+  color: var(--blue);
+  border-color: #c9d9ff;
+  background: #eff5ff;
+}
+
+.movia-itin-root .manual-link {
+  width: 100%;
+  padding: 11px 14px;
+  margin-top: 12px;
+  border-radius: 10px;
+  border: 1px solid #d7dae2;
+  background: #f5f6f8;
+  font-size: 13px;
+}
+
+/* Search Form */
+.movia-itin-root .trip-form {
+  display: grid;
+  grid-template-columns: 1fr 1fr 0.62fr 0.56fr auto;
+  position: relative;
+  align-items: stretch;
+  margin: 26px 0 22px;
+  padding: 10px;
+  border-radius: 16px;
+  border: 1px solid #d6d9e2;
+  background: #ffffff;
+}
+
+.movia-itin-root .trip-field {
+  display: grid;
+  align-items: center;
+  grid-template-columns: auto 1fr auto;
+  column-gap: 12px;
+  padding: 6px 18px 6px 16px;
+  position: relative;
+  min-width: 0;
+}
+
+.movia-itin-root .trip-field:not(:first-child) {
+  border-left: 1px solid var(--line);
+}
+
+.movia-itin-root .trip-field.to-field {
+  padding-left: 28px;
+}
+
+.movia-itin-root .trip-field-icon {
+  grid-row: 1 / 3;
+  color: var(--blue);
+  flex-shrink: 0;
+}
+
+.movia-itin-root .trip-field.to-field .trip-field-icon {
+  color: #ec573c;
+}
+
+.movia-itin-root .trip-field-label {
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--muted);
+  grid-column: 2;
+}
+
+.movia-itin-root .trip-field input {
+  min-width: 0;
+  width: 100%;
+  font-weight: 650;
+  letter-spacing: -0.02em;
+  background: transparent;
+  font-size: 16px;
+  color: #111111;
+  grid-column: 2;
+  outline: none;
+  border: 0;
+  padding: 2px 0 0;
+}
+
+.movia-itin-root .trip-field input::placeholder {
+  color: #8a909e;
+  font-weight: 500;
+}
+
+.movia-itin-root .trip-geo-btn {
+  grid-row: 1 / 3;
+  grid-column: 3;
+  display: grid;
+  place-items: center;
+  width: 32px;
+  height: 32px;
+  border-radius: 9px;
+  color: #56585e;
+  background: transparent;
+  cursor: pointer;
+  transition: background 0.15s, color 0.15s;
+}
+
+.movia-itin-root .trip-geo-btn:hover {
+  background: #eff5ff;
+  color: var(--blue);
+}
+
+.movia-itin-root .trip-form .primary {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  min-width: 132px;
+  padding: 14px 22px;
+  border-radius: 12px;
+  background: #121212;
+  color: #ffffff;
+  font-weight: 650;
+  font-size: 15px;
+  cursor: pointer;
+  transition: background 0.2s;
+}
+
+.movia-itin-root .trip-form .primary:hover:not(:disabled) {
+  background: var(--blue);
+}
+
+.movia-itin-root .trip-form .primary:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+.movia-itin-root .trip-form .reverse {
+  position: absolute;
+  top: 50%;
+  left: calc(10px + ((100% - 152px) * 0.314));
+  translate: -50% -50%;
+  display: grid;
+  place-items: center;
+  width: 34px;
+  height: 34px;
+  border-radius: 50%;
+  border: 1px solid #d6dae2;
+  background: #ffffff;
+  color: #111111;
+  box-shadow: 0 2px 6px rgba(17, 17, 17, 0.08);
+  cursor: pointer;
+  z-index: 3;
+}
+
+.movia-itin-root .trip-form .reverse svg {
+  transition: transform 0.25s ease, color 0.2s;
+}
+
+.movia-itin-root .trip-form .reverse:hover svg {
+  transform: rotate(180deg);
+  color: var(--blue);
+}
+
+/* Autocomplete Dropdown */
+.movia-itin-root .trip-dropdown {
+  position: absolute;
+  top: calc(100% + 8px);
+  left: 0;
+  right: 0;
+  min-width: 280px;
+  max-height: 310px;
+  overflow-y: auto;
+  z-index: 50;
+  background: #ffffff;
+  border: 1px solid #cfd4dc;
+  border-radius: 14px;
+  padding: 6px;
+  box-shadow: 0 18px 38px rgba(15, 23, 42, 0.13);
+}
+
+.movia-itin-root .trip-dropdown button {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 10px 12px;
+  border-radius: 10px;
+  text-align: left;
+  background: transparent;
+  cursor: pointer;
+  color: #111111;
+}
+
+.movia-itin-root .trip-dropdown button:hover,
+.movia-itin-root .trip-dropdown button[aria-selected="true"] {
+  background: #eff5ff;
+  color: var(--blue);
+}
+
+/* Mode Filter Chips */
+.movia-itin-root .mode-strip {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 24px;
+}
+
+.movia-itin-root .mode-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  min-height: 38px;
+  padding: 7px 14px;
+  border-radius: 999px;
+  border: 1px solid #dedfe3;
+  background: #ffffff;
+  color: #222222;
+  font-size: 13.5px;
+  font-weight: 600;
+  cursor: pointer;
+  transition: all 0.18s;
+}
+
+.movia-itin-root .mode-chip:hover {
+  border-color: #90b3ff;
+  color: var(--blue);
+}
+
+.movia-itin-root .mode-chip[aria-pressed="true"] {
+  background: #121212;
+  border-color: #121212;
+  color: #ffffff;
+}
+
+.movia-itin-root .mode-chip span {
+  font-size: 11.5px;
+  opacity: 0.72;
+}
+
+/* Empty State */
+.movia-itin-root .itin-empty {
+  border: 1px solid var(--line);
+  border-radius: 18px;
+  padding: clamp(28px, 4vw, 48px);
+  background: #ffffff;
+  margin-top: 12px;
+}
+
+.movia-itin-root .itin-empty h2 {
+  margin: 0;
+  font: 750 clamp(22px, 2vw, 30px)/1.2 "Manrope Variable", sans-serif;
+  letter-spacing: -0.035em;
+}
+
+.movia-itin-root .itin-empty p {
+  margin: 8px 0 22px;
+  color: var(--muted);
+  max-width: 44em;
+  font-size: 15px;
+  line-height: 1.55;
+}
+
+.movia-itin-root .quick-routes {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+}
+
+.movia-itin-root .quick-route-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 10px 15px;
+  border-radius: 11px;
+  border: 1px solid #d6dae2;
+  background: #f8fafc;
+  color: #111111;
+  font-size: 13.5px;
+  font-weight: 600;
+  cursor: pointer;
+  transition: all 0.18s;
+}
+
+.movia-itin-root .quick-route-btn:hover {
+  border-color: var(--blue);
+  background: #eff5ff;
+  color: var(--blue);
+}
+
+/* Two-column layout */
+.movia-itin-root .trip-layout {
+  display: grid;
+  grid-template-columns: minmax(320px, 35%) 1fr;
+  gap: 4.5%;
+  align-items: start;
+  scroll-margin: 92px;
+}
+
+.movia-itin-root .trip-page h2 {
+  font-size: clamp(23px, 2vw, 32px);
+  font-weight: 780;
+  letter-spacing: -0.035em;
+  line-height: 1.18;
+  margin-bottom: 4px;
+}
+
+.movia-itin-root .trip-page small {
+  color: var(--muted);
+  font-size: 13px;
+  letter-spacing: -0.01em;
+}
+
+.movia-itin-root .alternatives {
+  position: sticky;
+  top: 98px;
+}
+
+.movia-itin-root .trip-options {
+  display: grid;
+  gap: 12px;
+  margin-top: 18px;
+}
+
+.movia-itin-root .trip-options button {
+  padding: 15px 17px;
+  border-radius: 13px;
+  border: 1px solid #dedfe3;
+  background: #ffffff;
+  text-align: left;
+  cursor: pointer;
+  transition: background 0.2s, border-color 0.2s;
+}
+
+.movia-itin-root .trip-options button:hover {
+  border-color: #90b3ff;
+}
+
+.movia-itin-root .trip-options button[aria-pressed="true"] {
+  border-color: var(--blue);
+  background: #f4f8ff;
+}
+
+.movia-itin-root .trip-options strong {
+  font-weight: 650;
+  font-size: 13.5px;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.movia-itin-root .trip-options [aria-pressed="true"] strong {
+  color: var(--blue);
+}
+
+.movia-itin-root .trip-options b {
+  font-size: 16px;
+  letter-spacing: -0.03em;
+}
+
+.movia-itin-root .time-row {
+  gap: 8px;
+  font-weight: 700;
+  font-size: clamp(18px, 1.5vw, 22px);
+  letter-spacing: -0.04em;
+  margin: 6px 0;
+}
+
+.movia-itin-root .time-row svg {
+  color: #747a84;
+}
+
+.movia-itin-root .time-row span {
+  margin-left: auto;
+  font-weight: 600;
+  font-size: 13.5px;
+  letter-spacing: -0.015em;
+  color: #3a404d;
+}
+
+.movia-itin-root .segments {
+  display: flex;
+  gap: 4px;
+  margin: 9px 0;
+}
+
+.movia-itin-root .segment {
+  gap: 5px;
+  justify-content: center;
+  border-radius: 6px;
+  color: #ffffff;
+  height: 28px;
+  min-width: 26px;
+  font-size: 11.5px;
+  font-weight: 650;
+  padding: 0 4px;
+  overflow: hidden;
+  white-space: nowrap;
+}
+
+.movia-itin-root .trip-detail {
+  min-width: 0;
+}
+
+/* Interactive MapLibre Route Map */
+.movia-itin-root .route-map {
+  position: relative;
+  isolation: isolate;
+  height: clamp(295px, 29vw, 430px);
+  margin-top: 16px;
+  overflow: hidden;
+  border-radius: 16px;
+  border: 1px solid #e2e6ee;
+  background: #edf1f4;
+}
+
+.movia-itin-root .route-map .map-canvas {
+  position: absolute;
+  inset: 0;
+  z-index: 0;
+}
+
+.movia-itin-root .trip-pin span {
+  display: grid;
+  place-items: center;
+  border: 3px solid #ffffff;
+  color: #ffffff;
+  border-radius: 50%;
+  width: 40px;
+  height: 40px;
+  box-shadow: 0 2px 10px rgba(19, 38, 74, 0.35);
+}
+
+.movia-itin-root .entrance-pin {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 3px 7px;
+  border-radius: 999px;
+  background: #0f766e;
+  color: #ffffff;
+  font-size: 10.5px;
+  font-weight: 700;
+  border: 2px solid #ffffff;
+  box-shadow: 0 2px 8px rgba(15, 23, 42, 0.25);
+  cursor: pointer;
+  white-space: nowrap;
+  transform: translateY(-4px);
+}
+
+.movia-itin-root .entrance-pin:hover {
+  background: #115e59;
+}
+
+.movia-itin-root .entrance-pin-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: #99f6e4;
+}
+
+.movia-itin-root .entrance-legend {
+  position: absolute;
+  left: 12px;
+  bottom: 12px;
+  z-index: 4;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 5px 10px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.94);
+  border: 1px solid #d6dae2;
+  color: #0f766e;
+  font-size: 11.5px;
+  font-weight: 700;
+  box-shadow: 0 2px 8px rgba(15, 23, 42, 0.08);
+}
+
+.movia-itin-root .overview {
+  position: absolute;
+  right: 10px;
+  top: 10px;
+  z-index: 4;
+  height: 38px;
+  width: 38px;
+  display: grid;
+  place-items: center;
+  background: #ffffff;
+  border: 1px solid #e2e6ee;
+  border-radius: 10px;
+  color: #111111;
+  box-shadow: 0 1px 6px rgba(23, 35, 56, 0.14);
+  cursor: pointer;
+}
+
+.movia-itin-root .overview:hover {
+  color: var(--blue);
+}
+
+.movia-itin-root .scene-time {
+  position: absolute;
+  left: 50%;
+  top: 14px;
+  translate: -50% 0;
+  z-index: 4;
+  padding: 8px 16px;
+  border: 1px solid var(--line);
+  border-radius: 30px;
+  background: #ffffff;
+  gap: 10px;
+  font-weight: 600;
+  font-size: 13.5px;
+  white-space: nowrap;
+  box-shadow: 0 4px 14px rgba(19, 38, 73, 0.1);
+}
+
+.movia-itin-root .scene-time b {
+  color: var(--blue);
+}
+
+/* Scrub & Playback */
+.movia-itin-root .scrub {
+  gap: 16px;
+  margin-top: 14px;
+}
+
+.movia-itin-root .scrub button {
+  display: grid;
+  place-items: center;
+  width: 44px;
+  height: 44px;
+  background: var(--blue);
+  color: #ffffff;
+  border-radius: 50%;
+  cursor: pointer;
+  flex-shrink: 0;
+}
+
+.movia-itin-root .scrub button svg {
+  width: 18px;
+  fill: currentColor;
+}
+
+.movia-itin-root .scale {
+  position: relative;
+  flex: 1;
+  padding-top: 20px;
+}
+
+.movia-itin-root .travel-rule {
+  position: absolute;
+  top: 9px;
+  width: 100%;
+  height: 7px;
+  background: #e3e6eb;
+  border-radius: 9px;
+  overflow: hidden;
+}
+
+.movia-itin-root .travel-rule i {
+  position: absolute;
+  top: 0;
+  height: 100%;
+}
+
+.movia-itin-root .scale input {
+  width: 100%;
+  position: absolute;
+  top: 0;
+  height: 25px;
+  appearance: none;
+  cursor: grab;
+  background: transparent;
+}
+
+.movia-itin-root .scale input:active {
+  cursor: grabbing;
+}
+
+.movia-itin-root .scale input::-webkit-slider-thumb {
+  appearance: none;
+  width: 19px;
+  height: 19px;
+  border-radius: 50%;
+  border: 4px solid #151515;
+  background: #ffffff;
+  box-shadow: 0 0 0 3px #ffffff;
+}
+
+.movia-itin-root .scale input::-moz-range-thumb {
+  width: 12px;
+  height: 12px;
+  border: 4px solid #151515;
+  background: #ffffff;
+  border-radius: 50%;
+}
+
+.movia-itin-root .travel-status {
+  font-size: 14px;
+  text-align: center;
+  color: var(--blue);
+  font-weight: 600;
+  margin: 12px auto 16px;
+}
+
+/* Dynamic Tip Box */
+.movia-itin-root .trip-tip {
+  border-radius: 13px;
+  background: #f2f6ff;
+  border: 1px solid #d9e5ff;
+  padding: 14px 18px;
+  display: flex;
+  gap: 11px;
+  font-size: 14px;
+  line-height: 1.55;
+  margin: 0 0 24px;
+  color: #1f3354;
+}
+
+.movia-itin-root .trip-tip svg {
+  flex-shrink: 0;
+  color: var(--blue);
+  margin-top: 2px;
+}
+
+/* Step-by-step Timeline */
+.movia-itin-root .trip-steps {
+  padding: 28px 0 0;
+  border-top: 1px solid var(--line);
+  list-style: none;
+  margin: 0;
+}
+
+.movia-itin-root .trip-steps > li {
+  position: relative;
+  --hour: 68px;
+}
+
+.movia-itin-root .trip-steps > li:not(:last-child)::before {
+  content: "";
+  position: absolute;
+  top: 24px;
+  bottom: -18px;
+  left: calc(var(--hour) + 17px);
+  width: 3px;
+  background: #e6e9f0;
+  border-radius: 99px;
+  z-index: 0;
+}
+
+.movia-itin-root .leg-button {
+  display: grid;
+  grid-template-columns: var(--hour) 52px 1fr auto;
+  align-items: center;
+  text-align: left;
+  width: 100%;
+  padding: 2px 0;
+  background: transparent;
+  cursor: pointer;
+  position: relative;
+  z-index: 1;
+}
+
+.movia-itin-root .leg-button time {
+  font-weight: 650;
+  font-size: 15px;
+  color: #3c424d;
+  white-space: nowrap;
+}
+
+.movia-itin-root .leg-button span {
+  display: grid;
+  place-items: center;
+  border-radius: 11px;
+  background: #171a20;
+  color: #ffffff;
+  width: 34px;
+  height: 34px;
+  box-shadow: 0 0 0 4px #ffffff;
+}
+
+.movia-itin-root .leg-button b {
+  font-size: 19px;
+  font-weight: 700;
+  letter-spacing: -0.03em;
+  line-height: 1.2;
+}
+
+.movia-itin-root .leg-button:hover,
+.movia-itin-root .trip-steps [aria-current="step"] .leg-button {
+  color: var(--blue);
+}
+
+.movia-itin-root .leg-copy,
+.movia-itin-root .wait {
+  margin-left: calc(var(--hour) + 52px);
+}
+
+.movia-itin-root .leg-copy {
+  font-size: 14px;
+  margin-top: 8px;
+  padding-bottom: 26px;
+  border-bottom: 1px solid #f0f2f6;
+  margin-bottom: 20px;
+}
+
+.movia-itin-root .leg-copy p {
+  font-size: 14px;
+  max-width: 44em;
+  line-height: 1.55;
+  color: #555b66;
+  margin-top: 7px;
+}
+
+.movia-itin-root .leg-rich-head {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-bottom: 5px;
+  font-size: 13.5px;
+  color: #464c58;
+}
+
+.movia-itin-root .leg-code-pill {
+  color: #ffffff;
+  font-size: 11.5px;
+  font-weight: 750;
+  padding: 2px 8px;
+  border-radius: 6px;
+}
+
+.movia-itin-root .leg-live-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  margin-left: auto;
+  font-size: 12.5px;
+  font-weight: 600;
+  color: #0b7a3d;
+}
+
+.movia-itin-root .leg-live-pill.delayed {
+  color: #b91c1c;
+}
+
+.movia-itin-root .leg-live-pill i {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: currentColor;
+}
+
+.movia-itin-root .leg-rich-meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+  font-size: 13px;
+  color: #636975;
+}
+
+.movia-itin-root .entrance-jump-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 3px 9px;
+  border-radius: 999px;
+  border: 1px solid #99f6e4;
+  background: #f0fdfa;
+  color: #0f766e;
+  font-size: 12px;
+  font-weight: 650;
+  cursor: pointer;
+}
+
+.movia-itin-root .entrance-jump-btn:hover {
+  background: #ccfbf1;
+}
+
+.movia-itin-root .leg-via-details {
+  margin-top: 12px;
+}
+
+.movia-itin-root .leg-via-details summary {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 13px;
+  font-weight: 650;
+  color: var(--blue);
+  list-style: none;
+  cursor: pointer;
+}
+
+.movia-itin-root .leg-via-details summary::-webkit-details-marker {
+  display: none;
+}
+
+.movia-itin-root .leg-via-details[open] summary svg {
+  transform: rotate(180deg);
+}
+
+.movia-itin-root .leg-via-details ul {
+  display: grid;
+  gap: 7px;
+  margin-top: 10px;
+  padding-left: 16px;
+  border-left: 2px solid #dbe6ff;
+  list-style: none;
+}
+
+.movia-itin-root .leg-via-details li {
+  font-size: 13px;
+  color: #3a404d;
+  position: relative;
+}
+
+.movia-itin-root .leg-via-details li::before {
+  content: "";
+  position: absolute;
+  left: -20px;
+  top: 50%;
+  translate: 0 -50%;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: #ffffff;
+  border: 1.5px solid #90b3ff;
+}
+
+.movia-itin-root .wait {
+  display: inline-flex;
+  align-items: center;
+  padding: 5px 10px;
+  border-radius: 8px;
+  gap: 7px;
+  font-size: 12.5px;
+  color: #8a5a14;
+  background: #fffbeb;
+  border: 1px solid #fde68a;
+  margin: 0 0 14px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.movia-itin-root .wait.tight {
+  color: #b91c1c;
+  background: #fef2f2;
+  border-color: #fecaca;
+}
+
+/* Responsive Tablet */
+@media (max-width: 1050px) {
+  .movia-itin-root .trip-form {
+    grid-template-columns: 1fr 1fr auto;
+    row-gap: 10px;
+  }
+  .movia-itin-root .trip-field:nth-child(4),
+  .movia-itin-root .trip-field:nth-child(5) {
+    border-top: 1px solid var(--line);
+    padding-top: 10px;
+  }
+  .movia-itin-root .trip-form .reverse {
+    display: none;
+  }
+  .movia-itin-root .trip-layout {
+    gap: 3.5%;
+    grid-template-columns: 310px 1fr;
+  }
+  .movia-itin-root .trip-steps > li {
+    --hour: 54px;
+  }
+}
+
+/* Responsive Mobile */
+@media (max-width: 799px) {
+  .movia-itin-root .trip-layout {
+    display: block;
+  }
+  .movia-itin-root .alternatives {
+    position: static;
+  }
+  .movia-itin-root .trip-form {
+    grid-template-columns: 1fr 1fr;
+    gap: 10px;
+    padding: 14px;
+    margin: 20px 0 18px;
+  }
+  .movia-itin-root .trip-field.from-field,
+  .movia-itin-root .trip-field.to-field {
+    grid-column: 1 / -1;
+    padding: 4px 44px 10px 0;
+    border-left: 0;
+    border-bottom: 1px solid var(--line);
+  }
+  .movia-itin-root .trip-field:nth-child(4),
+  .movia-itin-root .trip-field:nth-child(5) {
+    border-left: 0;
+    border-top: 0;
+    padding: 2px 0;
+  }
+  .movia-itin-root .trip-form .reverse {
+    display: grid;
+    right: 14px;
+    top: 68px;
+    left: auto;
+    transform: rotate(90deg);
+    translate: 0 -50%;
+  }
+  .movia-itin-root .trip-form .primary {
+    grid-column: 1 / -1;
+    width: 100%;
+    min-height: 46px;
+  }
+  .movia-itin-root .trip-title h1 {
+    font-size: clamp(28px, 8vw, 38px);
+  }
+  .movia-itin-root .trip-title .share span {
+    display: none;
+  }
+  .movia-itin-root .trip-options {
+    display: flex;
+    overflow-x: auto;
+    scroll-snap-type: x mandatory;
+    gap: 10px;
+    padding: 4px 4.5vw 12px;
+    margin: 10px -4.5vw 18px;
+    scroll-padding-left: 4.5vw;
+  }
+  .movia-itin-root .trip-options button {
+    min-width: min(275px, 82vw);
+    padding: 12px 14px;
+    scroll-snap-align: start;
+    flex-shrink: 0;
+  }
+  .movia-itin-root .route-map {
+    height: clamp(248px, 36svh, 330px);
+    margin-top: 12px;
+  }
+  .movia-itin-root .route-map .scene-time {
+    top: 10px;
+    left: 10px;
+    translate: 0 0;
+    font-size: 12px;
+    padding: 7px 11px;
+  }
+  .movia-itin-root .leg-button {
+    grid-template-columns: var(--hour) 42px 1fr auto;
+  }
+  .movia-itin-root .leg-button b {
+    font-size: 16.5px;
+  }
+  .movia-itin-root .leg-copy,
+  .movia-itin-root .wait {
+    margin-left: calc(var(--hour) + 42px);
+  }
+}
+
+@media (max-width: 420px) {
+  .movia-itin-root .trip-field input {
+    font-size: 16px;
+  }
+  .movia-itin-root .trip-steps > li {
+    --hour: 50px;
+  }
+  .movia-itin-root .leg-button time {
+    font-size: 13px;
+  }
+}

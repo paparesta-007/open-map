@@ -1,8 +1,10 @@
-import { useCallback, useEffect, useState } from 'react';
+import { lazy, Suspense, useCallback, useEffect, useState } from 'react';
 import { MoviaLanding } from './components/landing/MoviaLanding';
 import { StationMonitorPage } from './components/station/StationMonitorPage';
 import MapApp from './MapApp';
 import { resolveRouteView } from './utils/urlRouting';
+
+const ItineraryPage = lazy(() => import('./components/itinerary/ItineraryPage'));
 
 export type { TripSelectionFallback } from './MapApp';
 
@@ -36,6 +38,8 @@ export default function App() {
   useEffect(() => {
     if (resolved.view === 'landing') {
       document.title = 'LiveTracking · Trasporti in tempo reale';
+    } else if (resolved.view === 'itinerary') {
+      document.title = 'Itinerario · Movia';
     } else if (resolved.view === 'station') {
       document.title = 'Tabellone Stazioni RFI · Movia';
     } else if (!window.location.search.includes('inizio=') && !window.location.search.includes('fromLat=')) {
@@ -56,6 +60,14 @@ export default function App() {
 
   if (resolved.view === 'landing') {
     return <MoviaLanding onNavigate={(to) => navigate(to)} />;
+  }
+
+  if (resolved.view === 'itinerary') {
+    return (
+      <Suspense fallback={<div className="min-h-dvh w-full bg-white" />}>
+        <ItineraryPage onNavigate={(to, opts) => navigate(to, opts)} />
+      </Suspense>
+    );
   }
 
   if (resolved.view === 'station') {
