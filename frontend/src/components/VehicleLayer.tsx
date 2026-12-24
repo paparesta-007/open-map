@@ -68,6 +68,25 @@ import {
   URBAN_LABEL_ALTITUDE_M,
 } from '../utils/vehicleVisibility';
 const MAX_VISIBLE_LABELS = 45;
+
+/**
+ * Parametri centralizzati per dimensione/densità pallini (modifica qui per testare):
+ * - minRadius: raggio minimo nei centri affollati (es. Torino centro)
+ * - maxRadiusFar: raggio massimo a zoom lontano (zoom <= 7)
+ * - maxRadiusNear: raggio massimo a zoom regionale (zoom >= 11.5)
+ * - zoomSlope: quanto velocemente cresce il raggio massimo zoomando
+ * - distanceFactor: moltiplicatore sulla distanza in px dal mezzo più vicino (0.44 = zero sovrapposizioni)
+ * - searchCellPx: raggio di ricerca vicini in px
+ */
+export const DOT_DENSITY_CONFIG = {
+  minRadius: 1.3,
+  maxRadiusFar: 3.6,
+  maxRadiusNear: 3.9,   // ~15% in meno rispetto a 5.8
+  zoomSlope: 0.42,      // tiene i pallini ~15% più piccoli anche a zoom 9.5–10
+  distanceFactor: 0.35,
+  searchCellPx: 20,
+};
+
 const SYNC_BLEND_MS = 850;
 const FRAME_THROTTLE_MS = 120;
 const WIDE_FRAME_THROTTLE_MS = 320;
@@ -1000,12 +1019,14 @@ function VehicleLayerImpl({
         altitude > 1_200_000
           ? 0.56
           : altitude > 350_000
-            ? 0.64
+            ? 0.66
             : altitude > 80_000
-              ? 0.72
-              : altitude > 14_000
-                ? 0.78
-                : 0.84;
+              ? 0.76
+              : altitude > 22_000
+                ? 0.86
+                : altitude > 8_000
+                  ? 0.98
+                  : 1.12;
 
       let labelBudget = isCoarseMobile ? 22 : MAX_VISIBLE_LABELS;
       let surface3dBudget = isCoarseMobile ? 24 : MAX_SURFACE_3D_MODELS;
@@ -1049,6 +1070,7 @@ function VehicleLayerImpl({
         if (!vis.visible) {
           continue;
         }
+
         const {
           isLongDistanceBus,
           isUrban,
@@ -1297,14 +1319,14 @@ function VehicleLayerImpl({
             (rec.type === 'metro' ? 'M' : rec.type === 'tram' ? 'T' : rec.type === 'train' ? 'TR' : 'B');
           const baseFontSize =
             cleanBadgeText.length <= 2
-              ? 10.5
+              ? 9.0
               : cleanBadgeText.length === 3
-                ? 8.8
+                ? 7.8
                 : cleanBadgeText.length === 4
-                  ? 7.5
-                  : 6.5;
-          const badgeRadius = Math.max(5.0, Math.min(11.6, 11.4 * baseScale));
-          const badgeTextSize = Math.max(5.5, Math.min(9.6, baseFontSize * (baseScale / 0.92)));
+                  ? 6.5
+                  : 5.5;
+          const badgeRadius = Math.max(5.5, Math.min(8.6, 12.2 * baseScale));
+          const badgeTextSize = Math.max(6.2, Math.min(11.4, baseFontSize * (baseScale / 0.86)));
           const badgeFgColor = metroVisual?.fgHex || getContrastTextColor(badgeColor);
 
           let mapLabel = item.badgeLabel;
@@ -1490,10 +1512,10 @@ function VehicleLayerImpl({
             if (mult !== 1) {
               props.iconScale = c.baseScale * mult;
               if (typeof props.badgeRadius === 'number') {
-                props.badgeRadius = Math.max(4.6, Math.min(11.6, props.badgeRadius * mult));
+                props.badgeRadius = Math.max(5.0, Math.min(13.6, props.badgeRadius * mult));
               }
               if (typeof props.badgeTextSize === 'number') {
-                props.badgeTextSize = Math.max(5.5, Math.min(9.6, props.badgeTextSize * mult));
+                props.badgeTextSize = Math.max(6.0, Math.min(11.4, props.badgeTextSize * mult));
               }
               if (c.coneFeature) {
                 c.coneFeature.properties!.coneScale =
@@ -1513,6 +1535,82 @@ function VehicleLayerImpl({
       )) {
         if (entry.feature) vehicleFeatures.push(entry.feature);
         if (entry.coneFeature) coneFeatures.push(entry.coneFeature);
+      }
+
+      // Zoom + nearest-neighbor adaptive dot sizing (parametri in DOT_DENSITY_CONFIG in alto):
+      const zoomDotMax = Math.max(
+        DOT_DENSITY_CONFIG.maxRadiusFar,
+        Math.min(
+          DOT_DENSITY_CONFIG.maxRadiusNear,
+          DOT_DENSITY_CONFIG.maxRadiusFar + (zoom - 7) * DOT_DENSITY_CONFIG.zoomSlope,
+        ),
+      );
+      const DOT_MIN_R = DOT_DENSITY_CONFIG.minRadius;
+      const DOT_CELL_PX = DOT_DENSITY_CONFIG.searchCellPx;
+      type SpatialPt = {
+        props: Record<string, unknown>;
+        x: number;
+        y: number;
+        gx: number;
+        gy: number;
+        isDot: boolean;
+        pinned: boolean;
+      };
+      const ptBuckets = new Map<string, SpatialPt[]>();
+      const dotEntries: SpatialPt[] = [];
+      for (let i = 0; i < vehicleFeatures.length; i++) {
+        const feat = vehicleFeatures[i];
+        const props = feat.properties as Record<string, unknown> | null;
+        if (!props || props.mode === 'none') continue;
+        const coords = (feat.geometry as GeoJSON.Point).coordinates;
+        const x = coords[0] * pxPerLon;
+        const y = coords[1] * pxPerLat;
+        const gx = Math.floor(x / DOT_CELL_PX);
+        const gy = Math.floor(y / DOT_CELL_PX);
+        const isDot = props.mode === 'dot';
+        const entry: SpatialPt = {
+          props,
+          x,
+          y,
+          gx,
+          gy,
+          isDot,
+          pinned: props.isSelected === 1 || props.pickId === activeHoveredId,
+        };
+        if (isDot) dotEntries.push(entry);
+        const key = `${gx}:${gy}`;
+        let bucket = ptBuckets.get(key);
+        if (!bucket) {
+          bucket = [];
+          ptBuckets.set(key, bucket);
+        }
+        bucket.push(entry);
+      }
+      const maxSearchSq = DOT_CELL_PX * DOT_CELL_PX;
+      for (let i = 0; i < dotEntries.length; i++) {
+        const a = dotEntries[i];
+        if (a.pinned) continue;
+        let minDistSq = maxSearchSq;
+        for (let dx = -1; dx <= 1; dx++) {
+          for (let dy = -1; dy <= 1; dy++) {
+            const bucket = ptBuckets.get(`${a.gx + dx}:${a.gy + dy}`);
+            if (!bucket) continue;
+            for (let j = 0; j < bucket.length; j++) {
+              const b = bucket[j];
+              if (b === a) continue;
+              const rx = a.x - b.x;
+              const ry = a.y - b.y;
+              const dSq = rx * rx + ry * ry;
+              if (dSq < minDistSq) minDistSq = dSq;
+            }
+          }
+        }
+        const nearestPx = Math.sqrt(minDistSq);
+        const r = Math.max(
+          DOT_MIN_R,
+          Math.min(zoomDotMax, nearestPx * DOT_DENSITY_CONFIG.distanceFactor),
+        );
+        a.props.dotSize = Math.round(r * 10) / 10;
       }
 
       if (!activeSelectedId && nowMs - lastTelemetryEmit > 300) {

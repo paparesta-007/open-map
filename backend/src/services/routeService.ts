@@ -5281,19 +5281,17 @@ export class RouteService {
         pickedIn.length > 0
       ) {
         try {
-          const outFeeds = new Map<string, OutReachNode[]>();
+          const allOutNodes: OutReachNode[] = [];
+          const candidateMidFeedIds = new Set<string>();
           for (const nodes of outByStopId.values()) {
             const best = nodes.reduce((a, b) => (a.arrMs < b.arrMs ? a : b));
-            let list = outFeeds.get(best.oHit.feedId);
-            if (!list) {
-              list = [];
-              outFeeds.set(best.oHit.feedId, list);
-            }
-            list.push(best);
+            allOutNodes.push(best);
+            candidateMidFeedIds.add(best.oHit.feedId);
           }
 
           const inBestByFeedStop = new Map<string, { dHit: SchedStopHit; stopId: string; name: string; lat: number; lon: number; boardMs: number; schedBoardMs: number; seq?: number }>();
           for (const dHit of pickedIn) {
+            candidateMidFeedIds.add(dHit.feedId);
             const idxIn = getIndexForFeed(dHit.feedId, dHit.cfg);
             const rowsIn = this.tripStopTimesCache.get(`${dHit.feedId}:${dHit.tripId}`);
             if (!idxIn || !rowsIn || rowsIn.length < 2) continue;
@@ -5327,21 +5325,54 @@ export class RouteService {
             }
           }
 
+          const allInNodes = Array.from(inBestByFeedStop.values());
+          const majorHubRe =
+            /\b(?:CENTRALE|PORTA\s+NUOVA|PORTA\s+SUSA|GARIBALDI|TERMINI|TIBURTINA|MESTRE|BRIGNOLE|PRINCIPE|SMN|S\.?\s*M\.?\s*NOVELLA|LINGOTTO|ROGOREDO|LAMBRATE|BOVISA|CADORNA|BOLOGNA|VERONA|PADOVA|FIRENZE|GENOVA|NAPOLI|VENEZIA|TORINO|MILANO|ROMA)\b/i;
+          const maxQ1WaitSec = isIntercity ? 120 * 60 : isLongTrip ? 75 * 60 : 40 * 60;
+          const hubRadiusM = isIntercity ? 550 : 320;
+          const hubDegLat = hubRadiusM / 111_000;
+          const hubDegLon = hubRadiusM / 78_000;
+
           const seenQ1 = new Set<string>();
-          for (const [feedId, outCandidates] of outFeeds) {
-            if (transferPlans.length >= 10) break;
+          for (const feedId of candidateMidFeedIds) {
+            if (transferPlans.length >= 12) break;
             const cfg = this.feedsById.get(feedId);
             if (!cfg || !this.sqliteStore.hasDatabase(feedId, cfg.staticGtfsUrl)) continue;
             const idxFeed = getIndexForFeed(feedId, cfg);
-            const inCandidates = Array.from(inBestByFeedStop.values())
-              .filter((n) => n.dHit.feedId === feedId)
-              .sort((a, b) => b.boardMs - a.boardMs)
-              .slice(0, 16);
-            if (inCandidates.length === 0) continue;
 
-            const topOut = outCandidates
-              .sort((a, b) => a.arrMs - b.arrMs)
-              .slice(0, 16);
+            // Rank outbound/inbound nodes prioritizing major rail hubs + progress toward destination
+            const topOut = [...allOutNodes]
+              .sort((a, b) => {
+                const aSame = a.oHit.feedId === feedId ? 0 : 1;
+                const bSame = b.oHit.feedId === feedId ? 0 : 1;
+                if (aSame !== bSame) return aSame - bSame;
+                const aHub = majorHubRe.test(a.name) ? 0 : 1;
+                const bHub = majorHubRe.test(b.name) ? 0 : 1;
+                if (aHub !== bHub) return aHub - bHub;
+                return (
+                  haversineDistanceMeters(a.lat, a.lon, to.lat, to.lon) -
+                  haversineDistanceMeters(b.lat, b.lon, to.lat, to.lon)
+                );
+              })
+              .slice(0, 48);
+
+            const inCandidates = [...allInNodes]
+              .sort((a, b) => {
+                const aSame = a.dHit.feedId === feedId ? 0 : 1;
+                const bSame = b.dHit.feedId === feedId ? 0 : 1;
+                if (aSame !== bSame) return aSame - bSame;
+                const aHub = majorHubRe.test(a.name) ? 0 : 1;
+                const bHub = majorHubRe.test(b.name) ? 0 : 1;
+                if (aHub !== bHub) return aHub - bHub;
+                return (
+                  haversineDistanceMeters(a.lat, a.lon, from.lat, from.lon) -
+                  haversineDistanceMeters(b.lat, b.lon, from.lat, from.lon)
+                );
+              })
+              .slice(0, 48);
+
+            if (topOut.length === 0 || inCandidates.length === 0) continue;
+
             const dayInfoQ1 = getZonedDayInfo(idxFeed?.agencyTimezone, effectiveDepMs);
             const activeSvcs = this.sqliteStore.getActiveServiceIdsWithWeekdayFallback(
               feedId,
@@ -5349,25 +5380,27 @@ export class RouteService {
               dayInfoQ1.weekdayIdx,
             );
             const minSec = Math.max(0, Math.floor((Math.min(...topOut.map((o) => o.arrMs)) - dayInfoQ1.midnightEpochMs) / 1000) + 60);
-            const maxSec = Math.min(108_000, Math.ceil((Math.max(...inCandidates.map((n) => n.boardMs)) - dayInfoQ1.midnightEpochMs) / 1000) - 60);
+            const maxSec = Math.min(115_200, Math.ceil((Math.max(...inCandidates.map((n) => n.boardMs)) - dayInfoQ1.midnightEpochMs) / 1000) - 60);
             if (maxSec <= minSec) continue;
 
-            // Expand hub stops within ~260m via SQLite R-Tree so Metro/Tram/Bus bays at the same hub connect cleanly
+            // Expand hub stops within hubRadiusM via SQLite R-Tree (works both same-feed and cross-feed!)
             const outExpanded = new Map<string, { node: OutReachNode; walkSec: number }>();
             for (const o of topOut) {
-              if (!outExpanded.has(o.stopId)) outExpanded.set(o.stopId, { node: o, walkSec: 30 });
+              if (o.oHit.feedId === feedId && !outExpanded.has(o.stopId)) {
+                outExpanded.set(o.stopId, { node: o, walkSec: 30 });
+              }
               const nearby = this.sqliteStore.queryStopsInBBox(
                 feedId,
-                o.lat - 0.0024,
-                o.lat + 0.0024,
-                o.lon - 0.003,
-                o.lon + 0.003,
+                o.lat - hubDegLat,
+                o.lat + hubDegLat,
+                o.lon - hubDegLon,
+                o.lon + hubDegLon,
               );
               if (!nearby) continue;
               for (const nr of nearby) {
-                if (outExpanded.size >= 44) break;
+                if (outExpanded.size >= 90) break;
                 const dM = haversineDistanceMeters(o.lat, o.lon, nr.meta.lat, nr.meta.lon);
-                if (dM > 260) continue;
+                if (dM > hubRadiusM) continue;
                 const wSec = Math.round(dM / 1.25) + 30;
                 const prev = outExpanded.get(nr.stopId);
                 if (!prev || o.arrMs + wSec * 1000 < prev.node.arrMs + prev.walkSec * 1000) {
@@ -5379,19 +5412,21 @@ export class RouteService {
             type InCand = (typeof inCandidates)[number];
             const inExpanded = new Map<string, { node: InCand; walkSec: number }>();
             for (const ic of inCandidates) {
-              if (!inExpanded.has(ic.stopId)) inExpanded.set(ic.stopId, { node: ic, walkSec: 30 });
+              if (ic.dHit.feedId === feedId && !inExpanded.has(ic.stopId)) {
+                inExpanded.set(ic.stopId, { node: ic, walkSec: 30 });
+              }
               const nearby = this.sqliteStore.queryStopsInBBox(
                 feedId,
-                ic.lat - 0.0024,
-                ic.lat + 0.0024,
-                ic.lon - 0.003,
-                ic.lon + 0.003,
+                ic.lat - hubDegLat,
+                ic.lat + hubDegLat,
+                ic.lon - hubDegLon,
+                ic.lon + hubDegLon,
               );
               if (!nearby) continue;
               for (const nr of nearby) {
-                if (inExpanded.size >= 44) break;
+                if (inExpanded.size >= 90) break;
                 const dM = haversineDistanceMeters(ic.lat, ic.lon, nr.meta.lat, nr.meta.lon);
-                if (dM > 260) continue;
+                if (dM > hubRadiusM) continue;
                 const wSec = Math.round(dM / 1.25) + 30;
                 const prev = inExpanded.get(nr.stopId);
                 if (!prev || ic.boardMs - wSec * 1000 > prev.node.boardMs - prev.walkSec * 1000) {
@@ -5400,6 +5435,8 @@ export class RouteService {
               }
             }
 
+            if (outExpanded.size === 0 || inExpanded.size === 0) continue;
+
             const midTrips = this.sqliteStore.findConnectingPatternTrips(
               feedId,
               Array.from(outExpanded.keys()),
@@ -5407,7 +5444,7 @@ export class RouteService {
               minSec,
               maxSec,
               activeSvcs,
-              8,
+              24,
             );
 
             for (const mt of midTrips) {
@@ -5422,7 +5459,7 @@ export class RouteService {
               const midAlightMs = dayInfoQ1.midnightEpochMs + mt.alightSec * 1000;
               const m1Sec = Math.round((midBoardMs - fNode.arrMs) / 1000) - fExp.walkSec;
               const m2Sec = Math.round((eNode.boardMs - midAlightMs) / 1000) - eExp.walkSec;
-              if (m1Sec < 60 || m2Sec < 60 || m1Sec > 35 * 60 || m2Sec > 35 * 60) continue;
+              if (m1Sec < 60 || m2Sec < 60 || m1Sec > maxQ1WaitSec || m2Sec > maxQ1WaitSec) continue;
 
               const classifiedMid = cfg.classify
                 ? cfg.classify(mt.shortName, mt.longName, mt.routeType)
@@ -6049,6 +6086,12 @@ export class RouteService {
   async getLineShape(feedId: string, line: string): Promise<Array<[number, number]>> {
     const cfg = this.feedsById.get(feedId);
     if (!cfg) return [];
+
+    if (this.sqliteStore.enabled && this.sqliteStore.hasDatabase(feedId, cfg.staticGtfsUrl)) {
+      const sqlShape = this.sqliteStore.getLineShape(feedId, line);
+      if (sqlShape && sqlShape.length >= 2) return sqlShape;
+    }
+
     const idx = await this.loadStaticIndex(cfg);
     if (!idx) return [];
 

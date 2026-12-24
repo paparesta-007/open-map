@@ -8,6 +8,8 @@ export const SURFACE_2D_VEHICLE_ALTITUDE_M = 2_200;
 export const LONG_RANGE_LABEL_ALTITUDE_M = 150_000;
 export const URBAN_LABEL_ALTITUDE_M = 36_000;
 export const LONG_RANGE_CELL_PX = 26;
+/** Percentuale di mezzi urbani mantenuti visibili (0-100). 100 = nessun taglio casuale lato client. */
+export const ALTITUDE_THINNING_KEEP_PERCENT = 100;
 
 const LONG_DISTANCE_BUS_RE =
   /flixbus|europa-flixbus|itabus|marinobus|eurolines|blablabus|blablacar|regiojet|alsa|ouibus|megabus|sindbad|intercity/i;
@@ -72,7 +74,11 @@ export function evaluateVehicleZoomVisibility(params: {
       visible = false;
     } else if (!isUrban && !isLongRangeSurface && altitude > 3_800_000 && hash > 60) {
       visible = false;
-    } else if (altitude > 850 && hash >= 75) {
+    } else if (
+      ALTITUDE_THINNING_KEEP_PERCENT < 100 &&
+      altitude > 850 &&
+      hash >= ALTITUDE_THINNING_KEEP_PERCENT
+    ) {
       visible = false;
     }
   }

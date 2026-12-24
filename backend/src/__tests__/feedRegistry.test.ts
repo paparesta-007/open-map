@@ -33,6 +33,7 @@ describe('JSON feed registry', () => {
       'europa-flixbus',
       'italia-italo',
       'italia-trenitalia',
+      'lombardia-trenord',
       'piemonte-giachino',
       'torino-gtt',
       'torino-metro',

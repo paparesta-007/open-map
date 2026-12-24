@@ -10,6 +10,21 @@ import type {
 
 export type ConnectionStatus = 'connecting' | 'connected' | 'reconnecting';
 
+/** Numero massimo di mezzi mantenuti dal client WebSocket (ridotto automaticamente su mobile/low-end). */
+function detectMaxClientVehicles(): number {
+  if (typeof window === 'undefined') return 2500;
+  const isTouch = Boolean(window.matchMedia?.('(pointer: coarse)').matches);
+  const cores = typeof navigator !== 'undefined' ? navigator.hardwareConcurrency || 8 : 8;
+  const mem =
+    typeof navigator !== 'undefined'
+      ? ((navigator as Navigator & { deviceMemory?: number }).deviceMemory ?? 8)
+      : 8;
+  if (isTouch || cores <= 4 || mem <= 4) return 900;
+  return 2500;
+}
+
+export const MAX_CLIENT_VEHICLES = detectMaxClientVehicles();
+
 interface SubscriptionState {
   bbox: BoundingBox;
   altitude: number;
@@ -132,7 +147,7 @@ export function useLiveStream(initialSub: SubscriptionState) {
               setStats(payload.stats);
               return;
             }
-            const sliced = payload.vehicles.slice(0, 450);
+            const sliced = payload.vehicles.slice(0, MAX_CLIENT_VEHICLES);
             const nextMap = new Map<string, VehicleRecord>();
             for (const v of sliced) nextMap.set(v.id, v);
             vehiclesMapRef.current = nextMap;
@@ -150,8 +165,8 @@ export function useLiveStream(initialSub: SubscriptionState) {
               map.delete(v.id);
               map.set(v.id, v);
             }
-            const nextList = Array.from(map.values()).slice(-450);
-            if (map.size > 450) {
+            const nextList = Array.from(map.values()).slice(-MAX_CLIENT_VEHICLES);
+            if (map.size > MAX_CLIENT_VEHICLES) {
               vehiclesMapRef.current = new Map(nextList.map((v) => [v.id, v]));
             }
             setVehicles(nextList);

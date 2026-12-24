@@ -51,6 +51,7 @@ export interface FeedDefinitionJson {
   headers?: Record<string, string>;
   defaultType: VehicleType;
   coverageBbox?: BoundingBox;
+  agencyByRoutePrefix?: Record<string, string>;
   classification?: FeedClassificationJson;
   schedule?: FeedScheduleJson;
   tflLines?: string[];
@@ -70,6 +71,7 @@ export interface TransitFeedConfig {
   headers?: Record<string, string>;
   defaultType: VehicleType;
   coverageBbox?: BoundingBox;
+  agencyByRoutePrefix?: Record<string, string>;
   schedule?: FeedScheduleJson;
   tflLines?: string[];
   classification?: FeedClassificationJson;
@@ -266,6 +268,7 @@ function toTransitFeedConfig(def: FeedDefinitionJson): TransitFeedConfig {
     headers,
     defaultType: def.defaultType,
     coverageBbox: def.coverageBbox,
+    agencyByRoutePrefix: def.agencyByRoutePrefix,
     schedule: def.schedule,
     tflLines: def.tflLines,
     classification: def.classification,
@@ -289,6 +292,32 @@ export const SCHEDULE_TRANSIT_FEEDS: TransitFeedConfig[] = ALL_FEED_DEFINITIONS
 export const TFL_FEED_CONFIGS: TransitFeedConfig[] = ALL_FEED_DEFINITIONS
   .filter((d) => d.providerType === 'tfl-tube')
   .map(toTransitFeedConfig);
+
+/**
+ * Resolves the real sub-operator name for consortium feeds (e.g. Consorzio GrandaBus)
+ * where GTFS route_id/trip_id carries an `<agency_id>:` prefix.
+ */
+export function resolveFeedOperator(
+  feed: Pick<TransitFeedConfig, 'operator' | 'agencyByRoutePrefix'>,
+  rawRouteId?: string,
+  tripId?: string,
+): string {
+  const map = feed.agencyByRoutePrefix;
+  if (!map) return feed.operator;
+  const route = rawRouteId?.trim() || '';
+  const trip = tripId?.trim() || '';
+  if (route) {
+    for (const [prefix, name] of Object.entries(map)) {
+      if (route.startsWith(prefix)) return name;
+    }
+  }
+  if (trip) {
+    for (const [prefix, name] of Object.entries(map)) {
+      if (trip.startsWith(prefix)) return name;
+    }
+  }
+  return feed.operator;
+}
 
 /** Coverage bounding boxes built declaratively from JSON definitions */
 export const FEED_COVERAGE_BOXES: Array<{ feedId: string; bbox: BoundingBox }> = ALL_FEED_DEFINITIONS

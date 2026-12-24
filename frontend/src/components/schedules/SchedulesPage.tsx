@@ -171,6 +171,7 @@ export default function SchedulesPage({ onNavigate }: SchedulesPageProps) {
   const [cityStopsLoading, setCityStopsLoading] = useState(false);
   const [platformFilter, setPlatformFilter] = useState<string>('ALL'); // 'ALL' or stopId
   const [lineFilter, setLineFilter] = useState<string>('ALL');
+  const [movementFilter, setMovementFilter] = useState<'ALL' | 'departure' | 'arrival'>('ALL');
   const [cityLineFilter, setCityLineFilter] = useState<string | null>(null);
   const [cityLineShapes, setCityLineShapes] = useState<StopLineShape[]>([]);
   const [viewportBbox, setViewportBbox] = useState<{
@@ -348,7 +349,6 @@ export default function SchedulesPage({ onNavigate }: SchedulesPageProps) {
     const feedId = match?.source;
     if (!feedId) return;
 
-    lineShapeFetchedForRef.current = fetchKey;
     let cancelled = false;
     void (async () => {
       let shape = await fetchLineShape(feedId, cityLineFilter);
@@ -356,6 +356,7 @@ export default function SchedulesPage({ onNavigate }: SchedulesPageProps) {
         shape = await fetchLineShape(feedId, match.line);
       }
       if (cancelled) return;
+      lineShapeFetchedForRef.current = fetchKey;
       if (Array.isArray(shape) && shape.length >= 2) {
         setCityLineShapes([
           {
@@ -539,6 +540,7 @@ export default function SchedulesPage({ onNavigate }: SchedulesPageProps) {
     setDropdownOpen(false);
     setPlatformFilter('ALL');
     setLineFilter('ALL');
+    setMovementFilter('ALL');
     setCityLineFilter(null);
     setHighlightedVehicleId(null);
   }, []);
@@ -603,6 +605,7 @@ export default function SchedulesPage({ onNavigate }: SchedulesPageProps) {
       lineFilter === 'ALL' ? 'ALL' : cleanVehicleBadgeText(lineFilter).toLowerCase();
     return (arrivalsData?.arrivals || []).filter((a) => {
       if (platformFilter !== 'ALL' && a.stopId && a.stopId !== platformFilter) return false;
+      if (movementFilter !== 'ALL' && a.movement && a.movement !== movementFilter) return false;
       if (filterNorm !== 'ALL') {
         const aNorm = cleanVehicleBadgeText(a.line, a.vehicleType, a.source).toLowerCase();
         if (aNorm !== filterNorm && (a.line || '').trim().toLowerCase() !== lineFilter.trim().toLowerCase()) {
@@ -611,7 +614,7 @@ export default function SchedulesPage({ onNavigate }: SchedulesPageProps) {
       }
       return true;
     });
-  }, [arrivalsData?.arrivals, platformFilter, lineFilter]);
+  }, [arrivalsData?.arrivals, platformFilter, movementFilter, lineFilter]);
 
   // Matching live city lines when user types a line code (normalized via cleanVehicleBadgeText)
   const matchingCityLines = useMemo(() => {
@@ -632,8 +635,8 @@ export default function SchedulesPage({ onNavigate }: SchedulesPageProps) {
   }, [query, cityVehicles]);
 
   // Vehicles shown on the map:
-  // - By default: ALWAYS show all live vehicles in the viewport
-  // - Only filter when a line filter is explicitly selected
+  // - When no stop is selected: show all live vehicles in the viewport (or filter by cityLineFilter)
+  // - When a stop IS selected: show ONLY live vehicles belonging to lines passing through that stop/platform
   const displayedVehicles = useMemo(() => {
     const matchesLine = (v: LiveApproachingVehicle, targetLow: string) =>
       cleanVehicleBadgeText(v.line, v.vehicleType, v.source).toLowerCase() === targetLow;
@@ -648,12 +651,48 @@ export default function SchedulesPage({ onNavigate }: SchedulesPageProps) {
     for (const v of stopLiveVehicles) byId.set(v.id, v);
 
     const merged = Array.from(byId.values());
-    if (lineFilter !== 'ALL') {
-      const target = cleanVehicleBadgeText(lineFilter).toLowerCase();
+    const activeLine = lineFilter !== 'ALL' ? lineFilter : cityLineFilter;
+    if (activeLine) {
+      const target = cleanVehicleBadgeText(activeLine).toLowerCase();
       return merged.filter((v) => matchesLine(v, target));
     }
-    return merged;
-  }, [selectedStop, cityLineFilter, cityVehicles, stopLiveVehicles, lineFilter]);
+
+    const stopLineSet = new Set<string>();
+    const stopVehicleIdSet = new Set<string>(stopLiveVehicles.map((v) => v.id));
+    for (const a of arrivalsData?.arrivals || []) {
+      if (platformFilter !== 'ALL' && a.stopId && a.stopId !== platformFilter) continue;
+      if (a.line) {
+        stopLineSet.add(cleanVehicleBadgeText(a.line, a.vehicleType, a.source).toLowerCase());
+      }
+      if (a.vehicleId) stopVehicleIdSet.add(a.vehicleId);
+    }
+    if (platformFilter === 'ALL') {
+      for (const ls of arrivalsData?.lineShapes || []) {
+        if (ls.line) {
+          stopLineSet.add(cleanVehicleBadgeText(ls.line, ls.vehicleType, ls.feedId).toLowerCase());
+        }
+      }
+    }
+
+    if (stopLineSet.size === 0 && stopVehicleIdSet.size === 0) {
+      return stopLiveVehicles;
+    }
+
+    return merged.filter((v) => {
+      if (stopVehicleIdSet.has(v.id)) return true;
+      const norm = cleanVehicleBadgeText(v.line, v.vehicleType, v.source).toLowerCase();
+      return norm ? stopLineSet.has(norm) : false;
+    });
+  }, [
+    selectedStop,
+    cityLineFilter,
+    cityVehicles,
+    stopLiveVehicles,
+    lineFilter,
+    platformFilter,
+    arrivalsData?.arrivals,
+    arrivalsData?.lineShapes,
+  ]);
 
   // Locate & highlight a vehicle on the map when clicking an arrival row on the left
   const focusArrivalVehicle = useCallback(
@@ -1233,6 +1272,28 @@ export default function SchedulesPage({ onNavigate }: SchedulesPageProps) {
                   </div>
                 )}
 
+                {/* Arrivi / Partenze switch (for stations with both) */}
+                {(arrivalsData?.arrivals || []).some((a) => a.movement === 'arrival') && (
+                  <div className="sched-lines-bar">
+                    {(
+                      [
+                        ['ALL', 'Tutti'],
+                        ['departure', 'Partenze'],
+                        ['arrival', 'Arrivi'],
+                      ] as const
+                    ).map(([val, label]) => (
+                      <button
+                        key={val}
+                        type="button"
+                        className={`sched-line-filter${movementFilter === val ? ' is-active' : ''}`}
+                        onClick={() => setMovementFilter(val)}
+                      >
+                        {label}
+                      </button>
+                    ))}
+                  </div>
+                )}
+
                 {/* Line filter chips */}
                 {availableLines.length > 1 && (
                   <div className="sched-lines-bar">
@@ -1311,15 +1372,34 @@ export default function SchedulesPage({ onNavigate }: SchedulesPageProps) {
 
                           <div className="sched-row-main">
                             <div className="sched-row-dest">
-                              {a.destination ? `Dir. ${a.destination}` : vis.logo?.label || 'In transito'}
+                              {a.movement === 'arrival'
+                                ? a.origin
+                                  ? `Da ${a.origin}`
+                                  : a.destination || 'Capolinea'
+                                : a.destination
+                                  ? `${a.destination}`
+                                  : vis.logo?.label || 'In transito'}
                             </div>
                             <div className="sched-row-meta">
                               {a.stopCode && <span>Ferm. {a.stopCode}</span>}
-                              {(a.confirmedPlatform || a.scheduledPlatform || a.platformLabel) && (
-                                <span>
-                                  Bin. {a.confirmedPlatform || a.scheduledPlatform || a.platformLabel}
-                                </span>
-                              )}
+                              {(() => {
+                                const rawPlat =
+                                  a.confirmedPlatform || a.scheduledPlatform || a.platformLabel;
+                                if (!rawPlat) return null;
+                                const cleanPlat = rawPlat.replace(/^bin\.?\s*/i, '').trim();
+                                const confirmed =
+                                  Boolean(a.confirmedPlatform) || a.isPlatformConfirmed === true;
+                                return (
+                                  <span>
+                                    Bin. {cleanPlat}
+                                    {a.vehicleType === 'train'
+                                      ? confirmed
+                                        ? ' ✓'
+                                        : ' (prev.)'
+                                      : ''}
+                                  </span>
+                                );
+                              })()}
                               {a.operator && <span>{a.operator}</span>}
                             </div>
                           </div>
@@ -1374,13 +1454,9 @@ export default function SchedulesPage({ onNavigate }: SchedulesPageProps) {
                   setHighlightedVehicleId(id);
                   if (line) {
                     if (selectedStop) {
-                      setLineFilter((prev) =>
-                        prev.toLowerCase() === line.toLowerCase() ? 'ALL' : line,
-                      );
+                      setLineFilter(line);
                     } else {
-                      setCityLineFilter((prev) =>
-                        prev && prev.toLowerCase() === line.toLowerCase() ? null : line,
-                      );
+                      setCityLineFilter(line);
                     }
                   }
                 }}
@@ -1404,7 +1480,17 @@ export default function SchedulesPage({ onNavigate }: SchedulesPageProps) {
                   setHighlightedVehicleId(null);
                 }}
                 onViewportChange={setViewportBbox}
-                lineShapes={selectedStop ? arrivalsData?.lineShapes || [] : cityLineShapes}
+                lineShapes={
+                  selectedStop
+                    ? lineFilter !== 'ALL'
+                      ? (arrivalsData?.lineShapes || []).filter(
+                          (ls) =>
+                            cleanVehicleBadgeText(ls.line, ls.vehicleType, ls.feedId).toLowerCase() ===
+                            cleanVehicleBadgeText(lineFilter).toLowerCase(),
+                        )
+                      : arrivalsData?.lineShapes || []
+                    : cityLineShapes
+                }
                 vehicles={displayedVehicles}
                 highlightedVehicleId={highlightedVehicleId}
                 focusVehicleTs={focusVehicleTs}

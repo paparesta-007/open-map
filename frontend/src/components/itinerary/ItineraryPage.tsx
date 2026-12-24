@@ -1377,7 +1377,9 @@ export default function ItineraryPage({ onNavigate }: ItineraryPageProps) {
                         : liveVehicle.speedKmh
                           ? `Live · ${liveVehicle.speedKmh} km/h`
                           : 'Live · In orario'
-                      : leg.status;
+                      : leg.isLive
+                        ? leg.status
+                        : 'Orario programmato';
                   const isTight = leg.wait > 0 && leg.wait <= 5;
                   const isStationLeg =
                     leg.entranceKind === 'station' || leg.entranceKind === 'metro';

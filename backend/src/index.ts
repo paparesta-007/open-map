@@ -42,6 +42,21 @@ async function bootstrap(): Promise<void> {
   const transitWorker = new TransitWorker(store);
   transitWorker.setActiveViewportsProvider(() => gateway.getActiveViewports());
   routeService.registerFeeds(transitWorker.getFeeds());
+  const routeShortNameCache = new Map<string, Map<string, string>>();
+  transitWorker.setRouteShortNameProvider((feedId, rawRouteId) => {
+    let map = routeShortNameCache.get(feedId);
+    if (!map) {
+      const sqlRoutes = routeService.getSqliteStore().getFeedRoutes(feedId);
+      if (!sqlRoutes || sqlRoutes.size === 0) return undefined;
+      map = new Map<string, string>();
+      for (const [rId, rMeta] of sqlRoutes) {
+        const sn = (rMeta.shortName || '').trim();
+        if (sn) map.set(rId, sn);
+      }
+      routeShortNameCache.set(feedId, map);
+    }
+    return map.get(rawRouteId);
+  });
   const scheduleWorker = new ScheduleWorker(store, routeService);
 
   await fastify.listen({ port: PORT, host: '0.0.0.0' });

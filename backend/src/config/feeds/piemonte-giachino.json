@@ -12,6 +12,7 @@
   "defaultType": "bus",
   "coverageBbox": { "minLat": 44.45, "maxLat": 45.25, "minLon": 7.45, "maxLon": 8.45 },
   "classification": {
+    "stripPrefixRegex": "^\\d+:",
     "defaultCallsignPrefix": "Giachino"
   }
 }

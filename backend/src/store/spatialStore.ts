@@ -18,6 +18,16 @@ const MIN_AIRCRAFT_TRAIL_STEP_METERS = 250;
 
 const ALL_TYPES: VehicleType[] = ['aircraft', 'ship', 'train', 'metro', 'tram', 'bus'];
 
+/** Fast deterministic 32-bit FNV-1a hash of vehicle ID so quota sampling is 100% stable across ticks (no flicker). */
+function stableIdHash(id: string): number {
+  let h = 2166136261;
+  for (let i = 0; i < id.length; i++) {
+    h ^= id.charCodeAt(i);
+    h = Math.imul(h, 16777619);
+  }
+  return h >>> 0;
+}
+
 function getCellIndex(lat: number, lon: number): number {
   const safeLat = clamp(lat, -90, 89.999999);
   const safeLon = clamp(normalizeLon(lon), -180, 179.999999);
@@ -303,9 +313,41 @@ export class InMemorySpatialStore {
       if (list.length <= quota) {
         result.push(...list);
       } else {
-        const step = list.length / quota;
-        for (let i = 0; i < quota; i++) {
-          result.push(list[Math.floor(i * step)]);
+        // Deterministic round-robin by feed/source (each feed sorted by stableIdHash)
+        // so large cities (e.g. Torino GTT) never starve provincial feeds (GrandaBus,
+        // Giachino, Arriva) and vehicles never flicker across ticks.
+        const bySource = new Map<string, VehicleRecord[]>();
+        for (const v of list) {
+          const src = v.meta?.source || v.type;
+          let arr = bySource.get(src);
+          if (!arr) {
+            arr = [];
+            bySource.set(src, arr);
+          }
+          arr.push(v);
+        }
+        const queues = Array.from(bySource.entries())
+          .sort((a, b) => a[0].localeCompare(b[0]))
+          .map(([, arr]) =>
+            arr
+              .map((v) => ({ v, h: stableIdHash(v.id) }))
+              .sort((a, b) => a.h - b.h)
+              .map((entry) => entry.v),
+          );
+        let idx = 0;
+        let added = 0;
+        while (added < quota) {
+          let progressed = false;
+          for (let q = 0; q < queues.length && added < quota; q++) {
+            const queue = queues[q];
+            if (idx < queue.length) {
+              result.push(queue[idx]);
+              added++;
+              progressed = true;
+            }
+          }
+          if (!progressed) break;
+          idx++;
         }
       }
     }

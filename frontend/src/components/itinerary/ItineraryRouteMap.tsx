@@ -39,6 +39,7 @@ import {
 } from '../../utils/mapMarkerTheme';
 import { resolveOperatorLogo } from '../../../../shared/utils/operatorLogos';
 import type { VehicleType } from '../../types';
+import { runWhenMapReady } from '../../utils/mapReady';
 
 function getModeIcon(mode: ItineraryVisualMode) {
   switch (mode) {
@@ -771,11 +772,7 @@ export default function ItineraryRouteMap({
       });
     };
 
-    if (map.isStyleLoaded()) {
-      apply();
-    } else {
-      map.once('load', apply);
-    }
+    runWhenMapReady(map, 'itin-live-vehicles', apply);
   }, [liveVehicles, is3d]);
 
   // Keep moving marker synced to scrub/play minute

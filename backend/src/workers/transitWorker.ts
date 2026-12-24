@@ -1,4 +1,4 @@
-import { DEFAULT_TRANSIT_FEEDS, type TransitFeedConfig } from '../config/transitFeeds.js';
+import { DEFAULT_TRANSIT_FEEDS, resolveFeedOperator, type TransitFeedConfig } from '../config/transitFeeds.js';
 import { getFeedParser } from '../parsers/index.js';
 import type { InMemorySpatialStore } from '../store/spatialStore.js';
 import type { BoundingBox, VehicleRecord, VehicleType } from '../types.js';
@@ -26,6 +26,7 @@ export class TransitWorker {
   private readonly loadingStops = new Map<string, Promise<Map<string, { lat: number; lon: number }>>>();
   private readonly consecutiveFailures = new Map<string, number>();
   private activeViewportsProvider?: () => BoundingBox[];
+  private routeShortNameProvider?: (feedId: string, rawRouteId: string) => string | undefined;
   private pollCycle = 0;
   private timer?: NodeJS.Timeout;
   private isPolling = false;
@@ -86,6 +87,16 @@ export class TransitWorker {
    */
   setActiveViewportsProvider(provider: () => BoundingBox[]): void {
     this.activeViewportsProvider = provider;
+  }
+
+  /**
+   * Resolves human-readable GTFS route_short_name for proxy.busone.app bus feeds
+   * whose RT route_id carries internal prefixes/codes (e.g. `39:B42` -> `2`, `23:027AT` -> `27`).
+   */
+  setRouteShortNameProvider(
+    provider: (feedId: string, rawRouteId: string) => string | undefined,
+  ): void {
+    this.routeShortNameProvider = provider;
   }
 
   private feedIntersectsAnyViewport(feed: TransitFeedConfig, viewports: BoundingBox[]): boolean {
@@ -236,13 +247,30 @@ export class TransitWorker {
       for (const entity of entities) {
         const { lat, lon, rawVehicleId, rawLabel, rawRouteId, tripId, directionId } = entity;
 
+        const resolvedOperator = resolveFeedOperator(feedCfg, rawRouteId, tripId);
+        const canUseShortName =
+          Boolean(rawRouteId) &&
+          feedCfg.defaultType === 'bus' &&
+          feedCfg.id !== 'europa-flixbus' &&
+          Boolean(this.routeShortNameProvider);
+        const resolvedShortName = canUseShortName
+          ? this.routeShortNameProvider!(feedCfg.id, rawRouteId)
+          : undefined;
+        const classifyRouteInput = resolvedShortName || rawRouteId;
+
         const classified = feedCfg.classify
-          ? feedCfg.classify(rawRouteId, rawLabel)
+          ? feedCfg.classify(classifyRouteInput, rawLabel)
           : {
               type: feedCfg.defaultType,
-              cleanRoute: rawRouteId || undefined,
-              callsign: rawRouteId ? `Linea ${rawRouteId}` : rawLabel || rawVehicleId,
+              cleanRoute: classifyRouteInput || undefined,
+              callsign: classifyRouteInput ? `Linea ${classifyRouteInput}` : rawLabel || rawVehicleId,
             };
+        const resolvedCallsign =
+          feedCfg.agencyByRoutePrefix &&
+          resolvedOperator !== feedCfg.operator &&
+          classified.cleanRoute
+            ? `${resolvedOperator} ${classified.cleanRoute}`
+            : classified.callsign;
 
         const id = `${feedCfg.id}:${rawVehicleId}`;
         const prev = this.store.get(id);
@@ -295,7 +323,7 @@ export class TransitWorker {
         batch.push({
           id,
           type: classified.type,
-          callsign: classified.callsign,
+          callsign: resolvedCallsign,
           lat,
           lon,
           altitude: 0,
@@ -303,7 +331,7 @@ export class TransitWorker {
           heading,
           updatedAt: now,
           meta: {
-            operator: feedCfg.operator,
+            operator: resolvedOperator,
             city: feedCfg.city,
             routeId: classified.cleanRoute,
             rawRouteId: rawRouteId || undefined,

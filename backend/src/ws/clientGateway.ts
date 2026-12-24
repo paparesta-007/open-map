@@ -23,6 +23,21 @@ const VALID_TYPES = new Set<VehicleType>(['aircraft', 'ship', 'train', 'metro', 
 const MEDIUM_VIEW_URBAN_ALTITUDE_M = 22_000;
 const HIGH_VIEW_RAIL_ALTITUDE_M = 1_800_000;
 
+/**
+ * Parametri centralizzati densità WebSocket (modifica qui per testare):
+ * - regionalUrbanDotLimit: max bus/tram/metro/navi inviati nella vista regionale (22km–1800km)
+ * - maxResultsByAltitude: tetto massimo per fascia di altitudine (in metri)
+ */
+export const GATEWAY_DENSITY_CONFIG = {
+  regionalUrbanDotLimit: 2000,
+  maxResultsUnder6km: 1200,
+  maxResultsUnder14km: 1100,
+  maxResultsUnder22km: 950,
+  maxResultsUnder180km: 800,
+  maxResultsUnder700km: 550,
+  maxResultsWide: 350,
+};
+
 const DEFAULT_BBOX: BoundingBox = {
   minLat: -85,
   maxLat: 85,
@@ -215,18 +230,19 @@ export class ClientGateway {
   private sendSnapshot(session: ClientSession, cachedStats?: StoreStats): void {
     if (session.ws.readyState !== WebSocket.OPEN) return;
 
+    const REGIONAL_URBAN_DOT_LIMIT = GATEWAY_DENSITY_CONFIG.regionalUrbanDotLimit;
     const maxResults =
       session.altitude < 6_000
-        ? 380
+        ? GATEWAY_DENSITY_CONFIG.maxResultsUnder6km
         : session.altitude < 14_000
-          ? 320
+          ? GATEWAY_DENSITY_CONFIG.maxResultsUnder14km
           : session.altitude < 22_000
-            ? 280
+            ? GATEWAY_DENSITY_CONFIG.maxResultsUnder22km
             : session.altitude < 180_000
-              ? 220
+              ? GATEWAY_DENSITY_CONFIG.maxResultsUnder180km
               : session.altitude < 700_000
-                ? 180
-                : 120;
+                ? GATEWAY_DENSITY_CONFIG.maxResultsUnder700km
+                : GATEWAY_DENSITY_CONFIG.maxResultsWide;
 
     // Medium/wide view declutter: keep trains, long-distance coaches & aircraft as full icons above 22km,
     // plus a capped sample of urban/regional vehicles up to 1.800km so regional views show crisp dots.
@@ -288,7 +304,12 @@ export class ClientGateway {
         }
         if (urbanDotTypes.length > 0) {
           pushUnique(
-            this.store.queryBBox(session.bbox, urbanDotTypes, 180, session.search),
+            this.store.queryBBox(
+              session.bbox,
+              urbanDotTypes,
+              REGIONAL_URBAN_DOT_LIMIT,
+              session.search,
+            ),
           );
         }
       } else {

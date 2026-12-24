@@ -2062,6 +2062,63 @@ export class GtfsSqliteStore {
   }
 
   /**
+   * Resolves a line/route polyline directly from SQLite (`routes` + `trips` + `shapes`),
+   * because lazy SQLite index views leave `routeFallbackTrips` empty.
+   */
+  getLineShape(feedId: string, line: string): Array<[number, number]> | null {
+    const entry = this.getEntry(feedId);
+    if (!entry) return null;
+    const target = line.trim().toUpperCase();
+    if (!target) return null;
+    const stripped = target.endsWith('U') && target.length > 1 ? target.slice(0, -1) : target;
+
+    try {
+      const routeRow = this.getStmt(
+        entry,
+        'line_shape_route',
+        `SELECT route_id FROM routes
+         WHERE short_upper = ? OR UPPER(route_id) = ?
+            OR short_upper = ? OR UPPER(route_id) = ?
+         LIMIT 1`,
+      ).get(target, target, stripped, stripped) as { route_id: string } | undefined;
+
+      const tripRow = routeRow
+        ? (this.getStmt(
+            entry,
+            'line_shape_trip_by_route',
+            `SELECT shape_id FROM trips
+             WHERE route_id = ? AND shape_id IS NOT NULL AND shape_id != ''
+             LIMIT 1`,
+          ).get(routeRow.route_id) as { shape_id: string } | undefined)
+        : undefined;
+
+      if (!tripRow?.shape_id) return null;
+
+      const shapeRow = this.getStmt(
+        entry,
+        'line_shape_coords',
+        'SELECT coords FROM shapes WHERE shape_id = ?',
+      ).get(tripRow.shape_id) as { coords: Buffer | Uint8Array } | undefined;
+
+      if (!shapeRow?.coords) return null;
+      const buf = shapeRow.coords;
+      const flat = new Float32Array(
+        buf.buffer,
+        buf.byteOffset,
+        Math.floor(buf.byteLength / 4),
+      );
+      if (flat.length < 4) return null;
+      const out: Array<[number, number]> = [];
+      for (let i = 0; i + 1 < flat.length; i += 2) {
+        out.push([flat[i], flat[i + 1]]);
+      }
+      return out;
+    } catch {
+      return null;
+    }
+  }
+
+  /**
    * Returns all routes in a feed SQLite DB (used by windowed ScheduleWorker B4).
    */
   getFeedRoutes(feedId: string): Map<string, GtfsRouteMeta> | null {
@@ -2605,8 +2662,8 @@ export class GtfsSqliteStore {
       return [];
     }
     try {
-      const fSlice = fromStopIds.slice(0, 48);
-      const tSlice = toStopIds.slice(0, 48);
+      const fSlice = fromStopIds.slice(0, 96);
+      const tSlice = toStopIds.slice(0, 96);
       const stopRidStmt = this.getStmt(entry, 'stop_rid_by_id', 'SELECT rowid FROM stops WHERE stop_id = ?');
       const fromMap = new Map<number, string>();
       for (const sid of fSlice) {

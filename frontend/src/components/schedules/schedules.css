@@ -467,6 +467,7 @@
 .sched-map-col {
   position: sticky;
   top: 98px;
+  align-self: start;
 }
 
 .sched-map-frame {

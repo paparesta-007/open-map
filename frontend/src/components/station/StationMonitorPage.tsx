@@ -858,7 +858,7 @@ export function StationMonitorPage({ onNavigate }: StationMonitorPageProps) {
 
           {/* Stazioni principali (stile editoriale a griglia pulita senza ombre) */}
           {selectedPlaceId === null && featuredStations.length > 0 && (
-            <div className="mt-12 border-t border-[#e8e8e8] pt-8">
+            <div className="mt-12">
               <h2
                 className="mb-5 text-[13px] font-semibold uppercase tracking-[0.1em] text-[#56585e]"
               >

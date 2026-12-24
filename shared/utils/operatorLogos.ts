@@ -50,6 +50,16 @@ export type OperatorLogoKey =
   | 'sta'
   | 'contram'
   | 'grandabus'
+  | 'bus_company'
+  | 'gunetto'
+  | 'giachino'
+  | 'nuova_benese'
+  | 'sac_cuneo'
+  | 'saar_cuneo'
+  | 'sav_autolinee'
+  | 'giors'
+  | 'actp'
+  | 'valle_pesio'
   | 'miccolis'
   | 'calabria_tpl'
   | 'hsl'
@@ -632,6 +642,126 @@ export const OPERATOR_LOGOS: Record<OperatorLogoKey, OperatorLogoInfo> = {
     crownColor: '#E30613',
     roadmapColor: '#005CA9',
     roadmapTextColor: '#FFFFFF',
+    iconUrl: '/icons/operators/grandabus.png',
+    isRailOrCoach: false,
+  },
+  bus_company: {
+    key: 'bus_company',
+    label: 'Bus Company',
+    shortCode: 'BC',
+    ringColor: '#005CA9',
+    mainColor: '#005CA9',
+    crownColor: '#E30613',
+    roadmapColor: '#005CA9',
+    roadmapTextColor: '#FFFFFF',
+    iconUrl: '',
+    isRailOrCoach: false,
+  },
+  gunetto: {
+    key: 'gunetto',
+    label: 'Gunetto Autolinee',
+    shortCode: 'GUN',
+    ringColor: '#0F4C81',
+    mainColor: '#0F4C81',
+    crownColor: '#F59E0B',
+    roadmapColor: '#0F4C81',
+    roadmapTextColor: '#FFFFFF',
+    iconUrl: '/icons/operators/gunetto.png',
+    isRailOrCoach: false,
+  },
+  giachino: {
+    key: 'giachino',
+    label: 'Autolinee Giachino',
+    shortCode: 'GIA',
+    ringColor: '#1E3A8A',
+    mainColor: '#1E3A8A',
+    crownColor: '#38BDF8',
+    roadmapColor: '#1E3A8A',
+    roadmapTextColor: '#FFFFFF',
+    iconUrl: '/icons/operators/giachino.png',
+    isRailOrCoach: false,
+  },
+  nuova_benese: {
+    key: 'nuova_benese',
+    label: 'Nuova Benese',
+    shortCode: 'BEN',
+    ringColor: '#047857',
+    mainColor: '#047857',
+    crownColor: '#10B981',
+    roadmapColor: '#047857',
+    roadmapTextColor: '#FFFFFF',
+    iconUrl: '/icons/operators/nuova_benese.png',
+    isRailOrCoach: false,
+  },
+  sac_cuneo: {
+    key: 'sac_cuneo',
+    label: 'S.A.C.',
+    shortCode: 'SAC',
+    ringColor: '#005A9C',
+    mainColor: '#005A9C',
+    crownColor: '#38BDF8',
+    roadmapColor: '#005A9C',
+    roadmapTextColor: '#FFFFFF',
+    iconUrl: '/icons/operators/sac_cuneo.jpg',
+    isRailOrCoach: false,
+  },
+  saar_cuneo: {
+    key: 'saar_cuneo',
+    label: 'Nuova S.A.A.R.',
+    shortCode: 'SAAR',
+    ringColor: '#0369A1',
+    mainColor: '#0369A1',
+    crownColor: '#7DD3FC',
+    roadmapColor: '#0369A1',
+    roadmapTextColor: '#FFFFFF',
+    iconUrl: '',
+    isRailOrCoach: false,
+  },
+  sav_autolinee: {
+    key: 'sav_autolinee',
+    label: 'SAV Autolinee',
+    shortCode: 'SAV',
+    ringColor: '#1D4ED8',
+    mainColor: '#1D4ED8',
+    crownColor: '#60A5FA',
+    roadmapColor: '#1D4ED8',
+    roadmapTextColor: '#FFFFFF',
+    iconUrl: '',
+    isRailOrCoach: false,
+  },
+  giors: {
+    key: 'giors',
+    label: 'Giors',
+    shortCode: 'GIO',
+    ringColor: '#334155',
+    mainColor: '#334155',
+    crownColor: '#94A3B8',
+    roadmapColor: '#334155',
+    roadmapTextColor: '#FFFFFF',
+    iconUrl: '',
+    isRailOrCoach: false,
+  },
+  actp: {
+    key: 'actp',
+    label: 'ACTP',
+    shortCode: 'ACTP',
+    ringColor: '#0E7490',
+    mainColor: '#0E7490',
+    crownColor: '#22D3EE',
+    roadmapColor: '#0E7490',
+    roadmapTextColor: '#FFFFFF',
+    iconUrl: '',
+    isRailOrCoach: false,
+  },
+  valle_pesio: {
+    key: 'valle_pesio',
+    label: 'Valle Pesio',
+    shortCode: 'VP',
+    ringColor: '#15803D',
+    mainColor: '#15803D',
+    crownColor: '#4ADE80',
+    roadmapColor: '#15803D',
+    roadmapTextColor: '#FFFFFF',
     iconUrl: '',
     isRailOrCoach: false,
   },
@@ -879,6 +1009,36 @@ function matchOperatorInText(
   }
   if (/contram|marche-contram/i.test(text)) {
     return OPERATOR_LOGOS.contram;
+  }
+  if (/gunetto/i.test(text)) {
+    return OPERATOR_LOGOS.gunetto;
+  }
+  if (/bus\s*company/i.test(text)) {
+    return OPERATOR_LOGOS.bus_company;
+  }
+  if (/giachino|piemonte-giachino/i.test(text)) {
+    return OPERATOR_LOGOS.giachino;
+  }
+  if (/nuova\s*benese/i.test(text)) {
+    return OPERATOR_LOGOS.nuova_benese;
+  }
+  if (/nuova\s*s\.?a\.?a\.?r\.?/i.test(text)) {
+    return OPERATOR_LOGOS.saar_cuneo;
+  }
+  if (/\bs\.?a\.?c\.?\b.*(?:autolinee|cuneo|bus)|^s\.a\.c\.$/i.test(text)) {
+    return OPERATOR_LOGOS.sac_cuneo;
+  }
+  if (/sav\s*autolinee/i.test(text)) {
+    return OPERATOR_LOGOS.sav_autolinee;
+  }
+  if (/\bgiors\b/i.test(text)) {
+    return OPERATOR_LOGOS.giors;
+  }
+  if (/\bactp\b/i.test(text)) {
+    return OPERATOR_LOGOS.actp;
+  }
+  if (/valle\s*pesio/i.test(text)) {
+    return OPERATOR_LOGOS.valle_pesio;
   }
   if (/grandabus|granda\s*bus|cuneo-grandabus/i.test(text)) {
     return OPERATOR_LOGOS.grandabus;

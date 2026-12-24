@@ -332,6 +332,21 @@ input:focus-visible {
   border-radius: 10px !important;
 }
 
+.maplibregl-ctrl-scale {
+  font-size: 10px !important;
+  font-weight: 600 !important;
+  line-height: 1.2 !important;
+  padding: 2px 6px !important;
+  color: #1d1d1f !important;
+  background: rgba(255, 255, 255, 0.86) !important;
+  backdrop-filter: blur(8px) !important;
+  -webkit-backdrop-filter: blur(8px) !important;
+  border: 1.5px solid #1d1d1f !important;
+  border-top: none !important;
+  border-radius: 0 0 4px 4px !important;
+  box-shadow: 0 1px 4px rgba(0, 0, 0, 0.12) !important;
+}
+
 @media (max-width: 767px) {
   /* Pinch/drag replaces desktop +/- controls on mobile and avoids overlapping the bottom dock */
   .maplibregl-ctrl-bottom-left {

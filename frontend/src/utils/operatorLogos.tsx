@@ -13,24 +13,19 @@ export function OperatorBadge({
 }) {
   if (!info.iconUrl) return null;
 
-  const isSvg = info.iconUrl.endsWith('.svg');
   const boxCls =
     size === 'circle'
-      ? isSvg
-        ? 'h-10 min-w-[40px] max-w-[78px] w-auto rounded-lg px-1.5 py-1'
-        : 'h-10 w-10 rounded-md'
+      ? 'h-10 min-w-[40px] max-w-[84px] w-auto rounded-lg px-1.5 py-1'
       : size === 'xs'
-        ? 'h-[22px] min-w-[24px] max-w-[36px] w-auto rounded px-1'
+        ? 'h-[22px] min-w-[24px] max-w-[40px] w-auto rounded px-1'
         : size === 'md'
           ? 'h-6 w-8 rounded-md px-0.5'
           : 'h-5 w-7 rounded-md px-0.5';
 
   const imgCls =
-    size === 'circle' && !isSvg
-      ? 'h-full w-full object-cover'
-      : size === 'xs'
-        ? 'h-full w-auto object-contain'
-        : 'h-full w-full object-contain';
+    size === 'circle' || size === 'xs'
+      ? 'h-full w-auto object-contain'
+      : 'h-full w-full object-contain';
 
   return (
     <span

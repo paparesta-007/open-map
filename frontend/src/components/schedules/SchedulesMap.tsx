@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
+import { runWhenMapReady } from '../../utils/mapReady';
 import maplibregl from 'maplibre-gl';
 import 'maplibre-gl/dist/maplibre-gl.css';
 import type { MapStopPin, SiblingStopInfo, StopLineShape, VehicleType } from '../../types';
@@ -457,8 +458,7 @@ export default function SchedulesMap({
       });
     };
 
-    if (map.isStyleLoaded()) apply();
-    else map.once('load', apply);
+    runWhenMapReady(map, 'routes', apply);
   }, [lineShapes]);
 
   // Render selected stop & clickable sibling platforms using exact shared STOP_PIN_STYLE
@@ -594,8 +594,7 @@ export default function SchedulesMap({
       });
     };
 
-    if (map.isStyleLoaded()) apply();
-    else map.once('load', apply);
+    runWhenMapReady(map, 'stops', apply);
   }, [selectedStop, siblingStops, activeStopFilterId]);
 
   // Render live vehicles using the exact shared VEHICLE_BADGE_STYLE (identical to /map)
@@ -837,25 +836,24 @@ export default function SchedulesMap({
       });
     };
 
-    if (map.isStyleLoaded()) apply();
-    else map.once('load', apply);
+    runWhenMapReady(map, 'vehicles', apply);
   }, [vehicles, highlightedVehicleId, is3d]);
 
   // Show/hide stop layers when isolating a line (so ONLY the route and its live vehicles show)
   useEffect(() => {
     const map = mapRef.current;
-    if (!map || !map.isStyleLoaded()) return;
+    if (!map) return;
     const vis = hideStops ? 'none' : 'visible';
-    for (const id of [
-      VIEWPORT_STOPS_ICONS_ID,
-      VIEWPORT_STOPS_LABELS_ID,
-      STOPS_ICONS_LAYER_ID,
-      STOPS_LABELS_LAYER_ID,
-    ]) {
-      if (map.getLayer(id)) {
-        map.setLayoutProperty(id, 'visibility', vis);
+    runWhenMapReady(map, 'hideStops', () => {
+      for (const id of [
+        VIEWPORT_STOPS_ICONS_ID,
+        STOPS_ICONS_LAYER_ID,
+      ]) {
+        if (map.getLayer(id)) {
+          map.setLayoutProperty(id, 'visibility', vis);
+        }
       }
-    }
+    });
   }, [hideStops]);
 
   // One-shot fitBounds to the isolated line's route (or fallback to its vehicles)

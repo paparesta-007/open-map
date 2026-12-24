@@ -246,6 +246,10 @@ function GlobeViewerImpl({
       new maplibregl.NavigationControl({ showCompass: true, showZoom: true, visualizePitch: true }),
       'bottom-left',
     );
+    map.addControl(
+      new maplibregl.ScaleControl({ maxWidth: 120, unit: 'metric' }),
+      'bottom-left',
+    );
 
     let destroyed = false;
 
