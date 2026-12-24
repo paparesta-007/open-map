@@ -87,7 +87,7 @@ interface ItineraryRouteMapProps {
   minute: number;
   playing: boolean;
   onJump: (min: number) => void;
-  focusCoord?: { lat: number; lon: number; ts: number } | null;
+  focusCoord?: { lat: number; lon: number; zoom?: number; ts: number } | null;
   liveVehicles?: Record<string, LiveLegVehicle>;
 }
 
@@ -161,11 +161,12 @@ export default function ItineraryRouteMap({
     if (!el || allCoords.length === 0) return;
 
     // Keep OpenFreeMap liberty style intact so OSM station entrances / subway_entrance POIs remain visible at street zoom
+    const isLongTrip = allCoords.length >= 2 && option.legs.some((l) => l.distanceMeters > 30_000);
     const map = new maplibregl.Map({
       container: el,
       style: 'https://tiles.openfreemap.org/styles/liberty',
       center: allCoords[0],
-      zoom: 14.5,
+      zoom: isLongTrip ? 10.5 : 13.5,
       attributionControl: false,
       pitchWithRotate: false,
     });
@@ -419,11 +420,22 @@ export default function ItineraryRouteMap({
         entranceMarkers.push(em);
       }
 
-      // 4. Moving active pin (starts zoomed at departure point; Overview button fits full route)
+      // 4. Moving active pin
       const marker = new maplibregl.Marker({ element: pinEl, anchor: 'center' })
         .setLngLat(currentPos)
         .addTo(map);
       markerRef.current = marker;
+
+      // For long intercity trips, fit gently to show context without abrupt zoom jumps
+      if (isLongTrip) {
+        const bounds = new maplibregl.LngLatBounds(allCoords[0], allCoords[0]);
+        for (const c of allCoords) bounds.extend(c);
+        map.fitBounds(bounds, {
+          padding: { top: 68, bottom: 44, left: 40, right: 52 },
+          maxZoom: 10.5,
+          duration: 0,
+        });
+      }
     });
 
     const resizeObserver = new ResizeObserver(() => {
@@ -505,28 +517,31 @@ export default function ItineraryRouteMap({
     }
   }, [currentPos, playing]);
 
-  // Focus active leg during playback
+  // Focus active leg smoothly during playback (gentle maxZoom for long rail legs)
   useEffect(() => {
     if (!playing) return;
     const map = mapRef.current;
     const coords = legLngLats[activeIdx];
+    const leg = option.legs[activeIdx];
     if (!map || !coords || coords.length === 0) return;
+    const isLongLeg = Boolean(leg && leg.distanceMeters > 30_000);
     const bounds = new maplibregl.LngLatBounds(coords[0], coords[0]);
     for (const c of coords) bounds.extend(c);
     map.fitBounds(bounds, {
-      padding: { top: 78, bottom: 44, left: 44, right: 56 },
-      maxZoom: 15.5,
-      duration: 500,
+      padding: { top: 76, bottom: 44, left: 44, right: 56 },
+      maxZoom: isLongLeg ? 9.8 : 13.8,
+      duration: 1100,
+      essential: true,
     });
-  }, [activeIdx, playing, legLngLats]);
+  }, [activeIdx, playing, legLngLats, option.legs]);
 
-  // Allow clicking an entrance button in the timeline to zoom right to the entrance
+  // Allow clicking an entrance / live-track button in the timeline to focus smoothly on the itinerary map
   useEffect(() => {
     if (!focusCoord || !mapRef.current) return;
     mapRef.current.flyTo({
       center: [focusCoord.lon, focusCoord.lat],
-      zoom: 16.5,
-      duration: 600,
+      zoom: focusCoord.zoom ?? 16.0,
+      duration: 800,
     });
   }, [focusCoord]);
 

@@ -75,7 +75,7 @@ export interface NormalizedLeg {
   delaySec: number;
   isLive: boolean;
   stopCount?: number;
-  via: Array<{ name: string; lat?: number; lon?: number }>;
+  via: Array<{ name: string; lat?: number; lon?: number; timeMs?: number }>;
   steps: Array<{ instruction: string; distanceMeters: number; durationSec: number }>;
   shape: Array<[number, number]>;
   tip: string;
@@ -299,11 +299,20 @@ export function normalizeTripOptions(options: TripOption[]): NormalizedOption[] 
               [leg.toLat, leg.toLon],
             ];
 
-      const via = (leg.intermediateStops || []).map((s) => ({
-        name: s.name,
-        lat: s.lat,
-        lon: s.lon,
-      }));
+      const rawVia = leg.intermediateStops || [];
+      const via = rawVia.map((s, sIdx) => {
+        const frac = rawVia.length > 1 ? sIdx / (rawVia.length - 1) : 0.5;
+        const interpMs =
+          legDepMs > 0 && legArrMs > legDepMs
+            ? Math.round(legDepMs + frac * (legArrMs - legDepMs))
+            : undefined;
+        return {
+          name: s.name,
+          lat: s.lat,
+          lon: s.lon,
+          timeMs: interpMs,
+        };
+      });
 
       const steps = (leg.steps || []).map((st) => ({
         instruction: st.instruction,

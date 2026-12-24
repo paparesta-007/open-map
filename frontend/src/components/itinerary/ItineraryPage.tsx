@@ -203,7 +203,7 @@ export default function ItineraryPage({ onNavigate }: ItineraryPageProps) {
   const [copied, setCopied] = useState(false);
   const [manualLink, setManualLink] = useState('');
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
-  const [focusCoord, setFocusCoord] = useState<{ lat: number; lon: number; ts: number } | null>(null);
+  const [focusCoord, setFocusCoord] = useState<{ lat: number; lon: number; zoom?: number; ts: number } | null>(null);
   const [liveVehicles, setLiveVehicles] = useState<Record<string, LiveLegVehicle>>({});
 
   const areaRef = useRef<HTMLDivElement>(null);
@@ -420,14 +420,28 @@ export default function ItineraryPage({ onNavigate }: ItineraryPageProps) {
     return () => media.revert();
   }, [options]);
 
-  // Poll live positions for transit legs that expose a vehicleId
+  // Poll live positions for transit legs:
+  // - Uses /api/vehicles/:id when vehicleId is present
+  // - Falls back to /api/rfi/train-track?numero=... for train legs (like FR 9635) without vehicleId
   useEffect(() => {
     if (!selected) {
       setLiveVehicles({});
       return;
     }
-    const legsWithId = selected.legs.filter((l) => Boolean(l.vehicleId));
-    if (legsWithId.length === 0) {
+
+    const targets = selected.legs
+      .map((leg) => {
+        const isRail =
+          leg.visualMode === 'express' ||
+          leg.visualMode === 'intercity' ||
+          leg.visualMode === 'regional';
+        const numMatch = isRail ? (leg.code || '').match(/\d{2,6}/) : null;
+        const key = leg.vehicleId || (numMatch ? `train:${numMatch[0]}` : '');
+        return { leg, key, trainNum: numMatch?.[0] };
+      })
+      .filter((t) => Boolean(t.key));
+
+    if (targets.length === 0) {
       setLiveVehicles({});
       return;
     }
@@ -436,22 +450,39 @@ export default function ItineraryPage({ onNavigate }: ItineraryPageProps) {
     const poll = async () => {
       const nextMap: Record<string, LiveLegVehicle> = {};
       await Promise.all(
-        legsWithId.map(async (leg) => {
-          const vid = leg.vehicleId!;
+        targets.map(async ({ leg, key, trainNum }) => {
           try {
-            const res = await fetch(`${API_HTTP_BASE}/api/vehicles/${encodeURIComponent(vid)}`);
-            if (!res.ok) return;
-            const body = await res.json();
-            const v = body?.vehicle;
+            let v: { lat?: number; lon?: number; speed?: number; speedKmh?: number; heading?: number; callsign?: string; id?: string } | null = null;
+            if (leg.vehicleId) {
+              const res = await fetch(`${API_HTTP_BASE}/api/vehicles/${encodeURIComponent(leg.vehicleId)}`);
+              if (res.ok) {
+                const body = await res.json();
+                v = body?.vehicle ?? null;
+              }
+            }
+            if ((!v || !Number.isFinite(v.lat)) && trainNum) {
+              const res = await fetch(`${API_HTTP_BASE}/api/rfi/train-track?numero=${encodeURIComponent(trainNum)}`);
+              if (res.ok) {
+                const body = await res.json();
+                if (body?.found && body?.vehicle) {
+                  v = body.vehicle;
+                }
+              }
+            }
             if (!v || !Number.isFinite(v.lat) || !Number.isFinite(v.lon)) return;
             const nowMs = Date.now();
-            // Vehicle is "approaching" if its scheduled/live departure at boarding stop is still in the future
             const isApproaching = nowMs < leg.departureMs - 45_000;
-            nextMap[vid] = {
-              id: vid,
-              lat: v.lat,
-              lon: v.lon,
-              speedKmh: typeof v.speed === 'number' ? Math.round(v.speed * 3.6) : undefined,
+            const speedKmh =
+              typeof v.speedKmh === 'number'
+                ? Math.round(v.speedKmh)
+                : typeof v.speed === 'number'
+                  ? Math.round(v.speed * 3.6)
+                  : undefined;
+            nextMap[key] = {
+              id: v.id || key,
+              lat: v.lat!,
+              lon: v.lon!,
+              speedKmh,
               heading: typeof v.heading === 'number' ? v.heading : undefined,
               label: leg.code || v.callsign,
               state: isApproaching ? 'approaching' : 'active',
@@ -555,6 +586,8 @@ export default function ItineraryPage({ onNavigate }: ItineraryPageProps) {
     setMinute(0);
     setCopied(false);
     setManualLink('');
+    setLiveVehicles({});
+    setFocusCoord(null);
   };
 
   const pickSuggestion = (field: 'from' | 'to', item: SearchChoice) => {
@@ -1217,6 +1250,7 @@ export default function ItineraryPage({ onNavigate }: ItineraryPageProps) {
 
               <Suspense fallback={<div className="route-map" />}>
                 <ItineraryRouteMap
+                  key={`${selected.id}-${safeChoice}`}
                   option={selected}
                   minute={minute}
                   playing={playing}
@@ -1409,32 +1443,42 @@ export default function ItineraryPage({ onNavigate }: ItineraryPageProps) {
                               <span>{isStationLeg ? 'Vedi ingresso' : 'Vedi fermata'}</span>
                             </button>
                           )}
-                          {!isWalk && leg.vehicleId && liveVehicles[leg.vehicleId] && (() => {
-                            const lv = liveVehicles[leg.vehicleId!];
+                          {(() => {
+                            const isRail =
+                              leg.visualMode === 'express' ||
+                              leg.visualMode === 'intercity' ||
+                              leg.visualMode === 'regional';
+                            const numMatch = isRail ? (leg.code || '').match(/\d{2,6}/) : null;
+                            const liveKey = leg.vehicleId || (numMatch ? `train:${numMatch[0]}` : '');
+                            const lv = liveKey ? liveVehicles[liveKey] : undefined;
+                            if (!lv || isWalk) return null;
                             return (
-                              <span
-                                className={`leg-live-state ${lv.state === 'approaching' ? 'is-approaching' : ''}`}
-                              >
-                                {lv.state === 'approaching'
-                                  ? 'In avvicinamento'
-                                  : `In viaggio${lv.speedKmh ? ` · ${lv.speedKmh} km/h` : ''}`}
-                              </span>
+                              <>
+                                <span
+                                  className={`leg-live-state ${lv.state === 'approaching' ? 'is-approaching' : ''}`}
+                                >
+                                  {lv.state === 'approaching'
+                                    ? 'In avvicinamento'
+                                    : `In viaggio${lv.speedKmh ? ` · ${lv.speedKmh} km/h` : ''}`}
+                                </span>
+                                <button
+                                  type="button"
+                                  className="leg-action-link"
+                                  onClick={() => {
+                                    setFocusCoord({
+                                      lat: lv.lat,
+                                      lon: lv.lon,
+                                      zoom: isRail ? 12.2 : 14.5,
+                                      ts: Date.now(),
+                                    });
+                                    detailRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+                                  }}
+                                >
+                                  <span>Segui live sulla mappa</span>
+                                </button>
+                              </>
                             );
                           })()}
-                          {!isWalk && leg.vehicleId && (
-                            <button
-                              type="button"
-                              className="leg-action-link"
-                              onClick={() =>
-                                onNavigate(
-                                  `/map?vehicle=${encodeURIComponent(leg.vehicleId!)}&lat=${leg.fromLat}&lon=${leg.fromLon}`,
-                                )
-                              }
-                            >
-                              <span>Segui live</span>
-                              <ArrowUpRight size={12} />
-                            </button>
-                          )}
                           {!isWalk && leg.monitorUrl && (
                             <a
                               href={leg.monitorUrl}
@@ -1459,7 +1503,14 @@ export default function ItineraryPage({ onNavigate }: ItineraryPageProps) {
                             </summary>
                             <ul>
                               {leg.via.map((v, vIdx) => (
-                                <li key={`${v.name}-${vIdx}`}>{v.name}</li>
+                                <li key={`${v.name}-${vIdx}`} className="flex items-center gap-2.5">
+                                  {v.timeMs && (
+                                    <span className="font-mono text-[12px] font-semibold tabular-nums text-[#1959ee] shrink-0">
+                                      {formatClockFromMs(v.timeMs)}
+                                    </span>
+                                  )}
+                                  <span>{v.name}</span>
+                                </li>
                               ))}
                             </ul>
                           </details>
