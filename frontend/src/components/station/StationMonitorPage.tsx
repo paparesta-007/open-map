@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
 import {
   AlertTriangle,
   ArrowLeft,
@@ -8,6 +8,8 @@ import {
   Clock3,
   Info,
   MapPin,
+  Menu,
+  Radio,
   RefreshCw,
   Search,
   TrainFront,
@@ -58,6 +60,26 @@ const AUTO_REFRESH_MS = 30_000;
 const MAX_CLIENT_BOARD_CACHE = 12;
 const SEARCH_DEBOUNCE_MS = 500;
 
+const LOWERCASE_WORDS = new Set(['di', 'del', 'della', 'dello', 'dei', 'degli', 'delle', 'da', 'a', 'in', 'su', 'sul', 'sulla', 'e', 'al', 'alla']);
+const ACRONYMS = new Set(['FS', 'AV', 'FN', 'M1', 'M2', 'M3', 'M4', 'M5', 'SBB', 'CFF', 'FFS', 'DB', 'SNCF']);
+
+function formatStationName(raw: string): string {
+  const cleaned = raw.trim();
+  if (!cleaned) return '';
+  // Applica title-case solo se la stringa arriva interamente in maiuscolo da RFI
+  if (cleaned !== cleaned.toUpperCase()) return cleaned;
+  return cleaned
+    .toLowerCase()
+    .split(/\s+/)
+    .map((word, idx) => {
+      const upper = word.toUpperCase();
+      if (ACRONYMS.has(upper)) return upper;
+      if (idx > 0 && LOWERCASE_WORDS.has(word)) return word;
+      return word.replace(/(^|['’.-])([a-zàèéìòù])/g, (_, sep: string, ch: string) => `${sep}${ch.toUpperCase()}`);
+    })
+    .join(' ');
+}
+
 function getInitialStationFromUrl(): { placeId: number | null; arrivals: boolean } {
   const pathMatch = /^\/stazione\/(\d+)/.exec(window.location.pathname);
   const sp = new URLSearchParams(window.location.search);
@@ -81,12 +103,12 @@ function getOperatorLogo(vettore: string, categoria: string): { src: string; alt
   }
   if (vet.includes('SNCF') || cat === 'TGV') return { src: '/icons/operators/sncf.png', alt: 'SNCF' };
   if (vet.includes('OUIGO')) return { src: '/icons/operators/ouigo.png', alt: 'OUIGO' };
-  if (vet.includes('LYRIA')) return { src: '/icons/operators/lyria.png', alt: 'Lyria' };
+  if (vet.includes('LYRIA')) return { src: '/icons/operators/lyria.png', alt: 'TGV Lyria' };
   if (vet.includes('OBB') || vet.includes('ÖBB')) return { src: '/icons/operators/obb.png', alt: 'ÖBB' };
   if (vet.includes('SBB') || vet.includes('CFF') || vet.includes('FFS')) {
-    return { src: '/icons/operators/sbb.png', alt: 'SBB' };
+    return { src: '/icons/operators/sbb.png', alt: 'SBB CFF FFS' };
   }
-  if (vet.includes('DB') || vet.includes('DEUTSCHE')) return { src: '/icons/operators/db.png', alt: 'DB' };
+  if (vet.includes('DB') || vet.includes('DEUTSCHE')) return { src: '/icons/operators/db.png', alt: 'Deutsche Bahn' };
   if (cat === 'IC' || cat === 'ICN') return { src: '/icons/operators/intercity.png', alt: 'Intercity' };
   if (vet.includes('TRENITALIA')) return { src: '/icons/operators/trenitalia.png', alt: 'Trenitalia' };
   if (cat === 'REG' || cat === 'RV' || cat === 'RE') {
@@ -95,27 +117,85 @@ function getOperatorLogo(vettore: string, categoria: string): { src: string; alt
   return null;
 }
 
-function getCategoryStyle(categoria: string, vettore: string): { bg: string; text: string; label: string } {
+/**
+ * Tutti i badge garantiscono contrasto WCAG AA/AAA (>= 5.4:1 con testo bianco)
+ */
+function getCategoryStyle(
+  categoria: string,
+  vettore: string,
+): { bg: string; accent: string; text: string; label: string; fullName: string } {
   const cat = categoria.toUpperCase();
   const vet = vettore.toUpperCase();
   if (vet.includes('ITALO') || cat.includes('ALTA VELOCITA')) {
-    return { bg: 'bg-[#8f1024]', text: 'text-white', label: vet.includes('ITALO') ? 'AV ITALO' : cat || 'AV' };
+    return {
+      bg: 'bg-[#8f1024]',
+      accent: '#8f1024',
+      text: 'text-white',
+      label: vet.includes('ITALO') ? 'ITALO' : cat || 'AV',
+      fullName: vet.includes('ITALO') ? 'Italo Alta Velocità' : 'Alta Velocità',
+    };
   }
   if (cat === 'FR' || vet.includes('FRECCIAROSSA')) {
-    return { bg: 'bg-[#c8102e]', text: 'text-white', label: 'FR' };
+    return {
+      bg: 'bg-[#b90e2b]',
+      accent: '#b90e2b',
+      text: 'text-white',
+      label: 'FR',
+      fullName: 'Frecciarossa',
+    };
   }
-  if (cat === 'FA') return { bg: 'bg-[#475569]', text: 'text-white', label: 'FA' };
-  if (cat === 'FB') return { bg: 'bg-[#0f172a]', text: 'text-white', label: 'FB' };
+  if (cat === 'FA') {
+    return {
+      bg: 'bg-[#475569]',
+      accent: '#475569',
+      text: 'text-white',
+      label: 'FA',
+      fullName: 'Frecciargento',
+    };
+  }
+  if (cat === 'FB') {
+    return {
+      bg: 'bg-[#111827]',
+      accent: '#111827',
+      text: 'text-white',
+      label: 'FB',
+      fullName: 'Frecciabianca',
+    };
+  }
   if (cat === 'IC' || cat === 'ICN' || cat === 'EC' || cat === 'EN') {
-    return { bg: 'bg-[#1d4ed8]', text: 'text-white', label: cat };
+    return {
+      bg: 'bg-[#1d4ed8]',
+      accent: '#1d4ed8',
+      text: 'text-white',
+      label: cat,
+      fullName: cat === 'EC' ? 'EuroCity' : cat === 'EN' ? 'EuroNight' : 'Intercity',
+    };
   }
   if (cat.startsWith('S') || cat.startsWith('FM')) {
-    return { bg: 'bg-[#0d9488]', text: 'text-white', label: cat };
+    return {
+      bg: 'bg-[#0f766e]',
+      accent: '#0f766e',
+      text: 'text-white',
+      label: cat,
+      fullName: 'Servizio Suburbano',
+    };
   }
   if (cat === 'RV' || cat === 'RE') {
-    return { bg: 'bg-[#1959ee]', text: 'text-white', label: cat };
+    return {
+      bg: 'bg-[#1959ee]',
+      accent: '#1959ee',
+      text: 'text-white',
+      label: cat,
+      fullName: cat === 'RV' ? 'Regionale Veloce' : 'RegioExpress',
+    };
   }
-  return { bg: 'bg-[#334155]', text: 'text-white', label: cat || 'REG' };
+  return {
+    bg: 'bg-[#1f2937]',
+    accent: '#1f2937',
+    text: 'text-white',
+    label: cat || 'REG',
+    fullName: 'Regionale',
+  };
 }
 
 function parseDelayMinutes(ritardo: string | null): number | null {
@@ -126,10 +206,83 @@ function parseDelayMinutes(ritardo: string | null): number | null {
   return Number.isFinite(n) ? n : null;
 }
 
+/**
+ * Emblema mezzo ad alta visibilità (48px mobile / 56px desktop)
+ * con fallback sicuro su icona vettoriale se il logo manca o fallisce il caricamento.
+ */
+function OperatorEmblem({
+  vettore,
+  categoria,
+  accent,
+  bgClass,
+}: {
+  vettore: string;
+  categoria: string;
+  accent: string;
+  bgClass: string;
+}) {
+  const logo = getOperatorLogo(vettore, categoria);
+  const [failed, setFailed] = useState(false);
+
+  useEffect(() => {
+    setFailed(false);
+  }, [logo?.src]);
+
+  if (logo && !failed) {
+    return (
+      <div
+        className="relative flex h-12 w-12 sm:h-14 sm:w-14 shrink-0 items-center justify-center overflow-hidden rounded-[14px] border border-[#cfd4dc] bg-white p-2"
+        style={{ borderLeftWidth: '4px', borderLeftColor: accent }}
+      >
+        <img
+          src={logo.src}
+          alt={logo.alt}
+          onError={() => setFailed(true)}
+          className="h-full w-full object-contain"
+        />
+      </div>
+    );
+  }
+
+  return (
+    <div
+      className={`flex h-12 w-12 sm:h-14 sm:w-14 shrink-0 items-center justify-center rounded-[14px] ${bgClass} text-white`}
+      aria-hidden="true"
+    >
+      <TrainFront size={24} strokeWidth={2.2} />
+    </div>
+  );
+}
+
+function MoviaLogo({ onNavigate }: { onNavigate: (to: string) => void }) {
+  return (
+    <a
+      href="/"
+      onClick={(e) => {
+        e.preventDefault();
+        onNavigate('/');
+      }}
+      className="inline-flex items-center gap-2 text-[26px] sm:text-[31px] font-extrabold tracking-[-0.065em] text-[#111111] transition-colors hover:text-[#1959ee] focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-[#1959ee] rounded-md shrink-0"
+      style={{ fontFamily: "'Manrope Variable', sans-serif" }}
+    >
+      <svg width="38" height="32" viewBox="0 0 42 36" fill="none" aria-hidden="true">
+        <path
+          d="M4 29L15 8Q18 3 20 9L23 17M16 29L28 7Q31 2 33 9L39 29"
+          stroke="#1959ee"
+          strokeWidth="6.5"
+          strokeLinecap="round"
+        />
+      </svg>
+      <span>Movia</span>
+    </a>
+  );
+}
+
 export function StationMonitorPage({ onNavigate }: StationMonitorPageProps) {
   const initial = useMemo(() => getInitialStationFromUrl(), []);
   const [selectedPlaceId, setSelectedPlaceId] = useState<number | null>(initial.placeId);
   const [arrivals, setArrivals] = useState<boolean>(initial.arrivals);
+  const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
 
   const [query, setQuery] = useState('');
   const [suggestions, setSuggestions] = useState<RfiStationEntry[]>([]);
@@ -150,7 +303,11 @@ export function StationMonitorPage({ onNavigate }: StationMonitorPageProps) {
   const boardAbortRef = useRef<AbortController | null>(null);
   const searchBoxRef = useRef<HTMLDivElement>(null);
 
-  // Load featured stations once on mount
+  const listboxId = useId();
+  const searchInputId = useId();
+  const filterInputId = useId();
+
+  // Carica le stazioni principali all'avvio
   useEffect(() => {
     const ac = new AbortController();
     fetch(`${API_HTTP_BASE}/api/rfi/stations?limit=12`, { signal: ac.signal })
@@ -173,7 +330,7 @@ export function StationMonitorPage({ onNavigate }: StationMonitorPageProps) {
     return () => ac.abort();
   }, []);
 
-  // Debounced station autocomplete (0.5s)
+  // Autocomplete stazioni con debounce (500ms)
   useEffect(() => {
     const trimmed = query.trim();
     if (!trimmed) {
@@ -288,7 +445,7 @@ export function StationMonitorPage({ onNavigate }: StationMonitorPageProps) {
 
   useEffect(() => {
     if (board?.stationName) {
-      document.title = `${board.stationName} · Tabellone Live | Movia`;
+      document.title = `${formatStationName(board.stationName)} · Tabellone Live | Movia`;
     } else {
       document.title = 'Stazioni Live · Movia';
     }
@@ -296,8 +453,9 @@ export function StationMonitorPage({ onNavigate }: StationMonitorPageProps) {
 
   const selectStation = (station: RfiStationEntry) => {
     setSelectedPlaceId(station.id);
-    setQuery(station.name);
+    setQuery(formatStationName(station.name));
     setDropdownOpen(false);
+    setActiveIdx(-1);
     setExpandedKey(null);
     setTrainFilter('');
   };
@@ -326,109 +484,219 @@ export function StationMonitorPage({ onNavigate }: StationMonitorPageProps) {
     );
   }, [board?.trains, trainFilter]);
 
+  const displayStationName = board?.stationName ? formatStationName(board.stationName) : 'Caricamento stazione…';
+  const showDropdown = dropdownOpen && suggestions.length > 0;
+
   return (
     <div
-      className="h-dvh w-full overflow-y-auto bg-white text-[#121212]"
-      style={{ fontFamily: "'Manrope Variable', 'Inter Variable', 'Plus Jakarta Sans', system-ui, sans-serif" }}
+      className="h-dvh w-full overflow-y-auto bg-white text-[#111111] antialiased selection:bg-[#eff5ff] selection:text-[#1959ee]"
+      style={{ fontFamily: "'Inter Variable', system-ui, -apple-system, sans-serif", colorScheme: 'light' }}
     >
-      {/* Movia-style top bar */}
-      <header className="sticky top-0 z-30 border-b border-[#e8e8e8] bg-white/95 backdrop-blur-md">
-        <div className="mx-auto flex w-full max-w-[1440px] items-center justify-between gap-4 px-4 py-3.5 sm:px-8">
-          <div className="flex items-center gap-6 min-w-0">
+      {/* Skip link per navigazione da tastiera (WCAG 2.4.1) */}
+      <a
+        href="#contenuto-stazione"
+        className="sr-only focus:not-sr-only focus:fixed focus:left-4 focus:top-4 focus:z-50 focus:rounded-[11px] focus:bg-[#1959ee] focus:px-4 focus:py-2.5 focus:text-[14px] focus:font-semibold focus:text-white focus:outline-2 focus:outline-offset-2 focus:outline-[#111111]"
+      >
+        Salta al contenuto principale
+      </a>
+
+      {/* Header allineato alla Landing Movia */}
+      <header className="sticky top-0 z-30 border-b border-[#e8e8e8] bg-white">
+        <div className="mx-auto flex h-[70px] sm:h-[86px] w-[min(91%,1410px)] items-center justify-between gap-4">
+          <MoviaLogo onNavigate={onNavigate} />
+
+          <nav aria-label="Navigazione principale" className="hidden md:flex items-center gap-10 text-[15px] font-medium text-[#222222]">
             <a
               href="/"
               onClick={(e) => {
                 e.preventDefault();
                 onNavigate('/');
               }}
-              className="inline-flex items-center gap-2 text-[26px] font-extrabold tracking-[-0.06em] text-[#121212] shrink-0"
+              className="py-2 transition-colors hover:text-[#1959ee] focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-[#1959ee] rounded"
             >
-              <svg width="36" height="30" viewBox="0 0 42 36" fill="none" aria-hidden>
-                <path
-                  d="M4 29L15 8Q18 3 20 9L23 17M16 29L28 7Q31 2 33 9L39 29"
-                  stroke="#1959ee"
-                  strokeWidth="6.5"
-                  strokeLinecap="round"
-                />
-              </svg>
-              <span>Movia</span>
+              Home
             </a>
-            <nav className="hidden md:flex items-center gap-6 text-[14px] font-semibold text-[#56585e]">
-              <a
-                href="/"
-                onClick={(e) => {
-                  e.preventDefault();
-                  onNavigate('/');
-                }}
-                className="hover:text-[#121212] transition-colors"
-              >
-                Home
-              </a>
-              <span className="text-[#1959ee] font-bold">Stazioni Live</span>
-            </nav>
-          </div>
+            <a
+              href="/stazione"
+              aria-current="page"
+              onClick={(e) => {
+                e.preventDefault();
+                resetToSearch();
+              }}
+              className="py-2 font-semibold text-[#1959ee] focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-[#1959ee] rounded"
+            >
+              Stazioni
+            </a>
+            <a
+              href="/map"
+              onClick={(e) => {
+                e.preventDefault();
+                onNavigate('/map');
+              }}
+              className="py-2 transition-colors hover:text-[#1959ee] focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-[#1959ee] rounded"
+            >
+              Mappa live
+            </a>
+          </nav>
 
-          <div className="flex items-center gap-2.5 shrink-0">
+          <div className="flex items-center gap-2.5">
             {selectedPlaceId !== null && (
               <button
                 type="button"
                 onClick={resetToSearch}
-                className="inline-flex items-center gap-1.5 rounded-[11px] border border-[#e8e8e8] bg-white px-3.5 py-2 text-[13px] font-semibold text-[#121212] hover:border-[#1959ee]/40 hover:text-[#1959ee] transition-colors cursor-pointer"
+                className="inline-flex min-h-[44px] items-center gap-2 rounded-[11px] border border-[#8a909e] bg-white px-4 py-2 text-[14px] font-semibold text-[#111111] transition-colors hover:border-[#1959ee] hover:text-[#1959ee] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#1959ee] cursor-pointer"
               >
-                <ArrowLeft size={15} />
+                <ArrowLeft size={16} aria-hidden="true" />
                 <span className="hidden sm:inline">Cambia stazione</span>
               </button>
             )}
             <button
               type="button"
               onClick={() => onNavigate('/map')}
-              className="inline-flex items-center gap-2 rounded-[11px] bg-[#121212] px-4 py-2 text-[14px] font-semibold text-white hover:bg-[#1959ee] transition-colors cursor-pointer"
+              className="inline-flex min-h-[44px] items-center gap-2.5 rounded-[11px] bg-[#121212] px-5 py-2.5 text-[14px] font-semibold text-white transition-colors hover:bg-[#343434] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#1959ee] cursor-pointer"
             >
-              Apri mappa
-              <ArrowUpRight size={16} />
+              <span>Apri mappa</span>
+              <ArrowUpRight size={17} aria-hidden="true" />
+            </button>
+            <button
+              type="button"
+              className="inline-flex h-11 w-11 items-center justify-center rounded-[11px] border border-[#cfd4dc] text-[#111111] md:hidden focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#1959ee] cursor-pointer"
+              aria-label={mobileMenuOpen ? 'Chiudi menu' : 'Apri menu'}
+              aria-expanded={mobileMenuOpen}
+              onClick={() => setMobileMenuOpen((v) => !v)}
+            >
+              {mobileMenuOpen ? <X size={20} aria-hidden="true" /> : <Menu size={20} aria-hidden="true" />}
             </button>
           </div>
         </div>
+
+        {mobileMenuOpen && (
+          <nav
+            aria-label="Menu mobile"
+            className="border-t border-[#e8e8e8] bg-white px-[4.5%] py-5 md:hidden"
+          >
+            <ul className="flex flex-col gap-1 text-[16px] font-medium">
+              <li>
+                <a
+                  href="/"
+                  onClick={(e) => {
+                    e.preventDefault();
+                    setMobileMenuOpen(false);
+                    onNavigate('/');
+                  }}
+                  className="block py-2.5 text-[#111111] hover:text-[#1959ee]"
+                >
+                  Home
+                </a>
+              </li>
+              <li>
+                <a
+                  href="/stazione"
+                  aria-current="page"
+                  onClick={(e) => {
+                    e.preventDefault();
+                    setMobileMenuOpen(false);
+                    resetToSearch();
+                  }}
+                  className="block py-2.5 font-semibold text-[#1959ee]"
+                >
+                  Stazioni
+                </a>
+              </li>
+              <li>
+                <a
+                  href="/map"
+                  onClick={(e) => {
+                    e.preventDefault();
+                    setMobileMenuOpen(false);
+                    onNavigate('/map');
+                  }}
+                  className="block py-2.5 text-[#111111] hover:text-[#1959ee]"
+                >
+                  Mappa live
+                </a>
+              </li>
+            </ul>
+          </nav>
+        )}
       </header>
 
-      <main className="mx-auto w-full max-w-[1440px] px-4 py-6 sm:px-8 sm:py-8">
-        {/* Search block */}
+      <main id="contenuto-stazione" className="mx-auto w-[min(91%,1410px)] pb-20">
+        {/* Stato 1: Ricerca stazione (layout editoriale in stile Movia Landing) */}
         <section
+          aria-label="Ricerca stazione ferroviaria"
           className={
             selectedPlaceId === null
-              ? 'mx-auto max-w-3xl pt-6 pb-10 sm:pt-14'
-              : 'mb-6'
+              ? 'py-12 sm:py-20 max-w-[820px]'
+              : 'border-b border-[#e8e8e8] py-5'
           }
         >
           {selectedPlaceId === null && (
-            <div className="mb-8 text-center">
-              <span className="inline-flex items-center gap-2 rounded-full border border-[#1959ee]/20 bg-[#eff5ff] px-3.5 py-1.5 text-[13px] font-bold text-[#1959ee]">
-                <span className="h-2 w-2 rounded-full bg-[#1959ee] animate-pulse" />
-                Tabelloni RFI in diretta · {totalStations ? `${totalStations.toLocaleString('it-IT')} stazioni` : 'Tutta Italia'}
-              </span>
-              <h1 className="mt-4 text-[34px] sm:text-[52px] font-extrabold tracking-[-0.045em] leading-[1.03] text-[#121212]">
-                Partenze e arrivi{' '}
-                <span className="text-[#1959ee]">in tempo reale.</span>
+            <div className="mb-10">
+              <p className="inline-flex items-center gap-2 text-[13px] font-semibold uppercase tracking-[0.1em] text-[#1959ee]">
+                <Radio size={16} aria-hidden="true" />
+                <span>
+                  Tabelloni RFI in diretta ·{' '}
+                  {totalStations ? `${totalStations.toLocaleString('it-IT')} stazioni` : 'Tutta Italia'}
+                </span>
+              </p>
+
+              <h1
+                className="mt-4 text-[clamp(36px,4.8vw,70px)] font-extrabold leading-[1.03] tracking-[-0.055em] text-[#111111]"
+                style={{ fontFamily: "'Manrope Variable', sans-serif" }}
+              >
+                Partenze e arrivi.
+                <br />
+                <em className="relative not-italic text-[#1959ee] whitespace-nowrap">
+                  In tempo reale.
+                  <svg
+                    aria-hidden="true"
+                    viewBox="0 0 500 22"
+                    preserveAspectRatio="none"
+                    className="pointer-events-none absolute left-0 top-[97%] h-[20%] w-full"
+                  >
+                    <path
+                      fill="none"
+                      stroke="currentColor"
+                      strokeWidth="6"
+                      strokeLinecap="round"
+                      d="M5 18 Q175 -4 494 11 Q420 10 300 18"
+                    />
+                  </svg>
+                </em>
               </h1>
-              <p className="mt-3 text-[16px] sm:text-[18px] text-[#56585e]">
-                Cerca qualsiasi stazione italiana per vedere binari, ritardi, avvisi e fermate successive di Trenitalia, Italo e Trenord.
+
+              <p className="mt-6 max-w-[36em] text-[clamp(16px,1.25vw,19px)] leading-[1.6] tracking-[-0.015em] text-[#56585e]">
+                Cerca qualsiasi stazione italiana per consultare binari, ritardi, avvisi e fermate
+                di Trenitalia, Italo, Trenord e servizi regionali.
               </p>
             </div>
           )}
 
-          <div ref={searchBoxRef} className="relative">
-            <div className="flex items-center gap-3 rounded-2xl border border-[#e8e8e8] bg-[#f8fafc] px-4 py-3.5 focus-within:border-[#1959ee] focus-within:bg-white focus-within:ring-4 focus-within:ring-[#1959ee]/10 transition-all">
-              <Search size={19} className="shrink-0 text-[#56585e]" />
+          {/* Combobox accessibile WCAG senza sfondi grigi né ombre */}
+          <div ref={searchBoxRef} className={selectedPlaceId === null ? 'relative' : 'relative max-w-[640px]'}>
+            <label htmlFor={searchInputId} className="sr-only">
+              Cerca stazione ferroviaria
+            </label>
+            <div className="flex min-h-[54px] items-center gap-3 rounded-[14px] border border-[#8a909e] bg-white px-4 transition-colors focus-within:border-[#1959ee] focus-within:ring-2 focus-within:ring-[#1959ee]/25">
+              <Search size={19} className="shrink-0 text-[#56585e]" aria-hidden="true" />
               <input
+                id={searchInputId}
                 type="text"
+                role="combobox"
+                aria-expanded={showDropdown}
+                aria-controls={listboxId}
+                aria-autocomplete="list"
+                aria-activedescendant={activeIdx >= 0 ? `${listboxId}-opt-${activeIdx}` : undefined}
                 value={query}
                 onFocus={() => setDropdownOpen(true)}
                 onChange={(e) => {
                   setQuery(e.target.value);
                   setDropdownOpen(true);
+                  setActiveIdx(-1);
                 }}
                 onKeyDown={(e) => {
-                  if (!dropdownOpen || suggestions.length === 0) return;
+                  if (!showDropdown) return;
                   if (e.key === 'ArrowDown') {
                     e.preventDefault();
                     setActiveIdx((i) => Math.min(suggestions.length - 1, i + 1));
@@ -443,421 +711,577 @@ export function StationMonitorPage({ onNavigate }: StationMonitorPageProps) {
                     setDropdownOpen(false);
                   }
                 }}
-                placeholder="Cerca stazione (es. Torino Porta Nuova, Milano Porta Garibaldi, Roma Termini...)"
-                aria-label="Cerca stazione ferroviaria"
-                className="w-full bg-transparent text-[15px] sm:text-[16px] font-semibold text-[#121212] placeholder:text-[#8b909a] outline-none"
+                placeholder="Cerca una stazione (es. Torino Porta Nuova, Milano Centrale, Roma Termini…)"
+                className="w-full bg-transparent py-3 text-[16px] font-medium text-[#111111] placeholder:text-[#56585e] outline-none"
               />
               {searchLoading && (
-                <RefreshCw size={16} className="shrink-0 animate-spin text-[#1959ee]" />
+                <RefreshCw
+                  size={17}
+                  className="shrink-0 text-[#1959ee] motion-safe:animate-spin"
+                  aria-label="Ricerca in corso"
+                />
               )}
               {query && (
                 <button
                   type="button"
-                  aria-label="Svuota ricerca"
+                  aria-label="Cancella ricerca stazione"
                   onClick={() => {
                     setQuery('');
                     setDropdownOpen(true);
+                    setActiveIdx(-1);
                   }}
-                  className="rounded-full p-1 text-[#56585e] hover:bg-black/5 cursor-pointer"
+                  className="inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-lg text-[#56585e] transition-colors hover:bg-[#eff5ff] hover:text-[#1959ee] focus-visible:outline-2 focus-visible:outline-[#1959ee] cursor-pointer"
                 >
-                  <X size={16} />
+                  <X size={17} aria-hidden="true" />
                 </button>
               )}
             </div>
 
-            {dropdownOpen && suggestions.length > 0 && (
+            {showDropdown && (
               <ul
+                id={listboxId}
                 role="listbox"
-                className="absolute left-0 right-0 z-40 mt-2 max-h-80 overflow-y-auto rounded-2xl border border-[#e8e8e8] bg-white p-1.5 shadow-[0_18px_40px_rgba(15,23,42,0.12)]"
+                aria-label="Stazioni ferroviarie suggerite"
+                className="absolute left-0 right-0 z-40 mt-2 max-h-80 overflow-y-auto rounded-[14px] border border-[#8a909e] bg-white p-1.5"
               >
-                {suggestions.map((s, idx) => (
-                  <li key={s.id}>
-                    <button
-                      type="button"
-                      onClick={() => selectStation(s)}
-                      className={`flex w-full items-center justify-between rounded-xl px-3.5 py-2.5 text-left text-[14px] font-semibold transition-colors cursor-pointer ${
-                        idx === activeIdx
-                          ? 'bg-[#eff5ff] text-[#1959ee]'
-                          : 'text-[#121212] hover:bg-[#f5f7fb]'
-                      }`}
+                {suggestions.map((s, idx) => {
+                  const isActive = idx === activeIdx;
+                  return (
+                    <li
+                      key={s.id}
+                      id={`${listboxId}-opt-${idx}`}
+                      role="option"
+                      aria-selected={isActive}
                     >
-                      <span className="flex items-center gap-2.5">
-                        <MapPin size={15} className="text-[#1959ee] shrink-0" />
-                        {s.name}
-                      </span>
-                      <span className="text-[11px] font-mono text-[#8b909a]">#{s.id}</span>
-                    </button>
-                  </li>
-                ))}
+                      <button
+                        type="button"
+                        tabIndex={-1}
+                        onMouseDown={(e) => e.preventDefault()}
+                        onClick={() => selectStation(s)}
+                        className={`flex min-h-[44px] w-full items-center justify-between gap-3 rounded-[10px] px-3.5 py-2.5 text-left text-[15px] font-medium transition-colors cursor-pointer ${
+                          isActive
+                            ? 'bg-[#eff5ff] text-[#1346c4] font-semibold'
+                            : 'text-[#111111] hover:bg-[#eff5ff] hover:text-[#1346c4]'
+                        }`}
+                      >
+                        <span className="flex items-center gap-2.5 min-w-0">
+                          <MapPin size={16} className="shrink-0 text-[#1959ee]" aria-hidden="true" />
+                          <span className="truncate">{formatStationName(s.name)}</span>
+                        </span>
+                        <span className="shrink-0 font-mono text-[12px] text-[#56585e]">
+                          #{s.id}
+                        </span>
+                      </button>
+                    </li>
+                  );
+                })}
               </ul>
             )}
           </div>
 
+          {/* Stazioni principali (stile editoriale a griglia pulita senza ombre) */}
           {selectedPlaceId === null && featuredStations.length > 0 && (
-            <div className="mt-6">
-              <div className="mb-3 text-[12px] font-bold uppercase tracking-wider text-[#56585e]">
+            <div className="mt-12 border-t border-[#e8e8e8] pt-8">
+              <h2
+                className="mb-5 text-[13px] font-semibold uppercase tracking-[0.1em] text-[#56585e]"
+              >
                 Stazioni principali
-              </div>
-              <div className="flex flex-wrap gap-2.5">
+              </h2>
+              <ul className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-x-6 gap-y-0 border-t border-[#e8e8e8]">
                 {featuredStations.map((s) => (
-                  <button
-                    key={s.id}
-                    type="button"
-                    onClick={() => selectStation(s)}
-                    className="inline-flex items-center gap-2 rounded-xl border border-[#e8e8e8] bg-white px-4 py-2.5 text-[13px] font-bold text-[#121212] hover:border-[#1959ee] hover:bg-[#eff5ff] hover:text-[#1959ee] transition-all cursor-pointer"
-                  >
-                    <TrainFront size={15} className="text-[#1959ee]" />
-                    {s.name}
-                  </button>
+                  <li key={s.id} className="border-b border-[#e8e8e8]">
+                    <button
+                      type="button"
+                      onClick={() => selectStation(s)}
+                      className="group flex min-h-[56px] w-full items-center justify-between gap-3 py-3 text-left transition-colors hover:text-[#1959ee] focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-[#1959ee] cursor-pointer"
+                    >
+                      <span className="flex items-center gap-3 min-w-0">
+                        <span
+                          className="flex h-9 w-9 shrink-0 items-center justify-center rounded-[10px] bg-[#eff5ff] text-[#1959ee] transition-colors group-hover:bg-[#1959ee] group-hover:text-white"
+                          aria-hidden="true"
+                        >
+                          <TrainFront size={18} />
+                        </span>
+                        <span className="truncate text-[16px] font-semibold tracking-[-0.02em] text-[#111111] group-hover:text-[#1959ee]">
+                          {formatStationName(s.name)}
+                        </span>
+                      </span>
+                      <ArrowUpRight
+                        size={17}
+                        aria-hidden="true"
+                        className="shrink-0 text-[#56585e] transition-transform group-hover:translate-x-0.5 group-hover:-translate-y-0.5 group-hover:text-[#1959ee]"
+                      />
+                    </button>
+                  </li>
                 ))}
-              </div>
+              </ul>
             </div>
           )}
         </section>
 
-        {/* Full-width live station board */}
+        {/* Stato 2: Tabellone Live Stazione (bianco puro, zero card/ombre, gerarchia forte) */}
         {selectedPlaceId !== null && (
-          <section className="w-full rounded-3xl border border-[#e8e8e8] bg-white shadow-[0_6px_30px_rgba(15,23,42,0.04)] overflow-hidden">
-            {/* Station header */}
-            <div className="border-b border-[#e8e8e8] bg-white px-4 py-5 sm:px-7 sm:py-6">
-              <div className="flex flex-col gap-4 lg:flex-row lg:items-center lg:justify-between">
-                <div>
-                  <div className="flex flex-wrap items-center gap-2.5">
-                    <span className="inline-flex items-center gap-1.5 rounded-full bg-[#ecfdf3] px-3 py-1 text-[11px] font-extrabold tracking-wide text-[#15803d]">
-                      <span className="h-2 w-2 rounded-full bg-[#16a34a] animate-pulse" />
-                      MONITOR LIVE RFI
+          <section aria-labelledby="station-board-heading" className="pt-8 sm:pt-10">
+            {/* Intestazione stazione + controlli principali */}
+            <div className="flex flex-col gap-6 pb-8 border-b border-[#e8e8e8] lg:flex-row lg:items-end lg:justify-between">
+              <div className="min-w-0">
+                <div className="flex flex-wrap items-center gap-x-4 gap-y-1.5">
+                  <span className="inline-flex items-center gap-2 text-[13px] font-semibold uppercase tracking-[0.1em] text-[#116b34]">
+                    <span
+                      className="h-2.5 w-2.5 rounded-full bg-[#116b34] motion-safe:animate-pulse"
+                      aria-hidden="true"
+                    />
+                    Monitor Live RFI
+                  </span>
+                  {board?.updatedAt && (
+                    <span className="inline-flex items-center gap-1.5 text-[14px] font-medium text-[#56585e]">
+                      <Clock3 size={15} aria-hidden="true" />
+                      Aggiornato alle <time className="tabular-nums font-semibold text-[#111111]">{board.updatedAt}</time>
                     </span>
-                    {board?.updatedAt && (
-                      <span className="inline-flex items-center gap-1.5 text-[13px] font-medium text-[#56585e]">
-                        <Clock3 size={14} />
-                        Aggiornato {board.updatedAt}
-                      </span>
-                    )}
-                  </div>
-                  <h1 className="mt-2 text-[26px] sm:text-[36px] font-extrabold tracking-[-0.04em] leading-tight text-[#121212]">
-                    {board?.stationName || 'Caricamento stazione...'}
-                  </h1>
-                </div>
-
-                <div className="flex flex-wrap items-center gap-2.5">
-                  <div className="inline-flex rounded-xl border border-[#e8e8e8] bg-[#f5f7fb] p-1">
-                    <button
-                      type="button"
-                      onClick={() => setArrivals(false)}
-                      className={`rounded-lg px-4 py-2 text-[13px] font-bold transition-all cursor-pointer ${
-                        !arrivals
-                          ? 'bg-[#1959ee] text-white shadow-xs'
-                          : 'text-[#56585e] hover:text-[#121212]'
-                      }`}
-                    >
-                      Partenze
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => setArrivals(true)}
-                      className={`rounded-lg px-4 py-2 text-[13px] font-bold transition-all cursor-pointer ${
-                        arrivals
-                          ? 'bg-[#1959ee] text-white shadow-xs'
-                          : 'text-[#56585e] hover:text-[#121212]'
-                      }`}
-                    >
-                      Arrivi
-                    </button>
-                  </div>
-
-                  <button
-                    type="button"
-                    onClick={() => fetchBoard(selectedPlaceId, arrivals, true)}
-                    disabled={boardLoading}
-                    aria-label="Aggiorna tabellone"
-                    className="inline-flex items-center gap-2 rounded-xl border border-[#e8e8e8] bg-white px-4 py-2.5 text-[13px] font-bold text-[#121212] hover:border-[#1959ee]/40 hover:text-[#1959ee] disabled:opacity-50 transition-colors cursor-pointer"
-                  >
-                    <RefreshCw size={15} className={boardLoading ? 'animate-spin text-[#1959ee]' : ''} />
-                    <span>Aggiorna</span>
-                  </button>
-                </div>
-              </div>
-
-              {/* Yellow station alerts (Avvisi RFI) */}
-              {board?.avvisi && board.avvisi.length > 0 && (
-                <div className="mt-4 rounded-2xl border border-[#f5c400] bg-[#ffdf00] px-4 py-3 text-[#121212]">
-                  <div className="flex items-start gap-2.5">
-                    <AlertTriangle size={18} className="mt-0.5 shrink-0 text-[#121212]" />
-                    <div className="space-y-1 text-[13px] font-bold leading-snug">
-                      <div className="text-[11px] uppercase tracking-wider opacity-80">Avvisi di stazione</div>
-                      {board.avvisi.map((msg, i) => (
-                        <p key={i}>{msg}</p>
-                      ))}
-                    </div>
-                  </div>
-                </div>
-              )}
-
-              {/* Filter bar */}
-              <div className="mt-4 flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
-                <div className="relative flex-1 max-w-lg">
-                  <Search size={15} className="pointer-events-none absolute left-3.5 top-1/2 -translate-y-1/2 text-[#8b909a]" />
-                  <input
-                    type="text"
-                    value={trainFilter}
-                    onChange={(e) => setTrainFilter(e.target.value)}
-                    placeholder={`Filtra ${arrivals ? 'arrivi' : 'partenze'} per treno, fermata, destinazione o vettore...`}
-                    className="w-full rounded-xl border border-[#e8e8e8] bg-[#f8fafc] py-2.5 pl-10 pr-9 text-[13px] font-semibold text-[#121212] placeholder:text-[#8b909a] focus:border-[#1959ee] focus:bg-white outline-none transition-colors"
-                  />
-                  {trainFilter && (
-                    <button
-                      type="button"
-                      onClick={() => setTrainFilter('')}
-                      className="absolute right-3 top-1/2 -translate-y-1/2 text-[#8b909a] hover:text-[#121212] cursor-pointer"
-                    >
-                      <X size={14} />
-                    </button>
                   )}
                 </div>
-                <div className="text-[13px] font-semibold text-[#56585e]">
-                  {board ? `${filteredTrains.length} di ${board.count} treni` : ''}
+
+                <h1
+                  id="station-board-heading"
+                  className="mt-3 text-[clamp(30px,4vw,54px)] font-extrabold leading-[1.04] tracking-[-0.05em] text-[#111111]"
+                  style={{ fontFamily: "'Manrope Variable', sans-serif" }}
+                >
+                  {displayStationName}
+                </h1>
+              </div>
+
+              {/* Controlli Partenze / Arrivi + Aggiorna */}
+              <div className="flex flex-wrap items-center gap-3">
+                <div
+                  role="group"
+                  aria-label="Seleziona partenze o arrivi"
+                  className="inline-flex rounded-[12px] border border-[#8a909e] bg-white p-1"
+                >
+                  <button
+                    type="button"
+                    aria-pressed={!arrivals}
+                    onClick={() => setArrivals(false)}
+                    className={`min-h-[40px] rounded-[9px] px-5 text-[14px] font-semibold transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#1959ee] cursor-pointer ${
+                      !arrivals
+                        ? 'bg-[#1959ee] text-white'
+                        : 'bg-white text-[#111111] hover:text-[#1959ee]'
+                    }`}
+                  >
+                    Partenze
+                  </button>
+                  <button
+                    type="button"
+                    aria-pressed={arrivals}
+                    onClick={() => setArrivals(true)}
+                    className={`min-h-[40px] rounded-[9px] px-5 text-[14px] font-semibold transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#1959ee] cursor-pointer ${
+                      arrivals
+                        ? 'bg-[#1959ee] text-white'
+                        : 'bg-white text-[#111111] hover:text-[#1959ee]'
+                    }`}
+                  >
+                    Arrivi
+                  </button>
                 </div>
+
+                <button
+                  type="button"
+                  onClick={() => fetchBoard(selectedPlaceId, arrivals, true)}
+                  disabled={boardLoading}
+                  aria-label="Aggiorna tabellone"
+                  className="inline-flex min-h-[48px] items-center gap-2 rounded-[12px] border border-[#8a909e] bg-white px-4 text-[14px] font-semibold text-[#111111] transition-colors hover:border-[#1959ee] hover:text-[#1959ee] disabled:opacity-60 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#1959ee] cursor-pointer"
+                >
+                  <RefreshCw
+                    size={16}
+                    aria-hidden="true"
+                    className={boardLoading ? 'text-[#1959ee] motion-safe:animate-spin' : ''}
+                  />
+                  <span>Aggiorna</span>
+                </button>
               </div>
             </div>
 
+            {/* Avvisi di stazione RFI (contrasto > 14:1, barra editoriale pulita) */}
+            {board?.avvisi && board.avvisi.length > 0 && (
+              <div
+                role="alert"
+                className="mt-6 rounded-[14px] border border-[#d97706] border-l-[5px] bg-[#fffbeb] px-5 py-4 text-[#111111]"
+              >
+                <div className="flex items-start gap-3">
+                  <AlertTriangle size={20} className="mt-0.5 shrink-0 text-[#b45309]" aria-hidden="true" />
+                  <div className="space-y-1.5">
+                    <div className="text-[12px] font-bold uppercase tracking-[0.08em] text-[#92400e]">
+                      Avvisi di stazione
+                    </div>
+                    {board.avvisi.map((msg, i) => (
+                      <p key={i} className="text-[14px] font-medium leading-relaxed text-[#111111]">
+                        {msg}
+                      </p>
+                    ))}
+                  </div>
+                </div>
+              </div>
+            )}
+
+            {/* Barra filtro treni + conteggio live */}
+            <div className="flex flex-col gap-3 py-6 sm:flex-row sm:items-center sm:justify-between">
+              <div className="relative flex-1 max-w-[480px]">
+                <label htmlFor={filterInputId} className="sr-only">
+                  Filtra {arrivals ? 'arrivi' : 'partenze'} per treno, fermata, destinazione o vettore
+                </label>
+                <Search
+                  size={16}
+                  aria-hidden="true"
+                  className="pointer-events-none absolute left-3.5 top-1/2 -translate-y-1/2 text-[#56585e]"
+                />
+                <input
+                  id={filterInputId}
+                  type="text"
+                  value={trainFilter}
+                  onChange={(e) => setTrainFilter(e.target.value)}
+                  placeholder={`Filtra ${arrivals ? 'arrivi' : 'partenze'} per numero, fermata o vettore…`}
+                  className="min-h-[44px] w-full rounded-[12px] border border-[#8a909e] bg-white py-2 pl-10 pr-10 text-[14px] font-medium text-[#111111] placeholder:text-[#56585e] transition-colors focus:border-[#1959ee] focus:ring-2 focus:ring-[#1959ee]/20 outline-none"
+                />
+                {trainFilter && (
+                  <button
+                    type="button"
+                    aria-label="Rimuovi filtro treni"
+                    onClick={() => setTrainFilter('')}
+                    className="absolute right-2 top-1/2 -translate-y-1/2 inline-flex h-8 w-8 items-center justify-center rounded-lg text-[#56585e] hover:bg-[#eff5ff] hover:text-[#1959ee] focus-visible:outline-2 focus-visible:outline-[#1959ee] cursor-pointer"
+                  >
+                    <X size={15} aria-hidden="true" />
+                  </button>
+                )}
+              </div>
+
+              <div aria-live="polite" className="text-[14px] font-medium text-[#56585e]">
+                {boardLoading && !board
+                  ? 'Caricamento treni…'
+                  : board
+                    ? `${filteredTrains.length} di ${board.count} ${arrivals ? 'arrivi' : 'partenze'}`
+                    : ''}
+              </div>
+            </div>
+
+            {/* Errore caricamento */}
             {boardError && (
-              <div className="m-5 rounded-2xl border border-red-200 bg-red-50 p-4 text-[14px] font-semibold text-red-700">
+              <div
+                role="alert"
+                className="mb-6 rounded-[14px] border border-[#b91c1c] bg-[#fef2f2] px-5 py-4 text-[15px] font-semibold text-[#991b1b]"
+              >
                 {boardError}
               </div>
             )}
 
+            {/* Skeleton minimale */}
             {boardLoading && !board && (
-              <div className="divide-y divide-[#e8e8e8] p-6">
-                {Array.from({ length: 7 }).map((_, i) => (
-                  <div key={i} className="flex items-center justify-between py-4 animate-pulse">
-                    <div className="flex items-center gap-4">
-                      <div className="h-6 w-14 rounded-md bg-slate-200" />
-                      <div className="h-7 w-24 rounded-md bg-slate-200" />
-                      <div className="h-5 w-52 rounded-md bg-slate-200" />
+              <div className="divide-y divide-[#e8e8e8] border-y border-[#e8e8e8]" aria-busy="true">
+                {Array.from({ length: 6 }).map((_, i) => (
+                  <div key={i} className="flex items-center justify-between gap-4 py-6 motion-safe:animate-pulse">
+                    <div className="flex items-center gap-5">
+                      <div className="h-7 w-16 rounded-md bg-[#e8e8e8]" />
+                      <div className="h-14 w-14 rounded-[14px] bg-[#e8e8e8]" />
+                      <div className="space-y-2">
+                        <div className="h-5 w-48 rounded-md bg-[#e8e8e8]" />
+                        <div className="h-4 w-32 rounded-md bg-[#f0f1f4]" />
+                      </div>
                     </div>
-                    <div className="h-8 w-14 rounded-lg bg-slate-200" />
+                    <div className="h-11 w-14 rounded-[10px] bg-[#e8e8e8]" />
                   </div>
                 ))}
               </div>
             )}
 
+            {/* Stato vuoto */}
             {!boardLoading && board && filteredTrains.length === 0 && (
-              <div className="px-6 py-14 text-center text-[15px] font-medium text-[#56585e]">
-                Nessun treno trovato per i filtri attuali.
+              <div className="border-y border-[#e8e8e8] py-16 text-center">
+                <p className="text-[17px] font-semibold text-[#111111]">
+                  Nessun treno trovato
+                </p>
+                <p className="mt-1.5 text-[15px] text-[#56585e]">
+                  Prova a rimuovere o modificare i filtri di ricerca.
+                </p>
               </div>
             )}
 
-            {/* Full-width table header */}
+            {/* Intestazione colonne desktop (piatta, fondo bianco, solo bordo inferiore) */}
             {filteredTrains.length > 0 && (
-              <div className="hidden lg:grid lg:grid-cols-[88px_190px_250px_1fr_104px_88px_34px] items-center gap-4 border-b border-[#e8e8e8] bg-[#eef2f8] px-7 py-3 text-[11px] font-extrabold uppercase tracking-wider text-[#56585e]">
+              <div
+                aria-hidden="true"
+                className="hidden lg:grid lg:grid-cols-[104px_245px_minmax(0,1fr)_136px_96px_36px] items-center gap-5 border-y border-[#111111] py-3.5 text-[12px] font-bold uppercase tracking-[0.08em] text-[#56585e]"
+              >
                 <div>Orario</div>
-                <div>Servizio & Treno</div>
-                <div>{arrivals ? 'Provenienza' : 'Destinazione'}</div>
-                <div>Informazioni & Fermate</div>
-                <div className="text-right">Ritardo</div>
+                <div>Mezzo e treno</div>
+                <div>{arrivals ? 'Provenienza e fermate' : 'Destinazione e fermate'}</div>
+                <div className="text-right">Stato</div>
                 <div className="text-center">Binario</div>
                 <div />
               </div>
             )}
 
-            {/* Alternating zebra rows */}
-            <div className="divide-y divide-[#e8e8e8]">
-              {filteredTrains.map((t, idx) => {
-                const rowKey = `${t.numero}-${t.orario}-${idx}`;
-                const isExpanded = expandedKey === rowKey;
-                const cat = getCategoryStyle(t.categoria, t.vettore);
-                const logo = getOperatorLogo(t.vettore, t.categoria);
-                const delayMin = parseDelayMinutes(t.ritardo);
-                const isCancelled = Boolean(t.ritardo && /cancell|soppr/i.test(t.ritardo));
-                const hasDetails = t.fermate.length > 0 || Boolean(t.note);
-                const zebraBg = isCancelled
-                  ? 'bg-red-50/70'
-                  : idx % 2 === 1
-                    ? 'bg-[#f4f7fc]'
-                    : 'bg-white';
+            {/* Lista treni (righe piatte su bianco con gerarchia forte e icone mezzi in risalto) */}
+            {filteredTrains.length > 0 && (
+              <ul className="divide-y divide-[#e8e8e8] border-b border-[#e8e8e8]">
+                {filteredTrains.map((t, idx) => {
+                  const rowKey = `${t.numero}-${t.orario}-${idx}`;
+                  const panelId = `train-details-${idx}`;
+                  const isExpanded = expandedKey === rowKey;
+                  const cat = getCategoryStyle(t.categoria, t.vettore);
+                  const delayMin = parseDelayMinutes(t.ritardo);
+                  const isCancelled = Boolean(t.ritardo && /cancell|soppr/i.test(t.ritardo));
+                  const hasDetails = t.fermate.length > 0 || Boolean(t.note);
+                  const destinationFormatted = formatStationName(t.destinazione);
+                  const previewStops = t.fermate.slice(0, 3);
+                  const remainingStops = Math.max(0, t.fermate.length - previewStops.length);
 
-                return (
-                  <div key={rowKey} className={`${zebraBg} transition-colors hover:bg-[#eaf1ff]/65`}>
-                    <button
-                      type="button"
-                      onClick={() => hasDetails && setExpandedKey(isExpanded ? null : rowKey)}
-                      className={`w-full px-4 py-3.5 sm:px-7 text-left ${hasDetails ? 'cursor-pointer' : 'cursor-default'}`}
+                  const statusBadge = isCancelled ? (
+                    <span className="inline-flex items-center gap-1.5 rounded-[8px] border border-[#fecaca] bg-[#fef2f2] px-2.5 py-1 text-[13px] font-bold text-[#b91c1c]">
+                      <AlertTriangle size={14} aria-hidden="true" />
+                      Cancellato
+                    </span>
+                  ) : delayMin !== null && delayMin > 0 ? (
+                    <span className="inline-flex items-center rounded-[8px] border border-[#fecaca] bg-[#fef2f2] px-2.5 py-1 text-[14px] font-bold tabular-nums text-[#b91c1c]">
+                      <span className="sr-only">Ritardo di </span>+{delayMin} min
+                    </span>
+                  ) : t.ritardo ? (
+                    <span className="inline-flex items-center rounded-[8px] border border-[#fde68a] bg-[#fffbeb] px-2.5 py-1 text-[13px] font-bold text-[#92400e]">
+                      {t.ritardo}
+                    </span>
+                  ) : (
+                    <span className="inline-flex items-center gap-1.5 text-[14px] font-semibold text-[#116b34]">
+                      <span className="h-2 w-2 rounded-full bg-[#116b34]" aria-hidden="true" />
+                      In orario
+                    </span>
+                  );
+
+                  return (
+                    <li
+                      key={rowKey}
+                      className={`transition-colors ${
+                        isCancelled ? 'bg-[#fef2f2]/40' : 'bg-white hover:bg-[#f7faff]'
+                      }`}
                     >
-                      <div className="flex flex-col gap-2.5 lg:grid lg:grid-cols-[88px_190px_250px_1fr_104px_88px_34px] lg:items-center lg:gap-4">
-                        {/* Orario */}
-                        <div className="flex items-center justify-between lg:block">
-                          <div className="flex items-center gap-2">
-                            <span className="text-[18px] font-extrabold tabular-nums tracking-tight text-[#121212]">
-                              {t.orario}
-                            </span>
-                            {t.inPartenza && (
+                      <button
+                        type="button"
+                        aria-expanded={hasDetails ? isExpanded : undefined}
+                        aria-controls={hasDetails ? panelId : undefined}
+                        onClick={() => hasDetails && setExpandedKey(isExpanded ? null : rowKey)}
+                        className={`w-full py-5 text-left focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-[#1959ee] ${
+                          hasDetails ? 'cursor-pointer' : 'cursor-default'
+                        }`}
+                      >
+                        <div className="flex flex-col gap-4 lg:grid lg:grid-cols-[104px_245px_minmax(0,1fr)_136px_96px_36px] lg:items-center lg:gap-5">
+                          {/* 1. ORARIO (+ riga mobile con binario) */}
+                          <div className="flex items-center justify-between gap-3 lg:block">
+                            <div>
+                              <time
+                                className="block text-[24px] sm:text-[26px] font-extrabold leading-none tabular-nums tracking-[-0.04em] text-[#111111]"
+                                style={{ fontFamily: "'Manrope Variable', sans-serif" }}
+                              >
+                                {t.orario}
+                              </time>
+                              {t.inPartenza && (
+                                <span className="mt-1.5 inline-flex items-center gap-1.5 rounded-full bg-[#ecfdf3] px-2.5 py-0.5 text-[11px] font-bold uppercase tracking-wide text-[#116b34]">
+                                  <span
+                                    className="h-2 w-2 rounded-full bg-[#116b34] motion-safe:animate-pulse"
+                                    aria-hidden="true"
+                                  />
+                                  {arrivals ? 'In arrivo' : 'In partenza'}
+                                </span>
+                              )}
+                            </div>
+
+                            {/* Stato + Binario su Mobile */}
+                            <div className="flex items-center gap-2.5 lg:hidden">
+                              {statusBadge}
                               <span
-                                title={arrivals ? 'In arrivo' : 'In partenza'}
-                                className="inline-block h-2.5 w-2.5 rounded-full bg-[#16a34a] animate-pulse"
-                              />
+                                aria-label={
+                                  t.binario ? `Binario ${t.binario}` : 'Binario non assegnato'
+                                }
+                                className={`inline-flex min-h-[40px] min-w-[68px] flex-col items-center justify-center rounded-[10px] px-2.5 py-1 tabular-nums ${
+                                  t.binario
+                                    ? 'bg-[#111111] text-white'
+                                    : 'border border-dashed border-[#8a909e] bg-white text-[#56585e]'
+                                }`}
+                              >
+                                <span className="text-[9px] font-semibold uppercase tracking-wider opacity-80">
+                                  Bin.
+                                </span>
+                                <span className="text-[15px] font-extrabold leading-tight">
+                                  {t.binario || '—'}
+                                </span>
+                              </span>
+                            </div>
+                          </div>
+
+                          {/* 2. MEZZO IN RISALTO (Icona grande 56px + Categoria + Numero + Vettore) */}
+                          <div className="flex items-center gap-3.5 min-w-0">
+                            <OperatorEmblem
+                              vettore={t.vettore}
+                              categoria={t.categoria}
+                              accent={cat.accent}
+                              bgClass={cat.bg}
+                            />
+                            <div className="min-w-0">
+                              <div className="flex items-center gap-2">
+                                <span
+                                  className={`inline-flex shrink-0 items-center rounded-[7px] px-2 py-0.5 text-[12px] font-extrabold tracking-wide ${cat.bg} ${cat.text}`}
+                                >
+                                  {cat.label}
+                                </span>
+                                <span className="text-[17px] font-extrabold tabular-nums tracking-[-0.02em] text-[#111111]">
+                                  {t.numero}
+                                </span>
+                              </div>
+                              <div className="mt-0.5 truncate text-[13px] font-medium text-[#56585e]">
+                                {t.vettore ? formatStationName(t.vettore) : cat.fullName}
+                              </div>
+                            </div>
+                          </div>
+
+                          {/* 3. DESTINAZIONE / PROVENIENZA + ANTEPRIMA FERMATE */}
+                          <div className="min-w-0">
+                            <div className="flex items-start justify-between gap-2">
+                              <span
+                                className={`text-[19px] sm:text-[21px] font-extrabold leading-snug tracking-[-0.03em] ${
+                                  isCancelled ? 'line-through text-[#991b1b]' : 'text-[#111111]'
+                                }`}
+                                style={{ fontFamily: "'Manrope Variable', sans-serif" }}
+                              >
+                                {destinationFormatted}
+                              </span>
+                              {hasDetails && (
+                                <span
+                                  aria-hidden="true"
+                                  className="mt-1 inline-flex items-center gap-1 text-[13px] font-semibold text-[#1959ee] lg:hidden shrink-0"
+                                >
+                                  <span>{isExpanded ? 'Chiudi' : 'Fermate'}</span>
+                                  {isExpanded ? <ChevronUp size={16} /> : <ChevronDown size={16} />}
+                                </span>
+                              )}
+                            </div>
+
+                            {t.note && (
+                              <div className="mt-1.5 inline-flex max-w-full items-center gap-1.5 rounded-[8px] bg-[#eff5ff] px-2.5 py-1 text-[12.5px] font-semibold text-[#1346c4]">
+                                <Info size={14} className="shrink-0" aria-hidden="true" />
+                                <span className="truncate">{t.note}</span>
+                              </div>
+                            )}
+
+                            {previewStops.length > 0 && (
+                              <p className="mt-1.5 text-[13.5px] leading-relaxed text-[#56585e]">
+                                <span className="font-semibold text-[#111111]">
+                                  {arrivals ? 'Via: ' : 'Ferma a: '}
+                                </span>
+                                {previewStops
+                                  .map((f) =>
+                                    f.orario
+                                      ? `${formatStationName(f.stazione)} (${f.orario})`
+                                      : formatStationName(f.stazione),
+                                  )
+                                  .join(' · ')}
+                                {remainingStops > 0 && (
+                                  <span className="ml-1.5 font-semibold text-[#1959ee]">
+                                    +{remainingStops} {remainingStops === 1 ? 'fermata' : 'fermate'}
+                                  </span>
+                                )}
+                              </p>
                             )}
                           </div>
-                          {/* Mobile Delay + Binario */}
-                          <div className="flex items-center gap-2 lg:hidden">
-                            {isCancelled ? (
-                              <span className="rounded-md bg-red-100 px-2 py-0.5 text-[11px] font-bold text-red-700">
-                                Cancellato
-                              </span>
-                            ) : delayMin !== null && delayMin > 0 ? (
-                              <span className="rounded-md bg-red-100 px-2 py-0.5 text-[12px] font-bold text-red-700 tabular-nums">
-                                +{delayMin}&apos;
-                              </span>
-                            ) : t.ritardo ? (
-                              <span className="rounded-md bg-amber-100 px-2 py-0.5 text-[12px] font-bold text-amber-800">
-                                {t.ritardo}
-                              </span>
-                            ) : null}
+
+                          {/* 4. STATO / RITARDO DESKTOP */}
+                          <div className="hidden lg:flex lg:justify-end">{statusBadge}</div>
+
+                          {/* 5. BINARIO DESKTOP */}
+                          <div className="hidden lg:flex lg:justify-center">
                             <span
-                              className={`inline-flex min-w-[54px] items-center justify-center rounded-lg px-2.5 py-1 text-[12px] font-extrabold tabular-nums ${
+                              aria-label={
+                                t.binario ? `Binario ${t.binario}` : 'Binario non assegnato'
+                              }
+                              className={`inline-flex h-11 min-w-[54px] items-center justify-center rounded-[11px] px-3 text-[18px] font-extrabold tabular-nums ${
                                 t.binario
-                                  ? 'bg-[#121212] text-white'
-                                  : 'border border-[#dcdcdc] bg-white text-[#8b909a]'
+                                  ? 'bg-[#111111] text-white'
+                                  : 'border border-dashed border-[#8a909e] bg-white text-[#56585e]'
                               }`}
+                              style={{ fontFamily: "'Manrope Variable', sans-serif" }}
                             >
-                              {t.binario ? `Bin. ${t.binario}` : 'Bin. —'}
+                              {t.binario || '—'}
                             </span>
                           </div>
-                        </div>
 
-                        {/* Servizio (logo + categoria + numero) */}
-                        <div className="flex items-center gap-2.5 min-w-0">
-                          {logo ? (
-                            <img
-                              src={logo.src}
-                              alt={logo.alt}
-                              className="h-6 w-6 shrink-0 rounded-md object-contain bg-white border border-black/[0.06] p-0.5"
-                            />
-                          ) : null}
-                          <span
-                            className={`inline-flex shrink-0 items-center justify-center rounded-lg px-2 py-0.5 text-[11px] font-extrabold tracking-wide ${cat.bg} ${cat.text}`}
-                          >
-                            {cat.label}
-                          </span>
-                          <span className="text-[15px] font-extrabold tabular-nums text-[#121212]">
-                            {t.numero}
-                          </span>
-                          {!logo && t.vettore && (
-                            <span className="truncate text-[11px] font-semibold uppercase text-[#56585e]">
-                              {t.vettore}
-                            </span>
-                          )}
+                          {/* 6. INDICATORE ESPANSIONE DESKTOP */}
+                          <div className="hidden lg:flex lg:justify-end text-[#56585e]">
+                            {hasDetails && (
+                              <span
+                                aria-hidden="true"
+                                className="inline-flex h-9 w-9 items-center justify-center rounded-lg transition-colors hover:bg-[#eff5ff] hover:text-[#1959ee]"
+                              >
+                                {isExpanded ? <ChevronUp size={18} /> : <ChevronDown size={18} />}
+                              </span>
+                            )}
+                          </div>
                         </div>
+                      </button>
 
-                        {/* Destinazione / Provenienza */}
-                        <div className="flex items-center justify-between gap-2 min-w-0">
-                          <span
-                            className={`truncate text-[15px] sm:text-[16px] font-extrabold tracking-tight ${
-                              isCancelled ? 'line-through text-red-700/70' : 'text-[#121212]'
-                            }`}
-                          >
-                            {t.destinazione}
-                          </span>
-                          {hasDetails && (
-                            <span className="lg:hidden text-[#56585e] shrink-0">
-                              {isExpanded ? <ChevronUp size={16} /> : <ChevronDown size={16} />}
-                            </span>
-                          )}
-                        </div>
-
-                        {/* Visible Informazioni & Fermate column */}
-                        <div className="min-w-0 space-y-1">
+                      {/* Dettaglio espanso: Note + Timeline fermate stile MoviaJourney */}
+                      {isExpanded && hasDetails && (
+                        <div
+                          id={panelId}
+                          className="border-t border-[#e8e8e8] bg-white pb-6 pt-5 pl-0 lg:pl-[124px]"
+                        >
                           {t.note && (
-                            <div className="inline-flex max-w-full items-center gap-1.5 rounded-md bg-[#eff5ff] px-2 py-0.5 text-[11px] font-bold text-[#1959ee]">
-                              <Info size={12} className="shrink-0" />
-                              <span className="truncate">{t.note}</span>
+                            <div className="mb-4 inline-flex items-start gap-2 rounded-[10px] border border-[#1959ee]/25 bg-[#eff5ff] px-3.5 py-2 text-[13.5px] font-semibold text-[#1346c4]">
+                              <Info size={16} className="mt-0.5 shrink-0" aria-hidden="true" />
+                              <span>{t.note}</span>
                             </div>
                           )}
-                          {t.fermate.length > 0 ? (
-                            <p className="truncate text-[12px] font-medium text-[#56585e]">
-                              <span className="font-bold text-[#121212]/70">Ferma a: </span>
-                              {t.fermate.map((f) => (f.orario ? `${f.stazione} (${f.orario})` : f.stazione)).join(' · ')}
-                            </p>
-                          ) : !t.note ? (
-                            <span className="text-[12px] text-[#9aa0a6]">—</span>
-                          ) : null}
-                        </div>
 
-                        {/* Desktop Ritardo */}
-                        <div className="hidden lg:flex lg:justify-end">
-                          {isCancelled ? (
-                            <span className="rounded-lg bg-red-100 px-2.5 py-1 text-[12px] font-bold text-red-700">
-                              Cancellato
-                            </span>
-                          ) : delayMin !== null && delayMin > 0 ? (
-                            <span className="rounded-lg bg-red-100 px-2.5 py-1 text-[13px] font-bold text-red-700 tabular-nums">
-                              +{delayMin} min
-                            </span>
-                          ) : t.ritardo ? (
-                            <span className="rounded-lg bg-amber-100 px-2.5 py-1 text-[12px] font-bold text-amber-800">
-                              {t.ritardo}
-                            </span>
-                          ) : (
-                            <span className="text-[12px] font-bold text-[#15803d]">
-                              In orario
-                            </span>
+                          {t.fermate.length > 0 && (
+                            <div>
+                              <h3 className="mb-3.5 text-[12px] font-bold uppercase tracking-[0.09em] text-[#56585e]">
+                                {arrivals ? 'Fermate effettuate' : 'Tutte le fermate successive'} ({t.fermate.length})
+                              </h3>
+
+                              <ol className="relative ml-2 border-l-[3px] border-[#d9e5ff] pl-6 space-y-2.5">
+                                {t.fermate.map((f, fIdx) => {
+                                  const isLast = fIdx === t.fermate.length - 1;
+                                  return (
+                                    <li
+                                      key={`${f.stazione}-${fIdx}`}
+                                      className="relative flex flex-wrap items-center gap-x-3 gap-y-1 text-[14.5px]"
+                                    >
+                                      <span
+                                        aria-hidden="true"
+                                        className={`absolute -left-[31.5px] top-1/2 -translate-y-1/2 h-3.5 w-3.5 rounded-full border-[3px] border-[#1959ee] ${
+                                          isLast ? 'bg-[#1959ee]' : 'bg-white'
+                                        }`}
+                                      />
+                                      {f.orario && (
+                                        <time className="inline-flex min-w-[54px] justify-center rounded-[7px] bg-[#eff5ff] px-2 py-0.5 text-[13px] font-bold tabular-nums text-[#1346c4]">
+                                          {f.orario}
+                                        </time>
+                                      )}
+                                      <span
+                                        className={
+                                          isLast
+                                            ? 'font-bold text-[#111111]'
+                                            : 'font-medium text-[#111111]'
+                                        }
+                                      >
+                                        {formatStationName(f.stazione)}
+                                      </span>
+                                    </li>
+                                  );
+                                })}
+                              </ol>
+                            </div>
                           )}
                         </div>
-
-                        {/* Desktop Binario */}
-                        <div className="hidden lg:flex lg:justify-center">
-                          <span
-                            className={`inline-flex min-w-[48px] items-center justify-center rounded-xl px-2.5 py-1 text-[14px] font-extrabold tabular-nums ${
-                              t.binario
-                                ? 'bg-[#121212] text-white'
-                                : 'border border-[#dcdcdc] bg-white text-[#8b909a]'
-                            }`}
-                          >
-                            {t.binario || '—'}
-                          </span>
-                        </div>
-
-                        {/* Desktop Expand icon */}
-                        <div className="hidden lg:flex lg:justify-end text-[#56585e]">
-                          {hasDetails && (isExpanded ? <ChevronUp size={16} /> : <ChevronDown size={16} />)}
-                        </div>
-                      </div>
-                    </button>
-
-                    {/* Expanded full stops & notes */}
-                    {isExpanded && hasDetails && (
-                      <div className="border-t border-[#e8e8e8] bg-white/85 px-4 py-4 sm:px-7">
-                        {t.note && (
-                          <div className="mb-3 inline-flex items-center gap-2 rounded-xl border border-[#1959ee]/20 bg-[#eff5ff] px-3 py-1.5 text-[12px] font-bold text-[#1959ee]">
-                            <Info size={14} className="shrink-0" />
-                            <span>{t.note}</span>
-                          </div>
-                        )}
-                        {t.fermate.length > 0 && (
-                          <div>
-                            <div className="mb-2 text-[11px] font-extrabold uppercase tracking-wider text-[#56585e]">
-                              {arrivals ? 'Fermate effettuate' : 'Tutte le fermate successive'} ({t.fermate.length})
-                            </div>
-                            <div className="flex flex-wrap gap-2">
-                              {t.fermate.map((f, fIdx) => (
-                                <span
-                                  key={`${f.stazione}-${fIdx}`}
-                                  className="inline-flex items-center gap-1.5 rounded-lg border border-[#e8e8e8] bg-white px-2.5 py-1 text-[12px] font-semibold text-[#121212]"
-                                >
-                                  <span>{f.stazione}</span>
-                                  {f.orario && (
-                                    <span className="font-mono text-[11px] font-bold text-[#1959ee]">{f.orario}</span>
-                                  )}
-                                </span>
-                              ))}
-                            </div>
-                          </div>
-                        )}
-                      </div>
-                    )}
-                  </div>
-                );
-              })}
-            </div>
+                      )}
+                    </li>
+                  );
+                })}
+              </ul>
+            )}
           </section>
         )}
       </main>
