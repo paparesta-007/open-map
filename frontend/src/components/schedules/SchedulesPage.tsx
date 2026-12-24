@@ -188,6 +188,9 @@ export default function SchedulesPage({ onNavigate }: SchedulesPageProps) {
 
   const searchBoxRef = useRef<HTMLDivElement>(null);
   const searchAbortRef = useRef<AbortController | null>(null);
+  const cityVehiclesRef = useRef<LiveApproachingVehicle[]>([]);
+  cityVehiclesRef.current = cityVehicles;
+  const lineShapeFetchedForRef = useRef<string | null>(null);
 
   const { data: arrivalsData, loading: arrivalsLoading } = useStopArrivals(selectedStop, true);
 
@@ -235,27 +238,48 @@ export default function SchedulesPage({ onNavigate }: SchedulesPageProps) {
     return () => ac.abort();
   }, [city.lat, city.lon]);
 
-  // Poll ALL live vehicles in the real map viewport (falls back to chosen city bbox)
-  // so panning/searching any city always shows live vehicles unless explicitly filtered
+  // Poll ALL live vehicles in the real map viewport (padded to a minimum span around center,
+  // with AbortController so stale responses from a previous city never overwrite the new one)
   useEffect(() => {
     let cancelled = false;
-    const activeBbox = viewportBbox ?? {
-      minLat: city.lat - 0.055,
-      maxLat: city.lat + 0.055,
-      minLon: city.lon - 0.08,
-      maxLon: city.lon + 0.08,
-    };
+    let activeAbort: AbortController | null = null;
+
+    let minLat: number;
+    let maxLat: number;
+    let minLon: number;
+    let maxLon: number;
+    if (viewportBbox) {
+      const cLat = (viewportBbox.minLat + viewportBbox.maxLat) / 2;
+      const cLon = (viewportBbox.minLon + viewportBbox.maxLon) / 2;
+      const halfLat = Math.max((viewportBbox.maxLat - viewportBbox.minLat) / 2, 0.035);
+      const halfLon = Math.max((viewportBbox.maxLon - viewportBbox.minLon) / 2, 0.05);
+      minLat = cLat - halfLat;
+      maxLat = cLat + halfLat;
+      minLon = cLon - halfLon;
+      maxLon = cLon + halfLon;
+    } else {
+      minLat = city.lat - 0.055;
+      maxLat = city.lat + 0.055;
+      minLon = city.lon - 0.08;
+      maxLon = city.lon + 0.08;
+    }
+
     const sp = new URLSearchParams({
-      minLat: activeBbox.minLat.toFixed(4),
-      maxLat: activeBbox.maxLat.toFixed(4),
-      minLon: activeBbox.minLon.toFixed(4),
-      maxLon: activeBbox.maxLon.toFixed(4),
+      minLat: minLat.toFixed(4),
+      maxLat: maxLat.toFixed(4),
+      minLon: minLon.toFixed(4),
+      maxLon: maxLon.toFixed(4),
       limit: '220',
     });
 
     const pollCity = async () => {
+      activeAbort?.abort();
+      const ac = new AbortController();
+      activeAbort = ac;
       try {
-        const res = await fetch(`${API_HTTP_BASE}/api/vehicles/bbox?${sp.toString()}`);
+        const res = await fetch(`${API_HTTP_BASE}/api/vehicles/bbox?${sp.toString()}`, {
+          signal: ac.signal,
+        });
         if (!res.ok) return;
         const body = await res.json();
         const arr = Array.isArray(body?.vehicles) ? body.vehicles : [];
@@ -280,8 +304,9 @@ export default function SchedulesPage({ onNavigate }: SchedulesPageProps) {
             source: v.source || undefined,
           });
         }
-        if (!cancelled) setCityVehicles(mapped);
-      } catch {
+        if (!cancelled && !ac.signal.aborted) setCityVehicles(mapped);
+      } catch (err) {
+        if ((err as Error)?.name === 'AbortError') return;
         // Ignore transient poll errors
       }
     };
@@ -293,6 +318,7 @@ export default function SchedulesPage({ onNavigate }: SchedulesPageProps) {
 
     return () => {
       cancelled = true;
+      activeAbort?.abort();
       window.clearInterval(timer);
     };
   }, [
@@ -304,23 +330,31 @@ export default function SchedulesPage({ onNavigate }: SchedulesPageProps) {
     viewportBbox?.maxLon,
   ]);
 
-  // Fetch route polyline whenever user filters a specific line (e.g. "Linea 9")
+  // Fetch route polyline stably when user filters a specific line (e.g. "9", "10").
+  // Avoids refetching every 8s and retries with raw routeId (e.g. "9U") if normalized name returns empty.
   useEffect(() => {
     if (!cityLineFilter) {
+      lineShapeFetchedForRef.current = null;
       setCityLineShapes([]);
       return;
     }
     const target = cityLineFilter.trim().toLowerCase();
-    const match = cityVehicles.find(
+    const fetchKey = `${city.id}:${target}`;
+    if (lineShapeFetchedForRef.current === fetchKey) return;
+
+    const match = cityVehiclesRef.current.find(
       (v) => cleanVehicleBadgeText(v.line, v.vehicleType, v.source).toLowerCase() === target,
     );
     const feedId = match?.source;
-    if (!feedId) {
-      setCityLineShapes([]);
-      return;
-    }
+    if (!feedId) return;
+
+    lineShapeFetchedForRef.current = fetchKey;
     let cancelled = false;
-    void fetchLineShape(feedId, cityLineFilter).then((shape) => {
+    void (async () => {
+      let shape = await fetchLineShape(feedId, cityLineFilter);
+      if ((!Array.isArray(shape) || shape.length < 2) && match.line && match.line !== cityLineFilter) {
+        shape = await fetchLineShape(feedId, match.line);
+      }
       if (cancelled) return;
       if (Array.isArray(shape) && shape.length >= 2) {
         setCityLineShapes([
@@ -335,11 +369,12 @@ export default function SchedulesPage({ onNavigate }: SchedulesPageProps) {
       } else {
         setCityLineShapes([]);
       }
-    });
+    })();
+
     return () => {
       cancelled = true;
     };
-  }, [cityLineFilter, cityVehicles]);
+  }, [city.id, cityLineFilter, cityVehicles.length]);
 
   // Close dropdown on outside click
   useEffect(() => {
@@ -848,6 +883,7 @@ export default function SchedulesPage({ onNavigate }: SchedulesPageProps) {
                 setLineFilter('ALL');
                 setCityLineFilter(null);
                 setCityLineShapes([]);
+                setCityVehicles([]);
                 setViewportBbox(null);
                 setStopLiveVehicles([]);
                 setHighlightedVehicleId(null);
@@ -873,18 +909,35 @@ export default function SchedulesPage({ onNavigate }: SchedulesPageProps) {
                 setDropdownOpen(true);
               }}
               onKeyDown={(e) => {
-                if (!dropdownOpen || results.length === 0) return;
+                if (e.key === 'Escape') {
+                  setDropdownOpen(false);
+                  return;
+                }
+                if (!dropdownOpen) return;
                 if (e.key === 'ArrowDown') {
+                  if (results.length === 0) return;
                   e.preventDefault();
                   setActiveIdx((i) => Math.min(results.length - 1, i + 1));
                 } else if (e.key === 'ArrowUp') {
+                  if (results.length === 0) return;
                   e.preventDefault();
                   setActiveIdx((i) => Math.max(0, i - 1));
-                } else if (e.key === 'Enter' && activeIdx >= 0) {
-                  e.preventDefault();
-                  selectStop(results[activeIdx]);
-                } else if (e.key === 'Escape') {
-                  setDropdownOpen(false);
+                } else if (e.key === 'Enter') {
+                  if (activeIdx >= 0 && results[activeIdx]) {
+                    e.preventDefault();
+                    selectStop(results[activeIdx]);
+                  } else if (matchingCityLines.length > 0) {
+                    e.preventDefault();
+                    const ln = matchingCityLines[0][0];
+                    setSelectedStop(null);
+                    setCityLineFilter(ln);
+                    setHighlightedVehicleId(null);
+                    setQuery(`Linea ${ln}`);
+                    setDropdownOpen(false);
+                  } else if (results.length > 0) {
+                    e.preventDefault();
+                    selectStop(results[0]);
+                  }
                 }
               }}
             />
@@ -896,6 +949,9 @@ export default function SchedulesPage({ onNavigate }: SchedulesPageProps) {
                 onClick={() => {
                   setQuery('');
                   setResults([]);
+                  setCityLineFilter(null);
+                  setCityLineShapes([]);
+                  setHighlightedVehicleId(null);
                   setDropdownOpen(false);
                 }}
               >
@@ -924,6 +980,7 @@ export default function SchedulesPage({ onNavigate }: SchedulesPageProps) {
                   onClick={() => {
                     setSelectedStop(null);
                     setCityLineFilter(ln);
+                    setHighlightedVehicleId(null);
                     setQuery(`Linea ${ln}`);
                     setDropdownOpen(false);
                   }}
@@ -977,31 +1034,88 @@ export default function SchedulesPage({ onNavigate }: SchedulesPageProps) {
         {/* Split view: Arrivals board + live map */}
         <div className="sched-split">
           <section className="sched-board" aria-live="polite">
-            {!selectedStop ? (
+            {!selectedStop && cityLineFilter ? (
+              <div>
+                <div className="sched-board-head">
+                  <div className="min-w-0">
+                    <h2>Linea {cityLineFilter}</h2>
+                    <div className="sched-board-sub">
+                      <span>
+                        {displayedVehicles.length}{' '}
+                        {displayedVehicles.length === 1 ? 'mezzo live' : 'mezzi live'} in mappa
+                      </span>
+                    </div>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setCityLineFilter(null);
+                      setCityLineShapes([]);
+                      setHighlightedVehicleId(null);
+                      setQuery('');
+                    }}
+                    className="inline-flex min-h-[32px] items-center gap-1 rounded-lg border border-[#d6dae2] bg-white px-2.5 text-[12px] font-semibold text-[#111111] hover:border-[#1959ee] hover:text-[#1959ee] cursor-pointer"
+                  >
+                    Mostra tutto
+                  </button>
+                </div>
+                {displayedVehicles.length === 0 ? (
+                  <div className="sched-empty">
+                    Nessun mezzo live rilevato al momento per la linea {cityLineFilter} a {city.name}.
+                  </div>
+                ) : (
+                  <ul className="sched-list">
+                    {displayedVehicles.map((v) => {
+                      const isSel = highlightedVehicleId === v.id;
+                      const vt = v.vehicleType || 'bus';
+                      const badgeBg = STOP_MODE_COLOR[vt] || '#1959ee';
+                      return (
+                        <li
+                          key={v.id}
+                          className={`sched-row${isSel ? ' is-selected' : ''}`}
+                          onClick={() => {
+                            setHighlightedVehicleId(v.id);
+                            setFocusVehicleTs(Date.now());
+                          }}
+                        >
+                          <span
+                            className="sched-line-badge"
+                            style={{ background: badgeBg, color: '#ffffff' }}
+                          >
+                            {cleanVehicleBadgeText(v.line, v.vehicleType, v.source)}
+                          </span>
+                          <div className="sched-row-main">
+                            <div className="sched-row-dest">
+                              {v.operator || `Linea ${cityLineFilter}`}
+                            </div>
+                            <div className="sched-row-meta">
+                              <span>
+                                {typeof v.speedKmh === 'number' && v.speedKmh > 0
+                                  ? `${v.speedKmh} km/h`
+                                  : 'In fermata / lento'}
+                              </span>
+                            </div>
+                          </div>
+                          <span className="text-[12.5px] font-semibold text-[#1959ee] shrink-0">
+                            Vedi →
+                          </span>
+                        </li>
+                      );
+                    })}
+                  </ul>
+                )}
+              </div>
+            ) : !selectedStop ? (
               <div>
                 <div className="sched-board-head">
                   <div className="min-w-0">
                     <h2>Fermate principali · {city.name}</h2>
                     <div className="sched-board-sub">
                       <span>
-                        {cityLineFilter
-                          ? `Mappa filtrata su linea ${cityLineFilter} (${displayedVehicles.length} live)`
-                          : `${displayedVehicles.length} mezzi live in mappa · scegli una fermata per filtrare`}
+                        {displayedVehicles.length} mezzi live in mappa · scegli una fermata o cerca una linea
                       </span>
                     </div>
                   </div>
-                  {cityLineFilter && (
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setCityLineFilter(null);
-                        setQuery('');
-                      }}
-                      className="inline-flex min-h-[32px] items-center gap-1 rounded-lg border border-[#d6dae2] bg-white px-2.5 text-[12px] font-semibold text-[#111111] hover:border-[#1959ee] hover:text-[#1959ee] cursor-pointer"
-                    >
-                      Mostra tutti
-                    </button>
-                  )}
                 </div>
                 {cityStopsLoading ? (
                   <div className="sched-empty">
@@ -1287,6 +1401,8 @@ export default function SchedulesPage({ onNavigate }: SchedulesPageProps) {
                 vehicles={displayedVehicles}
                 highlightedVehicleId={highlightedVehicleId}
                 focusVehicleTs={focusVehicleTs}
+                hideStops={Boolean(cityLineFilter && !selectedStop)}
+                fitLineKey={cityLineFilter && !selectedStop ? `${city.id}:${cityLineFilter}` : null}
               />
             </Suspense>
           </aside>

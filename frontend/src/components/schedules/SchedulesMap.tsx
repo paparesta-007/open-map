@@ -57,6 +57,8 @@ interface SchedulesMapProps {
   vehicles: LiveApproachingVehicle[];
   highlightedVehicleId: string | null;
   focusVehicleTs?: number;
+  hideStops?: boolean;
+  fitLineKey?: string | null;
 }
 
 const ROUTES_SOURCE_ID = 'sched-routes-src';
@@ -79,10 +81,11 @@ const VEHICLES_OP_LABELS_ID = 'sched-vehicles-op-labels';
 
 function inferSiblingVehicleType(sib: SiblingStopInfo, fallback: VehicleType): VehicleType {
   const name = (sib.stopName || '').toUpperCase();
+  const isTorino = (sib.feedId || '').toLowerCase().includes('torino');
   if (/\bMETRO\b|\bM[1-5]\b/.test(name)) return 'metro';
   if (/\bSTAZIONE\b|\bFS\b|\bRFI\b/.test(name)) return 'train';
   if (sib.lines?.some((l) => /^(M\d+|METRO)$/i.test(l.trim()))) return 'metro';
-  if (sib.lines?.some((l) => /^(3|4|7|9|10|13|15|16CD|16CS)$/i.test(l.trim()))) return 'tram';
+  if (isTorino && sib.lines?.some((l) => /^(3|4|7|9|10|13|15|16CD|16CS)$/i.test(l.trim()))) return 'tram';
   if (fallback === 'metro') return 'bus';
   return fallback;
 }
@@ -113,6 +116,8 @@ export default function SchedulesMap({
   vehicles,
   highlightedVehicleId,
   focusVehicleTs,
+  hideStops = false,
+  fitLineKey = null,
 }: SchedulesMapProps) {
   const containerRef = useRef<HTMLDivElement>(null);
   const mapRef = useRef<maplibregl.Map | null>(null);
@@ -131,6 +136,9 @@ export default function SchedulesMap({
   const vehiclesRef = useRef(vehicles);
   vehiclesRef.current = vehicles;
   const is3dRef = useRef(false);
+  const hideStopsRef = useRef(hideStops);
+  hideStopsRef.current = hideStops;
+  const lastFitLineKeyRef = useRef<string | null>(null);
   const viewportStopsByKeyRef = useRef<Map<string, MapStopPin>>(new Map());
   const stopsFetchAbortRef = useRef<AbortController | null>(null);
   const lastCityCenterRef = useRef<{ lat: number; lon: number } | null>(null);
@@ -226,6 +234,7 @@ export default function SchedulesMap({
               source: VIEWPORT_STOPS_SOURCE_ID,
               minzoom: STOP_PIN_STYLE.minZoomViewportStops,
               layout: {
+                visibility: hideStopsRef.current ? 'none' : 'visible',
                 'icon-image': ['get', 'iconId'],
                 'icon-anchor': 'center',
                 'icon-size': [
@@ -255,6 +264,7 @@ export default function SchedulesMap({
               minzoom: 15.0,
               filter: ['!=', ['get', 'label'], ''],
               layout: {
+                visibility: hideStopsRef.current ? 'none' : 'visible',
                 'text-field': ['get', 'label'],
                 'text-font': STOP_PIN_STYLE.labelFont,
                 'text-size': STOP_PIN_STYLE.labelSize,
@@ -274,13 +284,6 @@ export default function SchedulesMap({
             beforeLayer,
           );
 
-          map.on('click', VIEWPORT_STOPS_ICONS_ID, (e) => {
-            const key = e.features?.[0]?.properties?.stopKey;
-            if (typeof key === 'string') {
-              const pin = viewportStopsByKeyRef.current.get(key);
-              if (pin) onSelectMapStopRef.current(pin);
-            }
-          });
           map.on('mouseenter', VIEWPORT_STOPS_ICONS_ID, () => {
             map.getCanvas().style.cursor = 'pointer';
           });
@@ -315,20 +318,52 @@ export default function SchedulesMap({
       loadViewportStops();
     });
     map.on('moveend', scheduleStops);
+    // Single prioritized click handler: Vehicles -> Selected/Sibling Stops -> Viewport Stops -> Clear
     map.on('click', (e) => {
-      const interactiveLayers = [
-        STOPS_ICONS_LAYER_ID,
-        VIEWPORT_STOPS_ICONS_ID,
-        VEHICLES_BADGE_CIRCLES_ID,
-        VEHICLES_OP_CIRCLES_ID,
-      ].filter((id) => Boolean(map.getLayer(id)));
-      const hits =
-        interactiveLayers.length > 0
-          ? map.queryRenderedFeatures(e.point, { layers: interactiveLayers })
-          : [];
-      if (hits.length === 0) {
-        onClearSelectionRef.current?.();
+      const vehLayers = [VEHICLES_BADGE_CIRCLES_ID, VEHICLES_OP_CIRCLES_ID].filter((id) =>
+        Boolean(map.getLayer(id)),
+      );
+      if (vehLayers.length > 0) {
+        const vehHits = map.queryRenderedFeatures(e.point, { layers: vehLayers });
+        if (vehHits.length > 0) {
+          const props = vehHits[0].properties;
+          const vid = typeof props?.id === 'string' ? props.id : '';
+          const line =
+            typeof props?.badgeText === 'string' && props.badgeText
+              ? props.badgeText
+              : typeof props?.opLabel === 'string' && props.opLabel
+                ? props.opLabel
+                : undefined;
+          if (vid) {
+            onSelectVehicleRef.current?.({ id: vid, line });
+            return;
+          }
+        }
       }
+
+      if (!hideStopsRef.current) {
+        if (map.getLayer(STOPS_ICONS_LAYER_ID)) {
+          const stopHits = map.queryRenderedFeatures(e.point, { layers: [STOPS_ICONS_LAYER_ID] });
+          const stopId = stopHits[0]?.properties?.stopId;
+          if (typeof stopId === 'string' && stopId) {
+            onSelectPlatformRef.current(stopId);
+            return;
+          }
+        }
+        if (map.getLayer(VIEWPORT_STOPS_ICONS_ID)) {
+          const vpHits = map.queryRenderedFeatures(e.point, { layers: [VIEWPORT_STOPS_ICONS_ID] });
+          const key = vpHits[0]?.properties?.stopKey;
+          if (typeof key === 'string') {
+            const pin = viewportStopsByKeyRef.current.get(key);
+            if (pin) {
+              onSelectMapStopRef.current(pin);
+              return;
+            }
+          }
+        }
+      }
+
+      onClearSelectionRef.current?.();
     });
     mapRef.current = map;
 
@@ -505,6 +540,7 @@ export default function SchedulesMap({
         type: 'symbol',
         source: STOPS_SOURCE_ID,
         layout: {
+          visibility: hideStopsRef.current ? 'none' : 'visible',
           'icon-image': ['get', 'iconId'],
           'icon-anchor': 'center',
           'icon-size': [
@@ -531,6 +567,7 @@ export default function SchedulesMap({
         type: 'symbol',
         source: STOPS_SOURCE_ID,
         layout: {
+          visibility: hideStopsRef.current ? 'none' : 'visible',
           'text-field': ['get', 'label'],
           'text-font': STOP_PIN_STYLE.labelFont,
           'text-size': ['case', ['==', ['get', 'isSelected'], 1], 11.4, 10.0],
@@ -549,10 +586,6 @@ export default function SchedulesMap({
         },
       });
 
-      map.on('click', STOPS_ICONS_LAYER_ID, (e) => {
-        const stopId = e.features?.[0]?.properties?.stopId;
-        if (typeof stopId === 'string' && stopId) onSelectPlatformRef.current(stopId);
-      });
       map.on('mouseenter', STOPS_ICONS_LAYER_ID, () => {
         map.getCanvas().style.cursor = 'pointer';
       });
@@ -790,21 +823,6 @@ export default function SchedulesMap({
         },
       });
 
-      const handleVehicleClick = (e: maplibregl.MapLayerMouseEvent) => {
-        const props = e.features?.[0]?.properties;
-        if (!props) return;
-        const vid = typeof props.id === 'string' ? props.id : '';
-        const line = typeof props.badgeText === 'string' && props.badgeText
-          ? props.badgeText
-          : typeof props.opLabel === 'string' && props.opLabel
-            ? props.opLabel
-            : undefined;
-        if (vid) {
-          onSelectVehicleRef.current?.({ id: vid, line });
-        }
-      };
-      map.on('click', VEHICLES_BADGE_CIRCLES_ID, handleVehicleClick);
-      map.on('click', VEHICLES_OP_CIRCLES_ID, handleVehicleClick);
       map.on('mouseenter', VEHICLES_BADGE_CIRCLES_ID, () => {
         map.getCanvas().style.cursor = 'pointer';
       });
@@ -822,6 +840,64 @@ export default function SchedulesMap({
     if (map.isStyleLoaded()) apply();
     else map.once('load', apply);
   }, [vehicles, highlightedVehicleId, is3d]);
+
+  // Show/hide stop layers when isolating a line (so ONLY the route and its live vehicles show)
+  useEffect(() => {
+    const map = mapRef.current;
+    if (!map || !map.isStyleLoaded()) return;
+    const vis = hideStops ? 'none' : 'visible';
+    for (const id of [
+      VIEWPORT_STOPS_ICONS_ID,
+      VIEWPORT_STOPS_LABELS_ID,
+      STOPS_ICONS_LAYER_ID,
+      STOPS_LABELS_LAYER_ID,
+    ]) {
+      if (map.getLayer(id)) {
+        map.setLayoutProperty(id, 'visibility', vis);
+      }
+    }
+  }, [hideStops]);
+
+  // One-shot fitBounds to the isolated line's route (or fallback to its vehicles)
+  useEffect(() => {
+    if (!fitLineKey) {
+      lastFitLineKeyRef.current = null;
+      return;
+    }
+    const map = mapRef.current;
+    if (!map || lastFitLineKeyRef.current === fitLineKey) return;
+
+    const coords: Array<[number, number]> = [];
+    for (const ls of lineShapes) {
+      if (Array.isArray(ls.shape)) {
+        for (const [lat, lon] of ls.shape) {
+          if (Number.isFinite(lat) && Number.isFinite(lon)) coords.push([lon, lat]);
+        }
+      }
+    }
+    if (coords.length < 2) {
+      for (const v of vehiclesRef.current) {
+        if (Number.isFinite(v.lat) && Number.isFinite(v.lon)) coords.push([v.lon, v.lat]);
+      }
+    }
+    if (coords.length === 0) return;
+
+    // Wait for actual route shape if vehicles exist, or fit immediately if shape is ready
+    if (lineShapes.length === 0 && coords.length === 1) return;
+    lastFitLineKeyRef.current = fitLineKey;
+
+    if (coords.length === 1) {
+      map.flyTo({ center: coords[0], zoom: 14.5, duration: 550 });
+      return;
+    }
+    const bounds = new maplibregl.LngLatBounds(coords[0], coords[0]);
+    for (const c of coords) bounds.extend(c);
+    map.fitBounds(bounds, {
+      padding: { top: 64, bottom: 56, left: 48, right: 48 },
+      maxZoom: 15,
+      duration: 600,
+    });
+  }, [fitLineKey, lineShapes]);
 
   // One-shot flyTo ONLY when user explicitly clicks a vehicle on the left (focusVehicleTs changes).
   // Moving/panning the map afterwards will NEVER snap back on polling updates.
