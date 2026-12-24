@@ -93,22 +93,23 @@ export function cleanVehicleBadgeText(
   vType?: VehicleType,
   source?: string,
 ): string {
-  const trimmed = (raw || '').trim();
+  const base = (raw || '').trim().split(/[·•|]/)[0].trim();
   if (vType === 'metro') {
-    if (!trimmed || /^metro$/i.test(trimmed)) {
+    if (!base || /^metro$/i.test(base)) {
       const s = (source || '').toLowerCase();
       if (s.includes('torino') || s.includes('gtt')) return 'M1';
       return 'M';
     }
-    const mMatch = trimmed.match(/\b(M\d+[A-Z]?)\b/i);
+    const mMatch = base.match(/\b(M\d+[A-Z]?)\b/i);
     if (mMatch) return mMatch[1].toUpperCase();
   }
-  if (!trimmed) {
+  if (!base) {
     if (vType === 'tram') return 'T';
     if (vType === 'train') return 'R';
     return 'B';
   }
-  return trimmed.replace(/^(linea|line|bus|tram)\s+/i, '').trim().slice(0, 5);
+  const stripped = base.replace(/^(gtt|atm|atac|trenitalia|linea|line|bus|tram)\s+/i, '').trim();
+  return (stripped || base).slice(0, 5);
 }
 
 export function formatStopMapLabel(rawName: string): string {
