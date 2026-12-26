@@ -1,6 +1,6 @@
 {
   "id": "helsinki-hsl",
-  "enabled": true,
+  "enabled": false,
   "operator": "HSL Helsinki",
   "city": "Helsinki",
   "country": "FI",

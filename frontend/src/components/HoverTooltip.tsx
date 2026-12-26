@@ -1,6 +1,7 @@
 import { Bike, Camera, Fuel, MapPin, Plane, SquareParking } from 'lucide-react';
 import { CATEGORY_THEMES } from '../config/theme';
 import type { HoveredItemInfo } from '../types';
+import { OperatorBadge, resolveOperatorLogo } from '../utils/operatorLogos';
 import { VehicleGlyph } from '../utils/vehicleIcons';
 
 export function HoverTooltip({ info }: { info: HoveredItemInfo | null }) {
@@ -139,6 +140,14 @@ export function HoverTooltip({ info }: { info: HoveredItemInfo | null }) {
 
   const { vehicle } = info;
   const theme = CATEGORY_THEMES[vehicle.type];
+  const opLogo = resolveOperatorLogo({
+    vehicleType: vehicle.type,
+    operator: vehicle.meta?.operator,
+    callsign: vehicle.callsign,
+    line: vehicle.meta?.routeId,
+    routeId: vehicle.meta?.rawRouteId,
+    source: vehicle.meta?.source,
+  });
   const speedText =
     vehicle.type === 'aircraft' || vehicle.type === 'ship'
       ? `${Math.round(vehicle.speed * 1.94384)} kts`
@@ -149,11 +158,15 @@ export function HoverTooltip({ info }: { info: HoveredItemInfo | null }) {
       className="pointer-events-none fixed z-30 flex items-center gap-2.5 liquid-glass-pill rounded-2xl px-3 py-2 text-neutral-900"
       style={{ left, top }}
     >
-      <VehicleGlyph
-        type={vehicle.type}
-        isHelicopter={vehicle.meta?.isHelicopter}
-        className="h-4 w-4 shrink-0"
-      />
+      {opLogo?.iconUrl ? (
+        <OperatorBadge info={opLogo} size="sm" />
+      ) : (
+        <VehicleGlyph
+          type={vehicle.type}
+          isHelicopter={vehicle.meta?.isHelicopter}
+          className="h-4 w-4 shrink-0"
+        />
+      )}
       <div className="min-w-0">
         <div className="flex items-center gap-1.5">
           <span className="truncate text-xs font-semibold text-neutral-900">

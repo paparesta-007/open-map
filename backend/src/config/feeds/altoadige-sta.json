@@ -1,6 +1,6 @@
 {
   "id": "altoadige-sta",
-  "enabled": true,
+  "enabled": false,
   "operator": "Südtirolmobil / STA (Bus & Pullman)",
   "city": "Bolzano / Alto Adige",
   "country": "IT",

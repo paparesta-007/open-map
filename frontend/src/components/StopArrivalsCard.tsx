@@ -1,5 +1,5 @@
-import { useEffect, useMemo, useState } from 'react';
-import { Bell, CalendarClock, ChevronDown, ChevronUp, MapPin, Maximize2, X } from 'lucide-react';
+import { useEffect, useMemo, useRef, useState } from 'react';
+import { Bell, CalendarClock, ChevronDown, ChevronUp, Maximize2, Navigation, X } from 'lucide-react';
 import { CATEGORY_THEMES } from '../config/theme';
 import type { StopArrivalsResponse, StopSelection } from '../types';
 import { formatClockTime, formatCompactMinutes, formatDelayStatus } from '../utils/routeFormatting';
@@ -11,7 +11,11 @@ import {
 import { OperatorBadge, resolveOperatorLogo, resolveRoadmapColor } from '../utils/operatorLogos';
 import { VehicleGlyph } from '../utils/vehicleIcons';
 import type { TripSelectionFallback } from '../App';
-import { CardActionBar } from './CardActionBar';
+import {
+  FloatingGlassToolbar,
+  FloatingUtilityButtons,
+  useScrollCompact,
+} from './FloatingGlassToolbar';
 import { PlatformBadge } from './PlatformBadge';
 import { ResponsiveSheet, useMobileSheet } from './ResponsiveSheet';
 
@@ -73,6 +77,8 @@ export function StopArrivalsCard({
   const [passedShownCount, setPassedShownCount] = useState(0);
   const [upcomingLimit, setUpcomingLimit] = useState(STOP_ARRIVALS_CHUNK);
   const [ledToggle, setLedToggle] = useState(false);
+  const scrollRef = useRef<HTMLDivElement | null>(null);
+  const compactActions = useScrollCompact(scrollRef);
 
   useEffect(() => {
     const timer = window.setInterval(() => {
@@ -124,15 +130,16 @@ export function StopArrivalsCard({
     [allArrivals, effectiveMovementTab, hasMovementTabs],
   );
 
-  const lineFiltered = useMemo(
-    () =>
-      selectedLine
-        ? movementScopedArrivals.filter(
-            (a) => a.line.toUpperCase() === selectedLine.toUpperCase(),
-          )
-        : movementScopedArrivals,
-    [movementScopedArrivals, selectedLine],
-  );
+  const lineFiltered = useMemo(() => {
+    if (!selectedLine) return movementScopedArrivals;
+    const sel = selectedLine.trim().toUpperCase();
+    return movementScopedArrivals.filter((a) => {
+      const raw = a.line.trim().toUpperCase();
+      if (raw === sel) return true;
+      const prefix = raw.match(/^([A-ZÀ-ÿ]+)\s+\d+/)?.[1];
+      return Boolean(prefix && prefix === sel);
+    });
+  }, [movementScopedArrivals, selectedLine]);
   const { passedArrivals, upcomingArrivals } = useMemo(() => {
     const passed: typeof lineFiltered = [];
     const upcoming: typeof lineFiltered = [];
@@ -178,13 +185,7 @@ export function StopArrivalsCard({
   const todayDateKey = new Date().toDateString();
 
   const title = data?.stopName || stop.stopName;
-  const rawCode = data?.stopCode || stop.stopCode || stop.stopId;
-  const cleanCode =
-    rawCode
-      .replace(/^(?:StopArea|StopPoint):OCE(?:[^-]+-)?/i, '')
-      .replace(/:(?:station|platform:.*|p:.*)$/i, '')
-      .trim() || rawCode;
-  const rawLines = data?.lines ?? [];
+  const rawLines = (data?.lines ?? []).filter((l) => l && l.trim() !== '?');
   const lines = useMemo(() => {
     if (!hasMovementTabs) return rawLines;
     const present = new Set(movementScopedArrivals.map((a) => a.line.toUpperCase()));
@@ -192,6 +193,25 @@ export function StopArrivalsCard({
     if (filtered.length > 0) return filtered;
     return Array.from(new Set(movementScopedArrivals.map((a) => a.line)));
   }, [hasMovementTabs, movementScopedArrivals, rawLines]);
+  const filterChipLines = useMemo(() => {
+    const seen = new Set<string>();
+    const out: string[] = [];
+    for (const rawLine of lines) {
+      const trimmed = rawLine.trim();
+      if (!trimmed) continue;
+      // Hide raw internal hash IDs like "620083_f4a4781b0f83ab1e"
+      if (/^\d+_[0-9a-f]{6,}$/i.test(trimmed)) continue;
+      const upper = trimmed.toUpperCase();
+      // Collapse train codes with numbers ("FR 9308", "RV 2147", "SFM 26934", "ITALO 9958") to category only
+      const prefix = upper.match(/^([A-ZÀ-Ÿ]{1,6})\s+\d+[A-Z0-9]*$/)?.[1] ?? trimmed;
+      const key = prefix.toUpperCase();
+      if (!seen.has(key)) {
+        seen.add(key);
+        out.push(prefix);
+      }
+    }
+    return out;
+  }, [lines]);
   const stationLat = data?.lat ?? stop.lat;
   const stationLon = data?.lon ?? stop.lon;
   const stationFeedId = data?.feedId || stop.feedId;
@@ -276,18 +296,17 @@ export function StopArrivalsCard({
   return (
     <ResponsiveSheet onClose={onClose} initialSnap="half" ariaLabel="Orari fermata">
       {/* Header */}
-      <div className="border-b border-black/[0.06] px-4 pt-2.5 pb-2">
+      <div
+        data-sheet-header
+        className="border-b border-black/[0.06] px-3.5 pt-2 pb-1.5 sm:px-4 sm:pt-2.5 sm:pb-2 cursor-grab active:cursor-grabbing md:cursor-default"
+      >
         <div className="flex items-start justify-between gap-2">
           <div className="min-w-0 flex-1">
-            <div className="flex flex-wrap items-center gap-1.5 text-xs text-neutral-500">
-              <span className="inline-flex items-center gap-1 font-medium text-neutral-700">
-                <MapPin className="h-3.5 w-3.5 text-neutral-400" />
-                #{cleanCode}
-              </span>
-              {!isTrainStop && data?.directionLabel && (
-                <span>· {data.directionLabel.replace(/^Dir\.\s*/i, '')}</span>
-              )}
-            </div>
+            {!isTrainStop && data?.directionLabel && (
+              <div className="flex flex-wrap items-center gap-1.5 text-xs text-neutral-500">
+                <span>{data.directionLabel.replace(/^Dir\.\s*/i, '')}</span>
+              </div>
+            )}
             <div className="mt-0.5 flex items-center gap-2 min-w-0">
               <h3 className="truncate text-base font-semibold text-neutral-900">{title}</h3>
               {stationMetroVisuals.length > 0 && (
@@ -315,61 +334,64 @@ export function StopArrivalsCard({
             </div>
           </div>
 
-          <button
-            type="button"
-            onClick={onClose}
-            className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-black/[0.06] text-[#636366] transition hover:bg-black/[0.11] hover:text-[#1D1D1F] cursor-pointer"
-            aria-label="Chiudi fermata"
-          >
-            <X className="h-4 w-4" />
-          </button>
+          <div className="flex shrink-0 items-center gap-1.5">
+            {onOpenLineTimetable && (data?.feedId || stop.feedId) && (selectedLine || lines[0]) && (
+              <button
+                type="button"
+                onClick={() =>
+                  onOpenLineTimetable(
+                    (data?.feedId || stop.feedId)!,
+                    selectedLine || lines[0],
+                  )
+                }
+                className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-black/[0.06] text-[#3A3A3C] transition hover:bg-black/[0.11] hover:text-[#1D1D1F] cursor-pointer"
+                title={`Orari completi ${selectedLine || lines[0]}`}
+                aria-label={`Apri orari linea ${selectedLine || lines[0]}`}
+              >
+                <CalendarClock className="h-4 w-4" />
+              </button>
+            )}
+            <button
+              type="button"
+              onClick={onClose}
+              className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-black/[0.06] text-[#636366] transition hover:bg-black/[0.11] hover:text-[#1D1D1F] cursor-pointer"
+              aria-label="Chiudi fermata"
+            >
+              <X className="h-4 w-4" />
+            </button>
+          </div>
         </div>
 
-        <div className="mt-1.5 flex flex-wrap items-center justify-between gap-1.5">
-          <CardActionBar
-            className="mt-0"
-            isFavorite={isFavorite}
-            onToggleFavorite={onToggleFavorite}
-            onPlanFrom={onPlanFrom}
-            onPlanTo={onPlanTo}
-            onShare={onShare}
-            coords={
-              stop.lat !== undefined && stop.lon !== undefined
-                ? { lat: stop.lat, lon: stop.lon }
-                : undefined
-            }
-          />
-          {!isTrainStop && onSelectStop && visibleSiblings.length > 0 && (
-            <div className="flex min-w-0 items-center gap-1 overflow-x-auto no-scrollbar">
-              {visibleSiblings.map((sib) => {
-                const sibCode = (sib.stopCode || sib.stopId).replace(/:platform:.*$/i, '');
-                const label = sib.directionLabel
-                  ? sib.directionLabel.replace(/^Dir\.\s*/i, '')
-                  : `#${sibCode}`;
-                return (
-                  <button
-                    key={`${sib.feedId}:${sib.stopId}`}
-                    type="button"
-                    onClick={() =>
-                      onSelectStop({
-                        stopId: sib.stopId,
-                        stopName: sib.stopName,
-                        stopCode: sib.stopCode,
-                        feedId: sib.feedId,
-                        lat: sib.lat,
-                        lon: sib.lon,
-                      })
-                    }
-                    title={`${sib.stopName}${sib.lines.length ? ` (${sib.lines.slice(0, 4).join(', ')})` : ''}`}
-                    className="shrink-0 rounded-full border border-black/[0.08] bg-white/80 px-2.5 py-1 text-[11.5px] font-medium text-neutral-700 transition hover:bg-white hover:text-neutral-900 cursor-pointer"
-                  >
-                    {label}
-                  </button>
-                );
-              })}
-            </div>
-          )}
-        </div>
+        {!isTrainStop && onSelectStop && visibleSiblings.length > 0 && (
+          <div className="mt-1.5 flex min-w-0 items-center gap-1 overflow-x-auto no-scrollbar">
+            {visibleSiblings.map((sib) => {
+              const sibCode = (sib.stopCode || sib.stopId).replace(/:platform:.*$/i, '');
+              const label = sib.directionLabel
+                ? sib.directionLabel.replace(/^Dir\.\s*/i, '')
+                : `#${sibCode}`;
+              return (
+                <button
+                  key={`${sib.feedId}:${sib.stopId}`}
+                  type="button"
+                  onClick={() =>
+                    onSelectStop({
+                      stopId: sib.stopId,
+                      stopName: sib.stopName,
+                      stopCode: sib.stopCode,
+                      feedId: sib.feedId,
+                      lat: sib.lat,
+                      lon: sib.lon,
+                    })
+                  }
+                  title={`${sib.stopName}${sib.lines.length ? ` (${sib.lines.slice(0, 4).join(', ')})` : ''}`}
+                  className="shrink-0 rounded-full border border-black/[0.08] bg-white/80 px-2.5 py-1 text-[11.5px] font-medium text-neutral-700 transition hover:bg-white hover:text-neutral-900 cursor-pointer"
+                >
+                  {label}
+                </button>
+              );
+            })}
+          </div>
+        )}
 
         {/* Departures / Arrivals Switcher (shown on stations/capolinea with terminating arrivals) */}
         {hasMovementTabs && (
@@ -401,24 +423,28 @@ export function StopArrivalsCard({
 
       </div>
 
-      {/* Arrivals list */}
-      <div className="flex-1 overflow-y-auto divide-y divide-black/[0.06]">
-        {/* Line Filter Chips (scrolls with arrivals for better mobile space) */}
-        {lines.length > 0 && (
-          <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar px-4 py-2">
+      {/* Arrivals list with floating Liquid Glass controls */}
+      <div className="relative flex flex-1 min-h-0 flex-col">
+        <div
+          ref={scrollRef}
+          className="flex-1 overflow-y-auto pb-20 divide-y divide-black/[0.06]"
+        >
+        {/* Line Filter Chips (minimal, borderless inactive chips for clear focus) */}
+        {filterChipLines.length > 0 && (
+          <div className="flex items-center gap-1 overflow-x-auto no-scrollbar px-4 py-2">
             <button
               type="button"
               onClick={() => onSelectLine(null, data?.feedId || stop.feedId)}
               aria-pressed={selectedLine === null}
-              className={`shrink-0 rounded-full border px-2.5 py-0.5 text-xs font-semibold transition cursor-pointer ${
+              className={`shrink-0 rounded-full px-3 py-1 text-xs font-semibold transition cursor-pointer ${
                 selectedLine === null
-                  ? 'border-neutral-900 bg-neutral-900 text-white shadow-sm'
-                  : 'border-black/[0.1] bg-white/70 text-neutral-600 hover:bg-white hover:text-neutral-900'
+                  ? 'bg-[#1D1D1F] text-white'
+                  : 'bg-black/[0.055] text-[#48484A] hover:bg-black/[0.1]'
               }`}
             >
-              Tutte ({movementScopedArrivals.length})
+              Tutte
             </button>
-            {lines.map((line) => {
+            {filterChipLines.map((line) => {
               const active = selectedLine?.toUpperCase() === line.toUpperCase();
               const metroVis = metroVisualByLine.get(line.toUpperCase());
               return (
@@ -434,44 +460,27 @@ export function StopArrivalsCard({
                       ? {
                           backgroundColor: metroVis.hex,
                           color: metroVis.fgHex,
-                          borderColor: active ? '#111827' : 'rgba(0,0,0,0.12)',
                         }
                       : undefined
                   }
-                  className={`inline-flex shrink-0 items-center gap-1.5 rounded-full border px-2.5 py-0.5 text-xs font-bold transition cursor-pointer ${
+                  className={`inline-flex shrink-0 items-center gap-1.5 rounded-full px-2.5 py-1 text-xs font-bold transition cursor-pointer ${
                     metroVis
                       ? active
-                        ? 'ring-2 ring-neutral-900 ring-offset-1 shadow-sm scale-[1.03]'
+                        ? 'ring-2 ring-[#1D1D1F] ring-offset-1'
                         : selectedLine !== null
-                          ? 'opacity-55 hover:opacity-100'
+                          ? 'opacity-50 hover:opacity-100'
                           : 'hover:brightness-95'
                       : active
-                        ? 'border-neutral-900 bg-neutral-900 text-white shadow-sm ring-2 ring-neutral-900/20'
+                        ? 'bg-[#1D1D1F] text-white'
                         : selectedLine !== null
-                          ? 'border-black/[0.08] bg-white/55 text-neutral-500 hover:bg-white hover:text-neutral-900'
-                          : 'border-black/[0.08] bg-white/75 text-neutral-800 hover:bg-white'
+                          ? 'bg-black/[0.04] text-[#8E8E93] hover:bg-black/[0.08] hover:text-[#1D1D1F]'
+                          : 'bg-black/[0.055] text-[#1D1D1F] hover:bg-black/[0.1]'
                   }`}
                 >
                   <span>{metroVis ? metroVis.code : line}</span>
                 </button>
               );
             })}
-            {onOpenLineTimetable && (data?.feedId || stop.feedId) && (selectedLine || lines[0]) && (
-              <button
-                type="button"
-                onClick={() =>
-                  onOpenLineTimetable(
-                    (data?.feedId || stop.feedId)!,
-                    selectedLine || lines[0],
-                  )
-                }
-                className="ml-auto inline-flex shrink-0 items-center gap-1 rounded-full border border-indigo-200/90 bg-indigo-50/85 px-2.5 py-0.5 text-xs font-semibold text-indigo-700 transition hover:bg-indigo-100 cursor-pointer"
-                title="Apri tabella oraria completa della linea"
-              >
-                <CalendarClock className="h-3.5 w-3.5" />
-                Orari {selectedLine || lines[0]}
-              </button>
-            )}
           </div>
         )}
         {loading && arrivals.length === 0 ? (
@@ -482,22 +491,22 @@ export function StopArrivalsCard({
           <div className="px-4 py-6 text-center text-sm text-neutral-500">
             {selectedLine
               ? `Nessun passaggio imminente per la linea ${selectedLine}.`
-              : 'Nessun passaggio live rilevato per questa fermata al momento.'}
+              : 'Nessun passaggio live o programmato trovato per questa fermata al momento.'}
           </div>
         ) : (
           <>
             {(hasMorePassed || (effectivePassedCount > 0 && upcomingArrivals.length > 0)) && (
-              <div className="flex items-center justify-between gap-2 bg-black/[0.02] px-4 py-1.5">
+              <div className="flex items-center justify-between gap-2 px-4 py-1.5">
                 {hasMorePassed ? (
                   <button
                     type="button"
                     onClick={() =>
                       setPassedShownCount((c) => c + STOP_ARRIVALS_CHUNK)
                     }
-                    className="inline-flex items-center gap-1 rounded-full border border-black/[0.08] bg-white/75 px-2.5 py-0.5 text-xs font-medium text-neutral-700 transition hover:bg-white hover:text-neutral-900 cursor-pointer"
+                    className="inline-flex items-center gap-1 text-[12px] font-medium text-[#636366] transition hover:text-[#1D1D1F] cursor-pointer"
                   >
                     <ChevronUp className="h-3.5 w-3.5" />
-                    Mostra prima (+{Math.min(STOP_ARRIVALS_CHUNK, passedArrivals.length - effectivePassedCount)})
+                    Precedenti (+{Math.min(STOP_ARRIVALS_CHUNK, passedArrivals.length - effectivePassedCount)})
                   </button>
                 ) : (
                   <span />
@@ -506,9 +515,9 @@ export function StopArrivalsCard({
                   <button
                     type="button"
                     onClick={() => setPassedShownCount(0)}
-                    className="rounded-full px-2 py-0.5 text-[11px] font-medium text-neutral-500 transition hover:bg-black/[0.05] hover:text-neutral-800 cursor-pointer"
+                    className="text-[12px] font-medium text-[#8E8E93] transition hover:text-[#1D1D1F] cursor-pointer"
                   >
-                    Nascondi prima
+                    Nascondi
                   </button>
                 )}
               </div>
@@ -563,7 +572,35 @@ export function StopArrivalsCard({
                     arr.scheduledTimeMs - arr.realTimeMs > 45_000));
               const hasClockShift = Boolean(eta && rta && eta !== rta && (isDelayedRta || isEarlyRta));
               const isGenericTrain =
-                arr.vehicleType === 'train' && arr.line.trim().toLowerCase() === 'treno';
+                arr.vehicleType === 'train' &&
+                (arr.line.trim().toLowerCase() === 'treno' || arr.line.trim() === '?');
+              const cleanLineLabel =
+                arr.line && arr.line.trim() !== '?'
+                  ? arr.line
+                  : arr.vehicleType === 'train'
+                    ? 'TRENO'
+                    : arr.vehicleType === 'metro'
+                      ? 'M'
+                      : arr.vehicleType === 'tram'
+                        ? 'TRAM'
+                        : 'BUS';
+              // Always show the train number for rail arrivals even when opened directly
+              // from a station (where arr.line can contain only "SFM", "TGV", "FR", "REG", etc.)
+              let badgeDisplayLabel = isGenericTrain ? 'TRENO' : cleanLineLabel;
+              if (arr.vehicleType === 'train' && !/\d/.test(cleanLineLabel)) {
+                const tripStr = (arr.tripId || '').trim();
+                const destStr = (arr.destination || '').trim();
+                const numFromTrip = tripStr.match(
+                  /(?:^|[:_\-\s])(?:IT|FR|FA|FB|ICN?|EC|EN|RV|REG|SFM|TGV|SNCF)?\s*(\d{3,5})(?=$|[:_\-\s])/i,
+                )?.[1];
+                const numFromDest = /^\d{3,5}$/.test(destStr) ? destStr : undefined;
+                const extractedNum = numFromTrip || numFromDest;
+                if (extractedNum) {
+                  badgeDisplayLabel = isGenericTrain
+                    ? extractedNum
+                    : `${cleanLineLabel} ${extractedNum}`;
+                }
+              }
               const metroVis =
                 metroVisualByLine.get(arr.line.toUpperCase()) ??
                 (arr.vehicleType === 'metro'
@@ -632,6 +669,7 @@ export function StopArrivalsCard({
               const canRemind =
                 Boolean(onAddReminder) &&
                 !arr.isPassed &&
+                !arr.isCancelled &&
                 typeof targetMs === 'number' &&
                 targetMs > Date.now() + 60_000;
 
@@ -656,7 +694,13 @@ export function StopArrivalsCard({
                       clickable
                         ? 'hover:bg-white/45 cursor-pointer'
                         : 'cursor-default'
-                    } ${arr.isPassed ? 'opacity-55 hover:opacity-85 bg-black/[0.015]' : ''}`}
+                    } ${
+                      arr.isCancelled
+                        ? 'opacity-50 bg-red-50/40 hover:opacity-75'
+                        : arr.isPassed
+                          ? 'opacity-55 hover:opacity-85 bg-black/[0.015]'
+                          : ''
+                    }`}
                   >
                     <div className="flex items-center justify-between gap-2">
                       <div className="flex min-w-0 items-center gap-1.5">
@@ -685,7 +729,7 @@ export function StopArrivalsCard({
                                 className="h-3 w-3"
                               />
                             )}
-                            <span>{isGenericTrain ? 'TRENO' : arr.line}</span>
+                            <span>{badgeDisplayLabel}</span>
                           </span>
                         )}
                         <span className="min-w-0 truncate text-[13px] font-medium text-neutral-900">
@@ -705,7 +749,11 @@ export function StopArrivalsCard({
                       </div>
 
                       <div className="flex shrink-0 items-center gap-1.5">
-                        {!arr.isPassed && arr.atPlatform ? (
+                        {arr.isCancelled ? (
+                          <span className="inline-flex items-center rounded-md bg-red-100/90 px-1.5 py-0.5 text-[11px] font-bold text-[#DC2626]">
+                            Soppresso
+                          </span>
+                        ) : !arr.isPassed && arr.atPlatform ? (
                           <span
                             className="inline-flex items-center gap-1 px-1 py-0.5"
                             title="Treno al binario in stazione"
@@ -771,7 +819,11 @@ export function StopArrivalsCard({
                        
                       </div>
                       <div className="flex items-center gap-2 tnum">
-                        {hasClockShift ? (
+                        {arr.isCancelled ? (
+                          <span className="line-through text-neutral-400">
+                            {eta ?? rta ?? '--:--'}
+                          </span>
+                        ) : hasClockShift ? (
                           <>
                             <span className="line-through text-neutral-400">{eta}</span>
                             <span
@@ -838,6 +890,43 @@ export function StopArrivalsCard({
             <MobileStopExpandButton totalCount={arrivals.length} />
           </>
         )}
+        </div>
+
+        <FloatingGlassToolbar
+          compact={compactActions}
+          leading={
+            onPlanTo ? (
+              <button
+                type="button"
+                onClick={onPlanTo}
+                title="Calcola percorso fino a questa fermata"
+                aria-label="Vai a questa fermata"
+                className="inline-flex h-11 items-center gap-2 rounded-full bg-[#007AFF] px-4 text-[13.5px] font-semibold text-white shadow-[0_10px_24px_rgba(0,122,255,0.34)] transition hover:bg-[#0066D6] active:scale-95 cursor-pointer md:h-10 md:text-[13px]"
+              >
+                <Navigation className="h-4 w-4 shrink-0" />
+                <span
+                  className={`overflow-hidden whitespace-nowrap transition-[max-width,opacity] duration-200 ease-[cubic-bezier(0.22,1,0.36,1)] ${
+                    compactActions ? 'max-w-0 opacity-0 -ml-1.5' : 'max-w-[100px] opacity-100'
+                  }`}
+                >
+                  Vai
+                </span>
+              </button>
+            ) : undefined
+          }
+          trailing={
+            <FloatingUtilityButtons
+              isFavorite={isFavorite}
+              onToggleFavorite={onToggleFavorite}
+              onShare={onShare}
+              coords={
+                stop.lat !== undefined && stop.lon !== undefined
+                  ? { lat: stop.lat, lon: stop.lon }
+                  : undefined
+              }
+            />
+          }
+        />
       </div>
     </ResponsiveSheet>
   );

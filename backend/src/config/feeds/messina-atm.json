@@ -1,6 +1,6 @@
 {
   "id": "messina-atm",
-  "enabled": true,
+  "enabled": false,
   "operator": "ATM Messina",
   "city": "Messina",
   "country": "IT",

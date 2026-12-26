@@ -1,6 +1,6 @@
 {
   "id": "genova-amt",
-  "enabled": true,
+  "enabled": false,
   "operator": "AMT Genova (Orario)",
   "city": "Genova",
   "country": "IT",

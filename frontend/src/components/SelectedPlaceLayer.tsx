@@ -1,4 +1,4 @@
-import { useEffect } from 'react';
+import { memo, useEffect } from 'react';
 import type { GeoJSONSource, Map as MapLibreMap } from 'maplibre-gl';
 import type { PlaceSearchResult } from '../types';
 import {
@@ -19,15 +19,20 @@ const EMPTY_FC: GeoJSON.FeatureCollection = {
   features: [],
 };
 
-function createLocationPinCanvas(): HTMLCanvasElement {
-  const w = 72;
-  const h = 88;
+let cachedPlacePinImage: { width: number; height: number; data: Uint8Array; dpr: number } | null =
+  null;
+
+function createLocationPinCanvas(dpr: number): HTMLCanvasElement {
+  const logicalW = 36;
+  const logicalH = 44;
   const canvas = document.createElement('canvas');
-  canvas.width = w;
-  canvas.height = h;
+  canvas.width = logicalW * dpr;
+  canvas.height = logicalH * dpr;
   const ctx = canvas.getContext('2d');
   if (!ctx) return canvas;
+  ctx.scale(dpr / 2, dpr / 2);
 
+  const w = 72;
   const cx = w / 2;
   const cy = 32;
   const r = 24;
@@ -75,18 +80,27 @@ function createLocationPinCanvas(): HTMLCanvasElement {
 
 function ensurePlacePinImage(map: MapLibreMap): void {
   if (map.hasImage(PLACE_PIN_IMAGE_ID)) return;
-  const canvas = createLocationPinCanvas();
-  const ctx = canvas.getContext('2d');
-  if (!ctx) return;
-  const imageData = ctx.getImageData(0, 0, canvas.width, canvas.height);
-  map.addImage(
-    PLACE_PIN_IMAGE_ID,
-    {
+  const dpr = typeof window !== 'undefined' ? Math.min(3, Math.ceil(window.devicePixelRatio || 2)) : 2;
+  if (!cachedPlacePinImage || cachedPlacePinImage.dpr !== dpr) {
+    const canvas = createLocationPinCanvas(dpr);
+    const ctx = canvas.getContext('2d');
+    if (!ctx) return;
+    const imageData = ctx.getImageData(0, 0, canvas.width, canvas.height);
+    cachedPlacePinImage = {
       width: canvas.width,
       height: canvas.height,
       data: new Uint8Array(imageData.data),
+      dpr,
+    };
+  }
+  map.addImage(
+    PLACE_PIN_IMAGE_ID,
+    {
+      width: cachedPlacePinImage.width,
+      height: cachedPlacePinImage.height,
+      data: cachedPlacePinImage.data,
     },
-    { pixelRatio: 2 },
+    { pixelRatio: cachedPlacePinImage.dpr },
   );
 }
 
@@ -118,7 +132,7 @@ interface SelectedPlaceLayerProps {
   place: PlaceSearchResult | null;
 }
 
-export function SelectedPlaceLayer({ map, place }: SelectedPlaceLayerProps) {
+function SelectedPlaceLayerImpl({ map, place }: SelectedPlaceLayerProps) {
   useEffect(() => {
     const data = buildSelectedPlaceGeoJson(place);
 
@@ -198,14 +212,31 @@ export function SelectedPlaceLayer({ map, place }: SelectedPlaceLayerProps) {
       }
     };
 
+    const handleStyleData = () => {
+      try {
+        if (!map.getStyle()) return;
+        if (
+          map.getSource(PLACE_SOURCE_ID) &&
+          map.getLayer(PLACE_HALO_LAYER_ID) &&
+          map.getLayer(PLACE_PIN_LAYER_ID) &&
+          map.getLayer(PLACE_LABEL_LAYER_ID)
+        ) {
+          return;
+        }
+        ensureLayers();
+      } catch {
+        // Style may still be initializing
+      }
+    };
+
     ensureLayers();
     map.on('style.load', ensureLayers);
-    map.on('styledata', ensureLayers);
+    map.on('styledata', handleStyleData);
     map.on('load', ensureLayers);
 
     return () => {
       map.off('style.load', ensureLayers);
-      map.off('styledata', ensureLayers);
+      map.off('styledata', handleStyleData);
       map.off('load', ensureLayers);
       safeRemoveLayer(map, PLACE_LABEL_LAYER_ID);
       safeRemoveLayer(map, PLACE_PIN_LAYER_ID);
@@ -216,3 +247,5 @@ export function SelectedPlaceLayer({ map, place }: SelectedPlaceLayerProps) {
 
   return null;
 }
+
+export const SelectedPlaceLayer = memo(SelectedPlaceLayerImpl);

@@ -1,6 +1,6 @@
 {
   "id": "napoli-anm",
-  "enabled": true,
+  "enabled": false,
   "operator": "ANM Napoli",
   "city": "Napoli",
   "country": "IT",

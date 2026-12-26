@@ -5,18 +5,23 @@
   "type": "module",
   "scripts": {
     "dev": "tsx watch src/index.ts",
-    "build": "tsc && node -e \"const fs=require('fs'),p=require('path');fs.mkdirSync('dist/config/feeds',{recursive:true});for(const f of fs.readdirSync('src/config/feeds'))if(f.endsWith('.json'))fs.copyFileSync(p.join('src/config/feeds',f),p.join('dist/config/feeds',f));\"",
+    "build": "tsc && node -e \"const fs=require('fs'),p=require('path');fs.mkdirSync('dist/config/feeds',{recursive:true});for(const f of fs.readdirSync('src/config/feeds'))if(f.endsWith('.json'))fs.copyFileSync(p.join('src/config/feeds',f),p.join('dist/config/feeds',f));if(fs.existsSync('src/config/infomobility.json'))fs.copyFileSync('src/config/infomobility.json','dist/config/infomobility.json');\"",
     "start": "node dist/index.js",
+    "gtfs:batch": "node dist/scripts/nightlyGtfsBatch.js",
+    "gtfs:batch:bun": "bun dist/scripts/nightlyGtfsBatch.js",
     "test": "vitest run"
   },
   "dependencies": {
     "@fastify/cors": "^10.0.1",
+    "better-sqlite3": "^13.2.0",
     "dotenv": "^16.4.7",
     "fastify": "^5.2.1",
     "gtfs-realtime-bindings": "^1.1.1",
+    "node-html-parser": "^9.0.23",
     "ws": "^8.18.1"
   },
   "devDependencies": {
+    "@types/better-sqlite3": "^9.6.0",
     "@types/node": "^22.13.10",
     "@types/ws": "^8.5.14",
     "tsx": "^4.19.3",

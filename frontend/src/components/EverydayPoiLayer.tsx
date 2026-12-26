@@ -1,5 +1,6 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { memo, useEffect, useMemo, useRef, useState } from 'react';
 import type { GeoJSONSource, LayerSpecification, Map as MapLibreMap } from 'maplibre-gl';
+import { snapBBoxToGrid } from '../utils/bboxSnap';
 import { API_HTTP_BASE } from '../hooks/useStopArrivals';
 import type {
   BoundingBox,
@@ -10,8 +11,9 @@ import type {
   ZtlZonePolygon,
 } from '../types';
 import { ensureOverlayAnchors, OVERLAY_ANCHORS } from '../utils/mapStyles';
+import { getTightViewportBounds } from '../utils/cameraBounds';
 import { buildFeatureSignature, spatialThinByAltitude } from '../utils/spatialThin';
-import { ensureEverydayPoiSprite, ensureStaticMapSprites } from '../utils/vehicleIcons';
+import { ensureEverydayPoiSprite } from '../utils/vehicleIcons';
 
 interface EverydayPoiLayerProps {
   map: MapLibreMap | null;
@@ -76,7 +78,7 @@ export function buildEverydayPoiPinLayerSpec(): LayerSpecification {
  * Single batched + clustered MapLibre overlay for all everyday services
  * (EV chargers, air/weather sensors, traffic sensors, ZTL polygons, parcel lockers, alerts, pharmacies/AED/water).
  */
-export function EverydayPoiLayer({
+function EverydayPoiLayerImpl({
   map,
   bbox,
   altitude,
@@ -115,7 +117,10 @@ export function EverydayPoiLayer({
       return;
     }
 
-    if (lastQueryKeyRef.current === queryKey) return;
+    const tightBounds = getTightViewportBounds(map, bbox, 0.2);
+    const snapped = snapBBoxToGrid(tightBounds);
+    const snappedQueryKey = `${snapped.key}|${layersKey}|${essentialsSubfilter}`;
+    if (lastQueryKeyRef.current === snappedQueryKey) return;
 
     const timer = window.setTimeout(() => {
       abortRef.current?.abort();
@@ -123,10 +128,7 @@ export function EverydayPoiLayer({
       abortRef.current = ac;
 
       const params = new URLSearchParams({
-        minLat: bbox.minLat.toFixed(4),
-        maxLat: bbox.maxLat.toFixed(4),
-        minLon: bbox.minLon.toFixed(4),
-        maxLon: bbox.maxLon.toFixed(4),
+        ...snapped.params,
         layers: layersKey,
         essentialsType: essentialsSubfilter,
         max: altitudeRef.current > 120_000 ? '180' : '300',
@@ -138,7 +140,7 @@ export function EverydayPoiLayer({
         .then((res) => (res.ok ? (res.json() as Promise<EverydayOverlayResponse>) : null))
         .then((data) => {
           if (!data || ac.signal.aborted) return;
-          lastQueryKeyRef.current = queryKey;
+          lastQueryKeyRef.current = snappedQueryKey;
           const loaded = Array.isArray(data.items) ? data.items : [];
           setItems(loaded);
           setZtlZones(Array.isArray(data.ztlZones) ? data.ztlZones : []);
@@ -159,7 +161,6 @@ export function EverydayPoiLayer({
 
     const ensureSourcesAndLayers = () => {
       if (!map.getStyle()) return;
-      ensureStaticMapSprites(map);
       ensureOverlayAnchors(map);
 
       if (!map.getSource(ZTL_SOURCE_ID)) {
@@ -373,3 +374,5 @@ export function EverydayPoiLayer({
 
   return null;
 }
+
+export const EverydayPoiLayer = memo(EverydayPoiLayerImpl);

@@ -267,22 +267,26 @@ export function enrichTripOptions(options: TripOption[]): {
   const recPool = enriched.filter((o) => o.modeBucket === 'scheduled');
   const candidates = recPool.length > 0 ? recPool : enriched;
   const recommended = [...candidates].sort((a, b) => {
+    const aWalkPen = a.walkingDistanceMeters > 1600 ? (a.walkingDistanceMeters - 1600) * 1.4 : 0;
+    const bWalkPen = b.walkingDistanceMeters > 1600 ? (b.walkingDistanceMeters - 1600) * 1.4 : 0;
     const scoreA =
       a.totalDurationSec +
       safetyPenaltySec[a.safetyLevel ?? 'assured'] +
-      a.transfers * 240 -
+      a.transfers * 240 +
+      aWalkPen -
       (a.hasLiveData ? 120 : 0);
     const scoreB =
       b.totalDurationSec +
       safetyPenaltySec[b.safetyLevel ?? 'assured'] +
-      b.transfers * 240 -
+      b.transfers * 240 +
+      bWalkPen -
       (b.hasLiveData ? 120 : 0);
     return scoreA - scoreB;
   })[0];
 
   if (recommended) {
     recommended.recommendationLabel =
-      recommended.safetyLevel === 'assured' ? 'Consigliato · Sicuro' : 'Consigliato';
+      recommended.safetyLevel === 'assured' ? 'Consigliato' : 'Consigliato';
   }
 
   return {
@@ -295,7 +299,7 @@ export function computeAvailableModes(
   options: readonly TripOption[],
 ): Array<{ id: TripModeFilter; label: string; count: number }> {
   const tabs: Array<{ id: TripModeFilter; label: string; count: number }> = [
-    { id: 'all', label: `Tutte (${options.length})`, count: options.length },
+    { id: 'all', label: 'Tutti', count: options.length },
   ];
   const transitCount = options.filter(
     (o) => o.modeSummary === 'transit' || o.modeSummary === 'train' || o.modeSummary === 'multimodal',
@@ -341,7 +345,30 @@ export function rankAndFilterTripOptions(
       ? 1
       : 0;
 
-  return [...filtered].sort((a, b) => {
+  const classifyIntercityCategory = (opt: TripOption): 'hs_rail' | 'regional_rail' | 'coach' | 'other' => {
+    const tLegs = opt.legs.filter((l) => l.mode === 'transit');
+    if (
+      tLegs.some(
+        (l) =>
+          l.source === 'italia-italo' ||
+          /^(?:FR|FA|FB|AV|ITALO|FRECCIA|TGV)\b/i.test((l.line || '').trim()),
+      )
+    ) {
+      return 'hs_rail';
+    }
+    if (tLegs.some((l) => l.vehicleType === 'train')) return 'regional_rail';
+    if (
+      tLegs.some(
+        (l) =>
+          /flixbus|itabus|marino|baltour|blablacar/i.test(`${l.source || ''} ${l.operator || ''}`),
+      )
+    ) {
+      return 'coach';
+    }
+    return 'other';
+  };
+
+  const baseSorted = [...filtered].sort((a, b) => {
     const tierDiff = bikeTier(a) - bikeTier(b);
     if (tierDiff !== 0) return tierDiff;
 
@@ -389,6 +416,35 @@ export function rankAndFilterTripOptions(
       a.totalDurationSec - b.totalDurationSec
     );
   });
+
+  // On intercity routes in default 'recommended' view, promote at least 1 Regionale/IC
+  // and 1 Coach (FlixBus/Itabus) into the top 4 scheduled cards so users see real choice
+  // instead of only Frecciarossa / Italo.
+  const isIntercity = baseSorted.some((o) => o.totalDistanceMeters >= 25_000);
+  if (sort === 'recommended' && mode === 'all' && isIntercity) {
+    const scheduled = baseSorted.filter((o) => o.modeBucket === 'scheduled');
+    const rest = baseSorted.filter((o) => o.modeBucket !== 'scheduled');
+    if (scheduled.length >= 3) {
+      const picked: TripOption[] = [scheduled[0]];
+      const pickedIds = new Set<string>([scheduled[0].id]);
+      for (const wanted of ['regional_rail', 'coach', 'hs_rail'] as const) {
+        if (picked.some((o) => classifyIntercityCategory(o) === wanted)) continue;
+        const match = scheduled.find(
+          (o) => !pickedIds.has(o.id) && classifyIntercityCategory(o) === wanted,
+        );
+        if (match) {
+          picked.push(match);
+          pickedIds.add(match.id);
+        }
+      }
+      for (const o of scheduled) {
+        if (!pickedIds.has(o.id)) picked.push(o);
+      }
+      return [...picked, ...rest];
+    }
+  }
+
+  return baseSorted;
 }
 
 export class TripPlannerService {
@@ -403,6 +459,12 @@ export class TripPlannerService {
     string,
     { expiresAt: number; rawOptions: TripOption[]; recommendedOptionId?: string; warnings?: string[]; straightDistanceMeters: number }
   >();
+  private readonly planInFlight = new Map<
+    string,
+    Promise<{ rawOptions: TripOption[]; recommendedOptionId?: string; warnings?: string[]; straightDistanceMeters: number }>
+  >();
+  private readonly osrmCache = new Map<string, { expiresAt: number; value: OsrmRouteResult | null }>();
+  private readonly osrmInFlight = new Map<string, Promise<OsrmRouteResult | null>>();
 
   constructor(deps: {
     store: InMemorySpatialStore;
@@ -426,54 +488,86 @@ export class TripPlannerService {
     profile: 'driving' | 'cycling' | 'foot',
     from: TripPlannerPoint,
     to: TripPlannerPoint,
+    timeoutMs = 1_100,
   ): Promise<OsrmRouteResult | null> {
     if (!this.allowRemoteOsrm) return null;
-    try {
-      const coords = `${from.lon.toFixed(6)},${from.lat.toFixed(6)};${to.lon.toFixed(6)},${to.lat.toFixed(6)}`;
-      // Use dedicated OSM bicycle/pedestrian graphs so bikes and pedestrians never get routed on motorways or expressways
-      const url =
-        profile === 'cycling'
-          ? `https://routing.openstreetmap.de/routed-bike/route/v1/driving/${coords}?overview=full&geometries=geojson&steps=true`
-          : profile === 'foot'
-            ? `https://routing.openstreetmap.de/routed-foot/route/v1/driving/${coords}?overview=full&geometries=geojson&steps=true`
-            : `https://router.project-osrm.org/route/v1/driving/${coords}?overview=full&geometries=geojson&steps=true`;
-      const res = await fetch(url, {
-        headers: { Accept: 'application/json', 'User-Agent': 'LiveTracking/1.0 (+planner)' },
-        signal: AbortSignal.timeout(2_600),
-      });
-      if (!res.ok) return null;
-      const json = (await res.json()) as any;
-      const route = json?.routes?.[0];
-      if (!route?.geometry?.coordinates?.length) return null;
+    const osrmKey = `${profile}:${from.lat.toFixed(3)},${from.lon.toFixed(3)}->${to.lat.toFixed(3)},${to.lon.toFixed(3)}`;
+    const cached = this.osrmCache.get(osrmKey);
+    if (cached && cached.expiresAt > Date.now()) {
+      this.osrmCache.delete(osrmKey);
+      this.osrmCache.set(osrmKey, cached);
+      return cached.value;
+    }
+    const pending = this.osrmInFlight.get(osrmKey);
+    if (pending) return pending;
 
-      const shape: Array<[number, number]> = route.geometry.coordinates.map(
-        ([lon, lat]: [number, number]) => [lat, lon],
-      );
-      const rawSteps = route.legs?.[0]?.steps ?? [];
-      const steps: RouteStepInstruction[] = rawSteps
-        .slice(0, 28)
-        .map(translateOsrmStep)
-        .filter((s: RouteStepInstruction) => s.distanceMeters > 0 || s.instruction.includes('Arrivo'));
+    const task = (async (): Promise<OsrmRouteResult | null> => {
+      try {
+        const coords = `${from.lon.toFixed(6)},${from.lat.toFixed(6)};${to.lon.toFixed(6)},${to.lat.toFixed(6)}`;
+        // Use dedicated OSM bicycle/pedestrian graphs so bikes and pedestrians never get routed on motorways or expressways
+        const url =
+          profile === 'cycling'
+            ? `https://routing.openstreetmap.de/routed-bike/route/v1/driving/${coords}?overview=full&geometries=geojson&steps=true`
+            : profile === 'foot'
+              ? `https://routing.openstreetmap.de/routed-foot/route/v1/driving/${coords}?overview=full&geometries=geojson&steps=true`
+              : `https://router.project-osrm.org/route/v1/driving/${coords}?overview=full&geometries=geojson&steps=true`;
+        const res = await fetch(url, {
+          headers: { Accept: 'application/json', 'User-Agent': 'LiveTracking/1.0 (+planner)' },
+          signal: AbortSignal.timeout(timeoutMs),
+        });
+        if (!res.ok) {
+          this.setOsrmCache(osrmKey, null, 45_000);
+          return null;
+        }
+        const json = (await res.json()) as any;
+        const route = json?.routes?.[0];
+        if (!route?.geometry?.coordinates?.length) {
+          this.setOsrmCache(osrmKey, null, 60_000);
+          return null;
+        }
 
-      const distanceMeters = Math.round(Number(route.distance || 0));
-      let durationSec = Math.round(Number(route.duration || 0));
-      // Public OSRM demo serves car speeds on /cycling and /foot; enforce realistic human pace.
-      if (profile === 'cycling') {
-        const realisticBikeSec = Math.max(120, Math.round(distanceMeters / 4.03) + 60);
-        durationSec = Math.max(durationSec, realisticBikeSec);
-      } else if (profile === 'foot') {
-        const realisticWalkSec = Math.max(60, Math.round(distanceMeters / 1.32));
-        durationSec = Math.max(durationSec, realisticWalkSec);
+        const shape: Array<[number, number]> = route.geometry.coordinates.map(
+          ([lon, lat]: [number, number]) => [lat, lon],
+        );
+        const rawSteps = route.legs?.[0]?.steps ?? [];
+        const steps: RouteStepInstruction[] = rawSteps
+          .slice(0, 28)
+          .map(translateOsrmStep)
+          .filter((s: RouteStepInstruction) => s.distanceMeters > 0 || s.instruction.includes('Arrivo'));
+
+        const distanceMeters = Math.round(Number(route.distance || 0));
+        let durationSec = Math.round(Number(route.duration || 0));
+        // Public OSRM demo serves car speeds on /cycling and /foot; enforce realistic human pace.
+        if (profile === 'cycling') {
+          const realisticBikeSec = Math.max(120, Math.round(distanceMeters / 4.03) + 60);
+          durationSec = Math.max(durationSec, realisticBikeSec);
+        } else if (profile === 'foot') {
+          const realisticWalkSec = Math.max(60, Math.round(distanceMeters / 1.32));
+          durationSec = Math.max(durationSec, realisticWalkSec);
+        }
+
+        const result: OsrmRouteResult = { distanceMeters, durationSec, shape, steps };
+        this.setOsrmCache(osrmKey, result, 30 * 60_000);
+        return result;
+      } catch {
+        this.setOsrmCache(osrmKey, null, 30_000);
+        return null;
+      } finally {
+        this.osrmInFlight.delete(osrmKey);
       }
+    })();
 
-      return {
-        distanceMeters,
-        durationSec,
-        shape,
-        steps,
-      };
-    } catch {
-      return null;
+    this.osrmInFlight.set(osrmKey, task);
+    return task;
+  }
+
+  private setOsrmCache(key: string, value: OsrmRouteResult | null, ttlMs: number): void {
+    this.osrmCache.delete(key);
+    this.osrmCache.set(key, { expiresAt: Date.now() + ttlMs, value });
+    while (this.osrmCache.size > 400) {
+      const oldest = this.osrmCache.keys().next().value;
+      if (oldest === undefined) break;
+      this.osrmCache.delete(oldest);
     }
   }
 
@@ -509,9 +603,11 @@ export class TripPlannerService {
     const departureMs =
       options?.departureMs ??
       (arriveByMs !== undefined ? Math.max(Date.now(), arriveByMs - 90 * 60_000) : Date.now());
-    const cacheKey = `${from.lat.toFixed(4)}:${from.lon.toFixed(4)}:${to.lat.toFixed(4)}:${to.lon.toFixed(4)}:${Math.round(departureMs / 30_000)}:${arriveByMs ? Math.round(arriveByMs / 30_000) : 'now'}`;
+    const cacheKey = `${from.lat.toFixed(3)}:${from.lon.toFixed(3)}:${to.lat.toFixed(3)}:${to.lon.toFixed(3)}:${Math.round(departureMs / 60_000)}:${arriveByMs ? Math.round(arriveByMs / 60_000) : 'now'}`;
     const cached = this.planCache.get(cacheKey);
     if (cached && cached.expiresAt > Date.now()) {
+      this.planCache.delete(cacheKey);
+      this.planCache.set(cacheKey, cached);
       const sorted = rankAndFilterTripOptions(
         cached.rawOptions,
         appliedSort,
@@ -556,6 +652,33 @@ export class TripPlannerService {
         warnings: ['Origine e destinazione coincidono quasi sullo stesso punto.'],
       };
     }
+
+    const existingInFlight = this.planInFlight.get(cacheKey);
+    if (existingInFlight) {
+      const payload = await existingInFlight;
+      return {
+        from,
+        to,
+        departureMs,
+        arriveByMs,
+        computedAtMs: Date.now(),
+        straightDistanceMeters: payload.straightDistanceMeters,
+        recommendedOptionId: payload.recommendedOptionId,
+        appliedSort,
+        appliedMode,
+        availableModes: computeAvailableModes(payload.rawOptions),
+        sortTabs: TRIP_SORT_TABS,
+        options: rankAndFilterTripOptions(
+          payload.rawOptions,
+          appliedSort,
+          appliedMode,
+          payload.recommendedOptionId,
+        ),
+        warnings: payload.warnings,
+      };
+    }
+
+    const computePromise = (async () => {
 
     const fromLabel = from.name || 'Partenza';
     const toLabel = to.name || 'Destinazione';
@@ -609,6 +732,8 @@ export class TripPlannerService {
     // 1. Public Transit + Rail options
     if (transitRes.status === 'fulfilled' && transitRes.value.length > 0) {
       allOptions.push(...transitRes.value);
+    } else if (transitRes.status === 'rejected') {
+      console.error('[TripPlannerService] queryTransitItineraries failed:', transitRes.reason);
     }
 
     // 2. Car + Parking + MIMIT fuel cost estimate
@@ -639,6 +764,8 @@ export class TripPlannerService {
     const avgPricePerLiter = benzinaEntry?.price ?? 1.829;
     const litersUsed = Number(((driveKm / 100) * 6.4).toFixed(2));
     const fuelCostEur = Number((litersUsed * avgPricePerLiter).toFixed(2));
+    const estTollEur = driveKm > 25 ? Number(((driveKm - 20) * 0.075).toFixed(2)) : 0;
+    const totalCarCostEur = Number((fuelCostEur + estTollEur).toFixed(2));
 
     const nearbyParkings: ParkingRecord[] =
       destParkingsRes.status === 'fulfilled'
@@ -656,14 +783,14 @@ export class TripPlannerService {
       id: 'car-direct',
       modeSummary: 'car',
       title: 'In Auto',
-      subtitle: `${(driveData.distanceMeters / 1000).toFixed(1)} km · Carburante ~${fuelCostEur.toFixed(2)} €`,
+      subtitle: `${(driveData.distanceMeters / 1000).toFixed(1)} km · Carburante ~${fuelCostEur.toFixed(2)} €${estTollEur >= 1 ? ` · Pedaggio ~${estTollEur.toFixed(2)} €` : ''}`,
       totalDurationSec: driveData.durationSec,
       totalDistanceMeters: driveData.distanceMeters,
       walkingDistanceMeters: 0,
       transfers: 0,
       departureMs,
       arrivalMs: departureMs + driveData.durationSec * 1000,
-      estimatedCostEur: fuelCostEur,
+      estimatedCostEur: totalCarCostEur,
       co2Grams: Math.round(driveKm * 138),
       hasLiveData: Boolean(fuelStation),
       tags: ['direct'],
@@ -699,21 +826,37 @@ export class TripPlannerService {
       const freeSpots = bestP.freeSpots ?? 0;
       const walkFromP = Math.round(haversineDistanceMeters(bestP.lat, bestP.lon, to.lat, to.lon));
       if (freeSpots > 0 && walkFromP <= 1400) {
+        // Avoid 4th sequential slow OSRM call when parking is close to destination (S3)
         const parkDrive =
-          (await this.fetchOsrmRoute('driving', from, {
-            lat: bestP.lat,
-            lon: bestP.lon,
-            name: bestP.name,
-          })) ?? {
-            distanceMeters: driveData.distanceMeters,
-            durationSec: driveData.durationSec + 60,
-            shape: buildCurvedOrDirectLine(from.lat, from.lon, bestP.lat, bestP.lon),
-            steps: driveData.steps,
-          };
+          walkFromP <= 450
+            ? {
+                distanceMeters: driveData.distanceMeters,
+                durationSec: driveData.durationSec + 35,
+                shape: driveData.shape,
+                steps: driveData.steps,
+              }
+            : ((await this.fetchOsrmRoute(
+                'driving',
+                from,
+                {
+                  lat: bestP.lat,
+                  lon: bestP.lon,
+                  name: bestP.name,
+                },
+                650,
+              )) ?? {
+                distanceMeters: driveData.distanceMeters,
+                durationSec: driveData.durationSec + 60,
+                shape: buildCurvedOrDirectLine(from.lat, from.lon, bestP.lat, bestP.lon),
+                steps: driveData.steps,
+              });
         const parkingSearchSec = estimateParkingSearchSec(freeSpots);
         const searchMin = Math.max(1, Math.round(parkingSearchSec / 60));
         const finalWalkSec = walkFromP >= 25 ? Math.max(30, Math.round(walkFromP / 1.32)) : 0;
         const totalParkDur = parkDrive.durationSec + parkingSearchSec + finalWalkSec;
+        const parkDriveKm = parkDrive.distanceMeters / 1000;
+        const parkEstTollEur = parkDriveKm > 25 ? Number(((parkDriveKm - 20) * 0.075).toFixed(2)) : 0;
+        const parkTotalCostEur = Number((fuelCostEur + parkEstTollEur).toFixed(2));
         const parkLegs: TripLeg[] = [
           {
             mode: 'car',
@@ -754,14 +897,14 @@ export class TripPlannerService {
           id: `car-park-${bestP.id}`,
           modeSummary: 'car_park',
           title: `Auto + Parcheggio ${bestP.name}`,
-          subtitle: `${freeSpots} posti liberi · +${searchMin} min ricerca posto${walkFromP >= 25 ? ` · ${walkFromP}m a piedi` : ''}`,
+          subtitle: `${freeSpots} posti liberi · +${searchMin} min ricerca posto${walkFromP >= 25 ? ` · ${walkFromP}m a piedi` : ''}${parkEstTollEur >= 1 ? ` · Pedaggio ~${parkEstTollEur.toFixed(2)} €` : ''}`,
           totalDurationSec: totalParkDur,
           totalDistanceMeters: parkDrive.distanceMeters + walkFromP,
           walkingDistanceMeters: walkFromP,
           transfers: 1,
           departureMs,
           arrivalMs: departureMs + totalParkDur * 1000,
-          estimatedCostEur: fuelCostEur,
+          estimatedCostEur: parkTotalCostEur,
           co2Grams: Math.round((parkDrive.distanceMeters / 1000) * 138),
           hasLiveData: true,
           tags: ['live'],
@@ -956,7 +1099,211 @@ export class TripPlannerService {
       });
     }
 
-    // 5. Flight option is completely disabled per user request
+    // 5. Intermodal First-Mile Synthesis: Sharing + Transit (M2) & Park & Ride (M1)
+    const transitPool = allOptions.filter(
+      (o) => o.modeSummary === 'transit' || o.modeSummary === 'train' || o.modeSummary === 'multimodal',
+    );
+    if (transitPool.length > 0 && distKm >= 2.0) {
+      // M2: Sharing (scooter/bike within 350m, battery >= 20%) -> First transit boarding stop
+      const sharingNear =
+        originSharingRes.status === 'fulfilled' && originSharingRes.value
+          ? originSharingRes.value.items
+              .filter(
+                (it) =>
+                  (it.category !== 'station' || (it.freeBikes ?? 0) > 0) &&
+                  (it.batteryPct === null || it.batteryPct >= 20) &&
+                  haversineDistanceMeters(from.lat, from.lon, it.lat, it.lon) <= 350,
+              )
+              .sort(
+                (a, b) =>
+                  haversineDistanceMeters(from.lat, from.lon, a.lat, a.lon) -
+                  haversineDistanceMeters(from.lat, from.lon, b.lat, b.lon),
+              )
+          : [];
+
+      const bestLongWalkTransit = [...transitPool]
+        .filter((o) => {
+          const firstLeg = o.legs[0];
+          return (
+            firstLeg?.mode === 'walk' &&
+            firstLeg.distanceMeters >= 550 &&
+            firstLeg.distanceMeters <= 3_000 &&
+            o.legs.some((l) => l.mode === 'transit')
+          );
+        })
+        .sort((a, b) => a.totalDurationSec - b.totalDurationSec)[0];
+
+      if (sharingNear.length > 0 && bestLongWalkTransit) {
+        const sItem = sharingNear[0];
+        const firstWalk = bestLongWalkTransit.legs[0];
+        const restLegs = bestLongWalkTransit.legs.slice(1);
+        const walkToVehM = Math.round(haversineDistanceMeters(from.lat, from.lon, sItem.lat, sItem.lon));
+        const walkToVehSec = walkToVehM > 20 ? Math.round(walkToVehM / 1.32) : 0;
+        const rideDistM = Math.round(
+          haversineDistanceMeters(sItem.lat, sItem.lon, firstWalk.toLat, firstWalk.toLon) * 1.22,
+        );
+        const rideSec = Math.max(90, Math.round(rideDistM / 4.45) + 45);
+        const savedSec = Math.max(0, firstWalk.durationSec - (walkToVehSec + rideSec));
+        if (savedSec >= 120) {
+          const sharingCost = Number((1.0 + (rideSec / 60) * 0.25).toFixed(2));
+          const accessLegs: TripLeg[] = [];
+          const boardMs = restLegs[0]?.departureMs ?? departureMs + (walkToVehSec + rideSec) * 1000;
+          if (walkToVehSec > 0) {
+            accessLegs.push({
+              mode: 'walk',
+              fromName: fromLabel,
+              toName: `${sItem.operator} (${walkToVehM}m)`,
+              fromLat: from.lat,
+              fromLon: from.lon,
+              toLat: sItem.lat,
+              toLon: sItem.lon,
+              distanceMeters: walkToVehM,
+              durationSec: walkToVehSec,
+              departureMs: boardMs - (walkToVehSec + rideSec) * 1000,
+              arrivalMs: boardMs - rideSec * 1000,
+              shape: [[from.lat, from.lon], [sItem.lat, sItem.lon]],
+            });
+          }
+          accessLegs.push({
+            mode: 'micromobility',
+            fromName: sItem.name || sItem.operator,
+            toName: firstWalk.toName,
+            fromLat: sItem.lat,
+            fromLon: sItem.lon,
+            toLat: firstWalk.toLat,
+            toLon: firstWalk.toLon,
+            distanceMeters: rideDistM,
+            durationSec: rideSec,
+            departureMs: boardMs - rideSec * 1000,
+            arrivalMs: boardMs,
+            operator: sItem.operator,
+            shape: buildCurvedOrDirectLine(sItem.lat, sItem.lon, firstWalk.toLat, firstWalk.toLon),
+          });
+          allOptions.push({
+            id: `sharing-transit-${sItem.id}-${bestLongWalkTransit.id}`,
+            modeSummary: 'multimodal',
+            title: `${sItem.operator} + ${bestLongWalkTransit.title}`,
+            subtitle: `Risparmi ~${Math.round(savedSec / 60)} min di cammino → ${firstWalk.toName}`,
+            totalDurationSec: Math.max(60, bestLongWalkTransit.totalDurationSec - savedSec),
+            totalDistanceMeters: Math.max(100, bestLongWalkTransit.totalDistanceMeters - firstWalk.distanceMeters + walkToVehM + rideDistM),
+            walkingDistanceMeters: Math.max(0, bestLongWalkTransit.walkingDistanceMeters - firstWalk.distanceMeters + walkToVehM),
+            transfers: bestLongWalkTransit.transfers + 1,
+            departureMs: boardMs - (walkToVehSec + rideSec) * 1000,
+            arrivalMs: bestLongWalkTransit.arrivalMs,
+            estimatedCostEur: Number(((bestLongWalkTransit.estimatedCostEur ?? 1.8) + sharingCost).toFixed(2)),
+            co2Grams: (bestLongWalkTransit.co2Grams ?? 0) + Math.round((rideDistM / 1000) * 8),
+            hasLiveData: true,
+            sharingSuggestion: sItem,
+            tags: ['live', 'greenest'],
+            legs: [...accessLegs, ...restLegs],
+          });
+        }
+      }
+
+      // M1: Park & Ride (Auto -> Live car park near first boarding station -> Transit)
+      if (distKm >= 3.5) {
+        const bestTransitForPr = [...transitPool]
+          .filter((o) => {
+            const firstT = o.legs.find((l) => l.mode === 'transit');
+            return Boolean(firstT && haversineDistanceMeters(from.lat, from.lon, firstT.fromLat, firstT.fromLon) >= 1_000);
+          })
+          .sort((a, b) => a.totalDurationSec - b.totalDurationSec)[0];
+
+        if (bestTransitForPr) {
+          const firstT = bestTransitForPr.legs.find((l) => l.mode === 'transit')!;
+          const prBox = this.parkingService.getParkingsInBounds(
+            {
+              minLat: firstT.fromLat - 0.009,
+              maxLat: firstT.fromLat + 0.009,
+              minLon: firstT.fromLon - 0.012,
+              maxLon: firstT.fromLon + 0.012,
+            },
+            15,
+          );
+          const prPark = prBox.parkings
+            .filter(
+              (p) =>
+                p.freeSpots !== null &&
+                p.freeSpots > 0 &&
+                haversineDistanceMeters(p.lat, p.lon, firstT.fromLat, firstT.fromLon) <= 900,
+            )
+            .sort(
+              (a, b) =>
+                haversineDistanceMeters(a.lat, a.lon, firstT.fromLat, firstT.fromLon) -
+                haversineDistanceMeters(b.lat, b.lon, firstT.fromLat, firstT.fromLon),
+            )[0];
+
+          if (prPark) {
+            const drivePrDistM = Math.round(haversineDistanceMeters(from.lat, from.lon, prPark.lat, prPark.lon) * 1.28);
+            const drivePrSec = Math.max(120, Math.round(drivePrDistM / 9.5));
+            const parkSearchSec = estimateParkingSearchSec(prPark.freeSpots ?? 10);
+            const walkPrM = Math.round(haversineDistanceMeters(prPark.lat, prPark.lon, firstT.fromLat, firstT.fromLon));
+            const walkPrSec = walkPrM > 25 ? Math.round(walkPrM / 1.32) : 0;
+            const firstTIdx = bestTransitForPr.legs.indexOf(firstT);
+            const restLegs = bestTransitForPr.legs.slice(firstTIdx);
+            const prFuelEur = Number((((drivePrDistM / 1000) / 100) * 6.4 * avgPricePerLiter).toFixed(2));
+            const boardMs = firstT.departureMs ?? departureMs + (drivePrSec + parkSearchSec + walkPrSec) * 1000;
+            const totalAccessSec = drivePrSec + parkSearchSec + walkPrSec;
+            const prLegs: TripLeg[] = [
+              {
+                mode: 'car',
+                fromName: fromLabel,
+                toName: prPark.name,
+                fromLat: from.lat,
+                fromLon: from.lon,
+                toLat: prPark.lat,
+                toLon: prPark.lon,
+                distanceMeters: drivePrDistM,
+                durationSec: drivePrSec,
+                departureMs: boardMs - totalAccessSec * 1000,
+                arrivalMs: boardMs - (parkSearchSec + walkPrSec) * 1000,
+                shape: buildCurvedOrDirectLine(from.lat, from.lon, prPark.lat, prPark.lon),
+              },
+            ];
+            if (walkPrSec > 0) {
+              prLegs.push({
+                mode: 'walk',
+                fromName: prPark.name,
+                toName: firstT.fromName,
+                fromLat: prPark.lat,
+                fromLon: prPark.lon,
+                toLat: firstT.fromLat,
+                toLon: firstT.fromLon,
+                distanceMeters: walkPrM,
+                durationSec: walkPrSec,
+                departureMs: boardMs - walkPrSec * 1000,
+                arrivalMs: boardMs,
+                shape: [[prPark.lat, prPark.lon], [firstT.fromLat, firstT.fromLon]],
+              });
+            }
+            const restWalkM = restLegs.filter((l) => l.mode === 'walk').reduce((a, l) => a + l.distanceMeters, 0);
+            const restDistM = restLegs.reduce((a, l) => a + l.distanceMeters, 0);
+            const restDurSec = Math.max(60, Math.round(((bestTransitForPr.arrivalMs - boardMs) / 1000)));
+            allOptions.push({
+              id: `park-ride-${prPark.id}-${bestTransitForPr.id}`,
+              modeSummary: 'multimodal',
+              title: `Park & Ride (${prPark.name}) + ${bestTransitForPr.title}`,
+              subtitle: `${prPark.freeSpots} posti liberi · ${walkPrM}m da ${firstT.fromName}`,
+              totalDurationSec: totalAccessSec + restDurSec,
+              totalDistanceMeters: drivePrDistM + walkPrM + restDistM,
+              walkingDistanceMeters: walkPrM + restWalkM,
+              transfers: bestTransitForPr.transfers + 1,
+              departureMs: boardMs - totalAccessSec * 1000,
+              arrivalMs: bestTransitForPr.arrivalMs,
+              estimatedCostEur: Number(((bestTransitForPr.estimatedCostEur ?? 1.8) + prFuelEur).toFixed(2)),
+              co2Grams: (bestTransitForPr.co2Grams ?? 0) + Math.round((drivePrDistM / 1000) * 138),
+              hasLiveData: true,
+              parkingSearchSec: parkSearchSec,
+              selectedParking: prPark,
+              tags: ['live'],
+              legs: [...prLegs, ...restLegs],
+            });
+          }
+        }
+      }
+    }
+
+    // 6. Flight option is completely disabled per user request
     void distKm;
 
     // Apply best KPI tags cleanly across all computed options
@@ -1004,23 +1351,36 @@ export class TripPlannerService {
 
     const { options: enrichedOptions, recommendedOptionId } = enrichTripOptions(allOptions);
     const finalWarnings = warnings.length > 0 ? warnings : undefined;
-    this.planCache.set(cacheKey, {
-      expiresAt: Date.now() + 25_000,
+    const cachedPayload = {
+      expiresAt: Date.now() + 60_000,
       rawOptions: enrichedOptions,
       recommendedOptionId,
       warnings: finalWarnings,
       straightDistanceMeters,
-    });
-    if (this.planCache.size > 30) {
+    };
+    this.planCache.delete(cacheKey);
+    this.planCache.set(cacheKey, cachedPayload);
+    while (this.planCache.size > 150) {
       const oldest = this.planCache.keys().next().value;
-      if (oldest !== undefined) this.planCache.delete(oldest);
+      if (oldest === undefined) break;
+      this.planCache.delete(oldest);
+    }
+    return cachedPayload;
+    })();
+
+    this.planInFlight.set(cacheKey, computePromise);
+    let computed: { rawOptions: TripOption[]; recommendedOptionId?: string; warnings?: string[]; straightDistanceMeters: number };
+    try {
+      computed = await computePromise;
+    } finally {
+      this.planInFlight.delete(cacheKey);
     }
 
     const sortedOptions = rankAndFilterTripOptions(
-      enrichedOptions,
+      computed.rawOptions,
       appliedSort,
       appliedMode,
-      recommendedOptionId,
+      computed.recommendedOptionId,
     );
 
     return {
@@ -1029,18 +1389,23 @@ export class TripPlannerService {
       departureMs,
       arriveByMs,
       computedAtMs: Date.now(),
-      straightDistanceMeters,
-      recommendedOptionId,
+      straightDistanceMeters: computed.straightDistanceMeters,
+      recommendedOptionId: computed.recommendedOptionId,
       appliedSort,
       appliedMode,
-      availableModes: computeAvailableModes(enrichedOptions),
+      availableModes: computeAvailableModes(computed.rawOptions),
       sortTabs: TRIP_SORT_TABS,
       options: sortedOptions,
-      warnings: finalWarnings,
+      warnings: computed.warnings,
     };
   }
 
-  async getNearbyHub(lat: number, lon: number, radiusMeters = 850): Promise<NearbyHubResponse> {
+  async getNearbyHub(
+    lat: number,
+    lon: number,
+    radiusMeters = 850,
+    fuelType = 'Benzina',
+  ): Promise<NearbyHubResponse> {
     const clampedRadius = Math.min(3_500, Math.max(150, radiusMeters));
     const degLat = clampedRadius / 111_000;
     const degLon = clampedRadius / 75_000;
@@ -1093,6 +1458,9 @@ export class TripPlannerService {
     );
 
     // Cheapest fuel station within radius * 2.5
+    const normalizedFuel = fuelType.trim().toLowerCase() === 'diesel' ? 'Gasolio' : fuelType.trim() || 'Benzina';
+    const fuelNeedle = normalizedFuel.toLowerCase();
+    const isSelfDefault = fuelNeedle === 'benzina' || fuelNeedle === 'gasolio';
     const fuelBox = this.fuelPriceService.getStationsInBounds(
       {
         minLat: lat - degLat * 2.5,
@@ -1100,14 +1468,13 @@ export class TripPlannerService {
         minLon: lon - degLon * 2.5,
         maxLon: lon + degLon * 2.5,
       },
-      { maxStations: 60, selfOnly: true, fuelType: 'Benzina' },
+      { maxStations: 60, selfOnly: isSelfDefault, fuelType: normalizedFuel },
     );
     let cheapestFuel: NearbyHubResponse['cheapestFuel'];
     for (const st of fuelBox.stations) {
       const priceEntry =
-        st.prices.find((p) => p.fuel.toLowerCase().includes('benzina') && p.isSelf) ??
-        st.prices.find((p) => p.fuel.toLowerCase().includes('benzina')) ??
-        st.prices[0];
+        st.prices.find((p) => p.fuel.toLowerCase().includes(fuelNeedle) && p.isSelf) ??
+        st.prices.find((p) => p.fuel.toLowerCase().includes(fuelNeedle));
       if (!priceEntry) continue;
       if (!cheapestFuel || priceEntry.price < cheapestFuel.bestPrice) {
         cheapestFuel = {

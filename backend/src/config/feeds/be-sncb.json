@@ -1,6 +1,6 @@
 {
   "id": "be-sncb",
-  "enabled": true,
+  "enabled": false,
   "operator": "NMBS/SNCB",
   "city": "Belgium",
   "country": "BE",

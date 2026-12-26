@@ -1,6 +1,6 @@
 {
   "id": "nyc-mta-bdfm",
-  "enabled": true,
+  "enabled": false,
   "operator": "MTA New York Subway",
   "city": "New York",
   "country": "US",

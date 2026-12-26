@@ -1,4 +1,4 @@
-import { useEffect, useRef } from 'react';
+import { memo, useEffect, useRef } from 'react';
 import type { GeoJSONSource, Map as MapLibreMap } from 'maplibre-gl';
 import { CATEGORY_THEMES } from '../config/theme';
 import type { MapStyle, VehicleRecord, VehicleTrackingMode, VehicleType } from '../types';
@@ -30,8 +30,10 @@ import {
   safeRemoveLayer,
   safeRemoveSource,
 } from '../utils/mapStyles';
+import { VEHICLE_BADGE_STYLE } from '../utils/mapMarkerTheme';
 import {
   ensureHeadingConeSprite,
+  ensureNumberedCircleSprite,
   ensureOperatorSprite,
   ensureStaticMapSprites,
   extractVehicleBadgeLabel,
@@ -66,6 +68,25 @@ import {
   URBAN_LABEL_ALTITUDE_M,
 } from '../utils/vehicleVisibility';
 const MAX_VISIBLE_LABELS = 45;
+
+/**
+ * Parametri centralizzati per dimensione/densità pallini (modifica qui per testare):
+ * - minRadius: raggio minimo nei centri affollati (es. Torino centro)
+ * - maxRadiusFar: raggio massimo a zoom lontano (zoom <= 7)
+ * - maxRadiusNear: raggio massimo a zoom regionale (zoom >= 11.5)
+ * - zoomSlope: quanto velocemente cresce il raggio massimo zoomando
+ * - distanceFactor: moltiplicatore sulla distanza in px dal mezzo più vicino (0.44 = zero sovrapposizioni)
+ * - searchCellPx: raggio di ricerca vicini in px
+ */
+export const DOT_DENSITY_CONFIG = {
+  minRadius: 1.3,
+  maxRadiusFar: 3.6,
+  maxRadiusNear: 3.9,   // ~15% in meno rispetto a 5.8
+  zoomSlope: 0.42,      // tiene i pallini ~15% più piccoli anche a zoom 9.5–10
+  distanceFactor: 0.35,
+  searchCellPx: 20,
+};
+
 const SYNC_BLEND_MS = 850;
 const FRAME_THROTTLE_MS = 120;
 const WIDE_FRAME_THROTTLE_MS = 320;
@@ -110,10 +131,19 @@ interface TrackedVehicle {
   metaKey: string;
   variant: IconVariant;
   badgeLabel: string;
+  badgeColor: string;
+  crownColor: string;
   spriteId: string;
   coneId: string;
   opBadge: OperatorLogoInfo | null;
   metroVisual: MetroLineVisual | null;
+  cached3dFeatures?: GeoJSON.Feature[];
+  cached3dLat?: number;
+  cached3dLon?: number;
+  cached3dHeading?: number;
+  cached3dRearHeading?: number;
+  cached3dSelected?: boolean;
+  cached3dHovered?: boolean;
   anchorLat: number;
   anchorLon: number;
   anchorTimeMs: number;
@@ -379,7 +409,7 @@ const EMPTY_FC: GeoJSON.FeatureCollection = {
   features: [],
 };
 
-export function VehicleLayer({
+function VehicleLayerImpl({
   map,
   vehicles,
   mapStyle,
@@ -413,6 +443,7 @@ export function VehicleLayer({
   const selectedRouteShapeRef = useRef(selectedRouteShape);
   const onLiveTelemetryRef = useRef(onLiveTelemetry);
   const dirtyRef = useRef(true);
+  const forceImmediateRef = useRef(false);
   const scheduleTickRef = useRef<() => void>(() => {});
   const hasPrimaryLongRangeRef = useRef(false);
 
@@ -454,6 +485,7 @@ export function VehicleLayer({
 
   // Trigger an immediate frame update when selection/style/whitelist/shape changes (not on hover!)
   useEffect(() => {
+    forceImmediateRef.current = true;
     markDirty();
   }, [selectedId, mapStyle, whitelistVehicleIds, selectedRouteShape]);
 
@@ -492,6 +524,9 @@ export function VehicleLayer({
         map.addSource(MODELS_3D_SRC, {
           type: 'geojson',
           data: EMPTY_FC,
+          maxzoom: 14,
+          buffer: 32,
+          tolerance: 0.5,
         });
       }
 
@@ -505,7 +540,7 @@ export function VehicleLayer({
               'fill-extrusion-color': ['get', 'color'],
               'fill-extrusion-height': ['get', 'height'],
               'fill-extrusion-base': ['get', 'baseHeight'],
-              'fill-extrusion-opacity': 0.94,
+              'fill-extrusion-opacity': VEHICLE_BADGE_STYLE.extrusionOpacity,
             },
           },
           OVERLAY_ANCHORS.VEHICLES,
@@ -580,8 +615,8 @@ export function VehicleLayer({
             paint: {
               'circle-radius': ['get', 'badgeRadius'],
               'circle-color': ['get', 'color'],
-              'circle-stroke-color': '#18181B',
-              'circle-stroke-width': 1.35,
+              'circle-stroke-color': VEHICLE_BADGE_STYLE.circleStrokeColor,
+              'circle-stroke-width': VEHICLE_BADGE_STYLE.circleStrokeWidth,
             },
           },
           OVERLAY_ANCHORS.VEHICLES,
@@ -597,7 +632,7 @@ export function VehicleLayer({
             filter: ['all', ['==', ['get', 'mode'], 'badge'], ['!=', ['get', 'isSelected'], 1]],
             layout: {
               'text-field': ['get', 'badgeText'],
-              'text-font': ['Noto Sans Bold'],
+              'text-font': VEHICLE_BADGE_STYLE.textFont,
               'text-size': ['get', 'badgeTextSize'],
               'text-allow-overlap': false,
               'text-ignore-placement': false,
@@ -621,7 +656,7 @@ export function VehicleLayer({
             filter: ['all', ['==', ['get', 'mode'], 'badge'], ['==', ['get', 'isSelected'], 1]],
             layout: {
               'text-field': ['get', 'badgeText'],
-              'text-font': ['Noto Sans Bold'],
+              'text-font': VEHICLE_BADGE_STYLE.textFont,
               'text-size': ['get', 'badgeTextSize'],
               'text-allow-overlap': true,
               'text-ignore-placement': true,
@@ -712,9 +747,147 @@ export function VehicleLayer({
       }
     };
 
+    interface IncrementalDiffState {
+      initialized: boolean;
+      sigs: Map<string, string>;
+    }
+    const vehicleDiffState: IncrementalDiffState = { initialized: false, sigs: new Map() };
+    const coneDiffState: IncrementalDiffState = { initialized: false, sigs: new Map() };
+
+    const resetDiffStates = () => {
+      vehicleDiffState.initialized = false;
+      vehicleDiffState.sigs.clear();
+      coneDiffState.initialized = false;
+      coneDiffState.sigs.clear();
+    };
+
+    const syncGeoJsonIncremental = (
+      src: GeoJSONSource,
+      features: GeoJSON.Feature[],
+      state: IncrementalDiffState,
+      makeSig: (f: GeoJSON.Feature) => string,
+    ) => {
+      const hasUpdateData =
+        typeof (src as GeoJSONSource & { updateData?: unknown }).updateData === 'function';
+      if (!state.initialized || !hasUpdateData) {
+        state.sigs.clear();
+        for (let i = 0; i < features.length; i++) {
+          const f = features[i];
+          const pid = String(f.properties?.pickId ?? '');
+          if (pid) state.sigs.set(pid, makeSig(f));
+        }
+        state.initialized = true;
+        src.setData({ type: 'FeatureCollection', features });
+        return;
+      }
+
+      const seen = new Set<string>();
+      const add: GeoJSON.Feature[] = [];
+      const update: GeoJSON.Feature[] = [];
+
+      for (let i = 0; i < features.length; i++) {
+        const f = features[i];
+        const pid = String(f.properties?.pickId ?? '');
+        if (!pid) continue;
+        seen.add(pid);
+        const sig = makeSig(f);
+        const prevSig = state.sigs.get(pid);
+        if (prevSig === undefined) {
+          add.push(f);
+          state.sigs.set(pid, sig);
+        } else if (prevSig !== sig) {
+          // Use full-feature replacement via remove+add fallback-safe properties update?
+          // MapLibre v5 GeoJSONSource.updateData accepts `update` with { id, newGeometry, addOrUpdateProperties }
+          const geom = f.geometry as GeoJSON.Point;
+          update.push({
+            type: 'Feature',
+            id: pid,
+            geometry: geom,
+            properties: f.properties,
+          });
+          state.sigs.set(pid, sig);
+        }
+      }
+
+      const remove: string[] = [];
+      for (const prevId of state.sigs.keys()) {
+        if (!seen.has(prevId)) {
+          remove.push(prevId);
+        }
+      }
+      for (let i = 0; i < remove.length; i++) {
+        state.sigs.delete(remove[i]);
+      }
+
+      if (add.length === 0 && update.length === 0 && remove.length === 0) {
+        return;
+      }
+
+      try {
+        (src as GeoJSONSource & {
+          updateData: (diff: {
+            add?: GeoJSON.Feature[];
+            update?: Array<{
+              id: string;
+              newGeometry?: GeoJSON.Geometry;
+              addOrUpdateProperties?: Array<{ key: string; value: unknown }>;
+            }>;
+            remove?: string[];
+          }) => void;
+        }).updateData({
+          ...(add.length > 0 ? { add } : {}),
+          ...(update.length > 0
+            ? {
+                update: update.map((u) => ({
+                  id: String(u.id),
+                  newGeometry: u.geometry,
+                  addOrUpdateProperties: Object.entries(u.properties ?? {}).map(([key, value]) => ({
+                    key,
+                    value,
+                  })),
+                })),
+              }
+            : {}),
+          ...(remove.length > 0 ? { remove } : {}),
+        });
+      } catch {
+        // Safe fallback to full setData if MapLibre rejects a diff payload
+        state.sigs.clear();
+        for (let i = 0; i < features.length; i++) {
+          const f = features[i];
+          const pid = String(f.properties?.pickId ?? '');
+          if (pid) state.sigs.set(pid, makeSig(f));
+        }
+        src.setData({ type: 'FeatureCollection', features });
+      }
+    };
+
+    const handleStyleLoadForVehicles = () => {
+      resetDiffStates();
+      setupLayers();
+    };
+
+    const handleStyleDataForVehicles = () => {
+      try {
+        if (!map.getStyle()) return;
+        if (
+          map.getSource(VEHICLES_SRC) &&
+          map.getSource(CONES_SRC) &&
+          map.getSource(MODELS_3D_SRC) &&
+          ALL_VEHICLE_LAYERS.every((l) => map.getLayer(l))
+        ) {
+          return;
+        }
+        resetDiffStates();
+        setupLayers();
+      } catch {
+        // Ignore mid-destroy style calls
+      }
+    };
+
     setupLayers();
-    map.on('style.load', setupLayers);
-    map.on('styledata', setupLayers);
+    map.on('style.load', handleStyleLoadForVehicles);
+    map.on('styledata', handleStyleDataForVehicles);
 
     // Real-time GPU interpolation & GeoJSON push loop (on-demand when idle/fast)
     let rafId = 0;
@@ -747,8 +920,14 @@ export function VehicleLayer({
         dirtyRef.current = true;
       }
 
-      // Pause GeoJSON worker rebuilds while the user is actively panning/zooming so GPU frames stay smooth
-      if (isCameraInteracting || (!followRef.current && map.isMoving()) || !dirtyRef.current) return;
+      const forceNow = forceImmediateRef.current;
+
+      // Pause background GeoJSON rebuilds while actively panning/zooming, but never drop user selection/whitelist changes
+      if (!forceNow && (isCameraInteracting || (!followRef.current && map.isMoving()))) {
+        if (dirtyRef.current) scheduleTick();
+        return;
+      }
+      if (!dirtyRef.current && !forceNow) return;
 
       const activeTrackingMode = trackingModeRef.current;
       const isFastMode = activeTrackingMode === 'fast';
@@ -777,7 +956,7 @@ export function VehicleLayer({
           ? Math.min(200, Math.floor((trackedRef.current.size - 120) / 3))
           : 0;
       const minIntervalMs = baseIntervalMs + densityPenaltyMs;
-      if (lastPushMs !== 0 && nowMs - lastPushMs < minIntervalMs) {
+      if (!forceNow && lastPushMs !== 0 && nowMs - lastPushMs < minIntervalMs) {
         scheduleTick();
         return;
       }
@@ -787,6 +966,7 @@ export function VehicleLayer({
       const models3dSrc = map.getSource(MODELS_3D_SRC) as GeoJSONSource | undefined;
       if (!vehiclesSrc || !conesSrc) return;
 
+      forceImmediateRef.current = false;
       dirtyRef.current = false;
       lastPushMs = nowMs;
 
@@ -839,12 +1019,14 @@ export function VehicleLayer({
         altitude > 1_200_000
           ? 0.56
           : altitude > 350_000
-            ? 0.64
+            ? 0.66
             : altitude > 80_000
-              ? 0.72
-              : altitude > 14_000
-                ? 0.78
-                : 0.84;
+              ? 0.76
+              : altitude > 22_000
+                ? 0.86
+                : altitude > 8_000
+                  ? 0.98
+                  : 1.12;
 
       let labelBudget = isCoarseMobile ? 22 : MAX_VISIBLE_LABELS;
       let surface3dBudget = isCoarseMobile ? 24 : MAX_SURFACE_3D_MODELS;
@@ -888,6 +1070,7 @@ export function VehicleLayer({
         if (!vis.visible) {
           continue;
         }
+
         const {
           isLongDistanceBus,
           isUrban,
@@ -1000,23 +1183,25 @@ export function VehicleLayer({
           ) {
             wants3dBox = true;
             if (!isSelected) surface3dBudget--;
-            const agencyColor =
-              opBadge?.mainColor || resolveAgencyBadgeColor(rec, metroVisual?.hex);
-            const agencyCrown =
-              opBadge?.crownColor ||
-              (!opBadge
-                ? resolveOperatorLogo({
-                    vehicleType: rec.type,
-                    operator: rec.meta?.operator,
-                    callsign: rec.callsign,
-                    line: rec.meta?.routeId,
-                    routeId: rec.meta?.rawRouteId,
-                    source: rec.meta?.source,
-                  })?.crownColor
-                : undefined) ||
-              agencyColor;
-            models3dFeatures.push(
-              ...buildVehicle3dFeatures({
+            const canReuse3d =
+              item.cached3dFeatures &&
+              item.cached3dLat !== undefined &&
+              item.cached3dLon !== undefined &&
+              item.cached3dHeading !== undefined &&
+              item.cached3dRearHeading !== undefined &&
+              Math.abs(lat - item.cached3dLat) < 4e-6 &&
+              Math.abs(lon - item.cached3dLon) < 4e-6 &&
+              Math.abs(heading - item.cached3dHeading) < 1 &&
+              Math.abs(rearHeading - item.cached3dRearHeading) < 1 &&
+              item.cached3dSelected === isSelected &&
+              item.cached3dHovered === isHovered;
+
+            if (canReuse3d) {
+              for (let k = 0; k < item.cached3dFeatures!.length; k++) {
+                models3dFeatures.push(item.cached3dFeatures![k]);
+              }
+            } else {
+              const built = buildVehicle3dFeatures({
                 id,
                 type: rec.type,
                 lat,
@@ -1026,10 +1211,20 @@ export function VehicleLayer({
                 isSelected,
                 isHovered,
                 shipSize: rec.meta?.shipSize,
-                mainColor: agencyColor,
-                crownColor: agencyCrown,
-              }),
-            );
+                mainColor: item.badgeColor,
+                crownColor: item.crownColor,
+              });
+              item.cached3dFeatures = built;
+              item.cached3dLat = lat;
+              item.cached3dLon = lon;
+              item.cached3dHeading = heading;
+              item.cached3dRearHeading = rearHeading;
+              item.cached3dSelected = isSelected;
+              item.cached3dHovered = isHovered;
+              for (let k = 0; k < built.length; k++) {
+                models3dFeatures.push(built[k]);
+              }
+            }
           }
         }
 
@@ -1050,7 +1245,8 @@ export function VehicleLayer({
           }
         }
 
-        // Select operator logo or default directional icon (in 2D, surface transit uses circles + heading cones)
+        // Select cached badge color or default directional icon
+        const badgeColor = item.badgeColor;
         let spriteId = item.spriteId;
         if (mode === 'circle' && opBadge && !map.hasImage(spriteId)) {
           spriteId = ensureOperatorSprite(map, opBadge.key);
@@ -1123,16 +1319,23 @@ export function VehicleLayer({
             (rec.type === 'metro' ? 'M' : rec.type === 'tram' ? 'T' : rec.type === 'train' ? 'TR' : 'B');
           const baseFontSize =
             cleanBadgeText.length <= 2
-              ? 10.5
+              ? 9.0
               : cleanBadgeText.length === 3
-                ? 8.8
+                ? 7.8
                 : cleanBadgeText.length === 4
-                  ? 7.5
-                  : 6.5;
-          const badgeRadius = Math.max(5.0, Math.min(11.6, 11.4 * baseScale));
-          const badgeTextSize = Math.max(5.5, Math.min(9.6, baseFontSize * (baseScale / 0.92)));
-          const badgeColor = resolveAgencyBadgeColor(rec, metroVisual?.hex);
+                  ? 6.5
+                  : 5.5;
+          const badgeRadius = Math.max(5.5, Math.min(8.6, 12.2 * baseScale));
+          const badgeTextSize = Math.max(6.2, Math.min(11.4, baseFontSize * (baseScale / 0.86)));
           const badgeFgColor = metroVisual?.fgHex || getContrastTextColor(badgeColor);
+
+          let mapLabel = item.badgeLabel;
+          if (wants3dBox && rec.type === 'train') {
+            const numMatch = (rec.callsign || '').match(/\b(\d{2,5})\b/);
+            if (numMatch && !item.badgeLabel.includes(numMatch[1])) {
+              mapLabel = `${item.badgeLabel} ${numMatch[1]}`.trim();
+            }
+          }
 
           pushedCircleFeature = {
             type: 'Feature',
@@ -1156,7 +1359,7 @@ export function VehicleLayer({
               color: badgeColor,
               hasShadow: isAirborneAircraft && mode === 'dir' ? 1 : 0,
               shadowRadius: isSelected ? 6.5 : 4.6,
-              label: wantsLabel && mode !== 'badge' ? item.badgeLabel : '',
+              label: wantsLabel && mode !== 'badge' ? mapLabel : '',
               priority: getCirclePriority(rec.type, isSelected, isHovered),
             },
           };
@@ -1185,6 +1388,7 @@ export function VehicleLayer({
               coordinates: [lon, lat],
             },
             properties: {
+              pickId: id,
               coneId: item.coneId,
               heading,
               coneScale: baseScale * (isSelected ? 1.48 : 1.32),
@@ -1257,12 +1461,12 @@ export function VehicleLayer({
           : 0.22;
         const cellDegLat = Math.max(0.002, spanLat / 18);
         const cellDegLon = Math.max(0.0025, spanLon / 22);
-        const buckets = new Map<string, typeof circleCandidates>();
+        const buckets = new Map<number, typeof circleCandidates>();
 
         for (const c of circleCandidates) {
           const gy = Math.floor(c.lat / cellDegLat);
           const gx = Math.floor(c.lon / cellDegLon);
-          const key = `${gy}:${gx}`;
+          const key = ((gy + 32768) << 16) | ((gx + 32768) & 0xffff);
           let arr = buckets.get(key);
           if (!arr) {
             arr = [];
@@ -1308,10 +1512,10 @@ export function VehicleLayer({
             if (mult !== 1) {
               props.iconScale = c.baseScale * mult;
               if (typeof props.badgeRadius === 'number') {
-                props.badgeRadius = Math.max(4.6, Math.min(11.6, props.badgeRadius * mult));
+                props.badgeRadius = Math.max(5.0, Math.min(13.6, props.badgeRadius * mult));
               }
               if (typeof props.badgeTextSize === 'number') {
-                props.badgeTextSize = Math.max(5.5, Math.min(9.6, props.badgeTextSize * mult));
+                props.badgeTextSize = Math.max(6.0, Math.min(11.4, props.badgeTextSize * mult));
               }
               if (c.coneFeature) {
                 c.coneFeature.properties!.coneScale =
@@ -1331,6 +1535,82 @@ export function VehicleLayer({
       )) {
         if (entry.feature) vehicleFeatures.push(entry.feature);
         if (entry.coneFeature) coneFeatures.push(entry.coneFeature);
+      }
+
+      // Zoom + nearest-neighbor adaptive dot sizing (parametri in DOT_DENSITY_CONFIG in alto):
+      const zoomDotMax = Math.max(
+        DOT_DENSITY_CONFIG.maxRadiusFar,
+        Math.min(
+          DOT_DENSITY_CONFIG.maxRadiusNear,
+          DOT_DENSITY_CONFIG.maxRadiusFar + (zoom - 7) * DOT_DENSITY_CONFIG.zoomSlope,
+        ),
+      );
+      const DOT_MIN_R = DOT_DENSITY_CONFIG.minRadius;
+      const DOT_CELL_PX = DOT_DENSITY_CONFIG.searchCellPx;
+      type SpatialPt = {
+        props: Record<string, unknown>;
+        x: number;
+        y: number;
+        gx: number;
+        gy: number;
+        isDot: boolean;
+        pinned: boolean;
+      };
+      const ptBuckets = new Map<string, SpatialPt[]>();
+      const dotEntries: SpatialPt[] = [];
+      for (let i = 0; i < vehicleFeatures.length; i++) {
+        const feat = vehicleFeatures[i];
+        const props = feat.properties as Record<string, unknown> | null;
+        if (!props || props.mode === 'none') continue;
+        const coords = (feat.geometry as GeoJSON.Point).coordinates;
+        const x = coords[0] * pxPerLon;
+        const y = coords[1] * pxPerLat;
+        const gx = Math.floor(x / DOT_CELL_PX);
+        const gy = Math.floor(y / DOT_CELL_PX);
+        const isDot = props.mode === 'dot';
+        const entry: SpatialPt = {
+          props,
+          x,
+          y,
+          gx,
+          gy,
+          isDot,
+          pinned: props.isSelected === 1 || props.pickId === activeHoveredId,
+        };
+        if (isDot) dotEntries.push(entry);
+        const key = `${gx}:${gy}`;
+        let bucket = ptBuckets.get(key);
+        if (!bucket) {
+          bucket = [];
+          ptBuckets.set(key, bucket);
+        }
+        bucket.push(entry);
+      }
+      const maxSearchSq = DOT_CELL_PX * DOT_CELL_PX;
+      for (let i = 0; i < dotEntries.length; i++) {
+        const a = dotEntries[i];
+        if (a.pinned) continue;
+        let minDistSq = maxSearchSq;
+        for (let dx = -1; dx <= 1; dx++) {
+          for (let dy = -1; dy <= 1; dy++) {
+            const bucket = ptBuckets.get(`${a.gx + dx}:${a.gy + dy}`);
+            if (!bucket) continue;
+            for (let j = 0; j < bucket.length; j++) {
+              const b = bucket[j];
+              if (b === a) continue;
+              const rx = a.x - b.x;
+              const ry = a.y - b.y;
+              const dSq = rx * rx + ry * ry;
+              if (dSq < minDistSq) minDistSq = dSq;
+            }
+          }
+        }
+        const nearestPx = Math.sqrt(minDistSq);
+        const r = Math.max(
+          DOT_MIN_R,
+          Math.min(zoomDotMax, nearestPx * DOT_DENSITY_CONFIG.distanceFactor),
+        );
+        a.props.dotSize = Math.round(r * 10) / 10;
       }
 
       if (!activeSelectedId && nowMs - lastTelemetryEmit > 300) {
@@ -1401,8 +1681,8 @@ export function VehicleLayer({
       map.off('dragend', endInteraction);
       map.off('zoomend', endInteraction);
       map.off('pitchend', endInteraction);
-      map.off('style.load', setupLayers);
-      map.off('styledata', setupLayers);
+      map.off('style.load', handleStyleLoadForVehicles);
+      map.off('styledata', handleStyleDataForVehicles);
       for (const layerId of ALL_VEHICLE_LAYERS) {
         safeRemoveLayer(map, layerId);
       }
@@ -1441,6 +1721,24 @@ export function VehicleLayer({
       const nextBadgeLabel = metaUnchanged ? existing!.badgeLabel : extractVehicleBadgeLabel(v);
       const opBadge = metaUnchanged ? existing!.opBadge : resolveMapOperatorBadge(v);
       const metroVisual = metaUnchanged ? existing!.metroVisual : resolveMapMetroVisual(v);
+      const nextBadgeColor = metaUnchanged
+        ? existing!.badgeColor
+        : resolveAgencyBadgeColor(v, metroVisual?.hex);
+      const nextCrownColor = metaUnchanged
+        ? existing!.crownColor
+        : opBadge?.crownColor ||
+          (!opBadge
+            ? resolveOperatorLogo({
+                vehicleType: v.type,
+                operator: v.meta?.operator,
+                callsign: v.callsign,
+                line: v.meta?.routeId,
+                routeId: v.meta?.rawRouteId,
+                source: v.meta?.source,
+              })?.crownColor
+            : undefined) ||
+          opBadge?.mainColor ||
+          nextBadgeColor;
       const isCircle = isUprightCircleType(v.type) || Boolean(opBadge);
       const nextSpriteId = metaUnchanged
         ? existing!.spriteId
@@ -1456,16 +1754,19 @@ export function VehicleLayer({
             ? ensureHeadingConeSprite(
                 map,
                 v.type,
-                v.type === 'train'
-                  ? opBadge?.mainColor
-                  : resolveAgencyBadgeColor(v, metroVisual?.hex),
+                v.type === 'train' ? opBadge?.mainColor : nextBadgeColor,
               )
             : '';
 
       if (existing) {
+        if (!metaUnchanged) {
+          existing.cached3dFeatures = undefined;
+        }
         existing.metaKey = metaKey;
         existing.variant = nextVariant;
         existing.badgeLabel = nextBadgeLabel;
+        existing.badgeColor = nextBadgeColor;
+        existing.crownColor = nextCrownColor;
         existing.spriteId = nextSpriteId;
         existing.coneId = nextConeId;
         existing.opBadge = opBadge;
@@ -1548,6 +1849,8 @@ export function VehicleLayer({
           metaKey,
           variant: nextVariant,
           badgeLabel: nextBadgeLabel,
+          badgeColor: nextBadgeColor,
+          crownColor: nextCrownColor,
           spriteId: nextSpriteId,
           coneId: nextConeId,
           opBadge,
@@ -1582,3 +1885,5 @@ export function VehicleLayer({
 
   return null;
 }
+
+export const VehicleLayer = memo(VehicleLayerImpl);

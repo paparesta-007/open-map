@@ -1,6 +1,6 @@
 {
   "id": "romagna-start",
-  "enabled": true,
+  "enabled": false,
   "operator": "Start Romagna (Bus & Pullman)",
   "city": "Rimini / Ravenna / Forlì",
   "country": "IT",

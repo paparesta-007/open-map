@@ -1,6 +1,6 @@
 {
   "id": "veneto-busitalia",
-  "enabled": true,
+  "enabled": false,
   "operator": "Busitalia Veneto (Tram, Bus & Pullman)",
   "city": "Padova / Rovigo",
   "country": "IT",

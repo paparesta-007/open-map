@@ -46,7 +46,10 @@ export function AirportBoardCard({
   return (
     <ResponsiveSheet onClose={onClose} initialSnap="half" ariaLabel="Tabellone aeroporto">
       {/* Header */}
-      <div className="shrink-0 border-b border-neutral-100 px-5 pt-4 pb-3.5">
+      <div
+        data-sheet-header
+        className="shrink-0 border-b border-neutral-100 px-3.5 pt-2.5 pb-2 sm:px-5 sm:pt-4 sm:pb-3.5 cursor-grab active:cursor-grabbing md:cursor-default"
+      >
         <div className="flex items-start justify-between gap-3">
           <div className="min-w-0">
             <div className="flex items-center gap-2">

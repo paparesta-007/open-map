@@ -1,6 +1,6 @@
 {
   "id": "catania-amts",
-  "enabled": true,
+  "enabled": false,
   "operator": "AMTS Catania",
   "city": "Catania",
   "country": "IT",

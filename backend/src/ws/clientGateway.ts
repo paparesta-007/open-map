@@ -1,7 +1,7 @@
 import type { Server as HttpServer } from 'node:http';
 import { WebSocket, WebSocketServer } from 'ws';
 import type { InMemorySpatialStore } from '../store/spatialStore.js';
-import type { BoundingBox, ClientSubscribeMessage, VehicleType } from '../types.js';
+import type { BoundingBox, ClientSubscribeMessage, StoreStats, VehicleType } from '../types.js';
 import type { HubPoint } from '../workers/flightWorker.js';
 
 interface ClientSession {
@@ -11,13 +11,32 @@ interface ClientSession {
   filters: VehicleType[];
   search?: string;
   hasSubscribed: boolean;
+  clientSupportsDelta: boolean;
+  lastVehiclesById: Map<string, string> | null;
   lastSnapshotSig?: string;
   lastSentAt?: number;
 }
 
+const IS_BUN = typeof (globalThis as { Bun?: unknown }).Bun !== 'undefined';
+
 const VALID_TYPES = new Set<VehicleType>(['aircraft', 'ship', 'train', 'metro', 'tram', 'bus']);
 const MEDIUM_VIEW_URBAN_ALTITUDE_M = 22_000;
 const HIGH_VIEW_RAIL_ALTITUDE_M = 1_800_000;
+
+/**
+ * Parametri centralizzati densità WebSocket (modifica qui per testare):
+ * - regionalUrbanDotLimit: max bus/tram/metro/navi inviati nella vista regionale (22km–1800km)
+ * - maxResultsByAltitude: tetto massimo per fascia di altitudine (in metri)
+ */
+export const GATEWAY_DENSITY_CONFIG = {
+  regionalUrbanDotLimit: 2000,
+  maxResultsUnder6km: 1200,
+  maxResultsUnder14km: 1100,
+  maxResultsUnder22km: 950,
+  maxResultsUnder180km: 800,
+  maxResultsUnder700km: 550,
+  maxResultsWide: 350,
+};
 
 const DEFAULT_BBOX: BoundingBox = {
   minLat: -85,
@@ -37,6 +56,7 @@ export class ClientGateway {
   private readonly clients = new Map<WebSocket, ClientSession>();
   private readonly broadcastIntervalMs: number;
   private onViewportFocus?: (lat: number, lon: number, activeTypes: ViewportFocusTypes) => void;
+  private onViewportBBox?: (bbox: BoundingBox, altitude: number) => void;
   private timer?: NodeJS.Timeout;
 
   constructor(
@@ -49,9 +69,23 @@ export class ClientGateway {
     this.wss = new WebSocketServer({
       server,
       path: '/ws',
-      perMessageDeflate: {
-        threshold: 1024,
-      },
+      perMessageDeflate:
+        IS_BUN || process.env.WS_PER_MESSAGE_DEFLATE === 'false'
+          ? false
+          : {
+              serverNoContextTakeover: true,
+              clientNoContextTakeover: true,
+              threshold: 1024,
+              concurrencyLimit: 10,
+              zlibDeflateOptions: {
+                chunkSize: 4 * 1024,
+                memLevel: 4,
+                level: 4,
+              },
+              zlibInflateOptions: {
+                chunkSize: 4 * 1024,
+              },
+            },
     });
     this.setupListeners();
   }
@@ -62,6 +96,10 @@ export class ClientGateway {
     this.onViewportFocus = listener;
   }
 
+  setViewportBBoxListener(listener: (bbox: BoundingBox, altitude: number) => void): void {
+    this.onViewportBBox = listener;
+  }
+
   private setupListeners(): void {
     this.wss.on('connection', (ws) => {
       const session: ClientSession = {
@@ -70,6 +108,8 @@ export class ClientGateway {
         altitude: 4_000_000,
         filters: ['train', 'metro', 'tram', 'bus'],
         hasSubscribed: false,
+        clientSupportsDelta: false,
+        lastVehiclesById: null,
       };
       this.clients.set(ws, session);
       this.sendSnapshot(session);
@@ -78,7 +118,17 @@ export class ClientGateway {
         try {
           const msg = JSON.parse(raw.toString()) as Partial<ClientSubscribeMessage>;
           if (msg.type === 'subscribe' && msg.bbox) {
+            const firstSub = !session.hasSubscribed;
             session.hasSubscribed = true;
+            if (typeof msg.delta === 'boolean') {
+              if (msg.delta !== session.clientSupportsDelta) {
+                session.lastVehiclesById = null;
+              }
+              session.clientSupportsDelta = msg.delta;
+            }
+            if (firstSub) {
+              session.lastVehiclesById = null;
+            }
             session.bbox = {
               minLat: Number(msg.bbox.minLat ?? -85),
               maxLat: Number(msg.bbox.maxLat ?? 85),
@@ -99,6 +149,9 @@ export class ClientGateway {
               const { lat, lon } = this.computeSessionCenter(session);
               this.onViewportFocus?.(lat, lon, { aircraft: wantsAircraft, ship: wantsShip });
             }
+            if (session.altitude < 120_000) {
+              this.onViewportBBox?.(session.bbox, session.altitude);
+            }
 
             session.lastSnapshotSig = undefined;
             this.sendSnapshot(session);
@@ -116,9 +169,10 @@ export class ClientGateway {
   start(): void {
     if (this.timer) return;
     this.timer = setInterval(() => {
+      const tickStats = this.clients.size > 0 ? this.store.getStats() : undefined;
       for (const session of this.clients.values()) {
         if (session.ws.readyState === WebSocket.OPEN) {
-          this.sendSnapshot(session);
+          this.sendSnapshot(session, tickStats);
         }
       }
     }, this.broadcastIntervalMs);
@@ -173,21 +227,22 @@ export class ClientGateway {
     return points;
   }
 
-  private sendSnapshot(session: ClientSession): void {
+  private sendSnapshot(session: ClientSession, cachedStats?: StoreStats): void {
     if (session.ws.readyState !== WebSocket.OPEN) return;
 
+    const REGIONAL_URBAN_DOT_LIMIT = GATEWAY_DENSITY_CONFIG.regionalUrbanDotLimit;
     const maxResults =
       session.altitude < 6_000
-        ? 380
+        ? GATEWAY_DENSITY_CONFIG.maxResultsUnder6km
         : session.altitude < 14_000
-          ? 320
+          ? GATEWAY_DENSITY_CONFIG.maxResultsUnder14km
           : session.altitude < 22_000
-            ? 280
+            ? GATEWAY_DENSITY_CONFIG.maxResultsUnder22km
             : session.altitude < 180_000
-              ? 220
+              ? GATEWAY_DENSITY_CONFIG.maxResultsUnder180km
               : session.altitude < 700_000
-                ? 180
-                : 120;
+                ? GATEWAY_DENSITY_CONFIG.maxResultsUnder700km
+                : GATEWAY_DENSITY_CONFIG.maxResultsWide;
 
     // Medium/wide view declutter: keep trains, long-distance coaches & aircraft as full icons above 22km,
     // plus a capped sample of urban/regional vehicles up to 1.800km so regional views show crisp dots.
@@ -249,7 +304,12 @@ export class ClientGateway {
         }
         if (urbanDotTypes.length > 0) {
           pushUnique(
-            this.store.queryBBox(session.bbox, urbanDotTypes, 180, session.search),
+            this.store.queryBBox(
+              session.bbox,
+              urbanDotTypes,
+              REGIONAL_URBAN_DOT_LIMIT,
+              session.search,
+            ),
           );
         }
       } else {
@@ -263,7 +323,81 @@ export class ClientGateway {
     }
 
     const now = Date.now();
-    // Lightweight signature to skip redundant WebSocket frames when nothing moved in the viewport
+    if (session.clientSupportsDelta) {
+      const nextFingerprints = new Map<string, string>();
+      const upserted: typeof vehicles = [];
+      const prevMap = session.lastVehiclesById;
+
+      for (let i = 0; i < vehicles.length; i++) {
+        const v = vehicles[i];
+        const fp = `${Math.round(v.lat * 1e5)}|${Math.round(v.lon * 1e5)}|${Math.round(v.heading ?? 0)}|${Math.round(v.speed ?? 0)}|${v.callsign}|${v.meta?.routeId ?? ''}`;
+        nextFingerprints.set(v.id, fp);
+        if (prevMap && prevMap.get(v.id) !== fp) {
+          upserted.push(v);
+        }
+      }
+
+      if (!prevMap) {
+        session.lastVehiclesById = nextFingerprints;
+        session.lastSentAt = now;
+        session.ws.send(
+          JSON.stringify({
+            type: 'snapshot',
+            timestamp: now,
+            subscribed: session.hasSubscribed,
+            stats: cachedStats ?? this.store.getStats(),
+            vehicles,
+          }),
+        );
+        return;
+      }
+
+      const removed: string[] = [];
+      for (const prevId of prevMap.keys()) {
+        if (!nextFingerprints.has(prevId)) {
+          removed.push(prevId);
+        }
+      }
+
+      if (
+        upserted.length === 0 &&
+        removed.length === 0 &&
+        session.lastSentAt !== undefined &&
+        now - session.lastSentAt < 25_000
+      ) {
+        return;
+      }
+
+      session.lastVehiclesById = nextFingerprints;
+      session.lastSentAt = now;
+
+      // If almost everything changed (e.g. teleporting cities), a clean snapshot is smaller than huge upserted+removed lists
+      if (upserted.length + removed.length > Math.max(20, vehicles.length * 0.8)) {
+        session.ws.send(
+          JSON.stringify({
+            type: 'snapshot',
+            timestamp: now,
+            subscribed: session.hasSubscribed,
+            stats: cachedStats ?? this.store.getStats(),
+            vehicles,
+          }),
+        );
+        return;
+      }
+
+      session.ws.send(
+        JSON.stringify({
+          type: 'delta',
+          timestamp: now,
+          stats: cachedStats ?? this.store.getStats(),
+          upserted,
+          removed,
+        }),
+      );
+      return;
+    }
+
+    // Legacy snapshot-only client path
     let sig = `${vehicles.length}|`;
     for (let i = 0; i < vehicles.length; i++) {
       const v = vehicles[i];
@@ -272,7 +406,7 @@ export class ClientGateway {
     if (
       session.lastSnapshotSig === sig &&
       session.lastSentAt !== undefined &&
-      now - session.lastSentAt < 10_000
+      now - session.lastSentAt < 25_000
     ) {
       return;
     }
@@ -283,7 +417,8 @@ export class ClientGateway {
       JSON.stringify({
         type: 'snapshot',
         timestamp: now,
-        stats: this.store.getStats(),
+        subscribed: session.hasSubscribed,
+        stats: cachedStats ?? this.store.getStats(),
         vehicles,
       }),
     );

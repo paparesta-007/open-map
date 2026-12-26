@@ -1,5 +1,9 @@
 import { describe, expect, it } from 'vitest';
-import { getSnapHeights, resolveMobileSheetSnap } from '../components/ResponsiveSheet';
+import {
+  getSnapHeights,
+  resolveMobileSheetSnap,
+  resolveSheetDragTarget,
+} from '../components/ResponsiveSheet';
 
 describe('ResponsiveSheet snap resolution', () => {
   const vh = 800;
@@ -47,5 +51,35 @@ describe('ResponsiveSheet snap resolution', () => {
         canDismiss: true,
       }),
     ).toBe('dismiss');
+  });
+});
+
+describe('ResponsiveSheet drag handle targeting', () => {
+  const makeFakeEl = (matchesSelector: (sel: string) => boolean) =>
+    ({
+      closest: (sel: string) => (matchesSelector(sel) ? ({} as Element) : null),
+    }) as unknown as EventTarget;
+
+  it('allows dragging from grabber bar and non-interactive header badge/title', () => {
+    expect(
+      resolveSheetDragTarget(makeFakeEl((s) => s.includes('[data-sheet-grabber]'))),
+    ).toEqual({ isHandle: true, isGrabber: true });
+
+    expect(
+      resolveSheetDragTarget(makeFakeEl((s) => s.includes('[data-sheet-header]'))),
+    ).toEqual({ isHandle: true, isGrabber: false });
+  });
+
+  it('ignores buttons/inputs inside header and scrollable route body below header', () => {
+    expect(
+      resolveSheetDragTarget(
+        makeFakeEl((s) => s.includes('[data-sheet-header]') || s.includes('button')),
+      ),
+    ).toEqual({ isHandle: false, isGrabber: false });
+
+    expect(resolveSheetDragTarget(makeFakeEl(() => false))).toEqual({
+      isHandle: false,
+      isGrabber: false,
+    });
   });
 });

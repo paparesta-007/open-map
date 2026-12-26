@@ -17,6 +17,8 @@ export function useVehicleRoute(selectedId: string | null) {
 
     let disposed = false;
     let activeController: AbortController | null = null;
+    let fastRetryTimer: number | null = null;
+    let fastRetries = 0;
 
     const fetchRoute = async (isInitial: boolean) => {
       activeController?.abort();
@@ -37,6 +39,18 @@ export function useVehicleRoute(selectedId: string | null) {
         const data = (await res.json()) as VehicleRouteDetails;
         if (!disposed) {
           setRoute(data);
+          // If backend was still warming GTFS stop_times on first click, retry quickly instead of waiting 18s
+          const missingStops =
+            data.allStops.length === 0 &&
+            !data.flightInfo &&
+            !data.shipInfo;
+          if (missingStops && fastRetries < 3) {
+            fastRetries += 1;
+            if (fastRetryTimer !== null) window.clearTimeout(fastRetryTimer);
+            fastRetryTimer = window.setTimeout(() => {
+              if (!disposed) void fetchRoute(false);
+            }, 2_500);
+          }
         }
       } catch {
         // Aborted or transient network failure
@@ -55,6 +69,7 @@ export function useVehicleRoute(selectedId: string | null) {
     return () => {
       disposed = true;
       window.clearInterval(refreshTimer);
+      if (fastRetryTimer !== null) window.clearTimeout(fastRetryTimer);
       activeController?.abort();
     };
   }, [selectedId]);

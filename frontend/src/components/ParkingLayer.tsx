@@ -1,5 +1,6 @@
-import { useEffect, useRef, useState } from 'react';
+import { memo, useEffect, useRef, useState } from 'react';
 import type { GeoJSONSource, Map as MapLibreMap, SymbolLayerSpecification } from 'maplibre-gl';
+import { snapBBoxToGrid } from '../utils/bboxSnap';
 import { API_HTTP_BASE } from '../hooks/useStopArrivals';
 import type { BoundingBox, ParkingRecord, ParkingsResponse } from '../types';
 import {
@@ -9,6 +10,7 @@ import {
   safeRemoveSource,
 } from '../utils/mapStyles';
 import { ensureStaticMapSprites } from '../utils/vehicleIcons';
+import { getTightViewportBounds } from '../utils/cameraBounds';
 import { selectParkingsForAltitude } from '../utils/parkingDensity';
 
 const PARKING_SOURCE_ID = 'parking-source';
@@ -107,7 +109,7 @@ interface ParkingLayerProps {
   onParkingsCache?: (parkings: ParkingRecord[]) => void;
 }
 
-export function ParkingLayer({
+function ParkingLayerImpl({
   map,
   visible,
   bbox,
@@ -117,38 +119,53 @@ export function ParkingLayer({
 }: ParkingLayerProps) {
   const [parkings, setParkings] = useState<ParkingRecord[]>([]);
   const [pollTick, setPollTick] = useState(0);
+  const emptyPollsRef = useRef(0);
   const fcRef = useRef<GeoJSON.FeatureCollection>(EMPTY_FC);
   const onCacheRef = useRef(onParkingsCache);
   onCacheRef.current = onParkingsCache;
 
+  // Reset empty-poll backoff whenever camera bbox changes
+  useEffect(() => {
+    emptyPollsRef.current = 0;
+  }, [bbox.minLat, bbox.maxLat, bbox.minLon, bbox.maxLon]);
+
   useEffect(() => {
     if (!visible || altitude > MAX_PARKING_ALTITUDE_M) return;
-    const intervalMs = parkings.length === 0 ? 3_000 : 60_000;
-    const timer = window.setInterval(() => {
+    const EMPTY_BACKOFF_MS = [3_000, 10_000, 30_000, 60_000];
+    const delayMs =
+      parkings.length === 0
+        ? EMPTY_BACKOFF_MS[Math.min(emptyPollsRef.current, EMPTY_BACKOFF_MS.length - 1)]
+        : 60_000;
+    const timer = window.setTimeout(() => {
+      if (parkings.length === 0) emptyPollsRef.current += 1;
       setPollTick((t) => t + 1);
-    }, intervalMs);
-    return () => window.clearInterval(timer);
-  }, [visible, altitude, parkings.length]);
+    }, delayMs);
+    return () => window.clearTimeout(timer);
+  }, [visible, altitude, parkings.length, pollTick]);
 
   useEffect(() => {
     if (!visible || altitude > MAX_PARKING_ALTITUDE_M) {
-      setParkings([]);
+      setParkings((prev) => (prev.length === 0 ? prev : []));
       return;
     }
 
-    if (bbox.maxLat < 35 || bbox.minLat > 47.6 || bbox.maxLon < 6.4 || bbox.minLon > 19.0) {
-      setParkings([]);
+    const fetchBounds = getTightViewportBounds(map, bbox, 0.2);
+    if (
+      fetchBounds.maxLat < 35 ||
+      fetchBounds.minLat > 47.6 ||
+      fetchBounds.maxLon < 6.4 ||
+      fetchBounds.minLon > 19.0
+    ) {
+      setParkings((prev) => (prev.length === 0 ? prev : []));
       return;
     }
 
     const controller = new AbortController();
     const timer = window.setTimeout(async () => {
       try {
+        const snapped = snapBBoxToGrid(fetchBounds);
         const params = new URLSearchParams({
-          minLat: bbox.minLat.toFixed(4),
-          maxLat: bbox.maxLat.toFixed(4),
-          minLon: bbox.minLon.toFixed(4),
-          maxLon: bbox.maxLon.toFixed(4),
+          ...snapped.params,
           max: altitude <= 4_000 ? '250' : '90',
         });
 
@@ -159,8 +176,13 @@ export function ParkingLayer({
         const json = (await res.json()) as ParkingsResponse;
         if (!controller.signal.aborted) {
           const list = json.parkings ?? [];
-          setParkings(list);
-          onCacheRef.current?.(list);
+          if (list.length > 0) {
+            emptyPollsRef.current = 0;
+            setParkings(list);
+            onCacheRef.current?.(list);
+          } else {
+            setParkings((prev) => (prev.length === 0 ? prev : []));
+          }
         }
       } catch {
         // Ignore transient or aborted fetch errors
@@ -172,6 +194,7 @@ export function ParkingLayer({
       window.clearTimeout(timer);
     };
   }, [
+    map,
     visible,
     altitude,
     bbox.minLat,
@@ -308,3 +331,5 @@ export function ParkingLayer({
 
   return null;
 }
+
+export const ParkingLayer = memo(ParkingLayerImpl);

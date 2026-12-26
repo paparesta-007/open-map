@@ -1,6 +1,6 @@
 {
   "id": "cagliari-ctm",
-  "enabled": true,
+  "enabled": false,
   "operator": "CTM Cagliari",
   "city": "Cagliari",
   "country": "IT",

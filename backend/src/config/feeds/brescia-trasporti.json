@@ -1,6 +1,6 @@
 {
   "id": "brescia-trasporti",
-  "enabled": true,
+  "enabled": false,
   "operator": "Brescia Trasporti / Metro",
   "city": "Brescia",
   "country": "IT",

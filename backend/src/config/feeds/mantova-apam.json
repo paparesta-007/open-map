@@ -1,6 +1,6 @@
 {
   "id": "mantova-apam",
-  "enabled": true,
+  "enabled": false,
   "operator": "APAM Mantova",
   "city": "Mantova",
   "country": "IT",

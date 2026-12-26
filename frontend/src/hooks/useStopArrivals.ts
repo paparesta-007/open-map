@@ -91,6 +91,8 @@ export function useStopArrivals(
 
     let cancelled = false;
     const controller = new AbortController();
+    let fastRetryTimer: number | null = null;
+    let fastRetries = 0;
 
     const fetchArrivals = async (showSpinner: boolean) => {
       if (showSpinner) setLoading(true);
@@ -108,6 +110,14 @@ export function useStopArrivals(
         const json = (await res.json()) as StopArrivalsResponse;
         if (!cancelled) {
           setData(json);
+          // Retry quickly if backend was still indexing stop_times or warming static GTFS
+          if ((json.arrivals?.length ?? 0) === 0 && fastRetries < 3) {
+            fastRetries += 1;
+            if (fastRetryTimer !== null) window.clearTimeout(fastRetryTimer);
+            fastRetryTimer = window.setTimeout(() => {
+              if (!cancelled) void fetchArrivals(false);
+            }, 2_500);
+          }
         }
       } catch {
         // Ignore abort / transient fetch errors
@@ -124,6 +134,7 @@ export function useStopArrivals(
     return () => {
       cancelled = true;
       controller.abort();
+      if (fastRetryTimer !== null) window.clearTimeout(fastRetryTimer);
       window.clearInterval(timer);
     };
   }, [stop?.stopId, stop?.feedId, stop?.lat, stop?.lon, stop?.stopName, includeSiblings]);

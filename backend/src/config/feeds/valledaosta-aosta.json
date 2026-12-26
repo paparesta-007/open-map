@@ -1,6 +1,6 @@
 {
   "id": "valledaosta-aosta",
-  "enabled": true,
+  "enabled": false,
   "operator": "SIT Vallée / Arriva",
   "city": "Valle d'Aosta",
   "country": "IT",

@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type {
   BoundingBox,
+  DeltaPayload,
   SnapshotPayload,
   StoreStats,
   VehicleRecord,
@@ -8,6 +9,21 @@ import type {
 } from '../types';
 
 export type ConnectionStatus = 'connecting' | 'connected' | 'reconnecting';
+
+/** Numero massimo di mezzi mantenuti dal client WebSocket (ridotto automaticamente su mobile/low-end). */
+function detectMaxClientVehicles(): number {
+  if (typeof window === 'undefined') return 2500;
+  const isTouch = Boolean(window.matchMedia?.('(pointer: coarse)').matches);
+  const cores = typeof navigator !== 'undefined' ? navigator.hardwareConcurrency || 8 : 8;
+  const mem =
+    typeof navigator !== 'undefined'
+      ? ((navigator as Navigator & { deviceMemory?: number }).deviceMemory ?? 8)
+      : 8;
+  if (isTouch || cores <= 4 || mem <= 4) return 900;
+  return 2500;
+}
+
+export const MAX_CLIENT_VEHICLES = detectMaxClientVehicles();
 
 interface SubscriptionState {
   bbox: BoundingBox;
@@ -52,6 +68,7 @@ export function useLiveStream(initialSub: SubscriptionState) {
 
   const wsRef = useRef<WebSocket | null>(null);
   const subRef = useRef<SubscriptionState>(initialSub);
+  const vehiclesMapRef = useRef<Map<string, VehicleRecord>>(new Map());
   const reconnectAttemptRef = useRef(0);
   const reconnectTimerRef = useRef<number | null>(null);
   const disposedRef = useRef(false);
@@ -67,6 +84,7 @@ export function useLiveStream(initialSub: SubscriptionState) {
           altitude: sub.altitude,
           filters: sub.filters,
           search: sub.search,
+          delta: true,
         }),
       );
     }
@@ -114,6 +132,7 @@ export function useLiveStream(initialSub: SubscriptionState) {
             altitude: sub.altitude,
             filters: sub.filters,
             search: sub.search,
+            delta: true,
           }),
         );
       };
@@ -121,9 +140,36 @@ export function useLiveStream(initialSub: SubscriptionState) {
       ws.onmessage = (event) => {
         if (disposedRef.current) return;
         try {
-          const payload = JSON.parse(event.data as string) as SnapshotPayload;
+          const payload = JSON.parse(event.data as string) as SnapshotPayload | DeltaPayload;
           if (payload.type === 'snapshot') {
-            setVehicles(payload.vehicles.slice(0, 400));
+            // Skip unsubscribed world snapshots once we've subscribed or already have viewport vehicles (prevents reconnect flash)
+            if (payload.subscribed === false) {
+              setStats(payload.stats);
+              return;
+            }
+            const sliced = payload.vehicles.slice(0, MAX_CLIENT_VEHICLES);
+            const nextMap = new Map<string, VehicleRecord>();
+            for (const v of sliced) nextMap.set(v.id, v);
+            vehiclesMapRef.current = nextMap;
+            setVehicles(sliced);
+            setStats(payload.stats);
+            setLastUpdateAt(payload.timestamp);
+          } else if (payload.type === 'delta') {
+            const map = vehiclesMapRef.current;
+            for (let i = 0; i < payload.removed.length; i++) {
+              map.delete(payload.removed[i]);
+            }
+            for (let i = 0; i < payload.upserted.length; i++) {
+              const v = payload.upserted[i];
+              // Re-insert so newly updated vehicles are never evicted at the tail
+              map.delete(v.id);
+              map.set(v.id, v);
+            }
+            const nextList = Array.from(map.values()).slice(-MAX_CLIENT_VEHICLES);
+            if (map.size > MAX_CLIENT_VEHICLES) {
+              vehiclesMapRef.current = new Map(nextList.map((v) => [v.id, v]));
+            }
+            setVehicles(nextList);
             setStats(payload.stats);
             setLastUpdateAt(payload.timestamp);
           }

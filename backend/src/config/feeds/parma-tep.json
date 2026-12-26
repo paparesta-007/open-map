@@ -1,6 +1,6 @@
 {
   "id": "parma-tep",
-  "enabled": true,
+  "enabled": false,
   "operator": "TEP Parma (Bus & Pullman)",
   "city": "Parma",
   "country": "IT",

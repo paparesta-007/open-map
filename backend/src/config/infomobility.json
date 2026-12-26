@@ -1,0 +1,92 @@
+{
+  "version": 1,
+  "cacheTtlMs": 300000,
+  "sources": [
+    {
+      "id": "viaggiatreno-news",
+      "name": "Trenitalia Infomobilità",
+      "format": "viaggiatreno-json",
+      "url": "http://www.viaggiatreno.it/infomobilitamobile/resteasy/viaggiatreno/news/0/it",
+      "feedIds": ["italia-trenitalia", "fr-trenitalia"],
+      "operators": ["trenitalia", "rfi", "frecciarossa", "regionale", "intercity", "sfm"],
+      "vehicleTypes": ["train"],
+      "enabled": true
+    },
+    {
+      "id": "rfi-infomobilita",
+      "name": "RFI Circolazione",
+      "format": "rss",
+      "url": "https://www.rfi.it/it/news-e-media/infomobilita.rss",
+      "feedIds": ["italia-trenitalia", "italia-italo", "fr-trenitalia"],
+      "operators": ["trenitalia", "rfi", "italo", "ntv", "trenord"],
+      "vehicleTypes": ["train"],
+      "enabled": true
+    },
+    {
+      "id": "gtt-torino-gtfsrt-alerts",
+      "name": "GTT Torino Live",
+      "format": "gtfs-rt-alerts",
+      "url": "https://percorsieorari.gtt.to.it/das_gtfsrt/alerts.aspx",
+      "feedIds": ["torino-gtt", "torino-metro"],
+      "operators": ["gtt"],
+      "cities": ["torino"],
+      "vehicleTypes": ["bus", "tram", "metro"],
+      "enabled": true
+    },
+    {
+      "id": "gtt-torino-avvisi",
+      "name": "GTT Avvisi",
+      "format": "rss",
+      "url": "https://www.gtt.to.it/cms/avvisi-e-informazioni-di-servizio?format=feed&type=rss",
+      "feedIds": ["torino-gtt", "torino-metro"],
+      "operators": ["gtt"],
+      "cities": ["torino"],
+      "vehicleTypes": ["bus", "tram", "metro"],
+      "enabled": true
+    },
+    {
+      "id": "atac-roma-alerts",
+      "name": "Roma Mobilità / ATAC",
+      "format": "gtfs-rt-alerts",
+      "url": "https://romamobilita.it/sites/default/files/rome_rtgtfs_service_alerts_feed.pb",
+      "feedIds": ["roma-atac", "roma-metro"],
+      "operators": ["atac"],
+      "cities": ["roma"],
+      "vehicleTypes": ["bus", "tram", "metro"],
+      "enabled": true
+    },
+    {
+      "id": "atm-milano-avvisi",
+      "name": "ATM Milano",
+      "format": "rss",
+      "url": "https://www.atm.it/it/Pagine/RSSNews.aspx",
+      "feedIds": ["milano-atm", "milano-autoguidovie"],
+      "operators": ["atm"],
+      "cities": ["milano"],
+      "vehicleTypes": ["bus", "tram", "metro"],
+      "enabled": true
+    },
+    {
+      "id": "tper-bologna-avvisi",
+      "name": "TPER Bologna",
+      "format": "rss",
+      "url": "https://www.tper.it/infomobilita/rss.xml",
+      "feedIds": ["bologna-tper"],
+      "operators": ["tper"],
+      "cities": ["bologna"],
+      "vehicleTypes": ["bus"],
+      "enabled": true
+    },
+    {
+      "id": "actv-venezia-avvisi",
+      "name": "ACTV Venezia",
+      "format": "rss",
+      "url": "https://actv.avmspa.it/it/rss.xml",
+      "feedIds": ["venezia-actv-terra", "venezia-vaporetti"],
+      "operators": ["actv"],
+      "cities": ["venezia"],
+      "vehicleTypes": ["bus", "tram", "ship"],
+      "enabled": true
+    }
+  ]
+}

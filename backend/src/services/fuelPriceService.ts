@@ -1,3 +1,6 @@
+import fs from 'node:fs';
+import { createRequire } from 'node:module';
+import path from 'node:path';
 import type {
   BoundingBox,
   FuelPriceEntry,
@@ -5,6 +8,48 @@ import type {
   FuelStationsResponse,
 } from '../types.js';
 import { haversineDistanceMeters } from '../utils/geo.js';
+
+const require = createRequire(import.meta.url);
+const IS_BUN = typeof (globalThis as { Bun?: unknown }).Bun !== 'undefined';
+
+interface SqliteStmt {
+  get(...params: unknown[]): unknown;
+  all(...params: unknown[]): unknown[];
+  run(...params: unknown[]): unknown;
+}
+interface SqliteDb {
+  exec(sql: string): unknown;
+  prepare(sql: string): SqliteStmt;
+  transaction<T extends (...args: never[]) => unknown>(fn: T): T;
+  close(): void;
+}
+type SqliteCtor = new (
+  filename: string,
+  options?: { readonly?: boolean; fileMustExist?: boolean; create?: boolean },
+) => SqliteDb;
+
+let cachedFuelSqliteCtor: SqliteCtor | null = null;
+function openFuelSqlite(filePath: string, readonly = false): SqliteDb {
+  if (!cachedFuelSqliteCtor) {
+    if (IS_BUN) {
+      cachedFuelSqliteCtor = (require('bun:sqlite') as { Database: SqliteCtor }).Database;
+    } else {
+      cachedFuelSqliteCtor = require('better-sqlite3') as SqliteCtor;
+    }
+  }
+  if (IS_BUN) {
+    return new cachedFuelSqliteCtor(filePath, readonly ? { readonly: true } : { create: true });
+  }
+  return new cachedFuelSqliteCtor(
+    filePath,
+    readonly ? { readonly: true, fileMustExist: true } : undefined,
+  );
+}
+
+export interface FuelPriceServiceOptions {
+  dbPath?: string;
+  useSqlite?: boolean;
+}
 
 const MIMIT_STATIONS_URL =
   'https://www.mimit.gov.it/images/exportCSV/anagrafica_impianti_attivi.csv';
@@ -216,16 +261,220 @@ export function parseMimitPricesCsv(
 }
 
 export class FuelPriceService {
+  readonly useSqlite: boolean;
+  readonly dbPath: string;
+  private db: SqliteDb | null = null;
+  private dbHasRtree = false;
+  private dbTotalStations = 0;
+  private dbStmts = new Map<string, SqliteStmt>();
+
   private stations: FuelStationRecord[] = [];
   private stationsById = new Map<string, FuelStationRecord>();
   private extractedAt?: string;
+  private savedAt = 0;
   private refreshTimer?: NodeJS.Timeout;
   private inFlightRefresh?: Promise<void>;
   private stopped = false;
 
+  constructor(options?: FuelPriceServiceOptions) {
+    this.useSqlite =
+      options?.useSqlite ??
+      (process.env.FUEL_SQLITE_ENABLED !== 'false' && !process.env.VITEST);
+    this.dbPath = path.resolve(
+      options?.dbPath ??
+        process.env.FUEL_SQLITE_PATH ??
+        path.resolve(process.cwd(), '.cache/fuel/fuel.sqlite'),
+    );
+    if (this.useSqlite && fs.existsSync(this.dbPath)) {
+      this.openReadOnlyDb();
+    }
+  }
+
+  private getStmt(key: string, sql: string): SqliteStmt | null {
+    if (!this.db) return null;
+    let stmt = this.dbStmts.get(key);
+    if (!stmt) {
+      stmt = this.db.prepare(sql);
+      this.dbStmts.set(key, stmt);
+    }
+    return stmt;
+  }
+
+  private closeDb(): void {
+    this.dbStmts.clear();
+    if (this.db) {
+      try {
+        this.db.close();
+      } catch {
+        // ignore close error
+      }
+      this.db = null;
+    }
+    this.dbHasRtree = false;
+  }
+
+  private openReadOnlyDb(): boolean {
+    this.closeDb();
+    if (!fs.existsSync(this.dbPath)) return false;
+    try {
+      const db = openFuelSqlite(this.dbPath, true);
+      db.exec('PRAGMA cache_size = -1024; PRAGMA temp_store = MEMORY; PRAGMA mmap_size = 0; PRAGMA query_only = ON;');
+      const rtree = db
+        .prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='stations_rtree'")
+        .get();
+      const metaRows = db.prepare('SELECT key, value FROM meta').all() as Array<{
+        key: string;
+        value: string;
+      }>;
+      const meta = new Map(metaRows.map((r) => [r.key, r.value]));
+      this.db = db;
+      this.dbHasRtree = Boolean(rtree);
+      this.extractedAt = meta.get('extractedAt') || undefined;
+      this.savedAt = Number(meta.get('savedAt') || 0);
+      this.dbTotalStations = Number(meta.get('totalStations') || 0);
+      return true;
+    } catch {
+      this.closeDb();
+      return false;
+    }
+  }
+
+  private writeStationsToSqlite(stations: FuelStationRecord[], extractedAt?: string): boolean {
+    const dir = path.dirname(this.dbPath);
+    fs.mkdirSync(dir, { recursive: true });
+    const tmpPath = `${this.dbPath}.tmp_${process.pid}_${Date.now()}`;
+    const db = openFuelSqlite(tmpPath, false);
+    try {
+      db.exec('PRAGMA auto_vacuum = INCREMENTAL; PRAGMA journal_mode = OFF; PRAGMA synchronous = OFF; PRAGMA temp_store = MEMORY;');
+      db.exec(`
+        CREATE TABLE meta (key TEXT PRIMARY KEY, value TEXT);
+        CREATE TABLE stations (
+          rowid INTEGER PRIMARY KEY,
+          id TEXT UNIQUE NOT NULL,
+          operator TEXT NOT NULL,
+          brand TEXT NOT NULL,
+          station_type TEXT NOT NULL,
+          name TEXT NOT NULL,
+          address TEXT NOT NULL,
+          city TEXT NOT NULL,
+          province TEXT NOT NULL,
+          lat REAL NOT NULL,
+          lon REAL NOT NULL,
+          prices_json TEXT NOT NULL,
+          search_text TEXT NOT NULL
+        );
+      `);
+      const insMeta = db.prepare('INSERT OR REPLACE INTO meta (key, value) VALUES (?, ?)');
+      const insStation = db.prepare(
+        `INSERT INTO stations (id, operator, brand, station_type, name, address, city, province, lat, lon, prices_json, search_text)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      );
+      const savedAt = Date.now();
+      db.transaction(() => {
+        insMeta.run('extractedAt', extractedAt ?? '');
+        insMeta.run('savedAt', String(savedAt));
+        insMeta.run('totalStations', String(stations.length));
+        for (let i = 0; i < stations.length; i++) {
+          const s = stations[i];
+          const searchText = `${s.brand} ${s.name} ${s.address} ${s.city} ${s.province}`.toLowerCase();
+          insStation.run(
+            s.id,
+            s.operator,
+            s.brand,
+            s.stationType,
+            s.name,
+            s.address,
+            s.city,
+            s.province,
+            s.lat,
+            s.lon,
+            JSON.stringify(s.prices),
+            searchText,
+          );
+        }
+      })();
+      try {
+        db.exec(`
+          CREATE VIRTUAL TABLE stations_rtree USING rtree(id, min_lat, max_lat, min_lon, max_lon);
+          INSERT INTO stations_rtree (id, min_lat, max_lat, min_lon, max_lon)
+          SELECT rowid, lat, lat, lon, lon FROM stations;
+        `);
+      } catch {
+        // Fallback B-Tree index created below
+      }
+      db.exec('CREATE INDEX idx_stations_lat_lon ON stations(lat, lon);');
+      db.exec('PRAGMA optimize; PRAGMA journal_mode = WAL; PRAGMA wal_checkpoint(TRUNCATE);');
+      db.close();
+
+      this.closeDb();
+      try { fs.rmSync(`${this.dbPath}-wal`, { force: true }); } catch {}
+      try { fs.rmSync(`${this.dbPath}-shm`, { force: true }); } catch {}
+      fs.renameSync(tmpPath, this.dbPath);
+
+      this.openReadOnlyDb();
+      // Keep 0 station JS objects in V8 heap when backed by SQLite
+      this.stations = [];
+      this.stationsById.clear();
+      return true;
+    } catch {
+      try { db.close(); } catch {}
+      try { fs.rmSync(tmpPath, { force: true }); } catch {}
+      return false;
+    }
+  }
+
+  private rowToStation(r: {
+    id: string;
+    operator: string;
+    brand: string;
+    station_type: string;
+    name: string;
+    address: string;
+    city: string;
+    province: string;
+    lat: number;
+    lon: number;
+    prices_json: string;
+  }): FuelStationRecord {
+    let prices: FuelPriceEntry[] = [];
+    try {
+      prices = JSON.parse(r.prices_json) as FuelPriceEntry[];
+    } catch {
+      prices = [];
+    }
+    return {
+      id: r.id,
+      operator: r.operator,
+      brand: r.brand,
+      stationType: r.station_type,
+      name: r.name,
+      address: r.address,
+      city: r.city,
+      province: r.province,
+      lat: r.lat,
+      lon: r.lon,
+      prices,
+    };
+  }
+
+  getTotalStationsCount(): number {
+    return this.useSqlite && this.db ? this.dbTotalStations : this.stations.length;
+  }
+
+  getInMemoryStationCount(): number {
+    return this.stations.length + this.stationsById.size;
+  }
+
   start(): void {
     this.stopped = false;
-    void this.refresh();
+    const isFreshSqlite =
+      this.useSqlite &&
+      this.db !== null &&
+      this.dbTotalStations > 0 &&
+      Date.now() - this.savedAt < REFRESH_INTERVAL_MS;
+    if (!isFreshSqlite) {
+      void this.refresh();
+    }
     this.refreshTimer = setInterval(() => void this.refresh(), REFRESH_INTERVAL_MS);
     this.refreshTimer.unref();
   }
@@ -236,12 +485,29 @@ export class FuelPriceService {
       clearInterval(this.refreshTimer);
       this.refreshTimer = undefined;
     }
+    this.closeDb();
   }
 
   seedStations(stations: FuelStationRecord[], extractedAt?: string): void {
+    if (this.useSqlite && this.writeStationsToSqlite(stations, extractedAt)) {
+      return;
+    }
     this.stations = stations;
     this.stationsById = new Map(stations.map((s) => [s.id, s]));
     this.extractedAt = extractedAt;
+  }
+
+  async ensureLoaded(waitMs = 9000): Promise<void> {
+    if (this.stopped || process.env.VITEST || this.getTotalStationsCount() > 0) return;
+    const p = this.refresh();
+    if (!p) return;
+    await Promise.race([
+      p,
+      new Promise<void>((resolve) => {
+        const t = setTimeout(resolve, waitMs);
+        t.unref();
+      }),
+    ]);
   }
 
   async refresh(): Promise<void> {
@@ -285,6 +551,14 @@ export class FuelPriceService {
         console.warn(`[FuelPriceService] Impossibile scaricare CSV MIMIT: ${msg}`);
       } finally {
         this.inFlightRefresh = undefined;
+        if (!this.stopped && this.getTotalStationsCount() === 0) {
+          const retryTimer = setTimeout(() => {
+            if (!this.stopped && this.getTotalStationsCount() === 0) {
+              void this.refresh();
+            }
+          }, 60_000);
+          retryTimer.unref();
+        }
       }
     })();
 
@@ -292,6 +566,28 @@ export class FuelPriceService {
   }
 
   getStationById(id: string): FuelStationRecord | undefined {
+    if (this.useSqlite && this.db) {
+      const stmt = this.getStmt(
+        'by_id',
+        'SELECT id, operator, brand, station_type, name, address, city, province, lat, lon, prices_json FROM stations WHERE id = ?',
+      );
+      const r = stmt?.get(id) as
+        | {
+            id: string;
+            operator: string;
+            brand: string;
+            station_type: string;
+            name: string;
+            address: string;
+            city: string;
+            province: string;
+            lat: number;
+            lon: number;
+            prices_json: string;
+          }
+        | undefined;
+      return r ? this.rowToStation(r) : undefined;
+    }
     return this.stationsById.get(id);
   }
 
@@ -303,6 +599,21 @@ export class FuelPriceService {
     let best: FuelStationRecord | undefined;
     let bestDist = maxDistMeters;
     const degTol = (maxDistMeters / 111_000) * 1.4;
+    if (this.useSqlite && this.db) {
+      const minLat = lat - degTol;
+      const maxLat = lat + degTol;
+      const minLon = lon - degTol * 1.5;
+      const maxLon = lon + degTol * 1.5;
+      const rows = this.querySqliteBBox(minLat, maxLat, minLon, maxLon);
+      for (const s of rows) {
+        const d = haversineDistanceMeters(lat, lon, s.lat, s.lon);
+        if (d <= bestDist) {
+          bestDist = d;
+          best = s;
+        }
+      }
+      return best;
+    }
     for (const s of this.stations) {
       if (Math.abs(s.lat - lat) > degTol || Math.abs(s.lon - lon) > degTol * 1.5) continue;
       const d = haversineDistanceMeters(lat, lon, s.lat, s.lon);
@@ -314,6 +625,43 @@ export class FuelPriceService {
     return best;
   }
 
+  private querySqliteBBox(
+    minLat: number,
+    maxLat: number,
+    minLon: number,
+    maxLon: number,
+  ): FuelStationRecord[] {
+    if (!this.db) return [];
+    const stmt = this.dbHasRtree
+      ? this.getStmt(
+          'bbox_rtree',
+          `SELECT s.id, s.operator, s.brand, s.station_type, s.name, s.address, s.city, s.province, s.lat, s.lon, s.prices_json
+           FROM stations_rtree r
+           JOIN stations s ON s.rowid = r.id
+           WHERE r.max_lat >= ? AND r.min_lat <= ? AND r.max_lon >= ? AND r.min_lon <= ?`,
+        )
+      : this.getStmt(
+          'bbox_btree',
+          `SELECT id, operator, brand, station_type, name, address, city, province, lat, lon, prices_json
+           FROM stations
+           WHERE lat BETWEEN ? AND ? AND lon BETWEEN ? AND ?`,
+        );
+    const rows = (stmt?.all(minLat, maxLat, minLon, maxLon) ?? []) as Array<{
+      id: string;
+      operator: string;
+      brand: string;
+      station_type: string;
+      name: string;
+      address: string;
+      city: string;
+      province: string;
+      lat: number;
+      lon: number;
+      prices_json: string;
+    }>;
+    return rows.map((r) => this.rowToStation(r));
+  }
+
   getStationsInBounds(
     bbox: BoundingBox,
     options?: {
@@ -322,12 +670,13 @@ export class FuelPriceService {
       selfOnly?: boolean;
     },
   ): FuelStationsResponse {
+    const totalStations = this.getTotalStationsCount();
     const latSpan = Math.abs(bbox.maxLat - bbox.minLat);
     const lonSpan = Math.abs(bbox.maxLon - bbox.minLon);
     if (latSpan > 2.8 || lonSpan > 3.6) {
       return {
         extractedAt: this.extractedAt,
-        totalStations: this.stations.length,
+        totalStations,
         stations: [],
       };
     }
@@ -339,13 +688,19 @@ export class FuelPriceService {
     const centerLat = (bbox.minLat + bbox.maxLat) / 2;
     const centerLon = (bbox.minLon + bbox.maxLon) / 2;
 
+    const candidates =
+      this.useSqlite && this.db
+        ? this.querySqliteBBox(bbox.minLat, bbox.maxLat, bbox.minLon, bbox.maxLon)
+        : this.stations;
+
     const matching: Array<{ station: FuelStationRecord; distSq: number; bestPrice: number }> = [];
-    for (const s of this.stations) {
+    for (const s of candidates) {
       if (
-        s.lat < bbox.minLat ||
-        s.lat > bbox.maxLat ||
-        s.lon < bbox.minLon ||
-        s.lon > bbox.maxLon
+        !(this.useSqlite && this.db) &&
+        (s.lat < bbox.minLat ||
+          s.lat > bbox.maxLat ||
+          s.lon < bbox.minLon ||
+          s.lon > bbox.maxLon)
       ) {
         continue;
       }
@@ -369,7 +724,7 @@ export class FuelPriceService {
 
     return {
       extractedAt: this.extractedAt,
-      totalStations: this.stations.length,
+      totalStations,
       stations: matching.slice(0, maxStations).map((m) => m.station),
     };
   }
@@ -380,9 +735,37 @@ export class FuelPriceService {
     const tokens = q.split(/\s+/).filter(Boolean);
     const hits: Array<{ station: FuelStationRecord; score: number }> = [];
 
-    for (const s of this.stations) {
-      const hay = `${s.brand} ${s.name} ${s.address} ${s.city} ${s.province}`.toLowerCase();
-      if (!tokens.every((t) => hay.includes(t))) continue;
+    let candidates: FuelStationRecord[];
+    if (this.useSqlite && this.db) {
+      const clauses = tokens.map(() => 'search_text LIKE ?').join(' AND ');
+      const rows = this.db
+        .prepare(
+          `SELECT id, operator, brand, station_type, name, address, city, province, lat, lon, prices_json
+           FROM stations WHERE ${clauses} LIMIT 120`,
+        )
+        .all(...tokens.map((t) => `%${t}%`)) as Array<{
+        id: string;
+        operator: string;
+        brand: string;
+        station_type: string;
+        name: string;
+        address: string;
+        city: string;
+        province: string;
+        lat: number;
+        lon: number;
+        prices_json: string;
+      }>;
+      candidates = rows.map((r) => this.rowToStation(r));
+    } else {
+      candidates = this.stations;
+    }
+
+    for (const s of candidates) {
+      if (!(this.useSqlite && this.db)) {
+        const hay = `${s.brand} ${s.name} ${s.address} ${s.city} ${s.province}`.toLowerCase();
+        if (!tokens.every((t) => hay.includes(t))) continue;
+      }
 
       let score = 0;
       if (s.city.toLowerCase().startsWith(q)) score += 40;

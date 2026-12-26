@@ -1,13 +1,14 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import {
   ArrowRight,
+  Bell,
   CalendarClock,
   ChevronDown,
   ChevronLeft,
   ChevronRight,
   ChevronUp,
-  Crosshair,
   ExternalLink,
+  Info,
   Maximize2,
   PlaneLanding,
   PlaneTakeoff,
@@ -35,7 +36,11 @@ import {
 import { MetroLineBadge, resolveMetroLineVisual } from '../utils/metroIcons';
 import { VehicleGlyph } from '../utils/vehicleIcons';
 import { PlatformBadge } from './PlatformBadge';
-import { CardActionBar } from './CardActionBar';
+import {
+  FloatingGlassToolbar,
+  FloatingUtilityButtons,
+  useScrollCompact,
+} from './FloatingGlassToolbar';
 import { ResponsiveSheet, useMobileSheet } from './ResponsiveSheet';
 
 function BackActionButton({
@@ -140,11 +145,51 @@ function StopLeftClock({
   isCancelled?: boolean;
   routeDelaySec?: number;
 }) {
-  const { scheduledStr, actualStr, isDelayed, showStruckScheduled } = computeStopTiming(
+  const { scheduledStr, actualStr, isDelayed, isEarly, showStruckScheduled } = computeStopTiming(
     stop,
     isCancelled,
     routeDelaySec,
   );
+  const arrSchedStr = formatClockTime(stop.scheduledArrivalMs);
+  const arrRealStr = formatClockTime(stop.realArrivalMs);
+  const depSchedStr = formatClockTime(stop.scheduledDepartureMs);
+  const depRealStr = formatClockTime(stop.realDepartureMs);
+  const hasSeparateArrDep =
+    Boolean(arrSchedStr || depSchedStr) &&
+    Boolean(arrSchedStr && depSchedStr && arrSchedStr !== depSchedStr);
+
+  if (hasSeparateArrDep) {
+    const arrDisplay = arrRealStr ?? arrSchedStr ?? '--:--';
+    const depDisplay = depRealStr ?? depSchedStr ?? '--:--';
+    const arrChanged = Boolean(arrSchedStr && arrRealStr && arrSchedStr !== arrRealStr);
+    const depChanged = Boolean(depSchedStr && depRealStr && depSchedStr !== depRealStr);
+    const activeColor =
+      isDelayed && mode === 'upcoming'
+        ? 'font-bold text-[#DC2626]'
+        : isEarly && mode === 'upcoming'
+          ? 'font-bold text-[#1959ee]'
+          : mode === 'upcoming'
+            ? 'font-semibold text-[#1D1D1F]'
+            : 'font-medium text-[#8E8E93]';
+
+    return (
+      <div className="pointer-events-none absolute -left-[58px] top-1/2 -translate-y-1/2 w-[48px] flex flex-col items-end font-mono tabular-nums leading-[1.12]">
+        <span className={`text-[10.5px] ${activeColor}`}>
+          {arrChanged && arrSchedStr && (
+            <span className="mr-0.5 text-[9px] line-through text-[#8E8E93]/80">{arrSchedStr}</span>
+          )}
+          {arrDisplay}
+        </span>
+        <span className="text-[9.5px] text-[#64748b] font-semibold">
+          {depChanged && depSchedStr && (
+            <span className="mr-0.5 text-[8.5px] line-through text-[#8E8E93]/80">{depSchedStr}</span>
+          )}
+          P {depDisplay}
+        </span>
+      </div>
+    );
+  }
+
   const primaryTime = actualStr ?? scheduledStr ?? '--:--';
 
   return (
@@ -280,13 +325,13 @@ export function TelemetryCard({
   vehicle,
   route,
   routeLoading,
-  followSelected,
-  onToggleFollow,
+  followSelected: _followSelected,
+  onToggleFollow: _onToggleFollow,
   onFitRoute,
   onSelectStop,
   onSelectAirport,
-  isFavorite,
-  onToggleFavorite,
+  isFavorite: _isFavorite,
+  onToggleFavorite: _onToggleFavorite,
   onShare,
   onOpenLineTimetable,
   onBackToStop,
@@ -295,6 +340,50 @@ export function TelemetryCard({
   onClose,
 }: TelemetryCardProps) {
   const feedId = vehicle.meta?.source || vehicle.id.split(':')[0] || undefined;
+  const scrollBodyRef = useRef<HTMLDivElement | null>(null);
+  const compactActions = useScrollCompact(scrollBodyRef);
+  const [infoPopoverOpen, setInfoPopoverOpen] = useState(false);
+  const viaggiatrenoUrl = route?.viaggiatrenoUrl ?? vehicle.meta?.viaggiatrenoUrl;
+  const unifiedNotices = (() => {
+    const list: Array<{
+      source: string;
+      title?: string;
+      text: string;
+      url?: string;
+      timestampMs?: number;
+      priority?: 'high' | 'normal';
+    }> = [];
+    const seen = new Set<string>();
+    for (const sc of route?.smartCaringNotices ?? vehicle.meta?.smartCaringNotices ?? []) {
+      const k = sc.text.trim().toLowerCase();
+      if (!k || seen.has(k)) continue;
+      seen.add(k);
+      list.push({
+        source: 'Smart Caring',
+        text: sc.text,
+        timestampMs: sc.timestampMs,
+        priority: 'high',
+      });
+    }
+    for (const al of route?.serviceAlerts ?? []) {
+      const k = `${al.title}|${al.text}`.trim().toLowerCase();
+      if (!k || seen.has(k)) continue;
+      seen.add(k);
+      list.push({
+        source: al.source,
+        title: al.title,
+        text: al.text,
+        url: al.url,
+        timestampMs: al.timestampMs,
+        priority: al.priority,
+      });
+    }
+    return list;
+  })();
+
+  useEffect(() => {
+    setInfoPopoverOpen(false);
+  }, [vehicle.id]);
 
   const handleStopClick = (stop: RouteStopInfo) => {
     onSelectStop?.({
@@ -368,11 +457,15 @@ export function TelemetryCard({
 
   const cardinal = formatCardinalDirection(vehicle.heading);
   const delayStatus = isSurfaceTransit
-    ? formatDelayStatus(route?.delaySec, route?.isCancelled, { isScheduled: !hasRealTime })
+    ? formatDelayStatus(route?.delaySec, route?.isCancelled, {
+        isScheduled: !hasRealTime,
+        hasLivePosition: hasRealTime,
+      })
     : null;
 
-  const previousStops = route?.previousStops ?? [];
-  const upcomingPreview = route?.upcomingStops ?? [];
+  const isCurrentRoute = Boolean(route && route.vehicleId === vehicle.id);
+  const previousStops = isCurrentRoute ? (route?.previousStops ?? []) : [];
+  const upcomingPreview = isCurrentRoute ? (route?.upcomingStops ?? []) : [];
   const [showAllPrevious, setShowAllPrevious] = useState(false);
   const [nowClockMs, setNowClockMs] = useState(() => Date.now());
 
@@ -400,7 +493,7 @@ export function TelemetryCard({
       ? 'text-[#DC2626]'
       : delayStatus.tone === 'early'
         ? 'text-[#0284C7]'
-        : delayStatus.tone === 'scheduled'
+        : delayStatus.tone === 'scheduled' || delayStatus.tone === 'unknown'
           ? 'text-[#636366]'
           : 'text-[#15803D]';
 
@@ -411,7 +504,10 @@ export function TelemetryCard({
   return (
     <ResponsiveSheet onClose={onClose} initialSnap="half" ariaLabel="Dettagli mezzo live">
       {/* Pinned Drawer Header */}
-      <div className="shrink-0 border-b border-black/[0.07] px-4 pt-2.5 pb-2.5 sm:px-5 sm:pt-3.5 sm:pb-3.5">
+      <div
+        data-sheet-header
+        className="shrink-0 border-b border-black/[0.07] px-3.5 pt-1.5 pb-2 sm:px-5 sm:py-3 cursor-grab active:cursor-grabbing md:cursor-default"
+      >
         {(onBackToTrip || onBackToStop) && (
           <div className="hidden md:block">
             <BackActionButton
@@ -538,17 +634,30 @@ export function TelemetryCard({
         )}
       </div>
 
-      {/* Scrollable Body — Unified Uniform Surface */}
-      <div className="flex-1 overflow-y-auto drawer-scroll px-5 py-4 space-y-4">
+      {/* Scrollable Body — Stops glide smoothly under floating Liquid Glass actions */}
+      <div className="relative flex flex-1 min-h-0 flex-col">
+        <div
+          ref={scrollBodyRef}
+          className="flex-1 overflow-y-auto drawer-scroll px-3.5 pt-2.5 pb-20 sm:px-5 sm:pt-3.5 sm:pb-20 space-y-2.5 sm:space-y-4"
+        >
         {/* Transit Route, Destination, Previous Stops (ETA/RTA) & Upcoming Stops (ETA/RTA) */}
         {isSurfaceTransit && (
           <div className="space-y-3.5">
-            {routeLoading && !route ? (
-              <div className="flex items-center gap-2.5 py-2 text-[13px] text-[#636366] animate-pulse">
-                <span className="h-2 w-2 rounded-full bg-neutral-400" />
-                Caricamento percorso e fermate...
+            {routeLoading && !isCurrentRoute ? (
+              <div className="space-y-2.5 py-1 animate-pulse" aria-busy="true">
+                <div className="h-3 w-28 rounded bg-black/[0.08]" />
+                {[0, 1, 2, 3].map((i) => (
+                  <div key={i} className="flex items-center gap-3">
+                    <div className="h-3 w-10 rounded bg-black/[0.07]" />
+                    <div className="h-2.5 w-2.5 rounded-full bg-black/[0.12]" />
+                    <div
+                      className="h-7 flex-1 rounded-xl bg-black/[0.055]"
+                      style={{ maxWidth: i % 2 === 0 ? '78%' : '62%' }}
+                    />
+                  </div>
+                ))}
               </div>
-            ) : route && (route.destination || route.nextStop || route.routeLongName || previousStops.length > 0 || upcomingPreview.length > 0) ? (
+            ) : isCurrentRoute && route && (route.destination || route.nextStop || route.routeLongName || previousStops.length > 0 || upcomingPreview.length > 0) ? (
               <div className="space-y-4">
                 {/* Final Destination / Capolinea */}
                 {(route.destination || route.routeLongName) && (
@@ -568,44 +677,65 @@ export function TelemetryCard({
                       </span>
                     </div>
 
-                    {/* High-priority live operational notices (max 1-2 key items) */}
-                    {(vehicle.meta?.lastDetectedStopName ||
-                      vehicle.meta?.officialNotice ||
-                      vehicle.meta?.anomalyType) && (
-                      <div className="mt-2 flex flex-wrap items-center gap-1.5 text-[12px]">
-                        {vehicle.meta?.anomalyType && (
-                          <span className="inline-flex items-center gap-1 rounded-md bg-rose-50 px-2 py-0.5 font-semibold text-rose-700 ring-1 ring-rose-200">
-                            <span className="h-1.5 w-1.5 rounded-full bg-rose-600" />
-                            {vehicle.meta.anomalyType}
-                          </span>
-                        )}
-                        {vehicle.meta?.lastDetectedStopName && !isCompletedTrip && (
-                          <span
-                            className="inline-flex items-center gap-1 rounded-md bg-neutral-100/90 px-2 py-0.5 font-medium text-neutral-700"
-                            title={
-                              vehicle.meta.lastDetectedTimeMs
-                                ? `Rilevato alle ${formatClockTime(vehicle.meta.lastDetectedTimeMs)}`
-                                : undefined
-                            }
-                          >
-                            <span className="font-normal text-neutral-400">Boa/Passaggio:</span>
-                            <span className="font-semibold text-neutral-800">
-                              {vehicle.meta.lastDetectedStopName}
+                    {/* Clean 1-line status/location metadata row */}
+                    {(() => {
+                      const anomalyType = route.anomalyType ?? vehicle.meta?.anomalyType;
+                      const rawOfficialNotice = route.officialNotice ?? vehicle.meta?.officialNotice;
+                      const isRedundantDelayNotice = Boolean(
+                        rawOfficialNotice &&
+                          /^(?:in orario|ritardo|anticipo|in ritardo|in anticipo)\b/i.test(
+                            rawOfficialNotice.trim(),
+                          ),
+                      );
+                      const officialNotice = isRedundantDelayNotice ? undefined : rawOfficialNotice;
+                      const lastDetectedStopName =
+                        route.lastDetectedStopName ?? vehicle.meta?.lastDetectedStopName;
+                      const lastDetectedTimeMs =
+                        route.lastDetectedTimeMs ?? vehicle.meta?.lastDetectedTimeMs;
+                      const hasMetaLine = Boolean(
+                        anomalyType ||
+                          (lastDetectedStopName && !isCompletedTrip) ||
+                          (officialNotice && !anomalyType),
+                      );
+                      if (!hasMetaLine) return null;
+
+                      return (
+                        <div className="mt-2 flex flex-wrap items-center gap-x-2 gap-y-1 text-[11.5px] leading-tight">
+                          {anomalyType && (
+                            <span className="inline-flex items-center gap-1 font-semibold text-[#B91C1C]">
+                              <span className="h-1.5 w-1.5 rounded-full bg-[#DC2626]" />
+                              {anomalyType}
                             </span>
-                            {vehicle.meta.lastDetectedTimeMs && (
-                              <span className="text-[11px] text-neutral-500 tnum">
-                                ({formatClockTime(vehicle.meta.lastDetectedTimeMs)})
+                          )}
+                          {anomalyType && lastDetectedStopName && !isCompletedTrip && (
+                            <span className="text-neutral-300">·</span>
+                          )}
+                          {lastDetectedStopName && !isCompletedTrip && (
+                            <span
+                              className="inline-flex items-center gap-1 text-[#636366]"
+                              title={
+                                lastDetectedTimeMs
+                                  ? `Rilevato alle ${formatClockTime(lastDetectedTimeMs)}`
+                                  : undefined
+                              }
+                            >
+                              <span>Ultima boa:</span>
+                              <span className="font-semibold text-[#1D1D1F]">
+                                {lastDetectedStopName}
                               </span>
-                            )}
-                          </span>
-                        )}
-                        {vehicle.meta?.officialNotice && !vehicle.meta?.anomalyType && (
-                          <span className="inline-flex items-center gap-1 rounded-md bg-amber-50 px-2 py-0.5 text-[11.5px] font-medium text-amber-800 ring-1 ring-amber-200/80">
-                            {vehicle.meta.officialNotice}
-                          </span>
-                        )}
-                      </div>
-                    )}
+                              {lastDetectedTimeMs && (
+                                <span className="tnum text-[#8E8E93]">
+                                  ({formatClockTime(lastDetectedTimeMs)})
+                                </span>
+                              )}
+                            </span>
+                          )}
+                          {officialNotice && !anomalyType && (
+                            <span className="font-medium text-amber-800">{officialNotice}</span>
+                          )}
+                        </div>
+                      );
+                    })()}
                   </div>
                 )}
 
@@ -654,12 +784,14 @@ export function TelemetryCard({
                         >
                           {visiblePreviousStops.map((stop, idx) => (
                             <li key={`prev-${stop.id}-${idx}`} className="pl-3.5 relative">
-                              <StopLeftClock
-                                stop={stop}
-                                mode="passed"
-                                isCancelled={route.isCancelled}
-                                routeDelaySec={route.delaySec}
-                              />
+                              <div className="opacity-65">
+                                <StopLeftClock
+                                  stop={stop}
+                                  mode="passed"
+                                  isCancelled={route.isCancelled}
+                                  routeDelaySec={route.delaySec}
+                                />
+                              </div>
                               <span
                                 className="absolute -left-[6px] top-1/2 -translate-y-1/2 h-2.5 w-2.5 rounded-full border-2 bg-white"
                                 style={{ borderColor: `${roadmapColor.hex}75` }}
@@ -667,7 +799,7 @@ export function TelemetryCard({
                               <button
                                 type="button"
                                 onClick={() => handleStopClick(stop)}
-                                className="flex w-full items-center justify-between gap-2.5 rounded-xl px-2.5 py-1.5 text-left opacity-75 transition hover:bg-white/70 hover:opacity-100 cursor-pointer"
+                                className="flex w-full items-center justify-between gap-2.5 rounded-xl px-2.5 py-1.5 text-left opacity-55 transition hover:bg-white/70 hover:opacity-95 cursor-pointer"
                                 title="Clicca per vedere tutti i mezzi e le rotte"
                               >
                                 <span className="truncate text-[13px] font-medium leading-snug text-[#636366]">
@@ -694,44 +826,42 @@ export function TelemetryCard({
                         </ol>
                       )}
 
-                      {/* Unified Position or Trip Completion Row */}
+                      {/* Live Vehicle SVG Marker directly on the vertical roadmap rail */}
                       <div
-                        className="relative border-l-[3px] pl-3.5 py-1.5"
+                        className="relative border-l-[3px] py-1.5"
                         style={{
                           borderColor: isCompletedTrip ? '#9CA3AF' : roadmapColor.hex,
                         }}
                       >
-                        <span
-                          className={`absolute -left-[7.5px] top-1/2 -translate-y-1/2 h-3.5 w-3.5 rounded-full border-2 border-white shadow-xs ${
-                            isCompletedTrip ? '' : 'animate-pulse'
-                          }`}
-                          style={{
-                            backgroundColor: isCompletedTrip ? '#6B7280' : roadmapColor.hex,
-                          }}
-                        />
-                        <div
-                          className="flex items-center justify-between gap-2 rounded-xl px-3 py-1.5 text-[12px] font-semibold shadow-xs"
-                          style={
-                            isCompletedTrip
-                              ? { backgroundColor: '#F3F4F6', color: '#1F2937' }
-                              : {
-                                  backgroundColor: roadmapColor.hex,
-                                  color: roadmapColor.fgHex,
-                                }
-                          }
-                        >
-                          <span className="truncate">
-                            {route.isCancelled
-                              ? 'Corsa annullata / soppressa'
-                              : isCompletedTrip
-                                ? 'Corsa conclusa · Arrivato al capolinea'
-                                : tripStatus === 'passed_stop'
-                                  ? vehicle.meta?.lastDetectedStopName
-                                    ? `Ultimo rilevamento: ${vehicle.meta.lastDetectedStopName}`
-                                    : 'Corsa in viaggio (dato da orario)'
-                                  : 'Posizione attuale'}
-                          </span>
-                        </div>
+                        {route.isCancelled ? (
+                          <>
+                            <span className="absolute -left-[7.5px] top-1/2 -translate-y-1/2 h-3.5 w-3.5 rounded-full border-2 border-white bg-[#DC2626] shadow-xs" />
+                            <div className="ml-4 inline-flex items-center rounded-full bg-red-50 px-2.5 py-1 text-[11.5px] font-semibold text-[#B91C1C]">
+                              Corsa annullata
+                            </div>
+                          </>
+                        ) : isCompletedTrip ? (
+                          <>
+                            <span className="absolute -left-[7.5px] top-1/2 -translate-y-1/2 h-3.5 w-3.5 rounded-full border-2 border-white bg-[#6B7280] shadow-xs" />
+                            <div className="ml-4 inline-flex items-center rounded-full bg-black/[0.06] px-2.5 py-1 text-[11.5px] font-semibold text-[#3A3A3C]">
+                              Arrivato al capolinea
+                            </div>
+                          </>
+                        ) : (
+                          <div className="relative min-h-[28px] py-1">
+                            <span
+                              className="absolute -left-[15.5px] top-1/2 -translate-y-1/2 flex h-7 w-7 items-center justify-center rounded-full border-2 border-[#1D1D1F] bg-white text-[#1D1D1F] shadow-sm"
+                              title="Posizione attuale del mezzo"
+                              aria-label="Posizione attuale del mezzo"
+                            >
+                              <VehicleGlyph
+                                type={vehicle.type}
+                                isHelicopter={vehicle.meta?.isHelicopter}
+                                className="h-3.5 w-3.5"
+                              />
+                            </span>
+                          </div>
+                        )}
                       </div>
 
                       {/* Upcoming segment with thick vivid vertical bar */}
@@ -760,9 +890,7 @@ export function TelemetryCard({
                               <button
                                 type="button"
                                 onClick={() => handleStopClick(stop)}
-                                className={`flex w-full items-center justify-between gap-2.5 rounded-xl px-2.5 py-2 text-left transition hover:bg-white/75 cursor-pointer ${
-                                  idx === 0 ? 'bg-white/80 shadow-2xs ring-1 ring-black/[0.07]' : ''
-                                }`}
+                                className="flex w-full items-center justify-between gap-2.5 rounded-xl px-2.5 py-1.5 text-left transition hover:bg-white/75 cursor-pointer"
                                 title="Clicca per vedere tutti i mezzi e le rotte"
                               >
                                 <span
@@ -1098,45 +1226,167 @@ export function TelemetryCard({
             )}
           </div>
         )}
-      </div>
+        </div>
 
-      {/* Pinned Bottom Action Bar */}
-      <div className="shrink-0 border-t border-black/[0.07] px-4 py-2.5 sm:px-5 sm:py-3 flex items-center gap-2">
-        {canFitRoute && (
-          <button
-            type="button"
-            onClick={onFitRoute}
-            className="flex min-h-[40px] flex-1 items-center justify-center gap-1.5 rounded-full border border-black/[0.09] bg-white/75 px-3.5 py-2 text-[13px] font-medium text-[#1D1D1F] transition hover:bg-white active:scale-[0.98] cursor-pointer md:min-h-[36px] md:text-xs"
-          >
-            <Maximize2 className="h-3.5 w-3.5 text-[#636366]" />
-            Inquadra linea
-          </button>
+        {/* Floating Liquid Glass Info & Infomobility Popover anchored above bottom toolbar */}
+        {infoPopoverOpen && (unifiedNotices.length > 0 || viaggiatrenoUrl) && (
+          <div className="pointer-events-auto absolute inset-x-3 bottom-[64px] z-30 max-h-[min(380px,calc(100%-78px))] overflow-y-auto rounded-2xl border border-black/[0.08] bg-white/95 backdrop-blur-2xl p-3.5 text-[12px] text-[#1D1D1F] shadow-[0_12px_36px_rgba(15,23,42,0.16)] space-y-2.5">
+            <div className="flex items-center justify-between gap-2">
+              <span className="inline-flex items-center gap-1.5 text-[11px] font-bold uppercase tracking-wide text-[#1D1D1F]">
+                <Bell className="h-3.5 w-3.5 text-[#B91C1C]" />
+                Infomobilità e avvisi
+                {unifiedNotices.length > 0 && (
+                  <span className="rounded-full bg-rose-100 px-1.5 py-0.5 text-[10px] font-bold text-[#B91C1C] tnum">
+                    {unifiedNotices.length}
+                  </span>
+                )}
+              </span>
+              <button
+                type="button"
+                onClick={() => setInfoPopoverOpen(false)}
+                aria-label="Chiudi avvisi"
+                className="flex h-6 w-6 items-center justify-center rounded-full bg-black/[0.06] text-[#636366] hover:bg-black/[0.12] cursor-pointer"
+              >
+                <X className="h-3.5 w-3.5" />
+              </button>
+            </div>
+
+            {unifiedNotices.length > 0 && (
+              <div className="space-y-1.5">
+                {unifiedNotices.map((n, idx) => (
+                  <div
+                    key={`${n.source}-${n.timestampMs ?? idx}-${idx}`}
+                    className={`rounded-xl px-2.5 py-2 leading-snug ring-1 ${
+                      n.priority === 'high'
+                        ? 'bg-rose-50/75 ring-rose-200/70'
+                        : 'bg-black/[0.03] ring-black/[0.05]'
+                    }`}
+                  >
+                    <div className="mb-0.5 flex items-center justify-between gap-2 text-[10.5px] font-semibold">
+                      <span
+                        className={
+                          n.priority === 'high' ? 'text-[#B91C1C]' : 'text-[#636366]'
+                        }
+                      >
+                        {n.source}
+                      </span>
+                      {n.timestampMs && (
+                        <span className="text-[#8E8E93] tnum">
+                          {new Date(n.timestampMs).toLocaleTimeString('it-IT', {
+                            hour: '2-digit',
+                            minute: '2-digit',
+                          })}
+                        </span>
+                      )}
+                    </div>
+                    {n.title && n.title !== n.text && (
+                      <div className="font-semibold text-[#1D1D1F]">{n.title}</div>
+                    )}
+                    <p className="text-[#3A3A3C]">{n.text}</p>
+                    {n.url && (
+                      <a
+                        href={n.url}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="mt-1 inline-flex items-center gap-1 text-[11px] font-semibold text-[#007AFF] hover:underline"
+                      >
+                        Dettagli <ExternalLink className="h-3 w-3" />
+                      </a>
+                    )}
+                  </div>
+                ))}
+              </div>
+            )}
+
+            {viaggiatrenoUrl && (
+              <a
+                href={viaggiatrenoUrl}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="flex w-full items-center justify-between gap-2 rounded-xl border border-black/[0.08] bg-black/[0.03] px-3 py-2 text-[12px] font-semibold text-[#1D1D1F] transition hover:bg-black/[0.06]"
+              >
+                <span>Apri scheda ufficiale su ViaggiaTreno</span>
+                <ExternalLink className="h-3.5 w-3.5 text-[#B91C1C]" />
+              </a>
+            )}
+          </div>
         )}
 
-        <div className="ml-auto flex shrink-0 items-center gap-1.5">
-          <button
-            type="button"
-            onClick={onToggleFollow}
-            aria-pressed={followSelected}
-            aria-label={followSelected ? 'Smetti di seguire mezzo' : 'Segui mezzo'}
-            title={followSelected ? 'Seguendo mezzo (clicca per disattivare)' : 'Segui mezzo'}
-            className={`inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-full border transition active:scale-[0.97] cursor-pointer ${
-              followSelected
-                ? 'border-[#007AFF] bg-[#007AFF] text-white shadow-xs'
-                : 'border-black/[0.08] bg-white/90 text-neutral-700 shadow-2xs hover:bg-white hover:text-neutral-900'
-            }`}
-          >
-            <Crosshair className="h-3.5 w-3.5" />
-          </button>
-
-          <CardActionBar
-            className="mt-0"
-            isFavorite={isFavorite}
-            onToggleFavorite={onToggleFavorite}
-            onShare={onShare}
-            coords={{ lat: vehicle.lat, lon: vehicle.lon }}
-          />
-        </div>
+        {/* Apple iOS 26 Floating Liquid Glass Action Bar */}
+        <FloatingGlassToolbar
+          compact={compactActions}
+          leading={
+            canFitRoute ? (
+              <button
+                type="button"
+                onClick={onFitRoute}
+                title="Inquadra linea"
+                aria-label="Inquadra linea"
+                className="liquid-glass-floating inline-flex h-11 items-center gap-2 rounded-full px-3.5 text-[13px] font-semibold text-[#1D1D1F] transition hover:bg-white active:scale-95 cursor-pointer md:h-10 md:text-[12.5px]"
+              >
+                <Maximize2 className="h-4 w-4 shrink-0 text-[#007AFF]" />
+                <span
+                  className={`overflow-hidden whitespace-nowrap transition-[max-width,opacity] duration-200 ease-[cubic-bezier(0.22,1,0.36,1)] ${
+                    compactActions ? 'max-w-0 opacity-0 -ml-1.5' : 'max-w-[120px] opacity-100'
+                  }`}
+                >
+                  Inquadra
+                </span>
+              </button>
+            ) : undefined
+          }
+          trailing={
+            <>
+              {(unifiedNotices.length > 0 || viaggiatrenoUrl) &&
+                (unifiedNotices.length === 0 && viaggiatrenoUrl ? (
+                  <a
+                    href={viaggiatrenoUrl}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    title="Apri info treno su ViaggiaTreno"
+                    aria-label="Apri info treno su ViaggiaTreno"
+                    className={`flex h-9 w-9 shrink-0 items-center justify-center rounded-full transition active:scale-95 cursor-pointer ${
+                      route?.isCancelled || route?.anomalyType || vehicle.meta?.anomalyType
+                        ? 'text-[#B91C1C] hover:bg-rose-500/12'
+                        : 'text-[#15803D] hover:bg-emerald-500/12'
+                    }`}
+                  >
+                    <Info className="h-4 w-4" />
+                  </a>
+                ) : (
+                  <button
+                    type="button"
+                    onClick={() => setInfoPopoverOpen((o) => !o)}
+                    aria-expanded={infoPopoverOpen}
+                    title={`Avvisi e infomobilità (${unifiedNotices.length})`}
+                    aria-label={`Avvisi e infomobilità (${unifiedNotices.length})`}
+                    className={`relative flex h-9 w-9 shrink-0 items-center justify-center rounded-full transition active:scale-95 cursor-pointer ${
+                      infoPopoverOpen
+                        ? 'bg-[#B91C1C] text-white shadow-xs'
+                        : 'text-[#B91C1C] hover:bg-rose-500/12'
+                    }`}
+                  >
+                    <Info className="h-4 w-4" />
+                    {unifiedNotices.length > 0 && (
+                      <span
+                        className={`absolute -right-0.5 -top-0.5 flex h-4 min-w-[16px] items-center justify-center rounded-full px-1 text-[10px] font-bold leading-none tnum shadow-xs ${
+                          infoPopoverOpen
+                            ? 'bg-white text-[#B91C1C]'
+                            : 'bg-[#DC2626] text-white'
+                        }`}
+                      >
+                        {unifiedNotices.length > 9 ? '9+' : unifiedNotices.length}
+                      </span>
+                    )}
+                  </button>
+                ))}
+              <FloatingUtilityButtons
+                onShare={onShare}
+                coords={{ lat: vehicle.lat, lon: vehicle.lon }}
+              />
+            </>
+          }
+        />
       </div>
     </ResponsiveSheet>
   );

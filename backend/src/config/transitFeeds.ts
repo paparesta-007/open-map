@@ -51,6 +51,7 @@ export interface FeedDefinitionJson {
   headers?: Record<string, string>;
   defaultType: VehicleType;
   coverageBbox?: BoundingBox;
+  agencyByRoutePrefix?: Record<string, string>;
   classification?: FeedClassificationJson;
   schedule?: FeedScheduleJson;
   tflLines?: string[];
@@ -70,6 +71,7 @@ export interface TransitFeedConfig {
   headers?: Record<string, string>;
   defaultType: VehicleType;
   coverageBbox?: BoundingBox;
+  agencyByRoutePrefix?: Record<string, string>;
   schedule?: FeedScheduleJson;
   tflLines?: string[];
   classification?: FeedClassificationJson;
@@ -89,7 +91,7 @@ const BUSONE_HEADERS: Record<string, string> = {
   'X-BusOne-Use': 'non-commercial',
 };
 
-function mapGtfsRouteTypeToVehicleType(gtfsRouteType?: number): VehicleType | undefined {
+export function mapGtfsRouteTypeToVehicleType(gtfsRouteType?: number): VehicleType | undefined {
   if (typeof gtfsRouteType !== 'number' || !Number.isFinite(gtfsRouteType)) return undefined;
   if (gtfsRouteType === 1 || (gtfsRouteType >= 400 && gtfsRouteType < 500)) return 'metro';
   if (gtfsRouteType === 0 || (gtfsRouteType >= 900 && gtfsRouteType < 1000)) return 'tram';
@@ -216,10 +218,12 @@ function resolveFeedsDirectory(): string | null {
   return null;
 }
 
-export function loadAllFeedDefinitions(): FeedDefinitionJson[] {
+export function loadAllFeedDefinitions(options?: { includeDisabled?: boolean }): FeedDefinitionJson[] {
   const dir = resolveFeedsDirectory();
   if (!dir) return [];
 
+  const includeDisabled =
+    options?.includeDisabled ?? process.env.GTFS_ENABLE_ALL_FEEDS === 'true';
   const files = fs
     .readdirSync(dir)
     .filter((f) => f.endsWith('.json'))
@@ -230,7 +234,8 @@ export function loadAllFeedDefinitions(): FeedDefinitionJson[] {
     try {
       const raw = fs.readFileSync(path.join(dir, file), 'utf8');
       const parsed = JSON.parse(raw) as FeedDefinitionJson;
-      if (!parsed.id || parsed.enabled === false) continue;
+      if (!parsed.id) continue;
+      if (!includeDisabled && parsed.enabled === false) continue;
       defs.push(parsed);
     } catch (err) {
       const msg = err instanceof Error ? err.message : String(err);
@@ -263,6 +268,7 @@ function toTransitFeedConfig(def: FeedDefinitionJson): TransitFeedConfig {
     headers,
     defaultType: def.defaultType,
     coverageBbox: def.coverageBbox,
+    agencyByRoutePrefix: def.agencyByRoutePrefix,
     schedule: def.schedule,
     tflLines: def.tflLines,
     classification: def.classification,
@@ -286,6 +292,32 @@ export const SCHEDULE_TRANSIT_FEEDS: TransitFeedConfig[] = ALL_FEED_DEFINITIONS
 export const TFL_FEED_CONFIGS: TransitFeedConfig[] = ALL_FEED_DEFINITIONS
   .filter((d) => d.providerType === 'tfl-tube')
   .map(toTransitFeedConfig);
+
+/**
+ * Resolves the real sub-operator name for consortium feeds (e.g. Consorzio GrandaBus)
+ * where GTFS route_id/trip_id carries an `<agency_id>:` prefix.
+ */
+export function resolveFeedOperator(
+  feed: Pick<TransitFeedConfig, 'operator' | 'agencyByRoutePrefix'>,
+  rawRouteId?: string,
+  tripId?: string,
+): string {
+  const map = feed.agencyByRoutePrefix;
+  if (!map) return feed.operator;
+  const route = rawRouteId?.trim() || '';
+  const trip = tripId?.trim() || '';
+  if (route) {
+    for (const [prefix, name] of Object.entries(map)) {
+      if (route.startsWith(prefix)) return name;
+    }
+  }
+  if (trip) {
+    for (const [prefix, name] of Object.entries(map)) {
+      if (trip.startsWith(prefix)) return name;
+    }
+  }
+  return feed.operator;
+}
 
 /** Coverage bounding boxes built declaratively from JSON definitions */
 export const FEED_COVERAGE_BOXES: Array<{ feedId: string; bbox: BoundingBox }> = ALL_FEED_DEFINITIONS

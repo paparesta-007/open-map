@@ -1,0 +1,179 @@
+name: Build Android APK & Release
+
+on:
+  push:
+    tags:
+      - 'v*.*.*'
+  workflow_dispatch:
+    inputs:
+      version:
+        description: 'Versione APK senza prefisso v (es. 1.0.1)'
+        required: false
+        type: string
+        default: '1.0.0'
+      architectures:
+        description: 'Architetture Android'
+        required: false
+        type: choice
+        default: 'arm64-v8a'
+        options:
+          - 'arm64-v8a'
+          - 'armeabi-v7a,arm64-v8a'
+          - 'armeabi-v7a,arm64-v8a,x86_64'
+
+permissions:
+  contents: write
+
+concurrency:
+  group: android-release-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build-apk:
+    name: Build APK & Publish Release
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Resolve version & tag
+        id: meta
+        shell: bash
+        run: |
+          if [[ "${{ github.event_name }}" == "push" && "${{ github.ref_type }}" == "tag" ]]; then
+            TAG="${{ github.ref_name }}"
+            VERSION="${TAG#v}"
+            IS_TAG="true"
+          else
+            RAW="${{ github.event.inputs.version || '1.0.0' }}"
+            VERSION="${RAW#v}"
+            TAG="v${VERSION}"
+            IS_TAG="false"
+          fi
+          ARCHS="${{ github.event.inputs.architectures || 'arm64-v8a' }}"
+          VERSION_CODE="${{ github.run_number }}"
+          echo "tag=${TAG}" >> "$GITHUB_OUTPUT"
+          echo "version=${VERSION}" >> "$GITHUB_OUTPUT"
+          echo "version_code=${VERSION_CODE}" >> "$GITHUB_OUTPUT"
+          echo "archs=${ARCHS}" >> "$GITHUB_OUTPUT"
+          echo "is_tag=${IS_TAG}" >> "$GITHUB_OUTPUT"
+          echo "apk_name=LiveTracking-${TAG}.apk" >> "$GITHUB_OUTPUT"
+          echo "Resolved: TAG=${TAG}, VERSION=${VERSION}, CODE=${VERSION_CODE}, ARCHS=${ARCHS}"
+
+      - name: Setup Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+          cache-dependency-path: mobile/package-lock.json
+
+      - name: Setup Java 17 (Temurin)
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Setup Android SDK
+        uses: android-actions/setup-android@v4
+
+      - name: Install mobile dependencies
+        working-directory: mobile
+        run: npm ci
+
+      - name: Update version in app.json
+        working-directory: mobile
+        env:
+          APP_VERSION: ${{ steps.meta.outputs.version }}
+          VERSION_CODE: ${{ steps.meta.outputs.version_code }}
+        run: |
+          node -e "
+            const fs = require('fs');
+            const p = 'app.json';
+            const data = JSON.parse(fs.readFileSync(p, 'utf8'));
+            data.expo.version = process.env.APP_VERSION;
+            data.expo.android = data.expo.android || {};
+            data.expo.android.versionCode = Number(process.env.VERSION_CODE);
+            fs.writeFileSync(p, JSON.stringify(data, null, 2) + '\n');
+            console.log('Updated app.json:', data.expo.version, 'versionCode:', data.expo.android.versionCode);
+          "
+
+      - name: Expo Prebuild (Android)
+        working-directory: mobile
+        env:
+          CI: '1'
+        run: npx expo prebuild --platform android --no-install --clean
+
+      - name: Configure optional release keystore
+        working-directory: mobile/android
+        env:
+          KEYSTORE_B64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          KEYSTORE_PASS: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          KEY_PASS: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: |
+          if [[ -n "$KEYSTORE_B64" && -n "$KEYSTORE_PASS" && -n "$KEY_ALIAS" && -n "$KEY_PASS" ]]; then
+            echo "Using custom release keystore from GitHub Secrets"
+            echo "$KEYSTORE_B64" | base64 --decode > app/release.keystore
+            cat <<EOF >> gradle.properties
+          MYAPP_UPLOAD_STORE_FILE=release.keystore
+          MYAPP_UPLOAD_STORE_PASSWORD=${KEYSTORE_PASS}
+          MYAPP_UPLOAD_KEY_ALIAS=${KEY_ALIAS}
+          MYAPP_UPLOAD_KEY_PASSWORD=${KEY_PASS}
+          EOF
+            node -e "
+              const fs = require('fs');
+              const p = 'app/build.gradle';
+              let s = fs.readFileSync(p, 'utf8');
+              s = s.replace(
+                /signingConfigs\s*\{/,
+                \`signingConfigs {\n        release {\n            storeFile file(MYAPP_UPLOAD_STORE_FILE)\n            storePassword MYAPP_UPLOAD_STORE_PASSWORD\n            keyAlias MYAPP_UPLOAD_KEY_ALIAS\n            keyPassword MYAPP_UPLOAD_KEY_PASSWORD\n        }\`
+              );
+              s = s.replace(
+                /(buildTypes\s*\{[\s\S]*?release\s*\{[\s\S]*?)signingConfig\s+signingConfigs\.debug/,
+                '\$1signingConfig signingConfigs.release'
+              );
+              fs.writeFileSync(p, s);
+            "
+          else
+            echo "No custom keystore secrets configured — using default debug.keystore"
+          fi
+
+      - name: Setup Gradle & cache
+        uses: gradle/actions/setup-gradle@v4
+
+      - name: Build release APK
+        working-directory: mobile/android
+        env:
+          ARCHS: ${{ steps.meta.outputs.archs }}
+        run: |
+          chmod +x gradlew
+          ./gradlew assembleRelease \
+            -PreactNativeArchitectures="${ARCHS}" \
+            --no-daemon
+
+      - name: Rename APK
+        working-directory: mobile/android/app/build/outputs/apk/release
+        run: |
+          cp app-release.apk "${{ steps.meta.outputs.apk_name }}"
+          ls -lh "${{ steps.meta.outputs.apk_name }}"
+
+      - name: Upload APK artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: ${{ steps.meta.outputs.apk_name }}
+          path: mobile/android/app/build/outputs/apk/release/${{ steps.meta.outputs.apk_name }}
+          retention-days: 14
+
+      - name: Publish GitHub Release
+        if: steps.meta.outputs.is_tag == 'true'
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ steps.meta.outputs.tag }}
+          name: LiveTracking ${{ steps.meta.outputs.tag }}
+          generate_release_notes: true
+          draft: false
+          prerelease: false
+          files: |
+            mobile/android/app/build/outputs/apk/release/${{ steps.meta.outputs.apk_name }}

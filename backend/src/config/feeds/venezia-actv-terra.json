@@ -1,6 +1,6 @@
 {
   "id": "venezia-actv-terra",
-  "enabled": true,
+  "enabled": false,
   "operator": "ACTV Venezia",
   "city": "Venezia / Mestre",
   "country": "IT",

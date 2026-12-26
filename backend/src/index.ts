@@ -1,14 +1,9 @@
-import path from 'node:path';
-import { fileURLToPath } from 'node:url';
-import dotenv from 'dotenv';
+import './loadEnv.js';
 import { createServerApp } from './app.js';
 import { FlightWorker } from './workers/flightWorker.js';
 import { ScheduleWorker } from './workers/scheduleWorker.js';
 import { ShipWorker } from './workers/shipWorker.js';
 import { TransitWorker } from './workers/transitWorker.js';
-
-const __dirname = path.dirname(fileURLToPath(import.meta.url));
-dotenv.config({ path: path.resolve(__dirname, '../.env') });
 
 const PORT = Number(process.env.PORT || 4000);
 const VEHICLE_TTL_MS = Number(process.env.VEHICLE_TTL_MS || 120_000);
@@ -40,10 +35,28 @@ async function bootstrap(): Promise<void> {
       shipWorker.triggerViewportFetch(lat, lon);
     }
   });
+  gateway.setViewportBBoxListener((bbox) => {
+    routeService.warmFeedsForBBox(bbox);
+  });
 
   const transitWorker = new TransitWorker(store);
   transitWorker.setActiveViewportsProvider(() => gateway.getActiveViewports());
   routeService.registerFeeds(transitWorker.getFeeds());
+  const routeShortNameCache = new Map<string, Map<string, string>>();
+  transitWorker.setRouteShortNameProvider((feedId, rawRouteId) => {
+    let map = routeShortNameCache.get(feedId);
+    if (!map) {
+      const sqlRoutes = routeService.getSqliteStore().getFeedRoutes(feedId);
+      if (!sqlRoutes || sqlRoutes.size === 0) return undefined;
+      map = new Map<string, string>();
+      for (const [rId, rMeta] of sqlRoutes) {
+        const sn = (rMeta.shortName || '').trim();
+        if (sn) map.set(rId, sn);
+      }
+      routeShortNameCache.set(feedId, map);
+    }
+    return map.get(rawRouteId);
+  });
   const scheduleWorker = new ScheduleWorker(store, routeService);
 
   await fastify.listen({ port: PORT, host: '0.0.0.0' });
@@ -53,11 +66,15 @@ async function bootstrap(): Promise<void> {
   flightWorker.start();
   shipWorker.start();
   transitWorker.start();
-  scheduleWorker.start();
-  fuelPriceService.start();
+  if (process.env.ENABLE_SCHEDULE_WORKER !== 'false') {
+    scheduleWorker.start();
+  }
+  if (process.env.LAZY_FUEL_SERVICE !== 'true') {
+    fuelPriceService.start();
+  }
   parkingService.start();
   routeService.startBackgroundCacheRefresh();
-  void routeService.prewarmFeeds();
+  void routeService.prewarmFeeds(undefined, 1);
 
   const shutdown = async () => {
     flightWorker.stop();

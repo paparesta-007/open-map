@@ -1,8 +1,12 @@
-import { useState } from 'react';
-import { Clock, ExternalLink, MapPin, RefreshCw, SquareParking, X } from 'lucide-react';
+import { useRef, useState } from 'react';
+import { Clock, ExternalLink, MapPin, Navigation, RefreshCw, SquareParking, X } from 'lucide-react';
 import { API_HTTP_BASE } from '../hooks/useStopArrivals';
 import type { ParkingRecord } from '../types';
-import { CardActionBar } from './CardActionBar';
+import {
+  FloatingGlassToolbar,
+  FloatingUtilityButtons,
+  useScrollCompact,
+} from './FloatingGlassToolbar';
 import { ResponsiveSheet } from './ResponsiveSheet';
 
 interface ParkingCardProps {
@@ -41,6 +45,8 @@ export function ParkingCard({
   onClose,
 }: ParkingCardProps) {
   const [refreshing, setRefreshing] = useState(false);
+  const scrollRef = useRef<HTMLDivElement | null>(null);
+  const compactActions = useScrollCompact(scrollRef);
 
   const handleRefresh = async () => {
     setRefreshing(true);
@@ -85,7 +91,10 @@ export function ParkingCard({
   return (
     <ResponsiveSheet onClose={onClose} initialSnap="half" fitContent ariaLabel="Dettagli parcheggio">
       {/* Header */}
-      <div className="border-b border-black/[0.06] px-5 py-4">
+      <div
+        data-sheet-header
+        className="border-b border-black/[0.06] px-3.5 py-2.5 sm:px-5 sm:py-4 cursor-grab active:cursor-grabbing md:cursor-default"
+      >
         <div className="flex items-start justify-between gap-3">
           <div className="min-w-0">
             <div className="flex flex-wrap items-center gap-1.5">
@@ -104,14 +113,6 @@ export function ParkingCard({
                 {[parking.city, parking.address].filter(Boolean).join(' · ')}
               </span>
             </p>
-            <CardActionBar
-              isFavorite={isFavorite}
-              onToggleFavorite={onToggleFavorite}
-              onPlanFrom={onPlanFrom}
-              onPlanTo={onPlanTo}
-              onShare={onShare}
-              coords={{ lat: parking.lat, lon: parking.lon }}
-            />
           </div>
           <button
             type="button"
@@ -125,7 +126,8 @@ export function ParkingCard({
       </div>
 
       {/* Body */}
-      <div className="flex-1 overflow-y-auto px-5 py-4 space-y-3.5">
+      <div className="relative flex flex-1 min-h-0 flex-col">
+        <div ref={scrollRef} className="flex-1 overflow-y-auto px-4 pt-3.5 pb-20 sm:px-5 space-y-3.5">
         {/* Live spot counters */}
         <div className="rounded-2xl border border-neutral-200/80 bg-neutral-50/80 p-3.5">
           <div className="grid grid-cols-3 gap-2 text-center">
@@ -227,6 +229,37 @@ export function ParkingCard({
             <span>Naviga</span>
           </a>
         </div>
+        </div>
+
+        <FloatingGlassToolbar
+          compact={compactActions}
+          leading={
+            onPlanTo ? (
+              <button
+                type="button"
+                onClick={onPlanTo}
+                className="inline-flex h-11 items-center gap-2 rounded-full bg-[#007AFF] px-4 text-[13.5px] font-semibold text-white shadow-[0_10px_24px_rgba(0,122,255,0.34)] transition hover:bg-[#0066D6] active:scale-95 cursor-pointer md:h-10 md:text-[13px]"
+              >
+                <Navigation className="h-4 w-4 shrink-0" />
+                <span
+                  className={`overflow-hidden whitespace-nowrap transition-[max-width,opacity] duration-200 ease-[cubic-bezier(0.22,1,0.36,1)] ${
+                    compactActions ? 'max-w-0 opacity-0 -ml-1.5' : 'max-w-[90px] opacity-100'
+                  }`}
+                >
+                  Vai
+                </span>
+              </button>
+            ) : undefined
+          }
+          trailing={
+            <FloatingUtilityButtons
+              isFavorite={isFavorite}
+              onToggleFavorite={onToggleFavorite}
+              onShare={onShare}
+              coords={{ lat: parking.lat, lon: parking.lon }}
+            />
+          }
+        />
       </div>
     </ResponsiveSheet>
   );

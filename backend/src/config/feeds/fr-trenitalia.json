@@ -1,6 +1,6 @@
 {
   "id": "fr-trenitalia",
-  "enabled": true,
+  "enabled": false,
   "operator": "Trenitalia France",
   "city": "France · Italy",
   "country": "FR",

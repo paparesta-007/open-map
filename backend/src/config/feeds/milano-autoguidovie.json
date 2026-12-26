@@ -1,6 +1,6 @@
 {
   "id": "milano-autoguidovie",
-  "enabled": true,
+  "enabled": false,
   "operator": "Autoguidovie (Area Milano / Pullman)",
   "city": "Milano / Lombardia",
   "country": "IT",

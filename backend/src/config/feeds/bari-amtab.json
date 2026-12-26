@@ -1,6 +1,6 @@
 {
   "id": "bari-amtab",
-  "enabled": true,
+  "enabled": false,
   "operator": "AMTAB Bari",
   "city": "Bari",
   "country": "IT",

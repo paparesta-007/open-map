@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState, type RefObject } from 'react';
+import { memo, useEffect, useMemo, useRef, useState, type RefObject } from 'react';
 import {
   Activity,
   AlertTriangle,
@@ -179,6 +179,7 @@ interface FilterHUDProps {
   onToggleMapLabels?: () => void;
   onLocateMe?: () => void;
   locatingUser?: boolean;
+  onNavigateHome?: () => void;
 }
 
 const MAP_STYLE_OPTIONS: Array<{ id: MapStyle; label: string }> = [
@@ -220,7 +221,7 @@ const SEARCH_TABS: Array<{ id: SearchTabId; label: string }> = [
   { id: 'more', label: 'Altro' },
 ];
 
-export function FilterHUD({
+function FilterHUDImpl({
   status,
   activeFilters,
   onToggleFilter,
@@ -273,7 +274,7 @@ export function FilterHUD({
   onToggleEverydayLayer,
   onEssentialsSubfilterChange,
   viewportCenter,
-  cameraAltitude = 0,
+  cameraAltitude: _cameraAltitude = 0,
   stats,
   mapStyle,
   hasRightDrawer = false,
@@ -285,6 +286,7 @@ export function FilterHUD({
   onToggleMapLabels,
   onLocateMe,
   locatingUser = false,
+  onNavigateHome,
 }: FilterHUDProps) {
   const [searchResults, setSearchResults] = useState<UnifiedSearchResponse | null>(null);
   const [searchLoading, setSearchLoading] = useState(false);
@@ -591,11 +593,26 @@ export function FilterHUD({
   return (
     <>
       {/* Top-Left Apple Liquid Glass Command Strip */}
-      <div className="pointer-events-none fixed top-[max(0.75rem,env(safe-area-inset-top))] left-3 right-3 z-20 flex flex-col gap-2 md:right-auto md:top-3.5 md:left-4 md:max-w-[calc(100vw-2rem)]">
+      <div
+        className={`pointer-events-none fixed top-[max(0.75rem,env(safe-area-inset-top))] left-3 right-3 ${
+          searchFocused ? 'z-40' : 'z-20'
+        } flex flex-col gap-2 md:right-auto md:top-3.5 md:left-4 md:max-w-[calc(100vw-2rem)]`}
+      >
         <div className="flex flex-wrap items-center gap-1.5 md:flex-nowrap md:gap-2">
+          {onNavigateHome && (
+            <button
+              type="button"
+              onClick={onNavigateHome}
+              title="Torna alla home"
+              aria-label="Torna alla home"
+              className="pointer-events-auto liquid-glass-pill flex h-10 w-10 shrink-0 items-center justify-center rounded-full text-[#636366] transition hover:text-[#1D1D1F] md:h-9 md:w-9 cursor-pointer"
+            >
+              <Home className="h-4 w-4 md:h-3.5 md:w-3.5" />
+            </button>
+          )}
           {/* Search Bar + Floating Dropdown */}
           <div ref={searchBoxContainerRef} className="pointer-events-auto relative flex-1 md:flex-none">
-            <div className="liquid-glass-pill flex h-11 w-full items-center rounded-full transition focus-within:ring-2 focus-within:ring-[#007AFF]/45 md:h-9 md:w-[272px]">
+            <div className="liquid-glass-pill relative z-40 flex h-10 w-full items-center rounded-full transition focus-within:ring-2 focus-within:ring-[#007AFF]/45 md:h-9 md:w-[272px]">
               <Search className="ml-3.5 h-4 w-4 shrink-0 text-[#636366] md:ml-3 md:h-3.5 md:w-3.5" />
               <input
                 ref={inputRef}
@@ -661,8 +678,8 @@ export function FilterHUD({
                     inputRef.current?.blur();
                   }
                 }}
-                placeholder="Cerca posti, fermate, linee..."
-                className="w-full bg-transparent py-2 pr-2 pl-2 text-[16px] text-[#14171C] placeholder-[#9CA3AF] outline-none md:text-xs"
+                placeholder="Cerca fermate, linee..."
+                className="w-full bg-transparent py-2 pr-2 pl-2 text-[15px] text-[#14171C] placeholder-[#8E96A4] outline-none md:text-xs"
               />
               {search ? (
                 <button
@@ -694,9 +711,30 @@ export function FilterHUD({
               )}
             </div>
 
+            {searchFocused && (
+              <div
+                className="fixed inset-0 z-30 bg-black/15 md:hidden"
+                onClick={() => setSearchFocused(false)}
+                aria-hidden="true"
+              />
+            )}
+
             {/* Empty-focus Quick Access Panel */}
             {searchFocused && !search.trim() && (
-              <div className="liquid-glass-sheet absolute top-full left-0 z-30 mt-2 w-[calc(100vw-1.5rem)] max-w-[340px] max-h-[60dvh] overflow-y-auto drawer-scroll rounded-[22px] border p-3.5 shadow-xl md:w-[320px] md:max-h-[58vh]">
+              <div className="liquid-glass-sheet fixed inset-x-3 top-[calc(max(0.75rem,env(safe-area-inset-top))+3.25rem)] z-40 max-h-[68dvh] overflow-y-auto drawer-scroll rounded-[22px] border p-3.5 shadow-2xl md:absolute md:inset-x-auto md:top-full md:left-0 md:mt-2 md:w-[390px] md:max-h-[60vh]">
+                <div className="mb-2.5 flex items-center justify-between md:hidden">
+                  <span className="text-[11px] font-semibold uppercase tracking-wider text-[#636366]">
+                    Accesso rapido
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => setSearchFocused(false)}
+                    aria-label="Chiudi pannello ricerca"
+                    className="flex h-7 w-7 items-center justify-center rounded-full bg-black/[0.06] text-[#636366] hover:bg-black/[0.1] cursor-pointer"
+                  >
+                    <X className="h-3.5 w-3.5" />
+                  </button>
+                </div>
                 {(homePlace || workPlace) && (
                   <div className="mb-3 flex flex-wrap gap-2">
                     {homePlace && (
@@ -814,7 +852,29 @@ export function FilterHUD({
 
             {/* Unified Multi-Category Search Dropdown */}
             {searchFocused && search.trim().length >= 2 && (
-              <div className="liquid-glass-sheet absolute top-full left-0 z-30 mt-2 flex w-[calc(100vw-1.5rem)] max-w-[360px] max-h-[60dvh] flex-col overflow-hidden rounded-[22px] border shadow-xl md:w-[340px] md:max-h-[58vh]">
+              <div className="liquid-glass-sheet fixed inset-x-3 top-[calc(max(0.75rem,env(safe-area-inset-top))+3.25rem)] z-40 flex max-h-[68dvh] flex-col overflow-hidden rounded-[22px] border shadow-2xl md:absolute md:inset-x-auto md:top-full md:left-0 md:mt-2 md:w-[390px] md:max-h-[60vh]">
+                <div className="flex shrink-0 items-center justify-between border-b border-black/[0.06] bg-white/45 px-3.5 py-2 md:hidden">
+                  <span className="text-[11.5px] font-semibold text-[#5C6573] tnum">
+                    {searchLoading && visibleItems.length === 0
+                      ? 'Ricerca in corso…'
+                      : `${visibleItems.length} risultati`}
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => setSearchFocused(false)}
+                    aria-label="Chiudi risultati ricerca"
+                    className="flex h-7 w-7 items-center justify-center rounded-full bg-black/[0.06] text-[#636366] hover:bg-black/[0.1] cursor-pointer"
+                  >
+                    <X className="h-3.5 w-3.5" />
+                  </button>
+                </div>
+
+                {searchLoading && visibleItems.length > 0 && (
+                  <div className="h-0.5 w-full shrink-0 overflow-hidden bg-black/[0.04]">
+                    <div className="h-full w-2/5 animate-pulse rounded-full bg-[#007AFF]/70" />
+                  </div>
+                )}
+
                 <div className="flex shrink-0 items-center gap-1 overflow-x-auto no-scrollbar border-b border-black/[0.06] bg-black/[0.03] px-2.5 py-2">
                   {SEARCH_TABS.map((tab) => {
                     const count = tabCounts[tab.id];
@@ -842,32 +902,46 @@ export function FilterHUD({
 
                 <div className="overflow-y-auto drawer-scroll divide-y divide-black/[0.06]">
                   {searchLoading && visibleItems.length === 0 && (
-                    <div className="px-3 py-4 text-center text-xs text-[#636366]">
-                      Ricerca in corso...
+                    <div className="divide-y divide-black/[0.05]">
+                      {[0, 1, 2].map((sk) => (
+                        <div key={sk} className="flex min-h-[52px] items-center gap-3 px-3.5 py-2.5 animate-pulse">
+                          <div className="h-8 w-8 shrink-0 rounded-xl bg-black/[0.08]" />
+                          <div className="min-w-0 flex-1 space-y-1.5">
+                            <div className="h-3 w-3/5 rounded-full bg-black/[0.09]" />
+                            <div className="h-2.5 w-2/5 rounded-full bg-black/[0.06]" />
+                          </div>
+                          <div className="h-5 w-14 shrink-0 rounded-full bg-black/[0.07]" />
+                        </div>
+                      ))}
                     </div>
                   )}
 
                   {!searchLoading && visibleItems.length === 0 && (
-                    <div className="px-3 py-4 text-center text-xs text-[#636366]">
+                    <div className="px-4 py-6 text-center text-xs text-[#636366]">
                       Nessun risultato per «{search.trim()}».
                     </div>
                   )}
 
                   {visibleItems.map((entry, idx) => {
                     const isHighlighted = idx === activeResultIdx;
-                    const rowCls = `flex w-full items-center justify-between gap-2 px-3.5 py-2.5 text-left transition cursor-pointer ${
-                      isHighlighted ? 'bg-white/75' : 'hover:bg-white/55'
+                    const rowCls = `flex w-full min-h-[48px] items-center justify-between gap-2.5 px-3.5 py-2.5 text-left transition cursor-pointer ${
+                      isHighlighted ? 'bg-white/80' : 'hover:bg-white/60'
                     }`;
 
                     if (entry.kind === 'airport') {
                       const ap = entry.item;
                       return (
                         <button key={entry.key} type="button" onClick={() => triggerItem(entry)} className={rowCls}>
-                          <div className="flex items-center gap-2 min-w-0">
-                            <Plane className="h-3.5 w-3.5 shrink-0 text-[#E11D48]" />
-                            <span className="truncate text-xs font-medium text-[#14171C]">{ap.name}</span>
+                          <div className="flex items-center gap-2.5 min-w-0 flex-1">
+                            <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-xl bg-rose-500/12 text-[#E11D48]">
+                              <Plane className="h-4 w-4" />
+                            </span>
+                            <div className="min-w-0 flex-1">
+                              <div className="truncate text-[13px] font-semibold text-[#14171C]">{ap.name}</div>
+                              <div className="truncate text-[11.5px] text-[#5C6573]">Aeroporto</div>
+                            </div>
                           </div>
-                          <span className="shrink-0 tnum text-[11px] font-medium text-[#5C6573]">
+                          <span className="shrink-0 rounded-full bg-rose-500/10 px-2 py-0.5 tnum text-[11px] font-semibold text-[#E11D48]">
                             {ap.iata}
                           </span>
                         </button>
@@ -895,24 +969,36 @@ export function FilterHUD({
                       });
                       return (
                         <button key={entry.key} type="button" onClick={() => triggerItem(entry)} className={rowCls}>
-                          <div className="flex items-center gap-2 min-w-0">
-                            {metroVis ? (
-                              <MetroLineBadge visual={metroVis} size="xs" />
-                            ) : (
-                              <span
-                                className="inline-flex shrink-0 items-center rounded px-1.5 py-0.5 text-[10px] font-bold border border-black/10"
-                                style={{ backgroundColor: lineColor.hex, color: lineColor.fgHex }}
-                              >
-                                {rt.line}
-                              </span>
-                            )}
-                            <span className="truncate text-xs font-medium text-[#14171C]">
-                              {rt.longName || `${rt.operator} ${rt.line}`}
+                          <div className="flex items-center gap-2.5 min-w-0 flex-1">
+                            <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-xl bg-black/[0.04]">
+                              {metroVis ? (
+                                <MetroLineBadge visual={metroVis} size="xs" />
+                              ) : (
+                                <span
+                                  className="inline-flex min-w-[24px] items-center justify-center rounded-md px-1 py-0.5 text-[10.5px] font-bold border border-black/10"
+                                  style={{ backgroundColor: lineColor.hex, color: lineColor.fgHex }}
+                                >
+                                  {rt.line}
+                                </span>
+                              )}
                             </span>
+                            <div className="min-w-0 flex-1">
+                              <div className="truncate text-[13px] font-semibold text-[#14171C]">
+                                {rt.longName || `${rt.operator} ${rt.line}`}
+                              </div>
+                              <div className="truncate text-[11.5px] text-[#5C6573]">
+                                {[rt.operator, rt.city].filter(Boolean).join(' · ')}
+                              </div>
+                            </div>
                           </div>
-                          <span className="shrink-0 text-[11px] text-[#5C6573]">
-                            {rt.city}
-                            {rt.liveCount > 0 ? ` (${rt.liveCount} live)` : ''}
+                          <span
+                            className={`shrink-0 rounded-full px-2 py-0.5 tnum text-[11px] font-semibold ${
+                              rt.liveCount > 0
+                                ? 'bg-emerald-500/12 text-[#15803D]'
+                                : 'bg-black/[0.06] text-[#5C6573]'
+                            }`}
+                          >
+                            {rt.liveCount > 0 ? `${rt.liveCount} live` : rt.city}
                           </span>
                         </button>
                       );
@@ -932,45 +1018,55 @@ export function FilterHUD({
                           : s.stopName;
                       const modeTag =
                         s.vehicleType === 'train'
-                          ? 'Stazione Treni'
+                          ? 'Stazione'
                           : s.vehicleType === 'metro'
                             ? 'Metro'
                             : s.vehicleType === 'tram'
-                              ? 'Fermata Tram'
-                              : 'Fermata Bus';
+                              ? 'Tram'
+                              : 'Bus';
                       const cityMeta = formatStopCityLabel(s.feedId);
-                      const rightLabel =
-                        s.vehicleType === 'train'
-                          ? modeTag
-                          : (s.twinCount ?? 1) > 1
-                            ? `${cityMeta} · ${s.twinCount} fermate`
-                            : s.stopCode
-                              ? `${cityMeta} #${s.stopCode}`
-                              : cityMeta;
+                      const subtitleParts = [
+                        cityMeta,
+                        (s.twinCount ?? 1) > 1
+                          ? `${s.twinCount} fermate`
+                          : s.stopCode
+                            ? `#${s.stopCode}`
+                            : null,
+                      ].filter(Boolean);
+                      const stopHex = CATEGORY_THEMES[s.vehicleType || 'bus']?.hex || '#EA580C';
                       return (
                         <button key={entry.key} type="button" onClick={() => triggerItem(entry)} className={rowCls}>
-                          <div className="flex items-center gap-2 min-w-0">
+                          <div className="flex items-center gap-2.5 min-w-0 flex-1">
                             {isItalianMetro ? (
-                              <ItalianMetroBadge className="h-4 w-4 shrink-0" />
+                              <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-xl bg-red-500/10">
+                                <ItalianMetroBadge className="h-4.5 w-4.5 shrink-0" />
+                              </span>
                             ) : s.vehicleType ? (
                               <span
-                                className="inline-flex h-5 w-5 shrink-0 items-center justify-center rounded-md"
-                                style={{
-                                  backgroundColor: `${CATEGORY_THEMES[s.vehicleType]?.hex || '#EA580C'}18`,
-                                  color: CATEGORY_THEMES[s.vehicleType]?.hex || '#EA580C',
-                                }}
+                                className="flex h-8 w-8 shrink-0 items-center justify-center rounded-xl"
+                                style={{ backgroundColor: `${stopHex}18`, color: stopHex }}
                               >
-                                <VehicleGlyph type={s.vehicleType} className="h-3.5 w-3.5" />
+                                <VehicleGlyph type={s.vehicleType} className="h-4 w-4" />
                               </span>
                             ) : (
-                              <MapPin className="h-3.5 w-3.5 shrink-0 text-[#EA580C]" />
+                              <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-xl bg-orange-500/12 text-[#EA580C]">
+                                <MapPin className="h-4 w-4" />
+                              </span>
                             )}
-                            <span className="truncate text-xs font-medium text-[#14171C]">
-                              {stopTitle}
-                            </span>
+                            <div className="min-w-0 flex-1">
+                              <div className="truncate text-[13px] font-semibold text-[#14171C]">
+                                {stopTitle}
+                              </div>
+                              <div className="truncate text-[11.5px] text-[#5C6573]">
+                                {subtitleParts.join(' · ') || 'Fermata'}
+                              </div>
+                            </div>
                           </div>
-                          <span className="shrink-0 text-[11px] text-[#5C6573]">
-                            {rightLabel}
+                          <span
+                            className="shrink-0 rounded-full px-2 py-0.5 text-[11px] font-semibold"
+                            style={{ backgroundColor: `${stopHex}14`, color: stopHex }}
+                          >
+                            {modeTag}
                           </span>
                         </button>
                       );
@@ -980,26 +1076,28 @@ export function FilterHUD({
                       const pl = entry.item;
                       const kindText =
                         pl.kind === 'address'
-                          ? 'Via / Indirizzo'
+                          ? 'Indirizzo'
                           : pl.kind === 'coordinate'
                             ? 'Coordinate'
                             : pl.kind === 'city'
                               ? 'Città'
                               : pl.kind === 'poi'
-                                ? 'Negozio / Luogo'
+                                ? 'Luogo'
                                 : 'Posizione';
                       return (
                         <button key={entry.key} type="button" onClick={() => triggerItem(entry)} className={rowCls}>
-                          <div className="flex items-center gap-2 min-w-0">
-                            <MapPin className="h-3.5 w-3.5 shrink-0 text-[#007AFF]" />
-                            <div className="min-w-0">
-                              <div className="truncate text-xs font-medium text-[#14171C]">{pl.name}</div>
+                          <div className="flex items-center gap-2.5 min-w-0 flex-1">
+                            <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-xl bg-blue-500/12 text-[#007AFF]">
+                              <MapPin className="h-4 w-4" />
+                            </span>
+                            <div className="min-w-0 flex-1">
+                              <div className="truncate text-[13px] font-semibold text-[#14171C]">{pl.name}</div>
                               {pl.subtitle && (
-                                <div className="truncate text-[11px] text-[#5C6573]">{pl.subtitle}</div>
+                                <div className="truncate text-[11.5px] text-[#5C6573]">{pl.subtitle}</div>
                               )}
                             </div>
                           </div>
-                          <span className="shrink-0 rounded-md bg-blue-50 px-1.5 py-0.5 text-[10.5px] font-medium text-[#1D4ED8]">
+                          <span className="shrink-0 rounded-full bg-blue-50 px-2 py-0.5 text-[11px] font-semibold text-[#1D4ED8]">
                             {kindText}
                           </span>
                         </button>
@@ -1014,14 +1112,21 @@ export function FilterHUD({
                         ) ?? st.prices[0];
                       return (
                         <button key={entry.key} type="button" onClick={() => triggerItem(entry)} className={rowCls}>
-                          <div className="flex items-center gap-2 min-w-0">
-                            <Fuel className="h-3.5 w-3.5 shrink-0 text-[#B45309]" />
-                            <span className="truncate text-xs font-medium text-[#14171C]">
-                              {st.brand} ({st.city || st.name})
+                          <div className="flex items-center gap-2.5 min-w-0 flex-1">
+                            <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-xl bg-amber-500/12 text-[#B45309]">
+                              <Fuel className="h-4 w-4" />
                             </span>
+                            <div className="min-w-0 flex-1">
+                              <div className="truncate text-[13px] font-semibold text-[#14171C]">
+                                {st.brand || st.name}
+                              </div>
+                              <div className="truncate text-[11.5px] text-[#5C6573]">
+                                {[st.city, st.address || st.name].filter(Boolean).join(' · ')}
+                              </div>
+                            </div>
                           </div>
                           {best && (
-                            <span className="shrink-0 tnum text-[11px] font-semibold text-[#B45309]">
+                            <span className="shrink-0 rounded-full bg-amber-500/12 px-2 py-0.5 tnum text-[11px] font-semibold text-[#B45309]">
                               {best.price.toFixed(3)} €
                             </span>
                           )}
@@ -1033,20 +1138,25 @@ export function FilterHUD({
                       const pk = entry.item;
                       return (
                         <button key={entry.key} type="button" onClick={() => triggerItem(entry)} className={rowCls}>
-                          <div className="flex items-center gap-2 min-w-0">
-                            <SquareParking className="h-3.5 w-3.5 shrink-0 text-[#1D4ED8]" />
-                            <span className="truncate text-xs font-medium text-[#14171C]">
-                              {pk.name} ({pk.city})
+                          <div className="flex items-center gap-2.5 min-w-0 flex-1">
+                            <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-xl bg-indigo-500/12 text-[#1D4ED8]">
+                              <SquareParking className="h-4 w-4" />
                             </span>
+                            <div className="min-w-0 flex-1">
+                              <div className="truncate text-[13px] font-semibold text-[#14171C]">{pk.name}</div>
+                              <div className="truncate text-[11.5px] text-[#5C6573]">
+                                {[pk.city, 'Parcheggio'].filter(Boolean).join(' · ')}
+                              </div>
+                            </div>
                           </div>
                           {pk.freeSpots !== null && (
                             <span
-                              className={`shrink-0 tnum text-[11px] font-semibold ${
+                              className={`shrink-0 rounded-full px-2 py-0.5 tnum text-[11px] font-semibold ${
                                 pk.availability === 'full'
-                                  ? 'text-[#DC2626]'
+                                  ? 'bg-red-500/12 text-[#DC2626]'
                                   : pk.availability === 'low'
-                                    ? 'text-[#B45309]'
-                                    : 'text-[#15803D]'
+                                    ? 'bg-amber-500/12 text-[#B45309]'
+                                    : 'bg-emerald-500/12 text-[#15803D]'
                               }`}
                             >
                               {pk.freeSpots} liberi
@@ -1060,13 +1170,20 @@ export function FilterHUD({
                       const mm = entry.item;
                       return (
                         <button key={entry.key} type="button" onClick={() => triggerItem(entry)} className={rowCls}>
-                          <div className="flex items-center gap-2 min-w-0">
-                            <Bike className="h-3.5 w-3.5 shrink-0 text-[#15803D]" />
-                            <span className="truncate text-xs font-medium text-[#14171C]">
-                              {mm.operator} {mm.name || mm.city}
+                          <div className="flex items-center gap-2.5 min-w-0 flex-1">
+                            <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-xl bg-emerald-500/12 text-[#15803D]">
+                              <Bike className="h-4 w-4" />
                             </span>
+                            <div className="min-w-0 flex-1">
+                              <div className="truncate text-[13px] font-semibold text-[#14171C]">
+                                {mm.name || mm.operator}
+                              </div>
+                              <div className="truncate text-[11.5px] text-[#5C6573]">
+                                {[mm.operator, mm.city].filter(Boolean).join(' · ')}
+                              </div>
+                            </div>
                           </div>
-                          <span className="shrink-0 tnum text-[11px] font-medium text-[#15803D]">
+                          <span className="shrink-0 rounded-full bg-emerald-500/12 px-2 py-0.5 tnum text-[11px] font-semibold text-[#15803D]">
                             {mm.batteryPct !== null ? `${mm.batteryPct}%` : mm.city}
                           </span>
                         </button>
@@ -1077,11 +1194,20 @@ export function FilterHUD({
                       const wc = entry.item;
                       return (
                         <button key={entry.key} type="button" onClick={() => triggerItem(entry)} className={rowCls}>
-                          <div className="flex items-center gap-2 min-w-0">
-                            <Camera className="h-3.5 w-3.5 shrink-0 text-[#1D4ED8]" />
-                            <span className="truncate text-xs font-medium text-[#14171C]">{wc.title}</span>
+                          <div className="flex items-center gap-2.5 min-w-0 flex-1">
+                            <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-xl bg-sky-500/12 text-[#0284C7]">
+                              <Camera className="h-4 w-4" />
+                            </span>
+                            <div className="min-w-0 flex-1">
+                              <div className="truncate text-[13px] font-semibold text-[#14171C]">{wc.title}</div>
+                              <div className="truncate text-[11.5px] text-[#5C6573]">
+                                {[wc.city, 'Webcam'].filter(Boolean).join(' · ')}
+                              </div>
+                            </div>
                           </div>
-                          <span className="shrink-0 text-[11px] text-[#5C6573]">{wc.city}</span>
+                          <span className="shrink-0 rounded-full bg-sky-500/10 px-2 py-0.5 text-[11px] font-semibold text-[#0284C7]">
+                            Live
+                          </span>
                         </button>
                       );
                     }
@@ -1095,22 +1221,38 @@ export function FilterHUD({
                       routeId: v.meta?.rawRouteId,
                       source: v.meta?.source,
                     });
+                    const vehHex = CATEGORY_THEMES[v.type]?.hex || '#007AFF';
                     return (
                       <button key={entry.key} type="button" onClick={() => triggerItem(entry)} className={rowCls}>
-                        <div className="flex items-center gap-2 min-w-0">
+                        <div className="flex items-center gap-2.5 min-w-0 flex-1">
                           {opLogo ? (
-                            <OperatorBadge info={opLogo} size="xs" />
+                            <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-xl bg-black/[0.04]">
+                              <OperatorBadge info={opLogo} size="xs" />
+                            </span>
                           ) : (
-                            <VehicleGlyph
-                              type={v.type}
-                              isHelicopter={v.meta?.isHelicopter}
-                              className="h-3.5 w-3.5 shrink-0"
-                            />
+                            <span
+                              className="flex h-8 w-8 shrink-0 items-center justify-center rounded-xl"
+                              style={{ backgroundColor: `${vehHex}16`, color: vehHex }}
+                            >
+                              <VehicleGlyph
+                                type={v.type}
+                                isHelicopter={v.meta?.isHelicopter}
+                                className="h-4 w-4"
+                              />
+                            </span>
                           )}
-                          <span className="truncate text-xs font-medium text-[#14171C]">{v.callsign}</span>
+                          <div className="min-w-0 flex-1">
+                            <div className="truncate text-[13px] font-semibold text-[#14171C]">{v.callsign}</div>
+                            <div className="truncate text-[11.5px] text-[#5C6573]">
+                              {[v.meta?.operator, v.meta?.city].filter(Boolean).join(' · ') || SHORT_LABELS[v.type]}
+                            </div>
+                          </div>
                         </div>
-                        <span className="shrink-0 text-[11px] text-[#5C6573]">
-                          {v.meta?.city || v.meta?.operator || SHORT_LABELS[v.type]}
+                        <span
+                          className="shrink-0 rounded-full px-2 py-0.5 text-[11px] font-semibold"
+                          style={{ backgroundColor: `${vehHex}14`, color: vehHex }}
+                        >
+                          {SHORT_LABELS[v.type]}
                         </span>
                       </button>
                     );
@@ -1132,7 +1274,7 @@ export function FilterHUD({
             aria-haspopup="dialog"
             aria-label="Filtra mezzi e livelli sulla mappa"
             title="Mezzi e livelli"
-            className={`liquid-glass-pill pointer-events-auto inline-flex h-11 shrink-0 items-center gap-1.5 rounded-full px-3.5 text-[13px] font-medium transition active:scale-95 cursor-pointer md:h-9 md:px-3 md:text-[12px] ${
+            className={`liquid-glass-pill pointer-events-auto inline-flex h-10 shrink-0 items-center gap-1.5 rounded-full px-3 text-[13px] font-medium transition active:scale-95 cursor-pointer md:h-9 md:px-3 md:text-[12px] ${
               filtersModalOpen
                 ? '!bg-[#007AFF] !text-white !border-[#007AFF]'
                 : 'text-[#1D1D1F] hover:bg-white/90'
@@ -1150,23 +1292,6 @@ export function FilterHUD({
               {totalActiveLayers}
             </span>
           </button>
-
-          {/* Mobile Quick GPS Locate Button */}
-          {onLocateMe && (
-            <button
-              type="button"
-              onClick={onLocateMe}
-              title="Centra sulla mia posizione"
-              aria-label="Centra sulla mia posizione"
-              className={`liquid-glass-pill pointer-events-auto flex h-11 w-11 shrink-0 items-center justify-center rounded-full transition cursor-pointer md:hidden ${
-                locatingUser
-                  ? '!border-[#007AFF]/50 !bg-[#007AFF]/15 text-[#007AFF] animate-pulse'
-                  : 'text-[#1D1D1F] active:scale-95'
-              }`}
-            >
-              <LocateFixed className="h-4.5 w-4.5" />
-            </button>
-          )}
 
           {/* Primary Action Segmented Control (Desktop) — Smooth Sliding Pill */}
           {primaryTabs.length > 0 && (
@@ -1227,7 +1352,9 @@ export function FilterHUD({
               <div
                 role="group"
                 aria-label="Modalità tracciamento mezzi"
-                className="liquid-glass-pill pointer-events-auto inline-flex h-9 shrink-0 items-center gap-0.5 rounded-full p-0.5"
+                className={`liquid-glass-pill pointer-events-auto hidden h-9 shrink-0 items-center gap-0.5 rounded-full p-0.5 ${
+                  hasRightDrawer ? '2xl:inline-flex' : 'xl:inline-flex'
+                }`}
               >
                 <button
                   type="button"
@@ -1288,12 +1415,6 @@ export function FilterHUD({
             );
           })()}
         </div>
-
-        {cameraAltitude > 65_000 && (
-          <div className="liquid-glass-pill pointer-events-none inline-flex w-fit items-center rounded-full px-3 py-1 text-[11px] font-medium text-[#636366]">
-            Avvicina la mappa per vedere bus, fermate e carburanti
-          </div>
-        )}
       </div>
 
       {/* Unified Vehicle & Layer Filters Modal (Triggered by Single Button — No Fullscreen Blur) */}
@@ -1572,6 +1693,59 @@ export function FilterHUD({
             </div>
 
             <div className="space-y-1 text-[12.5px] text-[#1D1D1F]">
+              {(onChangeTrackingMode || onToggleLiveSim) && (() => {
+                const activeMode: VehicleTrackingMode =
+                  trackingMode ?? (liveSimEnabled ? 'livesim' : 'normal');
+                const selectMode = (mode: VehicleTrackingMode) => {
+                  if (mode === 'livesim' && activeMode !== 'livesim') {
+                    setLiveSimInfoOpen(true);
+                    return;
+                  }
+                  if (onChangeTrackingMode) {
+                    onChangeTrackingMode(mode);
+                  } else if (onToggleLiveSim && activeMode === 'livesim') {
+                    onToggleLiveSim();
+                  }
+                };
+                return (
+                  <div className="mb-2">
+                    <div className="mb-1 px-1 text-[11px] font-medium text-[#636366]">
+                      Fluidità mezzi
+                    </div>
+                    <div
+                      className="liquid-glass-well grid grid-cols-3 gap-0.5 rounded-xl p-0.5"
+                      role="group"
+                      aria-label="Fluidità mezzi"
+                    >
+                      {(
+                        [
+                          { id: 'fast', label: 'Fast' },
+                          { id: 'normal', label: 'Normal' },
+                          { id: 'livesim', label: 'LiveSim' },
+                        ] as Array<{ id: VehicleTrackingMode; label: string }>
+                      ).map((m) => {
+                        const isActive = activeMode === m.id;
+                        return (
+                          <button
+                            key={m.id}
+                            type="button"
+                            aria-pressed={isActive}
+                            onClick={() => selectMode(m.id)}
+                            className={`rounded-lg py-1 text-[11.5px] transition cursor-pointer ${
+                              isActive
+                                ? 'bg-white font-semibold text-[#1D1D1F] shadow-xs'
+                                : 'font-medium text-[#636366] hover:text-[#1D1D1F]'
+                            }`}
+                          >
+                            {m.label}
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+                );
+              })()}
+
               {onToggle3dModels && (
                 <button
                   type="button"
@@ -1890,45 +2064,63 @@ export function FilterHUD({
             </div>
           )}
 
-          {/* Compact Ergonomic Liquid Glass Mobile Dock — Smooth Sliding Pill */}
-          <nav
-            aria-label="Azioni rapide mappa"
-            className="liquid-glass-pill pointer-events-auto relative grid items-center rounded-[22px] p-0.5"
-            style={{
-              gridTemplateColumns: `repeat(${mobileDockTabs.length}, minmax(0, 1fr))`,
-            }}
-          >
-            <span
-              aria-hidden="true"
-              className={`liquid-glass-active-seg pointer-events-none absolute top-0.5 bottom-0.5 left-0.5 rounded-[18px] transition-[transform,opacity] duration-150 ease-[cubic-bezier(0.22,1,0.36,1)] ${
-                activeMobileDockIndex >= 0 ? 'opacity-100 scale-100' : 'opacity-0 scale-95'
-              }`}
+          {/* Apple iOS 26 Floating Liquid Glass Capsule Dock + Separated GPS Island */}
+          <div className="flex items-center gap-2">
+            <nav
+              aria-label="Azioni rapide mappa"
+              className="liquid-glass-floating pointer-events-auto relative grid flex-1 items-center rounded-full p-1"
               style={{
-                width: `calc((100% - 0.25rem) / ${mobileDockTabs.length})`,
-                transform: `translateX(${Math.max(0, activeMobileDockIndex) * 100}%)`,
+                gridTemplateColumns: `repeat(${mobileDockTabs.length}, minmax(0, 1fr))`,
               }}
-            />
-            {mobileDockTabs.map((tab) => {
-              const Icon = tab.icon;
-              return (
-                <button
-                  key={tab.id}
-                  type="button"
-                  onClick={tab.onClick}
-                  aria-pressed={tab.active}
-                  aria-expanded={tab.id === 'map-options' ? optionsOpen : undefined}
-                  className={`relative z-10 flex min-h-[46px] flex-col items-center justify-center gap-0.5 rounded-[18px] px-1 py-1.5 text-[11px] leading-tight transition-colors duration-150 active:scale-95 focus:outline-none cursor-pointer ${
-                    tab.active
-                      ? 'font-semibold text-[#1D1D1F]'
-                      : 'font-medium text-[#636366]'
-                  }`}
-                >
-                  <Icon className="h-4 w-4" />
-                  <span>{tab.label}</span>
-                </button>
-              );
-            })}
-          </nav>
+            >
+              <span
+                aria-hidden="true"
+                className={`liquid-glass-active-seg pointer-events-none absolute top-1 bottom-1 left-1 rounded-full transition-[transform,opacity] duration-150 ease-[cubic-bezier(0.22,1,0.36,1)] ${
+                  activeMobileDockIndex >= 0 ? 'opacity-100 scale-100' : 'opacity-0 scale-95'
+                }`}
+                style={{
+                  width: `calc((100% - 0.5rem) / ${mobileDockTabs.length})`,
+                  transform: `translateX(${Math.max(0, activeMobileDockIndex) * 100}%)`,
+                }}
+              />
+              {mobileDockTabs.map((tab) => {
+                const Icon = tab.icon;
+                return (
+                  <button
+                    key={tab.id}
+                    type="button"
+                    onClick={tab.onClick}
+                    aria-pressed={tab.active}
+                    aria-expanded={tab.id === 'map-options' ? optionsOpen : undefined}
+                    className={`relative z-10 flex min-h-[42px] flex-col items-center justify-center gap-0.5 rounded-full px-1 py-1 text-[10.5px] leading-tight transition-colors duration-150 active:scale-95 focus:outline-none cursor-pointer ${
+                      tab.active
+                        ? 'font-semibold text-[#1D1D1F]'
+                        : 'font-medium text-[#636366]'
+                    }`}
+                  >
+                    <Icon className="h-4 w-4" />
+                    <span>{tab.label}</span>
+                  </button>
+                );
+              })}
+            </nav>
+
+            {onLocateMe && (
+              <button
+                type="button"
+                onClick={onLocateMe}
+                title="Centra sulla mia posizione"
+                aria-label="Centra sulla mia posizione"
+                className={`liquid-glass-floating pointer-events-auto flex h-[50px] w-[50px] shrink-0 items-center justify-center rounded-full transition active:scale-95 cursor-pointer ${
+                  locatingUser
+                    ? '!bg-[#007AFF] !text-white animate-pulse'
+                    : 'text-[#1D1D1F]'
+                }`}
+              >
+                <LocateFixed className="h-5 w-5" />
+              </button>
+            )}
+          </div>
         </div>
       )}
 
@@ -1995,3 +2187,5 @@ export function FilterHUD({
     </>
   );
 }
+
+export const FilterHUD = memo(FilterHUDImpl);

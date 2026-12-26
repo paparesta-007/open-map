@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
 import type { AirportBoardResponse, AirportPin, BoundingBox } from '../types';
+import { snapBBoxToGrid } from '../utils/bboxSnap';
 import { API_HTTP_BASE } from './useStopArrivals';
 
 export async function fetchAirportsInBounds(
@@ -7,12 +8,8 @@ export async function fetchAirportsInBounds(
   signal?: AbortSignal,
 ): Promise<AirportPin[]> {
   try {
-    const params = new URLSearchParams({
-      minLat: String(bbox.minLat),
-      maxLat: String(bbox.maxLat),
-      minLon: String(bbox.minLon),
-      maxLon: String(bbox.maxLon),
-    });
+    const snapped = snapBBoxToGrid(bbox);
+    const params = new URLSearchParams(snapped.params);
     const res = await fetch(`${API_HTTP_BASE}/api/airports/bbox?${params.toString()}`, {
       signal,
     });

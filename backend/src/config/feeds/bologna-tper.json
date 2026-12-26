@@ -1,6 +1,6 @@
 {
   "id": "bologna-tper",
-  "enabled": true,
+  "enabled": false,
   "operator": "TPER Bologna (Bus & Pullman)",
   "city": "Bologna",
   "country": "IT",

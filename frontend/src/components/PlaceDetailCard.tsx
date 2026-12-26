@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { ChevronRight, CloudSun, Compass, MapPin, Navigation, Wind, X } from 'lucide-react';
 import { API_HTTP_BASE } from '../hooks/useStopArrivals';
 import type {
@@ -9,7 +9,11 @@ import type {
   StopSelection,
 } from '../types';
 import { VehicleGlyph } from '../utils/vehicleIcons';
-import { CardActionBar } from './CardActionBar';
+import {
+  FloatingGlassToolbar,
+  FloatingUtilityButtons,
+  useScrollCompact,
+} from './FloatingGlassToolbar';
 import { ResponsiveSheet } from './ResponsiveSheet';
 
 interface PlaceDetailCardProps {
@@ -49,6 +53,8 @@ export function PlaceDetailCard({
   const [nearbyStops, setNearbyStops] = useState<Array<MapStopPin & { distanceMeters: number }>>([]);
   const [loadingNearby, setLoadingNearby] = useState(false);
   const [envSummary, setEnvSummary] = useState<EnvironmentPointSummary | null>(null);
+  const scrollRef = useRef<HTMLDivElement | null>(null);
+  const compactActions = useScrollCompact(scrollRef);
 
   useEffect(() => {
     const controller = new AbortController();
@@ -90,15 +96,18 @@ export function PlaceDetailCard({
   return (
     <ResponsiveSheet onClose={onClose} initialSnap="half" ariaLabel="Dettagli posizione">
       {/* Header */}
-      <div className="border-b border-neutral-100 px-5 py-4">
+      <div
+        data-sheet-header
+        className="border-b border-neutral-100 px-3.5 py-2.5 sm:px-5 sm:py-4 cursor-grab active:cursor-grabbing md:cursor-default"
+      >
         <div className="flex items-start justify-between gap-3">
           <div className="min-w-0">
-            <div className="flex flex-wrap items-center gap-1.5">
+            <div className="flex flex-wrap items-center gap-2">
               <span className="inline-flex items-center gap-1.5 rounded-full border border-blue-200 bg-blue-50 px-2.5 py-0.5 text-[11.5px] font-semibold text-[#1D4ED8]">
                 <MapPin className="h-3.5 w-3.5" />
                 {kindLabel}
               </span>
-              <span className="rounded-full bg-neutral-100 px-2.5 py-0.5 text-[11.5px] font-medium tabular-nums text-[#6E6E73]">
+              <span className="font-mono text-[11px] font-medium tabular-nums text-[#8E8E93]">
                 {place.lat.toFixed(5)}, {place.lon.toFixed(5)}
               </span>
             </div>
@@ -113,15 +122,6 @@ export function PlaceDetailCard({
                 Ricerca indirizzo in corso...
               </p>
             ) : null}
-
-            <CardActionBar
-              isFavorite={isFavorite}
-              onToggleFavorite={onToggleFavorite}
-              onPlanFrom={onPlanFrom}
-              onPlanTo={onPlanTo}
-              onShare={onShare}
-              coords={{ lat: place.lat, lon: place.lon }}
-            />
           </div>
 
           <button
@@ -136,30 +136,8 @@ export function PlaceDetailCard({
       </div>
 
       {/* Body */}
-      <div className="flex-1 overflow-y-auto px-5 py-4 space-y-4">
-        {/* Direct Route CTA Callout */}
-        {onPlanTo && (
-          <button
-            type="button"
-            onClick={onPlanTo}
-            className="flex w-full items-center justify-between gap-3 rounded-2xl border border-blue-200/80 bg-blue-50/70 px-4 py-3 text-left transition hover:bg-blue-50 cursor-pointer"
-          >
-            <div className="flex items-center gap-3 min-w-0">
-              <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-[#007AFF] text-white shadow-xs">
-                <Navigation className="h-4 w-4" />
-              </div>
-              <div className="min-w-0">
-                <div className="text-[13.5px] font-semibold text-[#1D1D1F]">
-                  Calcola indicazioni fino a qui
-                </div>
-                <div className="truncate text-[12px] text-[#6E6E73]">
-                  Percorsi con camminata, mezzi live, treni, auto e bici
-                </div>
-              </div>
-            </div>
-            <ChevronRight className="h-4 w-4 shrink-0 text-[#007AFF]" />
-          </button>
-        )}
+      <div className="relative flex flex-1 min-h-0 flex-col">
+        <div ref={scrollRef} className="flex-1 overflow-y-auto px-4 pt-3.5 pb-20 sm:px-5 space-y-4">
 
         {/* Weather, Air Quality, Pollen & Anti-Smog */}
         {envSummary && (envSummary.weather || envSummary.airQuality || envSummary.antiSmog) && (
@@ -274,6 +252,57 @@ export function PlaceDetailCard({
             </div>
           )}
         </section>
+        </div>
+
+        <FloatingGlassToolbar
+          compact={compactActions}
+          leading={
+            <>
+              {onPlanTo && (
+                <button
+                  type="button"
+                  onClick={onPlanTo}
+                  className="inline-flex h-11 items-center gap-2 rounded-full bg-[#007AFF] px-4 text-[13.5px] font-semibold text-white shadow-[0_10px_24px_rgba(0,122,255,0.34)] transition hover:bg-[#0066D6] active:scale-95 cursor-pointer md:h-10 md:text-[13px]"
+                >
+                  <Navigation className="h-4 w-4 shrink-0" />
+                  <span
+                    className={`overflow-hidden whitespace-nowrap transition-[max-width,opacity] duration-200 ease-[cubic-bezier(0.22,1,0.36,1)] ${
+                      compactActions ? 'max-w-0 opacity-0 -ml-1.5' : 'max-w-[90px] opacity-100'
+                    }`}
+                  >
+                    Vai qui
+                  </span>
+                </button>
+              )}
+              {onPlanFrom && (
+                <button
+                  type="button"
+                  onClick={onPlanFrom}
+                  title="Parti da qui"
+                  aria-label="Parti da qui"
+                  className="liquid-glass-floating inline-flex h-11 items-center gap-1.5 rounded-full px-3.5 text-[13px] font-semibold text-[#1D1D1F] transition hover:bg-white active:scale-95 cursor-pointer md:h-10 md:text-[12.5px]"
+                >
+                  <Compass className="h-4 w-4 shrink-0 text-[#007AFF]" />
+                  <span
+                    className={`overflow-hidden whitespace-nowrap transition-[max-width,opacity] duration-200 ease-[cubic-bezier(0.22,1,0.36,1)] ${
+                      compactActions ? 'max-w-0 opacity-0 -ml-1' : 'max-w-[80px] opacity-100'
+                    }`}
+                  >
+                    Da qui
+                  </span>
+                </button>
+              )}
+            </>
+          }
+          trailing={
+            <FloatingUtilityButtons
+              isFavorite={isFavorite}
+              onToggleFavorite={onToggleFavorite}
+              onShare={onShare}
+              coords={{ lat: place.lat, lon: place.lon }}
+            />
+          }
+        />
       </div>
     </ResponsiveSheet>
   );

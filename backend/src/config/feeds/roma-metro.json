@@ -1,6 +1,6 @@
 {
   "id": "roma-metro",
-  "enabled": true,
+  "enabled": false,
   "operator": "ATAC Metro Roma (Stimato)",
   "city": "Roma",
   "country": "IT",

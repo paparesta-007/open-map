@@ -1,0 +1,25 @@
+<?xml version="1.0" encoding="UTF-8" standalone="no"?>
+<!-- Created with Inkscape (http://www.inkscape.org/) -->
+<svg width="1.9623156mm" height="1.4662381mm" viewBox="0 0 1.9623156 1.4662381" version="1.1" id="svg1" xmlns:inkscape="http://www.inkscape.org/namespaces/inkscape" xmlns:sodipodi="http://sodipodi.sourceforge.net/DTD/sodipodi-0.dtd" xmlns="http://www.w3.org/2000/svg" xmlns:svg="http://www.w3.org/2000/svg">
+  <sodipodi:namedview id="namedview1" pagecolor="#ffffff" bordercolor="#000000" borderopacity="0.25" inkscape:showpageshadow="2" inkscape:pageopacity="0.0" inkscape:pagecheckerboard="0" inkscape:deskcolor="#d1d1d1" inkscape:document-units="mm"/>
+  <defs id="defs1">
+    <clipPath id="clip-339">
+      <path clip-rule="nonzero" d="m 268,15 h 7 v 5 h -7 z m 0,0" id="path523"/>
+    </clipPath>
+    <clipPath id="clip-340">
+      <path clip-rule="nonzero" d="m 269.17187,15.558594 h 0.0469 c 0.15625,0 0.26953,0.08594 0.34375,0.25 v 0.07813 c 0,0.136719 -0.0937,0.230469 -0.28125,0.28125 l -0.10938,0.01563 c -0.16796,0 -0.28125,-0.08203 -0.34375,-0.25 l -0.0156,-0.07813 c 0.0391,-0.195313 0.16016,-0.296875 0.35937,-0.296875 z m 3.29688,0 h 0.10937 c 0.65625,0 1.23829,0.230468 1.75,0.6875 l 0.0469,0.04687 -0.42188,0.34375 c -0.38671,-0.382813 -0.85937,-0.578125 -1.42187,-0.578125 -0.54297,0 -1.00781,0.183594 -1.39063,0.546875 -0.29296,0.3125 -0.4375,0.648437 -0.4375,1 v 0.07813 c 0,0.367187 0.15625,0.703125 0.46875,1.015625 0.38282,0.34375 0.82813,0.515625 1.32813,0.515625 h 0.0625 c 0.51953,0 0.97656,-0.1875 1.375,-0.5625 0.008,0 0.14844,0.117187 0.42187,0.34375 v 0.01563 c -0.3125,0.3125 -0.71875,0.527343 -1.21875,0.640625 -0.19921,0.03906 -0.38671,0.0625 -0.5625,0.0625 h -0.125 c -0.5,0 -0.99218,-0.15625 -1.46875,-0.46875 -0.59375,-0.445313 -0.89062,-0.984375 -0.89062,-1.609375 0,-0.601563 0.28125,-1.125 0.84375,-1.5625 0.46875,-0.34375 0.97656,-0.515625 1.53125,-0.515625 z m -3.5625,1.015625 h 0.57812 v 2.140625 h -0.57812 z m 0,0" id="path524"/>
+    </clipPath>
+    <linearGradient id="linear-pattern-174" gradientUnits="userSpaceOnUse" x1="94.168999" y1="5" x2="101.1041" y2="5" gradientTransform="scale(2.835)">
+      <stop offset="0" stop-color="rgb(0%, 0%, 0%)" stop-opacity="1" id="stop524"/>
+      <stop offset="0.5" stop-color="rgb(0%, 0%, 0%)" stop-opacity="1" id="stop525"/>
+      <stop offset="1" stop-color="rgb(0%, 0%, 0%)" stop-opacity="1" id="stop526"/>
+    </linearGradient>
+  </defs>
+  <g inkscape:label="Livello 1" inkscape:groupmode="layer" id="layer1" transform="translate(-177.80001,-190.50001)">
+    <g clip-path="url(#clip-339)" id="g3827" transform="matrix(0.35277777,0,0,0.35277777,82.968925,185.01128)" inkscape:export-filename="g3827.svg" inkscape:export-xdpi="96" inkscape:export-ydpi="96">
+      <g clip-path="url(#clip-340)" id="g3826">
+        <path fill-rule="nonzero" fill="url(#linear-pattern-174)" d="m 256.19531,8.894531 v 21.546875 h 30.4336 V 8.894531 Z m 0,0" id="path3826" style="fill:url(#linear-pattern-174)"/>
+      </g>
+    </g>
+  </g>
+</svg>

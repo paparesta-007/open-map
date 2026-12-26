@@ -1,0 +1,662 @@
+.movia-sched-root {
+  height: 100dvh;
+  width: 100%;
+  overflow-y: auto;
+  overflow-x: clip;
+  -webkit-overflow-scrolling: touch;
+  background: #ffffff;
+  color: #111111;
+  font-family: 'Inter Variable', system-ui, -apple-system, sans-serif;
+  color-scheme: light;
+}
+
+.sched-wrap {
+  width: min(91%, 1410px);
+  margin: 0 auto;
+  padding: 28px 0 64px;
+}
+
+.sched-hero h1 {
+  font-family: 'Manrope Variable', system-ui, sans-serif;
+  font-size: clamp(2rem, 4vw, 3.2rem);
+  font-weight: 800;
+  letter-spacing: -0.045em;
+  line-height: 1.05;
+  margin: 0 0 10px;
+}
+
+.sched-hero h1 em {
+  font-style: normal;
+  color: #1959ee;
+  position: relative;
+  display: inline-block;
+}
+
+.sched-hero h1 em svg {
+  position: absolute;
+  left: 0;
+  bottom: -6px;
+  width: 100%;
+  height: 14px;
+  color: #1959ee;
+  pointer-events: none;
+}
+
+.sched-hero p {
+  font-size: 15.5px;
+  color: #56585e;
+  margin: 0 0 22px;
+  max-width: 640px;
+}
+
+/* City chips */
+.sched-cities {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-bottom: 16px;
+}
+
+.sched-city-chip {
+  min-height: 38px;
+  padding: 0 16px;
+  border-radius: 999px;
+  border: 1px solid #d6dae2;
+  background: #ffffff;
+  color: #222222;
+  font-size: 13.5px;
+  font-weight: 600;
+  cursor: pointer;
+  transition: border-color 0.15s, background 0.15s, color 0.15s;
+}
+
+.sched-city-chip:hover {
+  border-color: #1959ee;
+  color: #1959ee;
+}
+
+.sched-city-chip.is-active {
+  background: #121212;
+  border-color: #121212;
+  color: #ffffff;
+}
+
+/* Search bar */
+.sched-search-box {
+  position: relative;
+  max-width: 680px;
+  margin-bottom: 24px;
+}
+
+.sched-search-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  border: 1.5px solid #d6dae2;
+  border-radius: 14px;
+  background: #ffffff;
+  padding: 6px 10px 6px 14px;
+  transition: border-color 0.15s, box-shadow 0.15s;
+}
+
+.sched-search-row:focus-within {
+  border-color: #1959ee;
+  box-shadow: 0 0 0 3px rgba(25, 89, 238, 0.1);
+}
+
+.sched-search-input {
+  flex: 1;
+  min-width: 0;
+  height: 40px;
+  border: 0;
+  outline: 0;
+  background: transparent;
+  font-size: 15px;
+  color: #111111;
+}
+
+.sched-search-input::placeholder {
+  color: #8a909e;
+}
+
+.sched-geo-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 36px;
+  padding: 0 12px;
+  border-radius: 10px;
+  border: 1px solid #d6dae2;
+  background: #f8f9fb;
+  color: #111111;
+  font-size: 13px;
+  font-weight: 600;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: border-color 0.15s, color 0.15s, background 0.15s;
+}
+
+.sched-geo-btn:hover {
+  border-color: #1959ee;
+  color: #1959ee;
+  background: #eff5ff;
+}
+
+.sched-dropdown {
+  position: absolute;
+  top: calc(100% + 6px);
+  left: 0;
+  right: 0;
+  z-index: 40;
+  background: #ffffff;
+  border: 1px solid #d6dae2;
+  border-radius: 14px;
+  box-shadow: 0 16px 36px rgba(17, 24, 39, 0.12);
+  overflow: hidden;
+  max-height: 340px;
+  overflow-y: auto;
+}
+
+.sched-dropdown-item {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 11px 14px;
+  border: 0;
+  border-bottom: 1px solid #f0f2f5;
+  background: #ffffff;
+  text-align: left;
+  cursor: pointer;
+  transition: background 0.12s;
+}
+
+.sched-dropdown-item:last-child {
+  border-bottom: 0;
+}
+
+.sched-dropdown-item:hover,
+.sched-dropdown-item[aria-selected='true'] {
+  background: #f3f6ff;
+}
+
+/* Split layout */
+.sched-split {
+  display: grid;
+  grid-template-columns: minmax(0, 1.05fr) minmax(360px, 0.95fr);
+  gap: 24px;
+  align-items: start;
+}
+
+/* Left panel */
+.sched-board {
+  border: 1px solid #e6e8ee;
+  border-radius: 18px;
+  background: #ffffff;
+}
+
+.sched-board-head {
+  position: sticky;
+  top: 84px;
+  z-index: 15;
+  background: rgba(255, 255, 255, 0.96);
+  backdrop-filter: blur(8px);
+  border-radius: 18px 18px 0 0;
+  padding: 18px 20px 14px;
+  border-bottom: 1px solid #eef0f4;
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+
+.sched-board-head h2 {
+  font-family: 'Manrope Variable', system-ui, sans-serif;
+  font-size: 20px;
+  font-weight: 800;
+  letter-spacing: -0.025em;
+  margin: 0;
+  color: #111111;
+}
+
+.sched-board-sub {
+  font-size: 13px;
+  color: #56585e;
+  margin-top: 4px;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+/* Platform / direction tabs */
+.sched-dir-section {
+  padding: 14px 20px;
+  border-bottom: 1px solid #eef0f4;
+  background: #fafbfc;
+}
+
+.sched-dir-label {
+  font-size: 11.5px;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+  color: #6b7280;
+  margin-bottom: 10px;
+}
+
+.sched-dir-grid {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.sched-dir-btn {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 2px;
+  padding: 8px 12px;
+  border-radius: 12px;
+  border: 1px solid #d6dae2;
+  background: #ffffff;
+  color: #111111;
+  font-size: 13px;
+  font-weight: 600;
+  cursor: pointer;
+  transition: border-color 0.15s, background 0.15s, color 0.15s;
+  max-width: 240px;
+  text-align: left;
+}
+
+.sched-dir-btn:hover {
+  border-color: #1959ee;
+}
+
+.sched-dir-btn.is-active {
+  border-color: #1959ee;
+  background: #eff5ff;
+  color: #1959ee;
+}
+
+.sched-dir-btn small {
+  font-size: 11.5px;
+  font-weight: 500;
+  color: #6b7280;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  max-width: 210px;
+}
+
+.sched-dir-btn.is-active small {
+  color: #3669df;
+}
+
+/* Line filter pills */
+.sched-lines-bar {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  padding: 12px 20px;
+  border-bottom: 1px solid #eef0f4;
+}
+
+.sched-line-filter {
+  min-height: 30px;
+  padding: 0 11px;
+  border-radius: 8px;
+  border: 1px solid #d6dae2;
+  background: #ffffff;
+  color: #374151;
+  font-size: 12.5px;
+  font-weight: 700;
+  cursor: pointer;
+  transition: border-color 0.15s, background 0.15s, color 0.15s;
+}
+
+.sched-line-filter.is-active {
+  background: #121212;
+  border-color: #121212;
+  color: #ffffff;
+}
+
+/* Arrivals list */
+.sched-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+
+.sched-row {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 13px 20px;
+  border-bottom: 1px solid #f1f3f6;
+  cursor: pointer;
+  transition: background 0.12s;
+}
+
+.sched-row:last-child {
+  border-bottom: 0;
+}
+
+.sched-row:hover {
+  background: #f8faff;
+}
+
+.sched-row.is-selected {
+  background: #eff5ff;
+}
+
+.sched-row.is-cancelled {
+  opacity: 0.52;
+  text-decoration: line-through;
+}
+
+.sched-op-box {
+  width: 34px;
+  height: 34px;
+  border-radius: 9px;
+  border: 1px solid #e6e8ee;
+  background: #ffffff;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  overflow: hidden;
+  flex-shrink: 0;
+}
+
+.sched-op-box img {
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+  padding: 3px;
+}
+
+.sched-line-badge {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 44px;
+  height: 26px;
+  padding: 0 8px;
+  border-radius: 7px;
+  font-size: 12.5px;
+  font-weight: 800;
+  letter-spacing: -0.01em;
+  flex-shrink: 0;
+  font-variant-numeric: tabular-nums;
+}
+
+.sched-row-main {
+  flex: 1;
+  min-width: 0;
+}
+
+.sched-row-dest {
+  font-size: 14.5px;
+  font-weight: 700;
+  color: #111111;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.sched-row-meta {
+  font-size: 12px;
+  color: #6b7280;
+  margin-top: 2px;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.sched-row-eta {
+  text-align: right;
+  flex-shrink: 0;
+  font-variant-numeric: tabular-nums;
+}
+
+.sched-eta-main {
+  font-family: 'Manrope Variable', system-ui, sans-serif;
+  font-size: 17px;
+  font-weight: 800;
+  color: #111111;
+  line-height: 1.1;
+}
+
+.sched-eta-main.is-live {
+  color: #047857;
+}
+
+.sched-eta-main.is-delayed {
+  color: #c52840;
+}
+
+.sched-eta-sub {
+  font-size: 11.5px;
+  font-weight: 600;
+  color: #6b7280;
+  margin-top: 3px;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+
+.sched-eta-sub.is-live {
+  color: #047857;
+}
+
+.sched-eta-sub.is-delayed {
+  color: #c52840;
+}
+
+.sched-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 999px;
+  display: inline-block;
+  background: currentColor;
+}
+
+/* Right sticky map */
+.sched-map-col {
+  position: sticky;
+  top: 98px;
+  align-self: start;
+}
+
+.sched-map-frame {
+  width: 100%;
+  height: clamp(400px, 62dvh, 620px);
+  border-radius: 18px;
+  border: 1px solid #e6e8ee;
+  overflow: hidden;
+  position: relative;
+  background: #f4f6fa;
+}
+
+.sched-routes-legend {
+  margin-top: 10px;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.sched-route-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  padding: 6px 10px;
+  border-radius: 10px;
+  border: 1px solid #e6e8ee;
+  background: #ffffff;
+  font-size: 12px;
+  color: #111111;
+  max-width: 100%;
+  cursor: pointer;
+  transition: border-color 0.12s, background 0.12s;
+}
+
+.sched-route-chip:hover {
+  border-color: #1959ee;
+  background: #f5f8ff;
+}
+
+.sched-route-swatch {
+  width: 14px;
+  height: 4px;
+  border-radius: 999px;
+  flex-shrink: 0;
+}
+
+.sched-route-code {
+  font-weight: 800;
+  font-variant-numeric: tabular-nums;
+  flex-shrink: 0;
+}
+
+.sched-route-dir {
+  color: #56585e;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  max-width: 190px;
+}
+
+.sched-map-legend {
+  position: absolute;
+  left: 12px;
+  bottom: 12px;
+  z-index: 10;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  background: rgba(255, 255, 255, 0.94);
+  border: 1px solid #e2e5ec;
+  border-radius: 10px;
+  padding: 6px 10px;
+  font-size: 11.5px;
+  font-weight: 600;
+  color: #374151;
+}
+
+.sched-legend-item {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+
+.sched-legend-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 999px;
+}
+
+.sched-empty {
+  padding: 40px 24px;
+  text-align: center;
+  color: #6b7280;
+  font-size: 14px;
+}
+
+/* Map markers */
+.sched-stop-pin {
+  width: 18px;
+  height: 18px;
+  border-radius: 999px;
+  background: #1959ee;
+  border: 3px solid #ffffff;
+  box-shadow: 0 2px 8px rgba(25, 89, 238, 0.45);
+}
+
+.sched-sibling-pin {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 26px;
+  height: 24px;
+  padding: 0 7px;
+  border-radius: 999px;
+  border: 2px solid #ffffff;
+  background: #1e293b;
+  color: #ffffff;
+  font-size: 11px;
+  font-weight: 700;
+  box-shadow: 0 3px 10px rgba(15, 23, 42, 0.25);
+  cursor: pointer;
+  white-space: nowrap;
+  transition: transform 0.12s, background 0.12s;
+}
+
+.sched-sibling-pin:hover {
+  transform: scale(1.08);
+  background: #1959ee;
+}
+
+.sched-sibling-pin.is-active {
+  background: #1959ee;
+  transform: scale(1.1);
+}
+
+.sched-veh-pin {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 3px 8px;
+  border-radius: 999px;
+  background: #111111;
+  color: #ffffff;
+  border: 2px solid #ffffff;
+  font-size: 11px;
+  font-weight: 700;
+  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.28);
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+
+.sched-veh-pin.is-highlighted {
+  background: #047857;
+  transform: scale(1.12);
+}
+
+@media (max-width: 960px) {
+  .sched-split {
+    grid-template-columns: 1fr;
+  }
+
+  .sched-map-col {
+    position: static;
+    order: -1;
+  }
+
+  .sched-map-frame {
+    height: 300px;
+  }
+}
+
+@media (max-width: 560px) {
+  .sched-wrap {
+    padding: 18px 0 48px;
+  }
+
+  .sched-board-head {
+    top: 70px;
+  }
+
+  .sched-board-head,
+  .sched-dir-section,
+  .sched-lines-bar,
+  .sched-row {
+    padding-left: 14px;
+    padding-right: 14px;
+  }
+
+  .sched-geo-btn span {
+    display: none;
+  }
+}

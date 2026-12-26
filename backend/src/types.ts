@@ -4,6 +4,15 @@ export type VehicleType = 'aircraft' | 'ship' | 'train' | 'metro' | 'tram' | 'bu
 
 export type AircraftSizeCategory = 'heavy' | 'medium' | 'regional' | 'light' | 'helicopter';
 
+export interface ServiceAlertNotice {
+  source: string;
+  title: string;
+  text: string;
+  url?: string;
+  timestampMs?: number;
+  priority?: 'high' | 'normal';
+}
+
 export interface VehicleMeta {
   operator?: string;
   city?: string;
@@ -33,6 +42,8 @@ export interface VehicleMeta {
   lastDetectedTimeMs?: number;
   officialNotice?: string;
   anomalyType?: string;
+  viaggiatrenoUrl?: string;
+  smartCaringNotices?: Array<{ text: string; timestampMs?: number }>;
   source?: string;
 }
 
@@ -70,6 +81,7 @@ export interface ClientSubscribeMessage {
   altitude?: number;
   filters?: VehicleType[];
   search?: string;
+  delta?: boolean;
 }
 
 export interface RouteStopInfo {
@@ -85,6 +97,14 @@ export interface RouteStopInfo {
   scheduledTimeMs?: number;
   /** Real-time predicted/actual arrival epoch ms (RTA) */
   realTimeMs?: number;
+  /** Scheduled arrival epoch ms (e.g. ViaggiaTreno arrivo_teorico) */
+  scheduledArrivalMs?: number;
+  /** Live/estimated arrival epoch ms (e.g. ViaggiaTreno arrivoReale) */
+  realArrivalMs?: number;
+  /** Scheduled departure epoch ms (e.g. ViaggiaTreno partenza_teorica) */
+  scheduledDepartureMs?: number;
+  /** Live/estimated departure epoch ms (e.g. ViaggiaTreno partenzaReale) */
+  realDepartureMs?: number;
   /** Delay in seconds (positive = late, negative = early) */
   delaySec?: number;
   isPassed?: boolean;
@@ -177,6 +197,13 @@ export interface VehicleRouteDetails {
   projectedPath?: Array<[number, number]>;
   delaySec?: number;
   isCancelled?: boolean;
+  lastDetectedStopName?: string;
+  lastDetectedTimeMs?: number;
+  officialNotice?: string;
+  anomalyType?: string;
+  viaggiatrenoUrl?: string;
+  smartCaringNotices?: Array<{ text: string; timestampMs?: number }>;
+  serviceAlerts?: ServiceAlertNotice[];
   flightInfo?: AircraftFlightInfo;
   shipInfo?: ShipInfo;
   source: 'gtfs' | 'trail' | 'flight';
@@ -189,6 +216,7 @@ export interface MapStopPin {
   desc?: string;
   feedId: string;
   vehicleType: VehicleType;
+  vehicleTypes?: VehicleType[];
   lat: number;
   lon: number;
   twinCount?: number;

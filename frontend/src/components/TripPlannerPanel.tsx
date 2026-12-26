@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertTriangle,
   ArrowDownUp,
@@ -6,6 +6,7 @@ import {
   Bike,
   Bus,
   Car,
+  Check,
   ChevronDown,
   ChevronRight,
   ChevronUp,
@@ -45,13 +46,21 @@ import {
   formatCompactMinutes,
   formatDelayBadge,
 } from '../utils/routeFormatting';
+import {
+  isValidLocalDateString,
+  isValidLocalTimeString,
+  parseCoordPair,
+  toLocalDateInputValue,
+  toLocalTimeInputValue,
+  type TimingMode,
+} from '../utils/urlRouting';
 import { VehicleGlyph } from '../utils/vehicleIcons';
 import { PlatformBadge } from './PlatformBadge';
 import { ResponsiveSheet, type SheetSnap } from './ResponsiveSheet';
+import { TripJourneyView } from './TripJourneyView';
 
 type ModeFilter = TripModeFilter;
 type SortBy = TripSortMode;
-type TimingMode = 'now' | 'depart_at' | 'arrive_by';
 
 const SAFETY_PILL_CLS: Record<TripSafetyLevel, string> = {
   assured: 'border-emerald-200/80 bg-emerald-50/85 text-emerald-800',
@@ -92,7 +101,14 @@ interface TripPlannerPanelProps {
   recentTrips: RecentTripRecord[];
   onAddReminder: (rem: DepartureReminder) => void;
   onSelectParking: (parking: ParkingRecord) => void;
-  onShareTrip?: () => void;
+  onShareTrip?: (timing: { mode: TimingMode; date: string; time: string }) => void;
+  initialTimingMode?: TimingMode;
+  initialCustomDate?: string;
+  initialCustomTime?: string;
+  initialModeFilter?: ModeFilter;
+  initialSortBy?: SortBy;
+  onTimingChange?: (timing: { mode: TimingMode; date: string; time: string }) => void;
+  onFilterSortChange?: (opts: { modeFilter: ModeFilter; sortBy: SortBy }) => void;
   viewportCenter?: { lat: number; lon: number };
   onClose: () => void;
 }
@@ -153,13 +169,6 @@ function renderAutocompleteIcon(kind: AutocompleteKind) {
         </span>
       );
   }
-}
-
-function toLocalDateInputValue(d: Date): string {
-  const y = d.getFullYear();
-  const m = String(d.getMonth() + 1).padStart(2, '0');
-  const day = String(d.getDate()).padStart(2, '0');
-  return `${y}-${m}-${day}`;
 }
 
 function formatDurationCompact(sec: number): string {
@@ -267,11 +276,57 @@ function renderChainLegChip(leg: TripLeg, key: string) {
   );
 }
 
+function resolveOptionCategoryLabel(opt: TripOption): string {
+  if (opt.modeSummary === 'car_park') return 'Auto + Parcheggio';
+  if (opt.modeSummary === 'car') return 'Auto';
+  if (opt.modeSummary === 'bike') return 'Bicicletta';
+  if (opt.modeSummary === 'micromobility') return 'Sharing';
+  if (opt.modeSummary === 'walk') return 'A piedi';
+  if (opt.modeSummary === 'flight') return 'Volo';
+
+  const tLegs = opt.legs.filter((l) => l.mode === 'transit');
+  const suffix =
+    opt.transfers === 0
+      ? 'Diretto'
+      : `${opt.transfers} ${opt.transfers === 1 ? 'cambio' : 'cambi'}`;
+
+  let main = 'Mezzi';
+  if (
+    tLegs.some(
+      (l) =>
+        l.source === 'italia-italo' ||
+        /^(?:FR|FA|FB|AV|ITALO|FRECCIA|TGV)\b/i.test((l.line || '').trim()),
+    )
+  ) {
+    main = 'Alta Velocità';
+  } else if (tLegs.some((l) => /^(?:IC|ICN|EC|EN)\b/i.test((l.line || '').trim()))) {
+    main = 'Intercity';
+  } else if (tLegs.some((l) => l.vehicleType === 'train')) {
+    main = 'Regionale';
+  } else if (
+    tLegs.some((l) =>
+      /flixbus|itabus|marino|baltour|blablacar/i.test(`${l.source || ''} ${l.operator || ''}`),
+    )
+  ) {
+    main = 'Pullman';
+  } else if (tLegs.some((l) => l.vehicleType === 'metro')) {
+    main = 'Metro';
+  } else if (tLegs.some((l) => l.vehicleType === 'tram')) {
+    main = 'Tram';
+  } else if (tLegs.some((l) => l.vehicleType === 'ship')) {
+    main = 'Traghetto';
+  } else if (tLegs.some((l) => l.vehicleType === 'bus')) {
+    main = 'Bus';
+  }
+
+  return `${main} · ${suffix}`;
+}
+
 function renderJourneyChain(opt: TripOption) {
   const visibleLegs = opt.legs.filter((leg) => {
     if (leg.mode !== 'walk') return true;
     if (opt.legs.length === 1) return true;
-    return leg.durationSec >= 90;
+    return leg.durationSec >= 180;
   });
 
   if (opt.modeSummary === 'car_park' && opt.selectedParking) {
@@ -280,17 +335,17 @@ function renderJourneyChain(opt: TripOption) {
     return (
       <div className="flex flex-wrap items-center gap-1.5">
         {renderChainLegChip(opt.legs[0], `${opt.id}-car`)}
-        <ChevronRight className="h-3 w-3 shrink-0 text-neutral-300" />
-        <span className="inline-flex shrink-0 items-center gap-1 rounded-md border border-emerald-200 bg-emerald-50 px-2 py-0.5 text-xs font-semibold text-[#15803D]">
+        <span className="text-neutral-300" aria-hidden="true">·</span>
+        <span className="inline-flex shrink-0 items-center gap-1 rounded-md bg-emerald-500/12 px-2 py-0.5 text-xs font-semibold text-[#15803D]">
           <SquareParking className="h-3.5 w-3.5" />
           <span className="tnum">{opt.selectedParking.freeSpots} liberi</span>
         </span>
-        {walkMins > 0 && (
+        {walkMins >= 3 && (
           <>
-            <ChevronRight className="h-3 w-3 shrink-0 text-neutral-300" />
+            <span className="text-neutral-300" aria-hidden="true">·</span>
             <span className="inline-flex shrink-0 items-center gap-0.5 text-xs font-medium text-neutral-600">
-              <Footprints className="h-3.5 w-3.5 text-neutral-500" />
-              <span className="tnum">{walkMins}</span>
+              <Footprints className="h-3.5 w-3.5 text-neutral-400" />
+              <span className="tnum">{walkMins}′</span>
             </span>
           </>
         )}
@@ -301,8 +356,8 @@ function renderJourneyChain(opt: TripOption) {
   return (
     <div className="flex flex-wrap items-center gap-1.5">
       {visibleLegs.map((leg, idx) => (
-        <span key={`${opt.id}-chain-${idx}`} className="inline-flex shrink-0 items-center gap-1">
-          {idx > 0 && <ChevronRight className="h-3 w-3 shrink-0 text-neutral-300" />}
+        <span key={`${opt.id}-chain-${idx}`} className="inline-flex shrink-0 items-center gap-1.5">
+          {idx > 0 && <span className="text-xs text-neutral-300" aria-hidden="true">›</span>}
           {renderChainLegChip(leg, `${opt.id}-chip-${idx}`)}
         </span>
       ))}
@@ -356,6 +411,13 @@ export function TripPlannerPanel({
   onAddReminder: _onAddReminder,
   onSelectParking,
   onShareTrip,
+  initialTimingMode,
+  initialCustomDate,
+  initialCustomTime,
+  initialModeFilter,
+  initialSortBy,
+  onTimingChange,
+  onFilterSortChange,
   onInspectLegVehicle,
   viewportCenter,
   onClose,
@@ -365,15 +427,22 @@ export function TripPlannerPanel({
   const [sheetSnap, setSheetSnap] = useState<SheetSnap>('half');
   const [activeField, setActiveField] = useState<'from' | 'to' | null>(null);
   const [suggestions, setSuggestions] = useState<AutocompleteCandidate[]>([]);
-  const [timingMode, setTimingMode] = useState<TimingMode>('now');
-  const [customDate, setCustomDate] = useState(() => toLocalDateInputValue(new Date()));
-  const [customTime, setCustomTime] = useState(() => {
-    const d = new Date();
-    return `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`;
-  });
-  const [modeFilter, setModeFilter] = useState<ModeFilter>('all');
-  const [sortBy, setSortBy] = useState<SortBy>('recommended');
+  const [timingMode, setTimingMode] = useState<TimingMode>(initialTimingMode ?? 'now');
+  const [customDate, setCustomDate] = useState(() =>
+    initialCustomDate && isValidLocalDateString(initialCustomDate)
+      ? initialCustomDate
+      : toLocalDateInputValue(new Date()),
+  );
+  const [customTime, setCustomTime] = useState(() =>
+    initialCustomTime && isValidLocalTimeString(initialCustomTime)
+      ? initialCustomTime
+      : toLocalTimeInputValue(new Date()),
+  );
+  const [modeFilter, setModeFilter] = useState<ModeFilter>(initialModeFilter ?? 'all');
+  const [sortBy, setSortBy] = useState<SortBy>(initialSortBy ?? 'recommended');
+  const [shareCopied, setShareCopied] = useState(false);
   const [detailOptionId, setDetailOptionId] = useState<string | null>(restoreDetailOptionId ?? null);
+  const bodyScrollRef = useRef<HTMLDivElement>(null);
   const [expandedStopLeg, setExpandedStopLeg] = useState<string | null>(null);
   const [locatingField, setLocatingField] = useState<'from' | 'to' | null>(null);
   const [visibleScheduledCount, setVisibleScheduledCount] = useState(PLAN_SCHEDULED_CHUNK);
@@ -400,20 +469,32 @@ export function TripPlannerPanel({
     setToQuery(to?.name ?? '');
   }, [to?.name, to?.lat, to?.lon]);
 
-  const computeTargetMs = (): number => {
+  const computeTargetMs = (): number | null => {
     if (timingMode === 'now') return Date.now();
+    if (!isValidLocalDateString(customDate) || !isValidLocalTimeString(customTime)) return null;
     const [hh, mm] = customTime.split(':').map(Number);
-    if (!Number.isFinite(hh) || !Number.isFinite(mm)) return Date.now();
     const [yy, mo, dd] = customDate.split('-').map(Number);
-    const d =
-      Number.isFinite(yy) && Number.isFinite(mo) && Number.isFinite(dd)
-        ? new Date(yy, mo - 1, dd, hh, mm, 0, 0)
-        : new Date();
-    if (!Number.isFinite(yy)) {
-      d.setHours(hh, mm, 0, 0);
-    }
-    return d.getTime();
+    return new Date(yy, mo - 1, dd, hh, mm, 0, 0).getTime();
   };
+
+  const formatDayTagIfDifferent = (ms?: number): string | null => {
+    if (typeof ms !== 'number' || !Number.isFinite(ms)) return null;
+    const d = new Date(ms);
+    const now = new Date();
+    if (
+      d.getFullYear() === now.getFullYear() &&
+      d.getMonth() === now.getMonth() &&
+      d.getDate() === now.getDate()
+    ) {
+      return null;
+    }
+    return new Intl.DateTimeFormat('it-IT', { day: 'numeric', month: 'short' }).format(d);
+  };
+
+  useEffect(() => {
+    onTimingChange?.({ mode: timingMode, date: customDate, time: customTime });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [timingMode, customDate, customTime]);
 
   useEffect(() => {
     if (!activeField) {
@@ -536,9 +617,18 @@ export function TripPlannerPanel({
   }, [activeField, fromQuery, toQuery, viewportCenter?.lat, viewportCenter?.lon]);
 
   useEffect(() => {
-    if (from && to) {
-      onRunPlan(from, to, { mode: timingMode, targetMs: computeTargetMs() });
+    if (!from || !to) return;
+    const targetMs = computeTargetMs();
+    if (targetMs === null) return;
+    const run = () => {
+      onRunPlan(from, to, { mode: timingMode, targetMs, sort: sortBy, modeFilter });
+    };
+    if (timingMode === 'now') {
+      run();
+      return;
     }
+    const timer = window.setTimeout(run, 220);
+    return () => window.clearTimeout(timer);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [from?.lat, from?.lon, to?.lat, to?.lon, timingMode, customDate, customTime]);
 
@@ -618,7 +708,7 @@ export function TripPlannerPanel({
     const depTimes = scheduledOptions
       .map((o) => o.departureMs)
       .filter((t): t is number => typeof t === 'number');
-    const anchorMs = depTimes.length > 0 ? Math.min(...depTimes) : computeTargetMs();
+    const anchorMs = depTimes.length > 0 ? Math.min(...depTimes) : (computeTargetMs() ?? Date.now());
     setLoadingMoreDir('earlier');
     try {
       const addedIds = await onLoadMorePlan('earlier', anchorMs);
@@ -640,7 +730,7 @@ export function TripPlannerPanel({
     const depTimes = scheduledOptions
       .map((o) => o.departureMs)
       .filter((t): t is number => typeof t === 'number');
-    const anchorMs = depTimes.length > 0 ? Math.max(...depTimes) : computeTargetMs();
+    const anchorMs = depTimes.length > 0 ? Math.max(...depTimes) : (computeTargetMs() ?? Date.now());
     setLoadingMoreDir('later');
     try {
       const addedIds = await onLoadMorePlan('later', anchorMs);
@@ -691,10 +781,12 @@ export function TripPlannerPanel({
   const handleChangeSort = (nextSort: SortBy) => {
     setSortBy(nextSort);
     setDetailOptionId(null);
-    if (from && to) {
+    onFilterSortChange?.({ modeFilter, sortBy: nextSort });
+    const targetMs = computeTargetMs();
+    if (from && to && targetMs !== null) {
       onRunPlan(from, to, {
         mode: timingMode,
-        targetMs: computeTargetMs(),
+        targetMs,
         silent: true,
         sort: nextSort,
         modeFilter,
@@ -705,10 +797,12 @@ export function TripPlannerPanel({
   const handleChangeModeFilter = (nextMode: ModeFilter) => {
     setModeFilter(nextMode);
     setDetailOptionId(null);
-    if (from && to) {
+    onFilterSortChange?.({ modeFilter: nextMode, sortBy });
+    const targetMs = computeTargetMs();
+    if (from && to && targetMs !== null) {
       onRunPlan(from, to, {
         mode: timingMode,
-        targetMs: computeTargetMs(),
+        targetMs,
         silent: true,
         sort: sortBy,
         modeFilter: nextMode,
@@ -736,7 +830,10 @@ export function TripPlannerPanel({
       ariaLabel="Pianifica percorso A->B"
     >
       {/* Apple Liquid Glass Header */}
-      <div className="shrink-0 border-b border-black/[0.07] px-4 pt-3 pb-2.5">
+      <div
+        data-sheet-header
+        className="shrink-0 border-b border-black/[0.07] px-3 pt-1.5 pb-2 sm:px-4 sm:pt-3 sm:pb-2.5 cursor-grab active:cursor-grabbing md:cursor-default"
+      >
         <div className="flex items-center justify-between gap-2">
           <div className="flex items-center gap-2.5">
             <h2 className="text-[17px] font-semibold tracking-tight text-[#1D1D1F]">
@@ -744,7 +841,7 @@ export function TripPlannerPanel({
             </h2>
             {from && to && timingMode === 'now' && planData?.computedAtMs && (
               <span
-                className="inline-flex items-center gap-1.5 rounded-full bg-emerald-500/12 px-2.5 py-0.5 text-xs font-medium text-[#15803D]"
+                className="inline-flex items-center gap-1 text-[11.5px] font-medium text-[#15803D]"
                 title={`Aggiornato alle ${formatClockTime(planData.computedAtMs)}`}
               >
                 <span className="h-1.5 w-1.5 rounded-full bg-[#15803D] animate-pulse" />
@@ -757,7 +854,12 @@ export function TripPlannerPanel({
             {from && to && (
               <button
                 type="button"
-                onClick={() => onRunPlan(from, to, { mode: timingMode, targetMs: computeTargetMs() })}
+                onClick={() => {
+                  const targetMs = computeTargetMs();
+                  if (targetMs !== null) {
+                    onRunPlan(from, to, { mode: timingMode, targetMs, sort: sortBy, modeFilter });
+                  }
+                }}
                 title="Ricalcola percorsi"
                 aria-label="Ricalcola percorsi"
                 className="flex h-8 w-8 items-center justify-center rounded-full bg-black/[0.05] text-[#636366] hover:bg-black/[0.09] hover:text-[#1D1D1F] cursor-pointer"
@@ -768,12 +870,20 @@ export function TripPlannerPanel({
             {from && to && onShareTrip && (
               <button
                 type="button"
-                onClick={onShareTrip}
-                title="Condividi percorso"
-                aria-label="Condividi percorso"
-                className="flex h-8 w-8 items-center justify-center rounded-full bg-black/[0.05] text-[#636366] hover:bg-black/[0.09] hover:text-[#1D1D1F] cursor-pointer"
+                onClick={() => {
+                  onShareTrip({ mode: timingMode, date: customDate, time: customTime });
+                  setShareCopied(true);
+                  window.setTimeout(() => setShareCopied(false), 1800);
+                }}
+                title="Condividi link percorso"
+                aria-label="Condividi link percorso"
+                className={`flex h-8 w-8 items-center justify-center rounded-full cursor-pointer transition ${
+                  shareCopied
+                    ? 'bg-emerald-500/15 text-[#15803D]'
+                    : 'bg-black/[0.05] text-[#636366] hover:bg-black/[0.09] hover:text-[#1D1D1F]'
+                }`}
               >
-                <Share2 className="h-4 w-4" />
+                {shareCopied ? <Check className="h-4 w-4" /> : <Share2 className="h-4 w-4" />}
               </button>
             )}
             <button
@@ -803,6 +913,21 @@ export function TripPlannerPanel({
                 onChange={(e) => {
                   setFromQuery(e.target.value);
                   setActiveField('from');
+                }}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter') {
+                    const coord = parseCoordPair(fromQuery);
+                    if (coord) {
+                      e.preventDefault();
+                      onChangeFrom({
+                        lat: coord.lat,
+                        lon: coord.lon,
+                        name: `${coord.lat.toFixed(4)}, ${coord.lon.toFixed(4)}`,
+                      });
+                      setActiveField(null);
+                      setSuggestions([]);
+                    }
+                  }
                 }}
                 placeholder="Origine"
                 className="w-full bg-transparent px-2.5 py-2.5 md:py-2 text-[15px] md:text-[13px] text-neutral-900 placeholder-neutral-400 outline-none"
@@ -846,6 +971,21 @@ export function TripPlannerPanel({
                 onChange={(e) => {
                   setToQuery(e.target.value);
                   setActiveField('to');
+                }}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter') {
+                    const coord = parseCoordPair(toQuery);
+                    if (coord) {
+                      e.preventDefault();
+                      onChangeTo({
+                        lat: coord.lat,
+                        lon: coord.lon,
+                        name: `${coord.lat.toFixed(4)}, ${coord.lon.toFixed(4)}`,
+                      });
+                      setActiveField(null);
+                      setSuggestions([]);
+                    }
+                  }
                 }}
                 placeholder="Destinazione"
                 className="w-full bg-transparent px-2.5 py-2.5 md:py-2 text-[15px] md:text-[13px] text-neutral-900 placeholder-neutral-400 outline-none"
@@ -921,8 +1061,10 @@ export function TripPlannerPanel({
           )}
         </div>
 
-        {/* Timing (Mode + Date + Time) Compact Row */}
-        <div className="mt-2 flex flex-wrap items-center gap-1.5 text-xs">
+        {/* Unified Controls Row: hidden while inspecting a route itinerary for extra vertical space */}
+        {!detailOption && (
+        <>
+        <div className="mt-2 flex items-center justify-between gap-2 text-xs">
           <select
             value={timingMode}
             onChange={(e) => {
@@ -937,65 +1079,19 @@ export function TripPlannerPanel({
               setTimingMode(next);
             }}
             aria-label="Modalità orario"
-            className="rounded-full border border-black/[0.08] bg-white/80 px-2.5 py-1 text-xs font-medium text-[#1D1D1F] outline-none hover:bg-white cursor-pointer transition"
+            className="rounded-full bg-black/[0.05] px-3 py-1.5 text-xs font-semibold text-[#1D1D1F] outline-none hover:bg-black/[0.08] cursor-pointer transition"
           >
             <option value="now">Parti ora</option>
             <option value="depart_at">Parti alle</option>
             <option value="arrive_by">Arriva entro</option>
           </select>
 
-          {timingMode !== 'now' && (
-            <>
-              <input
-                type="date"
-                value={customDate}
-                min={toLocalDateInputValue(new Date())}
-                onChange={(e) => {
-                  if (e.target.value) setCustomDate(e.target.value);
-                }}
-                aria-label="Data partenza o arrivo"
-                className="tnum rounded-full border border-black/[0.08] bg-white/85 px-2.5 py-1 text-xs font-medium text-[#1D1D1F] outline-none hover:bg-white focus:border-[#007AFF] cursor-pointer transition"
-              />
-              <input
-                type="time"
-                value={customTime}
-                onChange={(e) => setCustomTime(e.target.value)}
-                aria-label="Orario partenza o arrivo"
-                className="tnum rounded-full border border-black/[0.08] bg-white/85 px-2.5 py-1 text-xs font-medium text-[#1D1D1F] outline-none hover:bg-white focus:border-[#007AFF] cursor-pointer transition"
-              />
-            </>
-          )}
-        </div>
-
-      </div>
-
-      {/* Scrollable Apple Cards Body — Uniform Liquid Glass Surface */}
-      <div className="flex-1 min-h-0 overflow-y-auto drawer-scroll">
-        {/* Mode Filter & Sort Strip (scrolls with content for better mobile space) */}
-        {planData && planData.options.length > 0 && (
-          <div className="flex items-center justify-between gap-2 border-b border-black/[0.06] px-4 py-2">
-            <div className="flex items-center gap-1 overflow-x-auto no-scrollbar">
-              {availableModes.map((m) => (
-                <button
-                  key={m.id}
-                  type="button"
-                  onClick={() => handleChangeModeFilter(m.id)}
-                  className={`shrink-0 whitespace-nowrap rounded-full px-3 py-1 text-xs font-medium cursor-pointer transition ${
-                    modeFilter === m.id
-                      ? 'bg-[#1D1D1F] text-white shadow-2xs'
-                      : 'border border-black/[0.06] bg-white/60 text-neutral-700 hover:bg-white hover:text-[#1D1D1F]'
-                  }`}
-                >
-                  {m.label}
-                </button>
-              ))}
-            </div>
-
+          {planData && planData.options.length > 0 && (
             <select
               value={sortBy}
               onChange={(e) => handleChangeSort(e.target.value as SortBy)}
               aria-label="Ordina opzioni"
-              className="shrink-0 rounded-full border border-black/[0.08] bg-white/80 px-2.5 py-1 text-xs font-medium text-[#1D1D1F] outline-none hover:bg-white cursor-pointer transition"
+              className="shrink-0 max-w-[132px] truncate rounded-full bg-black/[0.05] px-3 py-1.5 text-xs font-semibold text-[#1D1D1F] outline-none hover:bg-black/[0.08] cursor-pointer transition"
             >
               {sortTabs.map((t) => (
                 <option key={t.id} value={t.id}>
@@ -1003,6 +1099,93 @@ export function TripPlannerPanel({
                 </option>
               ))}
             </select>
+          )}
+        </div>
+
+        {timingMode !== 'now' && (() => {
+          const todayStr = toLocalDateInputValue(new Date());
+          const tom = new Date();
+          tom.setDate(tom.getDate() + 1);
+          const tomorrowStr = toLocalDateInputValue(tom);
+          return (
+            <div className="mt-2 flex flex-nowrap items-center gap-1.5 overflow-x-auto no-scrollbar text-xs">
+              <button
+                type="button"
+                onClick={() => setCustomDate(todayStr)}
+                className={`shrink-0 rounded-full px-2.5 py-1 text-xs font-semibold transition cursor-pointer ${
+                  customDate === todayStr
+                    ? 'bg-[#1D1D1F] text-white'
+                    : 'bg-black/[0.05] text-[#48484A] hover:bg-black/[0.09]'
+                }`}
+              >
+                Oggi
+              </button>
+              <button
+                type="button"
+                onClick={() => setCustomDate(tomorrowStr)}
+                className={`shrink-0 rounded-full px-2.5 py-1 text-xs font-semibold transition cursor-pointer ${
+                  customDate === tomorrowStr
+                    ? 'bg-[#1D1D1F] text-white'
+                    : 'bg-black/[0.05] text-[#48484A] hover:bg-black/[0.09]'
+                }`}
+              >
+                Domani
+              </button>
+              <input
+                type="date"
+                value={customDate}
+                min={todayStr}
+                onChange={(e) => {
+                  if (e.target.value) setCustomDate(e.target.value);
+                }}
+                aria-label="Data partenza o arrivo"
+                className="tnum shrink-0 rounded-full border border-black/[0.08] bg-white/85 px-2.5 py-1 text-xs font-medium text-[#1D1D1F] outline-none hover:bg-white focus:border-[#007AFF] cursor-pointer transition"
+              />
+              <input
+                type="time"
+                value={customTime}
+                onChange={(e) => setCustomTime(e.target.value)}
+                aria-label="Orario partenza o arrivo"
+                className="tnum shrink-0 rounded-full border border-black/[0.08] bg-white/85 px-2.5 py-1 text-xs font-medium text-[#1D1D1F] outline-none hover:bg-white focus:border-[#007AFF] cursor-pointer transition"
+              />
+            </div>
+          );
+        })()}
+        </>
+        )}
+
+      </div>
+
+      {/* Scrollable Apple Cards Body — Uniform Liquid Glass Surface */}
+      <div ref={bodyScrollRef} className="flex-1 min-h-0 overflow-y-auto drawer-scroll">
+        {/* Clean Liquid Glass Segmented Mode Well (no noisy counts or borders) */}
+        {planData && availableModes.length > 2 && !detailOption && (
+          <div className="px-3.5 pt-2.5 pb-0.5 sm:px-4">
+            <div
+              role="tablist"
+              aria-label="Filtra modalità"
+              className="liquid-glass-well flex items-center gap-0.5 overflow-x-auto no-scrollbar rounded-full p-0.5"
+            >
+              {availableModes.map((m) => {
+                const active = modeFilter === m.id;
+                return (
+                  <button
+                    key={m.id}
+                    type="button"
+                    role="tab"
+                    aria-selected={active}
+                    onClick={() => handleChangeModeFilter(m.id)}
+                    className={`flex-1 shrink-0 whitespace-nowrap rounded-full px-3 py-1 text-[12px] transition cursor-pointer ${
+                      active
+                        ? 'liquid-glass-active-seg font-semibold text-[#1D1D1F]'
+                        : 'font-medium text-[#636366] hover:text-[#1D1D1F]'
+                    }`}
+                  >
+                    {m.label}
+                  </button>
+                );
+              })}
+            </div>
           </div>
         )}
         {!from || !to ? (
@@ -1053,723 +1236,178 @@ export function TripPlannerPanel({
             </button>
           </div>
         ) : detailOption ? (
-          <div className="pb-6">
-            {/* Sticky Comparison Bar + Back */}
-            <div className="sticky top-0 z-10 flex items-center gap-2 border-b border-black/[0.07] bg-white/85 backdrop-blur-xl px-4 py-2.5">
-              <button
-                type="button"
-                onClick={() => setDetailOptionId(null)}
-                className="inline-flex min-h-[34px] shrink-0 items-center gap-1.5 rounded-full border border-black/[0.08] bg-white/80 px-3 py-1.5 text-xs font-semibold text-[#1D1D1F] hover:bg-white cursor-pointer"
-              >
-                <ArrowLeft className="h-3.5 w-3.5" />
-                Opzioni
-              </button>
-              <div className="flex flex-1 items-center gap-1.5 overflow-x-auto no-scrollbar">
-                {filteredAndSortedOptions.slice(0, 6).map((opt) => {
-                  const active = opt.id === detailOption.id;
-                  return (
-                    <button
-                      key={`sw-${opt.id}`}
-                      type="button"
-                      onClick={() => {
-                        onSelectOption(opt);
-                        setDetailOptionId(opt.id);
-                        setExpandedStopLeg(null);
-                      }}
-                      className={`tnum min-h-[34px] shrink-0 rounded-full px-3 py-1.5 text-xs font-semibold transition cursor-pointer ${
-                        active
-                          ? 'bg-[#007AFF] text-white shadow-xs'
-                          : 'border border-black/[0.08] bg-white/75 text-[#636366] hover:text-[#1D1D1F]'
-                      }`}
-                    >
-                      {formatDurationCompact(opt.totalDurationSec)}
-                    </button>
-                  );
-                })}
-              </div>
-            </div>
-
-            <div className="px-4 pt-4 space-y-4">
-              {/* Summary Header (No heavy box) */}
-              <div className="liquid-glass-card rounded-2xl p-4 space-y-3">
-                <div className="flex items-baseline justify-between gap-3">
-                  <span className="tnum text-[22px] font-semibold tracking-tight text-[#1D1D1F]">
-                    {formatDurationCompact(detailOption.totalDurationSec)}
-                  </span>
-                  <span className="tnum text-[13px] font-medium text-[#636366]">
-                    {formatClockTime(detailOption.departureMs)} – {formatClockTime(detailOption.arrivalMs)}
-                  </span>
-                </div>
-
-                <div>{renderJourneyChain(detailOption)}</div>
-
-                {detailOption.coincidenceSummary && detailOption.coincidenceSummary.status !== 'safe' && (
-                  <div
-                    className={`rounded-xl border px-3.5 py-2.5 text-[12.5px] leading-snug font-medium ${
-                      COINCIDENCE_PANEL_CLS[detailOption.coincidenceSummary.status]
-                    }`}
-                  >
-                    {detailOption.coincidenceSummary.headline}
-                  </div>
-                )}
-              </div>
-
-              {/* Apple-Style Vertical Rail Roadmap — Spacious & Breathable */}
-              <div className="space-y-3.5 px-1">
-                <div className="text-[11px] font-semibold uppercase tracking-wider text-[#636366]">
-                  Percorso e indicazioni
-                </div>
-
-                <div className="space-y-4">
-                  {detailOption.legs.map((leg: TripLeg, idx: number) => {
-                    const vis = resolveTripLegVisual(leg);
-                    const legKey = `${detailOption.id}-leg-${idx}`;
-                    const stopsExpanded = expandedStopLeg === legKey;
-                    const delayBadge =
-                      leg.mode === 'transit'
-                        ? formatDelayBadge(leg.boardingDeltaSec ?? leg.delaySec)
-                        : null;
-                    const rtaStr = formatClockTime(leg.departureMs);
-                    const liveCountdown =
-                      leg.mode === 'transit' ? formatCompactMinutes(leg.departureMs) : null;
-                    const minsUntilDep =
-                      leg.mode === 'transit' && leg.departureMs
-                        ? Math.round((leg.departureMs - Date.now()) / 60_000)
-                        : null;
-                    const showMinCountdown = Boolean(
-                      liveCountdown &&
-                        !liveCountdown.includes(':') &&
-                        minsUntilDep !== null &&
-                        minsUntilDep >= 0 &&
-                        minsUntilDep <= 15 &&
-                        (!delayBadge || delayBadge.tone === 'ontime'),
-                    );
-                    const arrStr = formatClockTime(leg.arrivalMs);
-                    const showExtraNote =
-                      leg.mode !== 'walk' &&
-                      Boolean(leg.liveNote) &&
-                      (!delayBadge ||
-                        !/^(ritardo|anticipo|in orario|soppress|live|incluso)/i.test(
-                          leg.liveNote!.trim(),
-                        ));
-
-                    const prevTransitIdx = (() => {
-                      for (let p = idx - 1; p >= 0; p--) {
-                        if (detailOption.legs[p].mode === 'transit') return p;
-                      }
-                      return -1;
-                    })();
-                    const transferSync =
-                      leg.mode === 'transit' && prevTransitIdx >= 0 && detailOption.coincidenceSummary
-                        ? detailOption.coincidenceSummary.transfers.find(
-                            (t) =>
-                              t.toLine === leg.line &&
-                              t.fromLine === detailOption.legs[prevTransitIdx]?.line,
-                          ) ?? null
-                        : null;
-
-                    if (leg.mode === 'walk') {
-                      const walkMins = Math.max(1, Math.round(leg.durationSec / 60));
-                      const depStr = formatClockTime(leg.departureMs);
-                      const isFirstLeg = idx === 0;
-                      const isLastLeg = idx === detailOption.legs.length - 1;
-                      const nextLeg = !isLastLeg ? detailOption.legs[idx + 1] : null;
-                      const prevLeg = idx > 0 ? detailOption.legs[idx - 1] : null;
-                      const nextTransitSync =
-                        nextLeg?.mode === 'transit' && prevLeg?.mode === 'transit' && detailOption.coincidenceSummary
-                          ? detailOption.coincidenceSummary.transfers.find(
-                              (t) => t.toLine === nextLeg.line && t.fromLine === prevLeg.line,
-                            ) ?? null
-                          : null;
-                      const waitSecBeforeNext =
-                        nextLeg?.mode === 'transit' && nextLeg.departureMs && leg.arrivalMs
-                          ? Math.max(0, Math.round((nextLeg.departureMs - leg.arrivalMs) / 1000))
-                          : nextTransitSync
-                            ? Math.max(0, Math.round(nextTransitSync.liveMarginSec))
-                            : null;
-                      const waitMinsBeforeNext =
-                        waitSecBeforeNext !== null ? Math.round(waitSecBeforeNext / 60) : null;
-                      const isTightTransfer = Boolean(
-                        nextTransitSync &&
-                          (nextTransitSync.status === 'at_risk' ||
-                            nextTransitSync.status === 'tight' ||
-                            nextTransitSync.status === 'missed') &&
-                          (waitMinsBeforeNext === null || waitMinsBeforeNext < 10),
-                      );
-                      const showWaitInfo =
-                        nextLeg?.mode === 'transit' &&
-                        (isTightTransfer ||
-                          (prevLeg?.mode === 'transit' &&
-                            waitMinsBeforeNext !== null &&
-                            waitMinsBeforeNext >= 2));
-
-                      return (
-                        <div key={legKey} className="ml-2 border-l-2 border-dashed border-neutral-300/80 pl-4 py-1 space-y-2">
-                          <div className="flex items-center justify-between gap-3 text-[13px] text-neutral-600">
-                            <div className="flex min-w-0 items-center gap-2">
-                              <Footprints className="h-3.5 w-3.5 shrink-0 text-neutral-400" />
-                              <span className="truncate">
-                                <span className="font-medium text-neutral-800">
-                                  {walkMins} min a piedi
-                                </span>
-                                {leg.distanceMeters >= 80 && (
-                                  <span className="text-neutral-500">
-                                    {' · '}
-                                    {formatDistanceCompact(leg.distanceMeters)}
-                                  </span>
-                                )}
-                                {isLastLeg && (
-                                  <span className="font-medium text-neutral-900">
-                                    {' → '}
-                                    {leg.toName === 'Destinazione' ? 'Destinazione' : leg.toName}
-                                  </span>
-                                )}
-                                {isFirstLeg && !nextLeg && (
-                                  <span className="font-medium text-neutral-900">
-                                    {' → '}
-                                    {leg.toName}
-                                  </span>
-                                )}
-                              </span>
-                            </div>
-                            {isFirstLeg && depStr && isLastLeg && arrStr ? (
-                              <span className="shrink-0 tnum text-[13px] font-semibold text-neutral-900">
-                                {depStr} → {arrStr}
-                              </span>
-                            ) : isFirstLeg && depStr ? (
-                              <span className="shrink-0 tnum text-[12.5px] font-semibold text-[#007AFF]">
-                                Parti alle {depStr}
-                              </span>
-                            ) : isLastLeg && arrStr ? (
-                              <span className="shrink-0 tnum text-[13px] font-semibold text-neutral-900">
-                                {arrStr}
-                              </span>
-                            ) : null}
-                          </div>
-
-                          <button
-                            type="button"
-                            onClick={() => setExpandedStopLeg(stopsExpanded ? null : legKey)}
-                            className="inline-flex items-center gap-1 text-xs font-medium text-[#007AFF] hover:underline cursor-pointer"
-                          >
-                            {stopsExpanded
-                              ? 'Nascondi indicazioni'
-                              : leg.steps && leg.steps.length > 0
-                                ? `Indicazioni (${leg.steps.length})`
-                                : 'Indicazioni a piedi'}
-                            {stopsExpanded ? (
-                              <ChevronUp className="h-3.5 w-3.5" />
-                            ) : (
-                              <ChevronDown className="h-3.5 w-3.5" />
-                            )}
-                          </button>
-
-                          {showWaitInfo && nextLeg && (
-                            isTightTransfer ? (
-                              <div className="inline-flex items-center gap-1.5 rounded-xl border border-amber-200/90 bg-amber-50/85 px-2.5 py-1 text-xs font-medium text-amber-900">
-                                <AlertTriangle className="h-3.5 w-3.5 shrink-0 text-amber-600" />
-                                <span>
-                                  {nextTransitSync?.status === 'missed'
-                                    ? 'Coincidenza persa'
-                                    : `Cambio stretto · ${waitMinsBeforeNext ?? 0} min`}
-                                </span>
-                              </div>
-                            ) : (
-                              <div className="text-xs text-neutral-500">
-                                Attesa {waitMinsBeforeNext} min alla fermata
-                              </div>
-                            )
-                          )}
-
-                          {stopsExpanded && (
-                            <ul className="space-y-2 rounded-2xl border border-black/[0.07] bg-white/55 p-3 text-[12.5px] leading-relaxed text-neutral-700">
-                              {leg.steps && leg.steps.length > 0 ? (
-                                leg.steps.slice(0, 12).map((step, sIdx) => (
-                                  <li key={`step-${sIdx}`} className="flex items-start justify-between gap-3">
-                                    <span className="leading-relaxed">{step.instruction}</span>
-                                    {step.distanceMeters > 0 && (
-                                      <span className="shrink-0 tnum pt-0.5 text-xs text-neutral-500">
-                                        {formatDistanceCompact(step.distanceMeters)}
-                                      </span>
-                                    )}
-                                  </li>
-                                ))
-                              ) : (
-                                <li className="flex items-start justify-between gap-3">
-                                  <span className="leading-relaxed">
-                                    Verso <span className="font-medium text-neutral-900">{leg.toName}</span> ({Math.max(1, Math.round(leg.durationSec / 60))} min)
-                                  </span>
-                                  {leg.distanceMeters > 0 && (
-                                    <span className="shrink-0 tnum pt-0.5 text-xs text-neutral-500">
-                                      {formatDistanceCompact(leg.distanceMeters)}
-                                    </span>
-                                  )}
-                                </li>
-                              )}
-                            </ul>
-                          )}
-                        </div>
-                      );
-                    }
-
-                    const railColor = leg.mode === 'transit' ? vis.lineBg : '#2563EB';
-                    const prevDirectLeg = idx > 0 ? detailOption.legs[idx - 1] : null;
-                    const directWaitMin =
-                      prevDirectLeg?.mode === 'transit' && leg.mode === 'transit' && leg.departureMs && prevDirectLeg.arrivalMs
-                        ? Math.max(0, Math.round((leg.departureMs - prevDirectLeg.arrivalMs) / 60_000))
-                        : null;
-                    const middleStops =
-                      leg.intermediateStops && leg.intermediateStops.length > 2
-                        ? leg.intermediateStops.slice(1, -1)
-                        : [];
-                    const compactDelayText =
-                      delayBadge && delayBadge.tone !== 'ontime'
-                        ? delayBadge.label.replace(/\s*ritardo$/i, '').replace(/\s*anticipo$/i, '')
-                        : null;
-
-                    return (
-                      <div key={legKey} className="space-y-2.5">
-                        {prevDirectLeg?.mode === 'transit' && leg.mode === 'transit' && (transferSync || (directWaitMin !== null && directWaitMin >= 1)) && (
-                          transferSync &&
-                          (transferSync.status === 'at_risk' ||
-                            transferSync.status === 'tight' ||
-                            transferSync.status === 'missed') &&
-                          (directWaitMin === null || directWaitMin < 10) ? (
-                            <div className="ml-2 inline-flex items-center gap-1.5 rounded-xl border border-amber-200/90 bg-amber-50/85 px-2.5 py-1 text-xs font-medium text-amber-900">
-                              <AlertTriangle className="h-3.5 w-3.5 shrink-0 text-amber-600" />
-                              <span>
-                                Cambio stretto · {directWaitMin ?? Math.round(transferSync.liveMarginSec / 60)} min
-                              </span>
-                            </div>
-                          ) : (
-                            <div className="ml-6 text-xs text-neutral-500">
-                              Cambio rapido · attesa {directWaitMin ?? Math.round((transferSync?.liveMarginSec ?? 0) / 60)} min
-                            </div>
-                          )
-                        )}
-
-                        <div
-                          className="relative ml-2 border-l-[3px] pl-4 space-y-2.5 py-0.5"
-                          style={{ borderColor: railColor }}
-                        >
-                          {/* Top Dot */}
-                          <span
-                            className="absolute -left-[7px] top-1.5 h-3 w-3 rounded-full border-2 bg-white shadow-xs"
-                            style={{ borderColor: railColor }}
-                          />
-
-                          {/* Level 1: Boarding Stop + Primary Departure Clock */}
-                          <div className="flex items-baseline justify-between gap-3">
-                            <span className="text-[14.5px] font-semibold leading-snug text-neutral-900">
-                              {leg.fromName}
-                            </span>
-
-                            <div className="shrink-0 flex items-baseline gap-1.5 tnum">
-                              {showMinCountdown && (
-                                <span className="rounded-md bg-[#007AFF]/10 px-1.5 py-0.5 text-[11px] font-semibold text-[#0066CC]">
-                                  tra {liveCountdown}
-                                </span>
-                              )}
-                              {compactDelayText && (
-                                <span
-                                  className={`rounded-md px-1.5 py-0.5 text-[11px] font-semibold ${
-                                    delayBadge?.tone === 'late' || delayBadge?.tone === 'cancelled'
-                                      ? 'bg-red-500/10 text-[#DC2626]'
-                                      : 'bg-purple-500/10 text-[#7E22CE]'
-                                  }`}
-                                >
-                                  {compactDelayText}
-                                </span>
-                              )}
-                              {rtaStr && (
-                                <span
-                                  className={`text-[14.5px] font-semibold ${
-                                    delayBadge?.tone === 'late' || delayBadge?.tone === 'cancelled'
-                                      ? 'text-[#DC2626]'
-                                      : delayBadge?.tone === 'early'
-                                        ? 'text-[#7E22CE]'
-                                        : 'text-neutral-900'
-                                  }`}
-                                >
-                                  {rtaStr}
-                                </span>
-                              )}
-                            </div>
-                          </div>
-
-                          {/* Level 2: Line Badge + Direction (Subordinate) */}
-                          <div className="flex flex-wrap items-center gap-1.5 text-[13px] text-neutral-600">
-                            {vis.logo?.iconUrl ? (
-                              <OperatorBadge info={vis.logo} size="xs" />
-                            ) : leg.mode === 'car' ? (
-                              <Car className="h-3.5 w-3.5 text-[#1D4ED8]" />
-                            ) : leg.mode === 'bike' ? (
-                              <Bike className="h-3.5 w-3.5 text-[#15803D]" />
-                            ) : leg.mode === 'micromobility' ? (
-                              <Zap className="h-3.5 w-3.5 text-[#15803D]" />
-                            ) : leg.mode === 'flight' ? (
-                              <Plane className="h-3.5 w-3.5 text-[#BE123C]" />
-                            ) : leg.vehicleType ? (
-                              <VehicleGlyph type={leg.vehicleType} className="h-3.5 w-3.5" />
-                            ) : null}
-
-                            {leg.mode === 'transit' ? (
-                              vis.metroVisual ? (
-                                <MetroLineBadge visual={vis.metroVisual} size="sm" />
-                              ) : (
-                                <span
-                                  className="inline-flex shrink-0 items-center rounded-md px-1.5 py-0.5 text-[11.5px] font-bold leading-none"
-                                  style={{ backgroundColor: vis.lineBg, color: vis.lineFg }}
-                                >
-                                  {vis.lineCode}
-                                </span>
-                              )
-                            ) : (
-                              <span className="font-semibold text-neutral-800">
-                                {leg.mode === 'car'
-                                  ? 'Auto'
-                                  : leg.mode === 'bike'
-                                    ? 'Bici'
-                                    : leg.mode === 'micromobility'
-                                      ? leg.operator || 'Sharing'
-                                      : `Volo ${leg.line || ''}`}
-                              </span>
-                            )}
-
-                            <span className="truncate font-medium text-neutral-600">
-                              → {leg.headsign || leg.toName}
-                            </span>
-
-                            {(leg.platformLabel || leg.confirmedPlatform || leg.scheduledPlatform) && (
-                              <PlatformBadge
-                                platformLabel={leg.platformLabel}
-                                scheduledPlatform={leg.scheduledPlatform}
-                                confirmedPlatform={leg.confirmedPlatform}
-                                isPlatformConfirmed={leg.isPlatformConfirmed}
-                                compact
-                              />
-                            )}
-                          </div>
-
-                          {/* Level 3: Compact Metadata & Expandable Stops / Steps */}
-                          <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1 text-xs text-neutral-500">
-                            <span>{formatDurationCompact(leg.durationSec)}</span>
-
-                            {middleStops.length > 0 && (
-                              <button
-                                type="button"
-                                onClick={() => setExpandedStopLeg(stopsExpanded ? null : legKey)}
-                                className="inline-flex items-center gap-1 font-medium text-neutral-700 hover:text-neutral-900 cursor-pointer"
-                              >
-                                · {middleStops.length} {middleStops.length === 1 ? 'fermata' : 'fermate'}
-                                {stopsExpanded ? (
-                                  <ChevronUp className="h-3.5 w-3.5" />
-                                ) : (
-                                  <ChevronDown className="h-3.5 w-3.5" />
-                                )}
-                              </button>
-                            )}
-
-                            {leg.steps && leg.steps.length > 0 && (
-                              <button
-                                type="button"
-                                onClick={() => setExpandedStopLeg(stopsExpanded ? null : legKey)}
-                                className="inline-flex items-center gap-1 font-medium text-[#007AFF] hover:underline cursor-pointer"
-                              >
-                                · Indicazioni ({leg.steps.length})
-                                {stopsExpanded ? (
-                                  <ChevronUp className="h-3.5 w-3.5" />
-                                ) : (
-                                  <ChevronDown className="h-3.5 w-3.5" />
-                                )}
-                              </button>
-                            )}
-
-                            {leg.mode === 'transit' &&
-                              onInspectLegVehicle &&
-                              (leg.canInspectLive ||
-                                leg.vehicleId ||
-                                (leg.isLive && leg.source && leg.tripId)) && (
-                                <button
-                                  type="button"
-                                  onClick={() => onInspectLegVehicle(leg)}
-                                  className="ml-auto inline-flex items-center gap-1.5 rounded-full border border-emerald-200 bg-emerald-50 px-2.5 py-0.5 text-[11px] font-semibold text-emerald-800 transition hover:bg-emerald-100 cursor-pointer"
-                                >
-                                  <span className="h-1.5 w-1.5 rounded-full bg-emerald-500 animate-pulse" />
-                                  <span>Live · Mostra mezzo</span>
-                                </button>
-                              )}
-                          </div>
-
-                          {showExtraNote && (
-                            <div className="text-xs leading-relaxed text-neutral-500">{leg.liveNote}</div>
-                          )}
-
-                          {stopsExpanded && middleStops.length > 0 && (
-                            <ul className="space-y-1.5 py-1 text-[12.5px] leading-snug text-neutral-600">
-                              {middleStops.map((st, sIdx) => (
-                                <li key={`${st.name}-${sIdx}`} className="flex items-center gap-2">
-                                  <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-neutral-400/80" />
-                                  <span className="leading-snug">{st.name}</span>
-                                </li>
-                              ))}
-                            </ul>
-                          )}
-
-                          {stopsExpanded && (
-                            <ul className="space-y-2 rounded-2xl border border-black/[0.07] bg-white/55 p-3 text-[12.5px] leading-relaxed text-neutral-700">
-                              {leg.steps && leg.steps.length > 0 ? (
-                                leg.steps.slice(0, 12).map((step, sIdx) => (
-                                  <li key={`step-${sIdx}`} className="flex items-start justify-between gap-3">
-                                    <span className="leading-relaxed">{step.instruction}</span>
-                                    {step.distanceMeters > 0 && (
-                                      <span className="shrink-0 tnum pt-0.5 text-xs text-neutral-500">
-                                        {formatDistanceCompact(step.distanceMeters)}
-                                      </span>
-                                    )}
-                                  </li>
-                                ))
-                              ) : (
-                                <li className="flex items-start justify-between gap-3">
-                                  <span className="leading-relaxed">
-                                    Verso <span className="font-medium text-neutral-900">{leg.toName}</span> ({Math.max(1, Math.round(leg.durationSec / 60))} min)
-                                  </span>
-                                  {leg.distanceMeters > 0 && (
-                                    <span className="shrink-0 tnum pt-0.5 text-xs text-neutral-500">
-                                      {formatDistanceCompact(leg.distanceMeters)}
-                                    </span>
-                                  )}
-                                </li>
-                              )}
-                            </ul>
-                          )}
-
-                          {/* Level 4: Alighting Stop Row + Bottom Ring Dot */}
-                          <div className="relative flex items-baseline justify-between gap-3 pt-1">
-                            <span
-                              className="absolute -left-[23px] top-2.5 h-3 w-3 rounded-full border-2 bg-white shadow-xs"
-                              style={{ borderColor: railColor }}
-                            />
-                            <span className="text-[14px] font-semibold leading-snug text-neutral-900">
-                              {leg.toName}
-                            </span>
-                            {arrStr && (
-                              <span className="shrink-0 tnum text-[13.5px] font-medium text-neutral-600">
-                                {arrStr}
-                              </span>
-                            )}
-                          </div>
-                        </div>
-                      </div>
-                    );
-                  })}
-                </div>
-              </div>
-
-              {detailOption.modeSummary === 'car_park' && detailOption.selectedParking && (
-                <div className="rounded-2xl border border-emerald-200/80 bg-emerald-50/75 p-4 space-y-3">
-                  <div className="flex items-start justify-between gap-3">
-                    <div className="min-w-0 space-y-1">
-                      <div className="inline-flex items-center gap-1.5 text-xs font-semibold text-[#15803D]">
-                        <span className="h-1.5 w-1.5 rounded-full bg-[#15803D] animate-pulse" />
-                        <span>Parcheggio Real-Time</span>
-                      </div>
-                      <div className="text-[15px] font-semibold leading-snug text-neutral-900">
-                        {detailOption.selectedParking.name}
-                      </div>
-                      <div className="text-[13px] leading-snug text-neutral-600">
-                        +{Math.max(1, Math.round((detailOption.parkingSearchSec ?? 0) / 60))} min ricerca posto stimata
-                        {(detailOption.selectedParking.freeSpots ?? 0) <= 10
-                          ? ' (posti limitati)'
-                          : ' (buona disponibilità)'}
-                      </div>
-                    </div>
-                    <div className="shrink-0 text-right tnum">
-                      <div className="text-lg font-bold text-[#15803D]">
-                        {detailOption.selectedParking.freeSpots}
-                      </div>
-                      <div className="text-xs text-neutral-500">
-                        {detailOption.selectedParking.totalSpots
-                          ? `su ${detailOption.selectedParking.totalSpots} posti`
-                          : 'posti liberi'}
-                      </div>
-                    </div>
-                  </div>
-                  <button
-                    type="button"
-                    onClick={() => onSelectParking(detailOption.selectedParking!)}
-                    className="w-full min-h-[40px] rounded-xl border border-emerald-200/80 bg-white/80 px-3.5 py-2 text-[13px] font-medium text-[#15803D] hover:bg-white transition cursor-pointer"
-                  >
-                    Apri dettagli e tariffe parcheggio
-                  </button>
-                </div>
-              )}
-
-              {detailOption.parkingSuggestions && detailOption.parkingSuggestions.length > 0 && (
-                <div className="liquid-glass-card rounded-2xl p-4">
-                  <div className="mb-2.5 flex items-center gap-1.5 text-xs font-semibold text-[#007AFF]">
-                    <SquareParking className="h-4 w-4" />
-                    <span>Parcheggi vicino alla destinazione</span>
-                  </div>
-                  <div className="divide-y divide-black/[0.06]">
-                    {detailOption.parkingSuggestions.map((pk) => (
-                      <button
-                        key={pk.id}
-                        type="button"
-                        onClick={() => onSelectParking(pk)}
-                        className="flex w-full min-h-[40px] items-center justify-between gap-3 py-2 text-left text-[13px] hover:text-[#007AFF] cursor-pointer"
-                      >
-                        <span className="truncate font-medium text-neutral-900">{pk.name}</span>
-                        <span className="shrink-0 tnum font-semibold text-[#15803D]">
-                          {pk.freeSpots} liberi
-                        </span>
-                      </button>
-                    ))}
-                  </div>
-                </div>
-              )}
-            </div>
-          </div>
+          <TripJourneyView
+            option={detailOption}
+            allOptions={filteredAndSortedOptions}
+            scrollContainerRef={bodyScrollRef}
+            onBack={() => setDetailOptionId(null)}
+            onSelectOption={(opt) => {
+              onSelectOption(opt);
+              setDetailOptionId(opt.id);
+              setExpandedStopLeg(null);
+            }}
+            onInspectLegVehicle={onInspectLegVehicle}
+            onAddReminder={_onAddReminder}
+          />
         ) : (
-          <div className="p-3.5 sm:p-4 space-y-2.5">
+          <div className="px-3.5 pt-2.5 pb-5 sm:px-4 space-y-2.5">
             {scheduledOptions.length > 0 && onLoadMorePlan && (
               <div className="flex items-center justify-center">
                 <button
                   type="button"
                   disabled={loadingMoreDir !== null}
                   onClick={() => void handleLoadEarlier()}
-                  className="inline-flex items-center gap-1.5 rounded-full border border-black/[0.08] bg-white/80 px-3.5 py-1.5 text-xs font-semibold text-neutral-700 transition hover:bg-white hover:text-neutral-900 disabled:opacity-50 cursor-pointer"
+                  className="inline-flex items-center gap-1 py-0.5 text-[12px] font-medium text-[#636366] transition hover:text-[#1D1D1F] disabled:opacity-50 cursor-pointer"
                 >
                   <ChevronUp className="h-3.5 w-3.5" />
-                  {loadingMoreDir === 'earlier' ? 'Caricamento...' : 'Mostra 4 prima'}
+                  {loadingMoreDir === 'earlier' ? 'Caricamento…' : 'Partenze precedenti'}
                 </button>
               </div>
             )}
 
-            {displayedOptions.map((opt) => {
+            {displayedOptions.map((opt, optIdx) => {
               const isSelected = activeOption?.id === opt.id;
+              const isScheduledOpt = isScheduledMode(opt.modeSummary);
+              const prevOpt = optIdx > 0 ? displayedOptions[optIdx - 1] : null;
+              const showPrivateDivider =
+                modeFilter === 'all' &&
+                !isScheduledOpt &&
+                (!prevOpt || isScheduledMode(prevOpt.modeSummary)) &&
+                displayedScheduledOptions.length > 0;
+              const isIntercityTrip = (planData?.straightDistanceMeters ?? 0) >= 15_000;
               const walkMins =
                 opt.walkMinutes ??
-                (opt.walkingDistanceMeters && opt.walkingDistanceMeters >= 120
+                (opt.walkingDistanceMeters && opt.walkingDistanceMeters >= 180
                   ? Math.max(1, Math.round(opt.walkingDistanceMeters / 72))
                   : 0);
-              const originStopHint = opt.originStopHint || opt.subtitle.split(' → ')[0]?.trim() || opt.subtitle;
-              const showCriticalSync =
+              const rawStopHint =
+                opt.originStopHint || opt.subtitle.split(' → ')[0]?.trim() || opt.subtitle;
+              const cleanStopHint = rawStopHint
+                .replace(/^Fermata\s+\d+\s*[-–:]\s*/i, '')
+                .replace(/\s*\([^)]*bus station[^)]*\)/i, '');
+              const categoryLabel = resolveOptionCategoryLabel(opt);
+              const isRecommended = Boolean(opt.recommendationLabel);
+              const showAlert =
                 opt.coincidenceSummary &&
                 (opt.coincidenceSummary.status === 'at_risk' ||
                   opt.coincidenceSummary.status === 'missed' ||
+                  opt.coincidenceSummary.status === 'tight' ||
                   opt.coincidenceSummary.status === 'rescued');
-              const highlightBadge =
-                opt.recommendationLabel ??
-                (sortBy === 'safest' && opt.tags.includes('safest')
-                  ? 'Assicurato'
-                  : sortBy === 'fastest' && opt.tags.includes('fastest')
-                    ? 'Più veloce'
-                    : null);
+              const showPrice =
+                typeof opt.estimatedCostEur === 'number' &&
+                (isIntercityTrip || sortBy === 'cheapest' || opt.modeSummary === 'car' || opt.modeSummary === 'car_park');
+              const priceLabel = showPrice
+                ? opt.estimatedCostEur === 0
+                  ? 'Gratis'
+                  : `~${opt.estimatedCostEur!.toFixed(opt.estimatedCostEur! >= 10 ? 0 : 2).replace('.', ',')} €`
+                : null;
+              const dayTag = formatDayTagIfDifferent(opt.departureMs);
+              const footerSummary = isScheduledOpt
+                ? [
+                    cleanStopHint ? `da ${cleanStopHint}` : null,
+                    walkMins >= 3 ? `${walkMins} min a piedi` : null,
+                  ]
+                    .filter(Boolean)
+                    .join(' · ')
+                : opt.modeSummary === 'car_park' && opt.selectedParking
+                  ? `${opt.selectedParking.name} · ${opt.selectedParking.freeSpots} posti liberi`
+                  : `${formatDistanceCompact(opt.totalDistanceMeters)}${opt.modeSummary === 'bike' || opt.modeSummary === 'walk' ? ' · Zero emissioni' : ''}`;
 
               return (
-                <button
-                  key={opt.id}
-                  type="button"
-                  onClick={() => {
-                    onSelectOption(opt);
-                    setDetailOptionId(opt.id);
-                    setExpandedStopLeg(null);
-                  }}
-                  className={`w-full rounded-2xl border p-4 text-left transition cursor-pointer focus:outline-none focus-visible:ring-2 focus-visible:ring-[#007AFF] ${
-                    isSelected
-                      ? 'border-[#007AFF]/60 bg-white/85 shadow-sm ring-1 ring-[#007AFF]/25'
-                      : 'liquid-glass-card hover:bg-white/80'
-                  }`}
-                >
-                  {highlightBadge && (
-                    <div className="mb-2 flex items-center justify-between gap-2">
-                      <span className="inline-flex items-center rounded-full bg-[#007AFF]/10 px-2 py-0.5 text-[11px] font-semibold text-[#0066CC]">
-                        {highlightBadge}
+                <div key={opt.id} className="space-y-2.5">
+                  {showPrivateDivider && (
+                    <div className="flex items-center gap-2 pt-2 px-1">
+                      <span className="text-[11.5px] font-semibold text-[#636366]">
+                        In autonomia
                       </span>
-                      {typeof opt.reliabilityPct === 'number' && opt.modeBucket === 'scheduled' && (
-                        <span className="text-[11px] font-medium text-neutral-500 tnum">
-                          Affidabilità {opt.reliabilityPct}%
-                        </span>
-                      )}
+                      <span className="h-px flex-1 bg-black/[0.07]" aria-hidden="true" />
                     </div>
                   )}
 
-                  {/* Top Row: Badges + Large Duration */}
-                  <div className="flex items-start justify-between gap-3">
-                    <div className="min-w-0 flex-1">{renderJourneyChain(opt)}</div>
-                    <div className="shrink-0 text-right tnum">
-                      <div className="text-base font-semibold leading-tight text-neutral-900">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      onSelectOption(opt);
+                      setDetailOptionId(opt.id);
+                      setExpandedStopLeg(null);
+                    }}
+                    className={`relative w-full overflow-hidden rounded-[20px] border p-3.5 text-left transition cursor-pointer focus:outline-none focus-visible:ring-2 focus-visible:ring-[#007AFF] ${
+                      isSelected
+                        ? 'border-[#007AFF]/50 bg-white/95 shadow-[0_6px_22px_rgba(0,122,255,0.11)]'
+                        : 'liquid-glass-card bg-white/75 hover:bg-white/95'
+                    }`}
+                  >
+                    {isRecommended && (
+                      <span
+                        aria-hidden="true"
+                        className="absolute inset-y-3 left-0 w-[3px] rounded-r-full bg-[#007AFF]"
+                      />
+                    )}
+
+                    {/* Level 1: Category kicker + live dot (quiet) | Bold duration */}
+                    <div className="flex items-center justify-between gap-3">
+                      <div className="flex min-w-0 items-center gap-2 text-[11.5px] font-semibold">
+                        <span className="truncate text-[#636366]">{categoryLabel}</span>
+                        {isRecommended && (
+                          <span className="shrink-0 text-[#007AFF]">Consigliato</span>
+                        )}
+                        {isScheduledOpt && opt.hasLiveData && (
+                          <span className="inline-flex shrink-0 items-center gap-1 text-[#15803D]">
+                            <span className="h-1.5 w-1.5 rounded-full bg-[#15803D]" />
+                            Live
+                          </span>
+                        )}
+                      </div>
+                      <span className="shrink-0 tnum text-[18px] font-bold leading-none tracking-[-0.025em] text-[#111315]">
                         {formatDurationCompact(opt.totalDurationSec)}
-                      </div>
-                      <div className="mt-1 text-xs text-neutral-500">
+                      </span>
+                    </div>
+
+                    {/* Level 2: Prominent Vehicle Chain | Clock window */}
+                    <div className="mt-2.5 flex items-center justify-between gap-3">
+                      <div className="min-w-0 flex-1">{renderJourneyChain(opt)}</div>
+                      <span className="shrink-0 tnum text-[12.5px] font-medium text-[#5C6573]">
+                        {dayTag ? `${dayTag} · ` : ''}
                         {formatClockTime(opt.departureMs)} – {formatClockTime(opt.arrivalMs)}
+                      </span>
+                    </div>
+
+                    {/* Level 3: Clean single-line footer + price */}
+                    <div className="mt-2.5 flex items-center justify-between gap-2 text-[12px] text-[#636366]">
+                      <span className="truncate">{footerSummary}</span>
+                      <div className="flex shrink-0 items-center gap-1.5">
+                        {priceLabel && (
+                          <span className="tnum font-semibold text-[#1D1D1F]">{priceLabel}</span>
+                        )}
+                        <ChevronRight className="h-3.5 w-3.5 text-neutral-400" />
                       </div>
                     </div>
-                  </div>
 
-                  {/* Secondary Info Row */}
-                  <div className="mt-2.5 flex items-center justify-between gap-2 text-[12.5px] leading-snug text-neutral-600">
-                    <div className="flex min-w-0 flex-wrap items-center gap-1.5">
-                      <span className="truncate">
-                        {originStopHint}
-                        {sortBy === 'cheapest' && typeof opt.estimatedCostEur === 'number'
-                          ? opt.estimatedCostEur === 0
-                            ? ' · Gratis'
-                            : ` · ~${opt.estimatedCostEur.toFixed(2)} €`
-                          : walkMins > 0
-                            ? ` · ${walkMins} min a piedi`
-                            : ''}
-                      </span>
-                      {opt.safetyBadge && opt.modeBucket === 'scheduled' && (
-                        <span
-                          className={`inline-flex shrink-0 items-center rounded-full border px-2 py-0.5 text-[11px] font-semibold ${
-                            SAFETY_PILL_CLS[opt.safetyLevel ?? 'assured']
-                          }`}
-                        >
-                          {opt.safetyBadge}
-                        </span>
-                      )}
-                    </div>
-                    <ChevronRight className="h-4 w-4 shrink-0 text-neutral-400" />
-                  </div>
-
-                  {opt.modeSummary === 'car_park' && opt.selectedParking && (
-                    <div className="mt-2.5 flex items-center justify-between gap-2 rounded-xl border border-emerald-200/80 bg-emerald-50/75 px-3 py-2 text-xs">
-                      <span className="inline-flex min-w-0 items-center gap-1.5 font-medium text-emerald-950">
-                        <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-[#15803D] animate-pulse" />
-                        <span className="truncate">{opt.selectedParking.name}</span>
-                      </span>
-                      <span className="shrink-0 tnum font-semibold text-[#15803D]">
-                        {opt.selectedParking.freeSpots} posti · +{Math.max(1, Math.round((opt.parkingSearchSec ?? 0) / 60))}m ricerca
-                      </span>
-                    </div>
-                  )}
-
-                  {showCriticalSync && opt.coincidenceSummary && (
-                    <div
-                      className={`mt-2.5 flex items-center gap-2 rounded-xl border px-3 py-2 text-xs font-medium leading-snug ${
-                        COINCIDENCE_PANEL_CLS[opt.coincidenceSummary.status]
-                      }`}
-                    >
-                      <AlertTriangle className="h-3.5 w-3.5 shrink-0" />
-                      <span className="leading-snug">{opt.coincidenceSummary.headline}</span>
-                    </div>
-                  )}
-                </button>
+                    {showAlert && opt.coincidenceSummary && (
+                      <div
+                        className={`mt-2 flex items-center gap-2 rounded-xl border px-2.5 py-1.5 text-[11.5px] font-medium leading-snug ${
+                          COINCIDENCE_PANEL_CLS[opt.coincidenceSummary.status]
+                        }`}
+                      >
+                        <AlertTriangle className="h-3.5 w-3.5 shrink-0" />
+                        <span className="leading-snug">{opt.coincidenceSummary.headline}</span>
+                      </div>
+                    )}
+                  </button>
+                </div>
               );
             })}
 
             {scheduledOptions.length > 0 && (onLoadMorePlan || visibleScheduledCount < scheduledOptions.length) && (
-              <div className="flex items-center justify-center gap-2 pt-1">
+              <div className="flex items-center justify-center gap-4 pt-1">
                 <button
                   type="button"
                   disabled={loadingMoreDir !== null}
                   onClick={() => void handleLoadLater()}
-                  className="inline-flex items-center gap-1.5 rounded-full border border-black/[0.08] bg-white/85 px-4 py-1.5 text-xs font-semibold text-neutral-800 transition hover:bg-white disabled:opacity-50 cursor-pointer"
+                  className="inline-flex items-center gap-1 py-1 text-[12px] font-semibold text-[#007AFF] transition hover:underline disabled:opacity-50 cursor-pointer"
                 >
                   <ChevronDown className="h-3.5 w-3.5" />
-                  {loadingMoreDir === 'later' ? 'Caricamento...' : 'Mostra 4 dopo'}
+                  {loadingMoreDir === 'later' ? 'Caricamento…' : 'Partenze successive'}
                 </button>
                 {visibleScheduledCount > PLAN_SCHEDULED_CHUNK && (
                   <button
@@ -1777,10 +1415,10 @@ export function TripPlannerPanel({
                     onClick={() =>
                       setVisibleScheduledCount((c) => Math.max(PLAN_SCHEDULED_CHUNK, c - PLAN_SCHEDULED_CHUNK))
                     }
-                    className="inline-flex items-center gap-1 rounded-full border border-black/[0.08] bg-white/60 px-3 py-1.5 text-xs font-medium text-neutral-600 transition hover:bg-white hover:text-neutral-900 cursor-pointer"
+                    className="inline-flex items-center gap-1 py-1 text-[12px] font-medium text-[#636366] transition hover:text-[#1D1D1F] cursor-pointer"
                   >
                     <ChevronUp className="h-3.5 w-3.5" />
-                    Mostra meno
+                    Riduci
                   </button>
                 )}
               </div>

@@ -1,6 +1,6 @@
 {
   "id": "boston-mbta",
-  "enabled": true,
+  "enabled": false,
   "operator": "MBTA Boston",
   "city": "Boston",
   "country": "US",

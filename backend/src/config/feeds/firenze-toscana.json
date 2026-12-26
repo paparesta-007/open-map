@@ -1,6 +1,6 @@
 {
   "id": "firenze-toscana",
-  "enabled": true,
+  "enabled": false,
   "operator": "Autolinee Toscane (Bus & Pullman)",
   "city": "Firenze / Toscana",
   "country": "IT",

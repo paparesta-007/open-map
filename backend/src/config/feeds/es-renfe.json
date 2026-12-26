@@ -1,6 +1,6 @@
 {
   "id": "es-renfe",
-  "enabled": true,
+  "enabled": false,
   "operator": "Renfe",
   "city": "Spain",
   "country": "ES",

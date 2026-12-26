@@ -11,7 +11,20 @@
   "headersPreset": "busone",
   "defaultType": "bus",
   "coverageBbox": { "minLat": 44.05, "maxLat": 44.95, "minLon": 6.85, "maxLon": 8.25 },
+  "agencyByRoutePrefix": {
+    "2:": "ACTP",
+    "202:": "GrandaBus",
+    "24:": "Giors",
+    "25:": "Gunetto Autolinee",
+    "31:": "Nuova Benese",
+    "32:": "Nuova S.A.A.R.",
+    "35:": "S.A.C.",
+    "38:": "SAV Autolinee",
+    "39:": "Bus Company",
+    "45:": "Valle Pesio"
+  },
   "classification": {
+    "stripPrefixRegex": "^\\d+:",
     "defaultCallsignPrefix": "GrandaBus"
   }
 }

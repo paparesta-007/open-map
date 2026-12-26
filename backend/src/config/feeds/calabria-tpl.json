@@ -1,6 +1,6 @@
 {
   "id": "calabria-tpl",
-  "enabled": true,
+  "enabled": false,
   "operator": "TPL Calabria",
   "city": "Calabria",
   "country": "IT",

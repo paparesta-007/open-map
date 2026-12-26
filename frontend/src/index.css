@@ -1,4 +1,5 @@
 @import "tailwindcss";
+@source "../../shared";
 
 :root {
   --bg-canvas: #ffffff;
@@ -24,9 +25,20 @@ body,
   -webkit-tap-highlight-color: transparent;
   background-color: var(--bg-canvas);
   color: var(--ink-primary);
-  font-family: -apple-system, BlinkMacSystemFont, 'SF Pro Text', 'SF Pro Display', 'Inter', 'Plus Jakarta Sans', 'Segoe UI', Roboto, sans-serif;
+  font-family: 'Plus Jakarta Sans', -apple-system, BlinkMacSystemFont, 'SF Pro Text', 'SF Pro Display', 'Inter', 'Segoe UI', Roboto, sans-serif;
   font-feature-settings: 'cv02', 'cv03', 'cv04', 'cv11';
   -webkit-font-smoothing: antialiased;
+}
+
+.movia-ride {
+  animation: movia-drive 0.55s cubic-bezier(0.2, 0.75, 0.22, 1);
+}
+
+@keyframes movia-drive {
+  from {
+    transform: translateX(28%);
+    opacity: 0;
+  }
 }
 
 .tnum {
@@ -80,6 +92,95 @@ body,
   box-shadow:
     0 -10px 36px rgba(15, 23, 42, 0.16),
     inset 0 1px 0 rgba(255, 255, 255, 0.94);
+  contain: layout style;
+}
+
+/* Throttle expensive multi-pass backdrop blur while map camera is actively moving */
+.map-moving .liquid-glass,
+.map-moving .liquid-glass-pill,
+.map-moving .liquid-glass-sheet,
+.map-moving .liquid-glass-floating {
+  backdrop-filter: none !important;
+  -webkit-backdrop-filter: none !important;
+  background: rgba(255, 255, 255, 0.93) !important;
+}
+
+/* Apple iOS 26 Liquid Glass floating controls over light sheet content */
+.liquid-glass-floating {
+  background: linear-gradient(
+    180deg,
+    rgba(255, 255, 255, 0.86) 0%,
+    rgba(246, 248, 252, 0.76) 100%
+  );
+  backdrop-filter: blur(22px) saturate(195%);
+  -webkit-backdrop-filter: blur(22px) saturate(195%);
+  border: 1px solid rgba(255, 255, 255, 0.90);
+  box-shadow:
+    0 10px 28px rgba(12, 18, 32, 0.14),
+    0 2px 6px rgba(12, 18, 32, 0.06),
+    inset 0 1px 0 rgba(255, 255, 255, 0.96),
+    inset 0 -1px 0 rgba(255, 255, 255, 0.32);
+  transform: translateZ(0);
+}
+
+/* Dark atmospheric Liquid Glass for Midnight Rail landing hero */
+.liquid-glass-dark {
+  background: linear-gradient(
+    180deg,
+    rgba(255, 255, 255, 0.12) 0%,
+    rgba(255, 255, 255, 0.06) 100%
+  );
+  backdrop-filter: blur(24px) saturate(170%);
+  -webkit-backdrop-filter: blur(24px) saturate(170%);
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  box-shadow:
+    0 20px 50px rgba(0, 0, 0, 0.35),
+    inset 0 1px 0 rgba(255, 255, 255, 0.22);
+  transform: translateZ(0);
+}
+
+@keyframes transit-dash-flow {
+  from {
+    stroke-dashoffset: 64;
+  }
+  to {
+    stroke-dashoffset: 0;
+  }
+}
+
+@keyframes beacon-ping {
+  0% {
+    transform: scale(0.95);
+    opacity: 0.75;
+  }
+  70% {
+    transform: scale(2.15);
+    opacity: 0;
+  }
+  100% {
+    transform: scale(2.15);
+    opacity: 0;
+  }
+}
+
+.transit-flow-line {
+  animation: transit-dash-flow 4.5s linear infinite;
+}
+
+.transit-flow-line-slow {
+  animation: transit-dash-flow 7.2s linear infinite;
+}
+
+.beacon-ring {
+  animation: beacon-ping 2.4s cubic-bezier(0.22, 1, 0.36, 1) infinite;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .transit-flow-line,
+  .transit-flow-line-slow,
+  .beacon-ring {
+    animation: none !important;
+  }
 }
 
 /* Lighter compositor blur on mobile so WebGL map panning stays 60fps */
@@ -87,13 +188,22 @@ body,
   .liquid-glass,
   .liquid-glass-pill {
     background: rgba(255, 255, 255, 0.90);
-    backdrop-filter: blur(8px);
-    -webkit-backdrop-filter: blur(8px);
+    backdrop-filter: blur(10px) saturate(165%);
+    -webkit-backdrop-filter: blur(10px) saturate(165%);
+  }
+  .liquid-glass-floating {
+    background: linear-gradient(
+      180deg,
+      rgba(255, 255, 255, 0.84) 0%,
+      rgba(246, 248, 252, 0.74) 100%
+    );
+    backdrop-filter: blur(14px) saturate(175%);
+    -webkit-backdrop-filter: blur(14px) saturate(175%);
   }
   .liquid-glass-sheet {
     background: rgba(255, 255, 255, 0.95);
-    backdrop-filter: blur(10px);
-    -webkit-backdrop-filter: blur(10px);
+    backdrop-filter: blur(12px);
+    -webkit-backdrop-filter: blur(12px);
   }
 }
 
@@ -120,16 +230,26 @@ body,
 @supports not ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) {
   .liquid-glass,
   .liquid-glass-pill,
+  .liquid-glass-floating,
   .liquid-glass-sheet {
-    background: rgba(255, 255, 255, 0.95);
+    background: rgba(255, 255, 255, 0.96);
+  }
+  .liquid-glass-dark {
+    background: rgba(16, 24, 42, 0.92);
   }
 }
 
 @media (prefers-reduced-transparency: reduce) {
   .liquid-glass,
   .liquid-glass-pill,
+  .liquid-glass-floating,
   .liquid-glass-sheet {
     background: rgba(255, 255, 255, 0.97) !important;
+    backdrop-filter: none !important;
+    -webkit-backdrop-filter: none !important;
+  }
+  .liquid-glass-dark {
+    background: rgba(16, 24, 42, 0.96) !important;
     backdrop-filter: none !important;
     -webkit-backdrop-filter: none !important;
   }
@@ -139,6 +259,21 @@ button,
 a,
 select {
   touch-action: manipulation;
+}
+
+@media (max-width: 767px) {
+  [data-sheet-grabber],
+  [data-sheet-header] {
+    touch-action: none;
+    user-select: none;
+    -webkit-user-select: none;
+  }
+
+  [data-sheet-header] input,
+  [data-sheet-header] textarea,
+  [data-sheet-header] [data-no-sheet-drag] {
+    touch-action: manipulation;
+  }
 }
 
 button:focus-visible,
@@ -192,11 +327,24 @@ input:focus-visible {
 
 .maplibregl-ctrl-attrib {
   font-size: 10px !important;
-  background: rgba(255, 255, 255, 0.78) !important;
-  backdrop-filter: blur(12px) saturate(160%);
-  -webkit-backdrop-filter: blur(12px) saturate(160%);
+  background: rgba(255, 255, 255, 0.86) !important;
   color: #636366 !important;
   border-radius: 10px !important;
+}
+
+.maplibregl-ctrl-scale {
+  font-size: 10px !important;
+  font-weight: 600 !important;
+  line-height: 1.2 !important;
+  padding: 2px 6px !important;
+  color: #1d1d1f !important;
+  background: rgba(255, 255, 255, 0.86) !important;
+  backdrop-filter: blur(8px) !important;
+  -webkit-backdrop-filter: blur(8px) !important;
+  border: 1.5px solid #1d1d1f !important;
+  border-top: none !important;
+  border-radius: 0 0 4px 4px !important;
+  box-shadow: 0 1px 4px rgba(0, 0, 0, 0.12) !important;
 }
 
 @media (max-width: 767px) {
@@ -208,5 +356,48 @@ input:focus-visible {
   .maplibregl-ctrl-bottom-right {
     bottom: calc(5rem + env(safe-area-inset-bottom)) !important;
     right: 0.5rem !important;
+  }
+}
+
+@keyframes station-ticker-scroll {
+  from {
+    transform: translate3d(0, 0, 0);
+  }
+  to {
+    transform: translate3d(-50%, 0, 0);
+  }
+}
+
+.station-ticker {
+  overflow: hidden;
+  mask-image: linear-gradient(90deg, transparent, #000 3%, #000 96%, transparent);
+  -webkit-mask-image: linear-gradient(90deg, transparent, #000 3%, #000 96%, transparent);
+}
+
+.station-ticker-track {
+  display: flex;
+  width: max-content;
+  align-items: center;
+  gap: 2.5rem;
+  animation: station-ticker-scroll 26s linear infinite;
+  will-change: transform;
+}
+
+.station-ticker:hover .station-ticker-track,
+.station-ticker:focus-within .station-ticker-track {
+  animation-play-state: paused;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .station-ticker {
+    mask-image: none;
+    -webkit-mask-image: none;
+    overflow-x: auto;
+  }
+  .station-ticker-track {
+    animation: none;
+  }
+  .station-ticker-dup {
+    display: none;
   }
 }

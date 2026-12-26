@@ -41,6 +41,7 @@ export interface PathwayRouteResult {
 }
 
 export interface GtfsTripMeta {
+  tripId?: string;
   routeId: string;
   headsign: string;
   shapeId: string;
@@ -271,6 +272,7 @@ export function buildCompactGtfsIndex(files: Map<string, string>): CompactGtfsIn
     if (!tripId || !routeId) return;
 
     const meta: GtfsTripMeta = {
+      tripId,
       routeId,
       headsign: getCol(h, row, 'trip_headsign'),
       shapeId: getCol(h, row, 'shape_id'),
@@ -605,6 +607,165 @@ export function getActiveServiceIdsForDate(
     }
   }
   return active;
+}
+
+const ITALIAN_PUBLIC_HOLIDAYS = new Set([
+  '0101', // Capodanno
+  '0106', // Epifania
+  '0425', // Liberazione
+  '0501', // Festa dei Lavoratori
+  '0602', // Festa della Repubblica
+  '0815', // Ferragosto
+  '1101', // Ognissanti
+  '1208', // Immacolata
+  '1225', // Natale
+  '1226', // Santo Stefano
+]);
+
+function yyyymmddToUtcMs(d: string): number {
+  const y = Number(d.slice(0, 4));
+  const m = Number(d.slice(4, 6));
+  const day = Number(d.slice(6, 8));
+  return Date.UTC(y, m - 1, day);
+}
+
+function weekdayOfYyyymmdd(d: string): number {
+  return (new Date(yyyymmddToUtcMs(d)).getUTCDay() + 6) % 7;
+}
+
+function daysDiffYyyymmdd(a: string, b: string): number {
+  return Math.abs(yyyymmddToUtcMs(a) - yyyymmddToUtcMs(b)) / 86_400_000;
+}
+
+export function getFallbackWeekdayOrder(yyyymmdd: string, weekdayIdx: number): number[] {
+  const mmdd = yyyymmdd.slice(4);
+  const raw = ITALIAN_PUBLIC_HOLIDAYS.has(mmdd) ? [6, weekdayIdx, 0] : [weekdayIdx, 0, 6];
+  return Array.from(new Set(raw));
+}
+
+/**
+ * Returns active service_id Set for YYYYMMDD + weekday (0=Mon..6=Sun).
+ * When strict calendar / calendar_dates matching returns an empty Set (e.g.
+ * holiday exclusions or dates past static feed expiry), falls back to the
+ * nearest matching weekday schedule from calendar.txt or calendar_dates.txt.
+ * Returns null only when no usable calendar exists at all (never wipes trips).
+ */
+export function getActiveServiceIdsWithFallback(
+  index: CompactGtfsIndex,
+  yyyymmdd: string,
+  weekdayIdx: number,
+): Set<string> | null {
+  const strict = getActiveServiceIdsForDate(index, yyyymmdd, weekdayIdx);
+  if (strict === null || strict.size > 0) return strict;
+
+  const order = getFallbackWeekdayOrder(yyyymmdd, weekdayIdx);
+
+  if (index.calendar && index.calendar.size > 0) {
+    for (const wd of order) {
+      const matches: Array<{ sid: string; endMs: number }> = [];
+      let maxEndMs = -Infinity;
+      for (const [sid, c] of index.calendar) {
+        if (!c.days[wd]) continue;
+        const endMs = yyyymmddToUtcMs(c.endDate);
+        matches.push({ sid, endMs });
+        if (endMs > maxEndMs) maxEndMs = endMs;
+      }
+      if (matches.length > 0) {
+        const bandFloorMs = maxEndMs - 14 * 86_400_000;
+        const out = new Set<string>();
+        for (const m of matches) {
+          if (m.endMs >= bandFloorMs) out.add(m.sid);
+        }
+        if (out.size > 0) return out;
+      }
+    }
+  }
+
+  if (index.calendarDates && index.calendarDates.size > 0) {
+    const byDate = new Map<string, Set<string>>();
+    for (const [sid, list] of index.calendarDates) {
+      for (const item of list) {
+        if (item.exceptionType !== 1) continue;
+        let s = byDate.get(item.date);
+        if (!s) {
+          s = new Set<string>();
+          byDate.set(item.date, s);
+        }
+        s.add(sid);
+      }
+    }
+    if (byDate.size > 0) {
+      for (const wd of order) {
+        let bestDate: string | null = null;
+        let bestDiff = Infinity;
+        for (const [date, svcs] of byDate) {
+          if (svcs.size === 0 || weekdayOfYyyymmdd(date) !== wd) continue;
+          const diff = daysDiffYyyymmdd(date, yyyymmdd);
+          if (diff < bestDiff) {
+            bestDiff = diff;
+            bestDate = date;
+          }
+        }
+        if (bestDate) {
+          const picked = byDate.get(bestDate);
+          if (picked && picked.size > 0) return new Set(picked);
+        }
+      }
+      let bestDate: string | null = null;
+      let bestDiff = Infinity;
+      for (const [date, svcs] of byDate) {
+        if (svcs.size === 0) continue;
+        const diff = daysDiffYyyymmdd(date, yyyymmdd);
+        if (diff < bestDiff) {
+          bestDiff = diff;
+          bestDate = date;
+        }
+      }
+      if (bestDate) {
+        const picked = byDate.get(bestDate);
+        if (picked && picked.size > 0) return new Set(picked);
+      }
+    }
+  }
+
+  return null;
+}
+
+/**
+ * Returns expired calendar.txt service IDs matching the requested weekday
+ * (strictly `endDate < yyyymmdd`) from the latest expired range band.
+ * Used as a stop-level fallback when part of a mixed feed (e.g. urban GTT
+ * services ending Jan 29) expires earlier than another part (e.g. extraurban
+ * services ending Dec 31), WITHOUT overriding explicit holiday suspensions
+ * inside an active service range.
+ */
+export function getExpiredSubscheduleServiceIds(
+  index: CompactGtfsIndex,
+  yyyymmdd: string,
+  weekdayIdx: number,
+): Set<string> | null {
+  if (!index.calendar || index.calendar.size === 0) return null;
+  const order = getFallbackWeekdayOrder(yyyymmdd, weekdayIdx);
+
+  for (const wd of order) {
+    const matches: Array<{ sid: string; endMs: number }> = [];
+    let maxEndMs = -Infinity;
+    for (const [sid, c] of index.calendar) {
+      if (c.endDate >= yyyymmdd || !c.days[wd]) continue;
+      const endMs = yyyymmddToUtcMs(c.endDate);
+      matches.push({ sid, endMs });
+      if (endMs > maxEndMs) maxEndMs = endMs;
+    }
+    if (matches.length > 0) {
+      const bandFloorMs = maxEndMs - 14 * 86_400_000;
+      const out = new Set<string>();
+      for (const m of matches) {
+        if (m.endMs >= bandFloorMs) out.add(m.sid);
+      }
+      if (out.size > 0) return out;
+    }
+  }
+  return null;
 }
 
 /**

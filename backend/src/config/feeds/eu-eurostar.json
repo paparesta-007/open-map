@@ -1,6 +1,6 @@
 {
   "id": "eu-eurostar",
-  "enabled": true,
+  "enabled": false,
   "operator": "Eurostar",
   "city": "London · Paris · Brussels · Amsterdam",
   "country": "EU",

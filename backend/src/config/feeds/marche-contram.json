@@ -1,6 +1,6 @@
 {
   "id": "marche-contram",
-  "enabled": true,
+  "enabled": false,
   "operator": "Contram Mobilità",
   "city": "Marche",
   "country": "IT",

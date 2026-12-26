@@ -16,9 +16,13 @@ describe('routeFormatting & polyline splitting', () => {
     expect(formatDelayBadge(185)).toEqual({ label: '+3 min ritardo', tone: 'late' });
     expect(formatDelayBadge(-125)).toEqual({ label: '-2 min anticipo', tone: 'early' });
     expect(formatDelayBadge(undefined, true)).toEqual({ label: 'Annullato', tone: 'cancelled' });
-    expect(formatDelayStatus(undefined)).toEqual({ label: 'In orario', tone: 'unknown' });
+    expect(formatDelayStatus(undefined)).toEqual({ label: 'Orario programmato', tone: 'unknown' });
     expect(formatDelayStatus(undefined, false, { isScheduled: true })).toEqual({
       label: 'Orario programmato',
+      tone: 'scheduled',
+    });
+    expect(formatDelayStatus(undefined, false, { hasLivePosition: true })).toEqual({
+      label: 'Posizione live · Orario programmato',
       tone: 'scheduled',
     });
     expect(formatDelayStatus(120, true)).toEqual({ label: 'Annullato', tone: 'cancelled' });
