@@ -301,15 +301,20 @@ export class AirQualityWeatherService {
   }
 
   async getInBounds(bounds: BoundingBox, limit = 140): Promise<EverydayPoiRecord[]> {
+    const intersectsItaly =
+      bounds.maxLat >= 35.0 &&
+      bounds.minLat <= 47.6 &&
+      bounds.maxLon >= 6.0 &&
+      bounds.minLon <= 19.2;
     const [weatherPins, sensorPins] = await Promise.all([
       this.ensureWeatherCitiesLoaded(),
-      this.ensureSensorsLoaded(),
+      intersectsItaly ? this.ensureSensorsLoaded() : Promise.resolve([] as EverydayPoiRecord[]),
     ]);
     let inWeather = filterItemsInBounds(weatherPins, bounds, Math.min(30, limit));
 
     // If user is zoomed into a province with neither weather city pin nor local sensors, synthesize a center point reading
     const inSensors = filterItemsInBounds(sensorPins, bounds, limit);
-    if (inWeather.length === 0) {
+    if (inWeather.length === 0 && inSensors.length === 0) {
       const cLat = (bounds.minLat + bounds.maxLat) / 2;
       const cLon = (bounds.minLon + bounds.maxLon) / 2;
       const point = await this.getPointSummary(cLat, cLon);
@@ -406,11 +411,12 @@ export class AirQualityWeatherService {
       `https://air-quality-api.open-meteo.com/v1/air-quality?latitude=${lat.toFixed(4)}&longitude=${lon.toFixed(4)}` +
       '&current=european_aqi,pm2_5,pm10,nitrogen_dioxide,ozone,alder_pollen,birch_pollen,grass_pollen,olive_pollen,ragweed_pollen&timezone=auto';
 
+    const isItalyPoint = lat >= 35.0 && lat <= 47.6 && lon >= 6.0 && lon <= 19.2;
     const [weatherRes, aqRes, antiSmog, sensors] = await Promise.all([
       fetch(forecastUrl, { signal: AbortSignal.timeout(4500) }).catch(() => null),
       fetch(aqUrl, { signal: AbortSignal.timeout(4500) }).catch(() => null),
       this.getArpaTorinoAntiSmog(lat, lon),
-      this.ensureSensorsLoaded(),
+      isItalyPoint ? this.ensureSensorsLoaded() : Promise.resolve([] as EverydayPoiRecord[]),
     ]);
 
     const summary: EnvironmentPointSummary = {
@@ -421,61 +427,75 @@ export class AirQualityWeatherService {
     };
 
     if (weatherRes && weatherRes.ok) {
-      const w = (await weatherRes.json()) as {
-        current?: Record<string, unknown>;
-        daily?: Record<string, unknown[]>;
-      };
-      const c = w.current ?? {};
-      const d = w.daily ?? {};
-      const wCode = toNum(c.weather_code);
-      summary.weather = {
-        tempC: toNum(c.temperature_2m),
-        apparentTempC: toNum(c.apparent_temperature),
-        humidityPct: toNum(c.relative_humidity_2m),
-        windKmh: toNum(c.wind_speed_10m),
-        precipMm: toNum(c.precipitation),
-        weatherCode: wCode,
-        label: describeWmoWeatherCode(wCode),
-        forecastMaxC: toNum(d.temperature_2m_max?.[0]),
-        forecastMinC: toNum(d.temperature_2m_min?.[0]),
-        precipProbMaxPct: toNum(d.precipitation_probability_max?.[0]),
-        uvIndexMax: toNum(d.uv_index_max?.[0]),
-        source: 'Open-Meteo (CC BY 4.0)',
-      };
+      let w: { current?: Record<string, unknown>; daily?: Record<string, unknown[]> } | null = null;
+      try {
+        w = (await weatherRes.json()) as {
+          current?: Record<string, unknown>;
+          daily?: Record<string, unknown[]>;
+        };
+      } catch {
+        w = null;
+      }
+      if (w) {
+        const c = w.current ?? {};
+        const d = w.daily ?? {};
+        const wCode = toNum(c.weather_code);
+        summary.weather = {
+          tempC: toNum(c.temperature_2m),
+          apparentTempC: toNum(c.apparent_temperature),
+          humidityPct: toNum(c.relative_humidity_2m),
+          windKmh: toNum(c.wind_speed_10m),
+          precipMm: toNum(c.precipitation),
+          weatherCode: wCode,
+          label: describeWmoWeatherCode(wCode),
+          forecastMaxC: toNum(d.temperature_2m_max?.[0]),
+          forecastMinC: toNum(d.temperature_2m_min?.[0]),
+          precipProbMaxPct: toNum(d.precipitation_probability_max?.[0]),
+          uvIndexMax: toNum(d.uv_index_max?.[0]),
+          source: 'Open-Meteo (CC BY 4.0)',
+        };
+      }
     }
 
     if (aqRes && aqRes.ok) {
-      const a = (await aqRes.json()) as { current?: Record<string, unknown> };
-      const c = a.current ?? {};
-      const eAqi = toNum(c.european_aqi);
-      summary.airQuality = {
-        europeanAqi: eAqi,
-        aqiLabel: describeEuropeanAqi(eAqi),
-        pm25: toNum(c.pm2_5),
-        pm10: toNum(c.pm10),
-        no2: toNum(c.nitrogen_dioxide),
-        o3: toNum(c.ozone),
-        source: 'Open-Meteo CAMS (CC BY 4.0)',
-      };
+      let a: { current?: Record<string, unknown> } | null = null;
+      try {
+        a = (await aqRes.json()) as { current?: Record<string, unknown> };
+      } catch {
+        a = null;
+      }
+      if (a) {
+        const c = a.current ?? {};
+        const eAqi = toNum(c.european_aqi);
+        summary.airQuality = {
+          europeanAqi: eAqi,
+          aqiLabel: describeEuropeanAqi(eAqi),
+          pm25: toNum(c.pm2_5),
+          pm10: toNum(c.pm10),
+          no2: toNum(c.nitrogen_dioxide),
+          o3: toNum(c.ozone),
+          source: 'Open-Meteo CAMS (CC BY 4.0)',
+        };
 
-      const grass = toNum(c.grass_pollen);
-      const birch = toNum(c.birch_pollen);
-      const olive = toNum(c.olive_pollen);
-      const ragweed = toNum(c.ragweed_pollen);
-      const alder = toNum(c.alder_pollen);
+        const grass = toNum(c.grass_pollen);
+        const birch = toNum(c.birch_pollen);
+        const olive = toNum(c.olive_pollen);
+        const ragweed = toNum(c.ragweed_pollen);
+        const alder = toNum(c.alder_pollen);
       const maxPollen = Math.max(grass ?? 0, birch ?? 0, olive ?? 0, ragweed ?? 0, alder ?? 0);
       const summaryLabel =
         maxPollen >= 50 ? 'Alto' : maxPollen >= 15 ? 'Moderato' : maxPollen > 0 ? 'Basso' : 'Assente';
 
-      summary.pollen = {
-        grass,
-        birch,
-        olive,
-        ragweed,
-        alder,
-        summaryLabel,
-        source: 'Open-Meteo Pollen',
-      };
+        summary.pollen = {
+          grass,
+          birch,
+          olive,
+          ragweed,
+          alder,
+          summaryLabel,
+          source: 'Open-Meteo Pollen',
+        };
+      }
     }
 
     let nearest: EverydayPoiRecord | undefined;

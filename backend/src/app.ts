@@ -15,6 +15,7 @@ import { GeocodingService } from './services/geocodingService.js';
 import { ParkingService } from './services/parkingService.js';
 import { RouteService } from './services/routeService.js';
 import { RfiStationService } from './services/rfiStationService.js';
+import { ViaggiatrenoService } from './services/viaggiatrenoService.js';
 import { TripPlannerService } from './services/tripPlannerService.js';
 import { WebcamService } from './services/webcamService.js';
 import type { EverydayEssentialsSubfilter, EverydayLayerKey } from './types.js';
@@ -56,6 +57,14 @@ export async function createServerApp(options?: {
   await fastify.register(cors, {
     origin: corsOrigin === '*' ? true : corsOrigin.split(',').map((s) => s.trim()),
   });
+
+  const parseFiniteNumber = (raw: string | undefined): number => {
+    if (raw === undefined) return NaN;
+    const trimmed = raw.trim();
+    if (!trimmed) return NaN;
+    const n = Number(trimmed);
+    return Number.isFinite(n) ? n : NaN;
+  };
 
   const safeDecodeParam = (raw: string): string => {
     try {
@@ -170,6 +179,7 @@ export async function createServerApp(options?: {
   const geocodingService = options?.geocodingService ?? new GeocodingService();
   const everydayService = options?.everydayService ?? new EverydayService();
   const rfiStationService = new RfiStationService();
+  const viaggiatrenoService = new ViaggiatrenoService();
   const tripPlannerService =
     options?.tripPlannerService ??
     new TripPlannerService({
@@ -199,10 +209,10 @@ export async function createServerApp(options?: {
   fastify.get<{
     Querystring: { minLat?: string; maxLat?: string; minLon?: string; maxLon?: string; limit?: string };
   }>('/api/vehicles/bbox', async (req, reply) => {
-    const minLat = Number(req.query.minLat);
-    const maxLat = Number(req.query.maxLat);
-    const minLon = Number(req.query.minLon);
-    const maxLon = Number(req.query.maxLon);
+    const minLat = parseFiniteNumber(req.query.minLat);
+    const maxLat = parseFiniteNumber(req.query.maxLat);
+    const minLon = parseFiniteNumber(req.query.minLon);
+    const maxLon = parseFiniteNumber(req.query.maxLon);
     if (![minLat, maxLat, minLon, maxLon].every(Number.isFinite)) {
       return reply.code(400).send({ error: 'Bounding box non valido' });
     }
@@ -516,10 +526,10 @@ export async function createServerApp(options?: {
       max?: string;
     };
   }>('/api/fuel/bbox', async (req, reply) => {
-    const minLat = Number(req.query.minLat);
-    const maxLat = Number(req.query.maxLat);
-    const minLon = Number(req.query.minLon);
-    const maxLon = Number(req.query.maxLon);
+    const minLat = parseFiniteNumber(req.query.minLat);
+    const maxLat = parseFiniteNumber(req.query.maxLat);
+    const minLon = parseFiniteNumber(req.query.minLon);
+    const maxLon = parseFiniteNumber(req.query.maxLon);
     const maxStations = Number(req.query.max);
     if (
       !Number.isFinite(minLat) ||
@@ -536,7 +546,9 @@ export async function createServerApp(options?: {
     const res = fuelPriceService.getStationsInBounds(
       { minLat, maxLat, minLon, maxLon },
       {
-        maxStations: Number.isFinite(maxStations) ? maxStations : 240,
+        maxStations: Number.isFinite(maxStations)
+          ? Math.min(400, Math.max(10, Math.round(maxStations)))
+          : 240,
         fuelType: req.query.fuelType ?? req.query.fuel,
         selfOnly: req.query.selfOnly === 'true' || req.query.selfOnly === '1',
       },
@@ -559,10 +571,10 @@ export async function createServerApp(options?: {
       max?: string;
     };
   }>('/api/fuel/geojson', async (req, reply) => {
-    const minLat = Number(req.query.minLat);
-    const maxLat = Number(req.query.maxLat);
-    const minLon = Number(req.query.minLon);
-    const maxLon = Number(req.query.maxLon);
+    const minLat = parseFiniteNumber(req.query.minLat);
+    const maxLat = parseFiniteNumber(req.query.maxLat);
+    const minLon = parseFiniteNumber(req.query.minLon);
+    const maxLon = parseFiniteNumber(req.query.maxLon);
     const maxStations = Number(req.query.max);
     if (
       !Number.isFinite(minLat) ||
@@ -579,7 +591,9 @@ export async function createServerApp(options?: {
     const res = fuelPriceService.getStationsInBounds(
       { minLat, maxLat, minLon, maxLon },
       {
-        maxStations: Number.isFinite(maxStations) ? maxStations : 240,
+        maxStations: Number.isFinite(maxStations)
+          ? Math.min(400, Math.max(10, Math.round(maxStations)))
+          : 240,
         fuelType: req.query.fuelType ?? req.query.fuel,
         selfOnly: req.query.selfOnly === 'true' || req.query.selfOnly === '1',
       },
@@ -648,6 +662,9 @@ export async function createServerApp(options?: {
   });
 
   fastify.get<{ Params: { id: string } }>('/api/fuel/:id', async (req, reply) => {
+    if (fuelPriceService.getTotalStationsCount() === 0) {
+      await fuelPriceService.ensureLoaded();
+    }
     const station = fuelPriceService.getStationById(safeDecodeParam(req.params.id));
     if (!station) {
       return reply.code(404).send({ error: 'Distributore non trovato' });
@@ -943,7 +960,7 @@ export async function createServerApp(options?: {
     return tripPlannerService.getNearbyHub(
       lat,
       lon,
-      Number.isFinite(radius) ? radius : 850,
+      Number.isFinite(radius) ? Math.min(5000, Math.max(50, Math.round(radius))) : 850,
       fuelType,
     );
   });
@@ -958,12 +975,13 @@ export async function createServerApp(options?: {
       essentialsType?: string;
       max?: string;
     };
-  }>('/api/everyday/bbox', async (req) => {
-    const minLat = Number(req.query.minLat);
-    const maxLat = Number(req.query.maxLat);
-    const minLon = Number(req.query.minLon);
-    const maxLon = Number(req.query.maxLon);
+  }>('/api/everyday/bbox', async (req, reply) => {
+    const minLat = parseFiniteNumber(req.query.minLat);
+    const maxLat = parseFiniteNumber(req.query.maxLat);
+    const minLon = parseFiniteNumber(req.query.minLon);
+    const maxLon = parseFiniteNumber(req.query.maxLon);
     if (![minLat, maxLat, minLon, maxLon].every(Number.isFinite)) {
+      reply.header('cache-control', 'no-store');
       return { total: 0, counts: {}, items: [], ztlZones: [] };
     }
     const layers = (req.query.layers || '')
@@ -973,11 +991,15 @@ export async function createServerApp(options?: {
     const essentialsType = (req.query.essentialsType || 'all') as EverydayEssentialsSubfilter;
     const maxRaw = Number(req.query.max);
     const maxTotal = Number.isFinite(maxRaw) ? Math.min(480, Math.max(40, maxRaw)) : 320;
-    return everydayService.getInBounds(
+    const result = await everydayService.getInBounds(
       { minLat, maxLat, minLon, maxLon },
       layers,
       { essentialsSubfilter: essentialsType, maxTotal },
     );
+    if (result.total === 0) {
+      reply.header('cache-control', 'no-store');
+    }
+    return result;
   });
 
   fastify.get<{ Params: { id: string } }>('/api/everyday/:id', async (req, reply) => {
@@ -1041,6 +1063,9 @@ export async function createServerApp(options?: {
   }>('/api/rfi/train-track', async (req) => {
     const numero = (req.query.numero || '').trim();
     if (!numero) return { found: false };
+
+    // Always treat ViaggiaTreno as the authoritative source for clicked train details.
+    // (/api/rfi/monitor remains strictly pure iechub.rfi.it.)
     const candidates = geocodingService.searchLiveVehicles(store, numero, undefined, undefined, 12);
     const escaped = numero.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
     const numRe = new RegExp(`(?:^|\\D)${escaped}(?:$|\\D)`);
@@ -1049,20 +1074,88 @@ export async function createServerApp(options?: {
         v.type === 'train' &&
         (numRe.test(v.callsign || '') || numRe.test(v.id) || numRe.test(v.meta?.routeId || '')),
     );
+
+    const vtStatus = await viaggiatrenoService.getTrainStatusByNumber(numero);
+    const vehiclePayload = matched
+      ? {
+          id: matched.id,
+          lat: matched.lat,
+          lon: matched.lon,
+          line: matched.callsign || numero,
+          callsign: matched.callsign,
+          operator: matched.meta?.operator,
+          speedKmh: Math.round((matched.speed || 0) * 3.6),
+          heading: matched.heading,
+        }
+      : undefined;
+
+    if (vtStatus && vtStatus.stops.length > 0) {
+      const now = Date.now();
+      const mappedStops = vtStatus.stops.map((vs, idx) => {
+        const plat = vs.confirmedPlatform || vs.scheduledPlatform || vs.platform;
+        const realMs = vs.realDepartureMs ?? vs.realArrivalMs ?? vs.realTimeMs;
+        const schedMs = vs.scheduledDepartureMs ?? vs.scheduledArrivalMs ?? vs.scheduledTimeMs;
+        const isPassed = Boolean(
+          vtStatus.arrived || (realMs !== undefined && realMs < now - 60_000),
+        );
+        return {
+          id: `vt-${numero}-${idx}`,
+          name: vs.name,
+          lat: matched?.lat ?? 0,
+          lon: matched?.lon ?? 0,
+          sequence: idx + 1,
+          scheduledTimeMs: schedMs,
+          realTimeMs: realMs,
+          scheduledArrivalMs: vs.scheduledArrivalMs,
+          realArrivalMs: vs.realArrivalMs,
+          scheduledDepartureMs: vs.scheduledDepartureMs,
+          realDepartureMs: vs.realDepartureMs,
+          delaySec: vs.delaySec,
+          isPassed,
+          isNext: false,
+          platformLabel: plat,
+          scheduledPlatform: vs.scheduledPlatform,
+          confirmedPlatform: vs.confirmedPlatform,
+          isPlatformConfirmed: Boolean(vs.confirmedPlatform),
+        };
+      });
+      const firstUpcomingIdx = mappedStops.findIndex((s) => !s.isPassed);
+      if (firstUpcomingIdx >= 0) {
+        mappedStops[firstUpcomingIdx].isNext = true;
+      }
+
+      return {
+        found: true,
+        vehicle: vehiclePayload,
+        route: {
+          vehicleId: matched?.id ?? `vt-${numero}`,
+          routeShortName: vtStatus.category ? `${vtStatus.category} ${vtStatus.trainNumber}` : vtStatus.trainNumber,
+          routeLongName: [vtStatus.origin, vtStatus.destination].filter(Boolean).join(' → ') || undefined,
+          destination: vtStatus.destination,
+          nextStop: firstUpcomingIdx >= 0 ? mappedStops[firstUpcomingIdx] : undefined,
+          previousStops: mappedStops.filter((s) => s.isPassed),
+          upcomingStops: mappedStops.filter((s) => !s.isPassed),
+          allStops: mappedStops,
+          shape: [],
+          trail: [],
+          delaySec: vtStatus.delaySec,
+          isCancelled: vtStatus.cancelled,
+          lastDetectedStopName: vtStatus.lastDetectedStopName,
+          lastDetectedTimeMs: vtStatus.lastDetectedTimeMs,
+          officialNotice: vtStatus.officialNotice,
+          anomalyType: vtStatus.anomalyType,
+          viaggiatrenoUrl: vtStatus.viaggiatrenoUrl,
+          smartCaringNotices: vtStatus.smartCaringNotices,
+          source: 'gtfs' as const,
+        },
+      };
+    }
+
     if (!matched) return { found: false };
     const route = await routeService.getVehicleRoute(matched.id);
     return {
       found: true,
-      vehicle: {
-        id: matched.id,
-        lat: matched.lat,
-        lon: matched.lon,
-        line: matched.callsign || numero,
-        callsign: matched.callsign,
-        operator: matched.meta?.operator,
-        speedKmh: Math.round((matched.speed || 0) * 3.6),
-        heading: matched.heading,
-      },
+      vehicle: vehiclePayload,
       route,
     };
   });

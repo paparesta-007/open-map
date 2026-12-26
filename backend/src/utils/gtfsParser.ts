@@ -142,6 +142,9 @@ export function queryStopsInBBoxFromIndex(
 }
 
 export function parseCsvLine(line: string): string[] {
+  if (line.indexOf('"') === -1) {
+    return line.split(',');
+  }
   const fields: string[] = [];
   let current = '';
   let inQuotes = false;
@@ -506,27 +509,54 @@ export function buildCompactGtfsIndex(files: Map<string, string>): CompactGtfsIn
   };
 }
 
+const tzFmtCache = new Map<string, Intl.DateTimeFormat>();
+const WD_MAP: Record<string, number> = { Mon: 0, Tue: 1, Wed: 2, Thu: 3, Fri: 4, Sat: 5, Sun: 6 };
+
 function getTzParts(timeZone: string, epochMs: number) {
   try {
-    const fmt = new Intl.DateTimeFormat('en-GB', {
-      timeZone,
-      year: 'numeric',
-      month: '2-digit',
-      day: '2-digit',
-      hour: '2-digit',
-      minute: '2-digit',
-      second: '2-digit',
-      weekday: 'short',
-      hour12: false,
-    });
-    const parts = Object.fromEntries(fmt.formatToParts(new Date(epochMs)).map((p) => [p.type, p.value]));
-    const wdMap: Record<string, number> = { Mon: 0, Tue: 1, Wed: 2, Thu: 3, Fri: 4, Sat: 5, Sun: 6 };
-    const hour = Number(parts.hour === '24' ? 0 : parts.hour);
-    const minute = Number(parts.minute);
-    const second = Number(parts.second);
+    let fmt = tzFmtCache.get(timeZone);
+    if (!fmt) {
+      fmt = new Intl.DateTimeFormat('en-GB', {
+        timeZone,
+        year: 'numeric',
+        month: '2-digit',
+        day: '2-digit',
+        hour: '2-digit',
+        minute: '2-digit',
+        second: '2-digit',
+        weekday: 'short',
+        hour12: false,
+      });
+      if (tzFmtCache.size >= 64) {
+        const oldest = tzFmtCache.keys().next().value;
+        if (oldest !== undefined) tzFmtCache.delete(oldest);
+      }
+      tzFmtCache.set(timeZone, fmt);
+    }
+    const partsArr = fmt.formatToParts(new Date(epochMs));
+    let year = '';
+    let month = '';
+    let day = '';
+    let hourStr = '';
+    let minStr = '';
+    let secStr = '';
+    let weekday = '';
+    for (let i = 0; i < partsArr.length; i++) {
+      const p = partsArr[i];
+      if (p.type === 'year') year = p.value;
+      else if (p.type === 'month') month = p.value;
+      else if (p.type === 'day') day = p.value;
+      else if (p.type === 'hour') hourStr = p.value;
+      else if (p.type === 'minute') minStr = p.value;
+      else if (p.type === 'second') secStr = p.value;
+      else if (p.type === 'weekday') weekday = p.value;
+    }
+    const hour = Number(hourStr === '24' ? 0 : hourStr);
+    const minute = Number(minStr);
+    const second = Number(secStr);
     return {
-      yyyymmdd: `${parts.year}${parts.month}${parts.day}`,
-      weekdayIdx: wdMap[parts.weekday] ?? 0,
+      yyyymmdd: `${year}${month}${day}`,
+      weekdayIdx: WD_MAP[weekday] ?? 0,
       secOfDay: hour * 3600 + minute * 60 + second,
     };
   } catch {
@@ -556,13 +586,24 @@ export interface ZonedDayInfo {
 
 export function getZonedDayInfo(timeZone: string | undefined, nowMs: number = Date.now()): ZonedDayInfo {
   const tz = timeZone || 'Europe/Rome';
-  const cur = getTzParts(tz, nowMs);
-  const midnightEpochMs = nowMs - cur.secOfDay * 1000;
-  // Probe midday of adjacent days to handle DST 23h/25h transitions safely
-  const yestProbe = getTzParts(tz, midnightEpochMs - 12 * 3600_000);
-  const yesterdayMidnightEpochMs = midnightEpochMs - 12 * 3600_000 - yestProbe.secOfDay * 1000;
-  const tomProbe = getTzParts(tz, midnightEpochMs + 36 * 3600_000);
-  const tomorrowMidnightEpochMs = midnightEpochMs + 36 * 3600_000 - tomProbe.secOfDay * 1000;
+  const nowSecMs = Math.floor(nowMs / 1000) * 1000;
+  const cur = getTzParts(tz, nowSecMs);
+  // GTFS spec "noon minus 12 hours" so DST 23h/25h transitions stay anchored identically throughout the day
+  const computeMidnight = (anchorMs: number, anchorSecOfDay: number): number => {
+    let noonMs = anchorMs + (43_200 - anchorSecOfDay) * 1000;
+    const noonCheck = getTzParts(tz, noonMs);
+    if (noonCheck.secOfDay !== 43_200) {
+      noonMs += (43_200 - noonCheck.secOfDay) * 1000;
+    }
+    return noonMs - 43_200_000;
+  };
+  const midnightEpochMs = computeMidnight(nowSecMs, cur.secOfDay);
+  const yestAnchorMs = midnightEpochMs - 12 * 3600_000;
+  const yestProbe = getTzParts(tz, yestAnchorMs);
+  const yesterdayMidnightEpochMs = computeMidnight(yestAnchorMs, yestProbe.secOfDay);
+  const tomAnchorMs = midnightEpochMs + 36 * 3600_000;
+  const tomProbe = getTzParts(tz, tomAnchorMs);
+  const tomorrowMidnightEpochMs = computeMidnight(tomAnchorMs, tomProbe.secOfDay);
   return {
     today: cur.yyyymmdd,
     yesterday: yestProbe.yyyymmdd,

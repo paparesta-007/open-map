@@ -12,6 +12,7 @@ interface ClientSession {
   search?: string;
   hasSubscribed: boolean;
   clientSupportsDelta: boolean;
+  isAlive: boolean;
   lastVehiclesById: Map<string, string> | null;
   lastSnapshotSig?: string;
   lastSentAt?: number;
@@ -58,6 +59,7 @@ export class ClientGateway {
   private onViewportFocus?: (lat: number, lon: number, activeTypes: ViewportFocusTypes) => void;
   private onViewportBBox?: (bbox: BoundingBox, altitude: number) => void;
   private timer?: NodeJS.Timeout;
+  private heartbeatTimer?: NodeJS.Timeout;
 
   constructor(
     server: HttpServer,
@@ -69,6 +71,7 @@ export class ClientGateway {
     this.wss = new WebSocketServer({
       server,
       path: '/ws',
+      maxPayload: 16 * 1024,
       perMessageDeflate:
         IS_BUN || process.env.WS_PER_MESSAGE_DEFLATE === 'false'
           ? false
@@ -109,15 +112,28 @@ export class ClientGateway {
         filters: ['train', 'metro', 'tram', 'bus'],
         hasSubscribed: false,
         clientSupportsDelta: false,
+        isAlive: true,
         lastVehiclesById: null,
       };
       this.clients.set(ws, session);
       this.sendSnapshot(session);
 
+      ws.on('pong', () => {
+        session.isAlive = true;
+      });
+
       ws.on('message', (raw) => {
+        session.isAlive = true;
         try {
           const msg = JSON.parse(raw.toString()) as Partial<ClientSubscribeMessage>;
           if (msg.type === 'subscribe' && msg.bbox) {
+            const minLat = Number(msg.bbox.minLat ?? -85);
+            const maxLat = Number(msg.bbox.maxLat ?? 85);
+            const minLon = Number(msg.bbox.minLon ?? -180);
+            const maxLon = Number(msg.bbox.maxLon ?? 180);
+            if (![minLat, maxLat, minLon, maxLon].every(Number.isFinite)) {
+              return;
+            }
             const firstSub = !session.hasSubscribed;
             session.hasSubscribed = true;
             if (typeof msg.delta === 'boolean') {
@@ -129,12 +145,7 @@ export class ClientGateway {
             if (firstSub) {
               session.lastVehiclesById = null;
             }
-            session.bbox = {
-              minLat: Number(msg.bbox.minLat ?? -85),
-              maxLat: Number(msg.bbox.maxLat ?? 85),
-              minLon: Number(msg.bbox.minLon ?? -180),
-              maxLon: Number(msg.bbox.maxLon ?? 180),
-            };
+            session.bbox = { minLat, maxLat, minLon, maxLon };
             if (typeof msg.altitude === 'number' && Number.isFinite(msg.altitude)) {
               session.altitude = msg.altitude;
             }
@@ -177,6 +188,28 @@ export class ClientGateway {
       }
     }, this.broadcastIntervalMs);
     this.timer.unref();
+    if (!this.heartbeatTimer) {
+      this.heartbeatTimer = setInterval(() => {
+        for (const [ws, session] of this.clients) {
+          if (!session.isAlive || ws.readyState !== WebSocket.OPEN) {
+            this.clients.delete(ws);
+            try {
+              ws.terminate();
+            } catch {
+              // ignore
+            }
+            continue;
+          }
+          session.isAlive = false;
+          try {
+            ws.ping();
+          } catch {
+            this.clients.delete(ws);
+          }
+        }
+      }, 30_000);
+      this.heartbeatTimer.unref();
+    }
   }
 
   stop(): void {
@@ -184,6 +217,18 @@ export class ClientGateway {
       clearInterval(this.timer);
       this.timer = undefined;
     }
+    if (this.heartbeatTimer) {
+      clearInterval(this.heartbeatTimer);
+      this.heartbeatTimer = undefined;
+    }
+    for (const ws of this.clients.keys()) {
+      try {
+        ws.close(1001, 'Server shutting down');
+      } catch {
+        // ignore
+      }
+    }
+    this.clients.clear();
     this.wss.close();
   }
 
@@ -247,6 +292,9 @@ export class ClientGateway {
     // Medium/wide view declutter: keep trains, long-distance coaches & aircraft as full icons above 22km,
     // plus a capped sample of urban/regional vehicles up to 1.800km so regional views show crisp dots.
     const shouldDeclutter = session.hasSubscribed && !session.search?.trim();
+    if (session.ws.bufferedAmount > 256 * 1024) {
+      return;
+    }
     const hasMacroFilter =
       session.filters.includes('aircraft') || session.filters.includes('train');
     const isRegionalDotZoom =

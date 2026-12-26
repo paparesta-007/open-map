@@ -112,6 +112,26 @@ export interface SqliteStopArrivalRow {
   sequence?: number;
 }
 
+export function toAlignedInt32Array(buf: Buffer | Uint8Array): Int32Array {
+  const len = Math.floor(buf.byteLength / 4);
+  if (buf.byteOffset % 4 === 0) {
+    return new Int32Array(buf.buffer, buf.byteOffset, len);
+  }
+  const copy = new Uint8Array(len * 4);
+  copy.set(buf.subarray(0, len * 4));
+  return new Int32Array(copy.buffer);
+}
+
+export function toAlignedFloat32Array(buf: Buffer | Uint8Array): Float32Array {
+  const len = Math.floor(buf.byteLength / 4);
+  if (buf.byteOffset % 4 === 0) {
+    return new Float32Array(buf.buffer, buf.byteOffset, len);
+  }
+  const copy = new Uint8Array(len * 4);
+  copy.set(buf.subarray(0, len * 4));
+  return new Float32Array(copy.buffer);
+}
+
 function parseGtfsClockToSec(raw: string): number | undefined {
   const parts = raw.trim().split(':');
   if (parts.length !== 3) return undefined;
@@ -460,7 +480,15 @@ export class GtfsSqliteStore {
         CREATE INDEX IF NOT EXISTS idx_stops_code_lower ON stops(LOWER(code));
         CREATE INDEX IF NOT EXISTS idx_stops_metro ON stops(is_metro) WHERE is_metro = 1;
         CREATE INDEX IF NOT EXISTS idx_routes_long_lower ON routes(LOWER(long_name));
+        CREATE INDEX IF NOT EXISTS idx_se_date_exc ON service_exceptions(date, exception_type, service_id);
       `);
+      try {
+        db.exec(
+          'CREATE INDEX IF NOT EXISTS idx_stp_pat_time ON st_trip_patterns(pattern_id, start_sec, end_sec);',
+        );
+      } catch {
+        // Table may not exist yet before stop_times indexing
+      }
     } catch {
       // Non-fatal fallback if SQLite driver restricts expression/partial indexes
     }
@@ -737,6 +765,7 @@ export class GtfsSqliteStore {
         CREATE INDEX idx_routes_short_upper ON routes(short_upper);
         CREATE INDEX idx_trips_route_dir ON trips(route_id, direction_id);
         CREATE INDEX idx_se_svc ON service_exceptions(service_id);
+        CREATE INDEX idx_se_date_exc ON service_exceptions(date, exception_type, service_id);
       `);
       this.ensureSearchIndexes(db);
 
@@ -802,21 +831,9 @@ export class GtfsSqliteStore {
               db.transaction(() => {
                 const keptPatterns = new Set<number>();
                 for (const p of oldPats) {
-                  const rawStops = new Int32Array(
-                    p.stop_rids.buffer,
-                    p.stop_rids.byteOffset,
-                    Math.floor(p.stop_rids.byteLength / 4),
-                  );
-                  const rawSeqs = new Int32Array(
-                    p.seqs.buffer,
-                    p.seqs.byteOffset,
-                    Math.floor(p.seqs.byteLength / 4),
-                  );
-                  const rawDeltas = new Int32Array(
-                    p.deltas.buffer,
-                    p.deltas.byteOffset,
-                    Math.floor(p.deltas.byteLength / 4),
-                  );
+                  const rawStops = toAlignedInt32Array(p.stop_rids);
+                  const rawSeqs = toAlignedInt32Array(p.seqs);
+                  const rawDeltas = toAlignedInt32Array(p.deltas);
                   const remappedStops = new Int32Array(rawStops.length);
                   let valid = true;
                   for (let i = 0; i < rawStops.length; i++) {
@@ -1180,6 +1197,7 @@ export class GtfsSqliteStore {
             ALTER TABLE st_pattern_stops_stage RENAME TO st_pattern_stops;
             ALTER TABLE st_trip_patterns_stage RENAME TO st_trip_patterns;
             CREATE INDEX IF NOT EXISTS idx_stp_pat ON st_trip_patterns(pattern_id);
+            CREATE INDEX IF NOT EXISTS idx_stp_pat_time ON st_trip_patterns(pattern_id, start_sec, end_sec);
             CREATE INDEX IF NOT EXISTS idx_stp_window ON st_trip_patterns(start_sec, end_sec);
           `);
           db.prepare("INSERT OR REPLACE INTO meta (key, value) VALUES ('stopTimesReady', '1')").run();
@@ -1882,12 +1900,7 @@ export class GtfsSqliteStore {
           'SELECT coords FROM shapes WHERE shape_id = ?',
         ).get(tripRow.shape_id) as { coords: Buffer | Uint8Array } | undefined;
         if (sRow?.coords) {
-          const buf = sRow.coords;
-          const floats = new Float32Array(
-            buf.buffer,
-            buf.byteOffset,
-            Math.floor(buf.byteLength / 4),
-          );
+          const floats = toAlignedFloat32Array(sRow.coords);
           for (let i = 0; i < floats.length; i += 2) {
             shape.push([floats[i], floats[i + 1]]);
           }
@@ -1938,21 +1951,9 @@ export class GtfsSqliteStore {
             }
           | undefined;
         if (!patRow) return [];
-        const stopRids = new Int32Array(
-          patRow.stop_rids.buffer,
-          patRow.stop_rids.byteOffset,
-          Math.floor(patRow.stop_rids.byteLength / 4),
-        );
-        const seqs = new Int32Array(
-          patRow.seqs.buffer,
-          patRow.seqs.byteOffset,
-          Math.floor(patRow.seqs.byteLength / 4),
-        );
-        const deltas = new Int32Array(
-          patRow.deltas.buffer,
-          patRow.deltas.byteOffset,
-          Math.floor(patRow.deltas.byteLength / 4),
-        );
+        const stopRids = toAlignedInt32Array(patRow.stop_rids);
+        const seqs = toAlignedInt32Array(patRow.seqs);
+        const deltas = toAlignedInt32Array(patRow.deltas);
         const stopIdStmt = this.getStmt(entry, 'stop_id_by_rid', 'SELECT stop_id FROM stops WHERE rowid = ?');
         const out: SqliteStopTimeRow[] = [];
         for (let i = 0; i < stopRids.length; i++) {
@@ -2101,12 +2102,7 @@ export class GtfsSqliteStore {
       ).get(tripRow.shape_id) as { coords: Buffer | Uint8Array } | undefined;
 
       if (!shapeRow?.coords) return null;
-      const buf = shapeRow.coords;
-      const flat = new Float32Array(
-        buf.buffer,
-        buf.byteOffset,
-        Math.floor(buf.byteLength / 4),
-      );
+      const flat = toAlignedFloat32Array(shapeRow.coords);
       if (flat.length < 4) return null;
       const out: Array<[number, number]> = [];
       for (let i = 0; i + 1 < flat.length; i += 2) {
@@ -2116,6 +2112,52 @@ export class GtfsSqliteStore {
     } catch {
       return null;
     }
+  }
+
+  /**
+   * Batch lookup of lightweight trip metadata (never decodes shape BLOBs).
+   */
+  getBatchTripMeta(
+    feedId: string,
+    tripIds: string[],
+  ): Map<string, { routeId: string; serviceId?: string; headsign?: string }> {
+    const out = new Map<string, { routeId: string; serviceId?: string; headsign?: string }>();
+    if (tripIds.length === 0) return out;
+    const entry = this.getEntry(feedId);
+    if (!entry) return out;
+    const CHUNK = 500;
+    try {
+      for (let i = 0; i < tripIds.length; i += CHUNK) {
+        const chunk = tripIds.slice(i, i + CHUNK);
+        const placeholders = chunk.map(() => '?').join(',');
+        const stmt =
+          chunk.length === CHUNK
+            ? this.getStmt(
+                entry,
+                'trips_meta_batch_500',
+                `SELECT trip_id, route_id, service_id, headsign FROM trips WHERE trip_id IN (${placeholders})`,
+              )
+            : entry.db.prepare(
+                `SELECT trip_id, route_id, service_id, headsign FROM trips WHERE trip_id IN (${placeholders})`,
+              );
+        const rows = stmt.all(...chunk) as Array<{
+          trip_id: string;
+          route_id: string;
+          service_id: string | null;
+          headsign: string | null;
+        }>;
+        for (const r of rows) {
+          out.set(r.trip_id, {
+            routeId: r.route_id,
+            serviceId: r.service_id ?? undefined,
+            headsign: r.headsign ?? undefined,
+          });
+        }
+      }
+    } catch {
+      // Non-fatal: caller treats missing entries as skipped
+    }
+    return out;
   }
 
   /**
@@ -2393,16 +2435,8 @@ export class GtfsSqliteStore {
             | { stop_rids: Buffer | Uint8Array; deltas: Buffer | Uint8Array }
             | undefined;
           if (!pRow) continue;
-          const stopRidsCopy = new Int32Array(
-            pRow.stop_rids.buffer,
-            pRow.stop_rids.byteOffset,
-            Math.floor(pRow.stop_rids.byteLength / 4),
-          );
-          const deltasCopy = new Int32Array(
-            pRow.deltas.buffer,
-            pRow.deltas.byteOffset,
-            Math.floor(pRow.deltas.byteLength / 4),
-          );
+          const stopRidsCopy = toAlignedInt32Array(pRow.stop_rids);
+          const deltasCopy = toAlignedInt32Array(pRow.deltas);
           pat = { stopRids: stopRidsCopy, deltas: deltasCopy };
           patCache.set(t.pattern_id, pat);
         }
@@ -2540,18 +2574,6 @@ export class GtfsSqliteStore {
                 'SELECT stop_id, code, name, desc_text, lat, lon, location_type, parent_station, is_metro FROM stops WHERE LOWER(name) LIKE ? OR LOWER(code) = ? OR LOWER(stop_id) = ? LIMIT ?',
               ).all(like, rawLower, rawLower, limit) as RawStop[]);
         for (const r of extraRows) {
-          if (!rowMap.has(r.stop_id)) rowMap.set(r.stop_id, r);
-        }
-      }
-
-      if (rowMap.size === 0 && token.trim().length > 0) {
-        const like = `%${token.toLowerCase()}%`;
-        const likeRows = this.getStmt(
-          entry,
-          'stops_search',
-          'SELECT stop_id, code, name, desc_text, lat, lon, location_type, parent_station, is_metro FROM stops WHERE LOWER(name) LIKE ? OR LOWER(code) = ? OR LOWER(stop_id) = ? LIMIT ?',
-        ).all(like, rawLower, rawLower, limit) as RawStop[];
-        for (const r of likeRows) {
           if (!rowMap.has(r.stop_id)) rowMap.set(r.stop_id, r);
         }
       }
@@ -2931,11 +2953,20 @@ export class GtfsSqliteStore {
       const tripCache = new Map<string, GtfsTripMeta | null>();
       const routeCache = new Map<string, GtfsRouteMeta | null>();
       const shapeCache = new Map<string, Float32Array | null>();
+      const MAX_LAZY_CACHE = 2500;
+      const setCapped = <T>(map: Map<string, T>, k: string, v: T): void => {
+        if (map.has(k)) map.delete(k);
+        else if (map.size >= MAX_LAZY_CACHE) {
+          const oldest = map.keys().next().value;
+          if (oldest !== undefined) map.delete(oldest);
+        }
+        map.set(k, v);
+      };
 
       const getStopMeta = (id: string): GtfsStopMeta | undefined => {
         if (stopCache.has(id)) return stopCache.get(id) ?? undefined;
         const row = this.getStop(feedId, id);
-        stopCache.set(id, row?.meta ?? null);
+        setCapped(stopCache, id, row?.meta ?? null);
         return row?.meta;
       };
 
@@ -3041,7 +3072,7 @@ export class GtfsSqliteStore {
                       shapeId: r.shape_id,
                     }
                   : null;
-                tripCache.set(id, val);
+                setCapped(tripCache, id, val);
                 return val ?? undefined;
               } catch {
                 return undefined;
@@ -3114,7 +3145,7 @@ export class GtfsSqliteStore {
                       routeType: r.route_type ?? undefined,
                     }
                   : null;
-                routeCache.set(id, val);
+                setCapped(routeCache, id, val);
                 return val ?? undefined;
               } catch {
                 return undefined;
@@ -3152,16 +3183,11 @@ export class GtfsSqliteStore {
                   'SELECT coords FROM shapes WHERE shape_id = ?',
                 ).get(id) as { coords: Buffer | Uint8Array } | undefined;
                 if (!sRow?.coords) {
-                  shapeCache.set(id, null);
+                  setCapped(shapeCache, id, null);
                   return undefined;
                 }
-                const buf = sRow.coords;
-                const arr = new Float32Array(
-                  buf.buffer,
-                  buf.byteOffset,
-                  Math.floor(buf.byteLength / 4),
-                );
-                shapeCache.set(id, arr);
+                const arr = toAlignedFloat32Array(sRow.coords);
+                setCapped(shapeCache, id, arr);
                 return arr;
               } catch {
                 return undefined;

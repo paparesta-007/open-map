@@ -7,9 +7,9 @@ import {
   normalizeLon,
 } from '../utils/geo.js';
 
-const CELL_SIZE_DEG = 4;
-const NUM_LON_CELLS = 360 / CELL_SIZE_DEG; // 90
-const NUM_LAT_CELLS = 180 / CELL_SIZE_DEG; // 45
+const CELL_SIZE_DEG = 0.5;
+const NUM_LON_CELLS = 360 / CELL_SIZE_DEG; // 720
+const NUM_LAT_CELLS = 180 / CELL_SIZE_DEG; // 360
 
 const MAX_TRAIL_POINTS = 24;
 const MAX_AIRCRAFT_TRAIL_POINTS = 140;
@@ -39,6 +39,7 @@ function getCellIndex(lat: number, lon: number): number {
 export class InMemorySpatialStore {
   private readonly vehicles = new Map<string, VehicleRecord>();
   private readonly cellIndex = new Map<string, number>();
+  private readonly idHashes = new Map<string, number>();
   private readonly cells = new Map<number, Set<string>>();
   /** Interleaved [lat0, lon0, lat1, lon1, ...] capped at MAX_TRAIL_POINTS * 2 numbers */
   private readonly trails = new Map<string, number[]>();
@@ -121,6 +122,9 @@ export class InMemorySpatialStore {
     targetSet.add(normalized.id);
 
     this.cellIndex.set(normalized.id, nextCell);
+    if (!this.idHashes.has(normalized.id)) {
+      this.idHashes.set(normalized.id, stableIdHash(normalized.id));
+    }
     this.vehicles.set(normalized.id, normalized);
 
     // Append bounded breadcrumb trail point if moved >= MIN_TRAIL_STEP_METERS
@@ -163,6 +167,7 @@ export class InMemorySpatialStore {
       this.cellIndex.delete(id);
     }
     this.vehicles.delete(id);
+    this.idHashes.delete(id);
     this.trails.delete(id);
   }
 
@@ -187,8 +192,10 @@ export class InMemorySpatialStore {
     const now = Date.now();
     const minLat = clamp(Math.min(bbox.minLat, bbox.maxLat), -90, 90);
     const maxLat = clamp(Math.max(bbox.minLat, bbox.maxLat), -90, 90);
-    const minLon = normalizeLon(bbox.minLon);
-    const maxLon = normalizeLon(bbox.maxLon);
+    const rawLonSpan = Math.abs(bbox.maxLon - bbox.minLon);
+    const isFullGlobeLon = rawLonSpan >= 359.999;
+    const minLon = isFullGlobeLon ? -180 : normalizeLon(bbox.minLon);
+    const maxLon = isFullGlobeLon ? 180 : normalizeLon(bbox.maxLon);
     const typeFilter = types && types.length > 0 ? new Set<VehicleType>(types) : null;
     const query = search?.trim().toLowerCase() || '';
 
@@ -207,7 +214,7 @@ export class InMemorySpatialStore {
     };
 
     const latSpan = maxLat - minLat;
-    const lonSpan = minLon <= maxLon ? maxLon - minLon : 360 - minLon + maxLon;
+    const lonSpan = isFullGlobeLon ? 360 : minLon <= maxLon ? maxLon - minLon : 360 - minLon + maxLon;
 
     if (latSpan > 80 || lonSpan > 160 || query.length > 0) {
       for (const v of this.vehicles.values()) {
@@ -327,12 +334,13 @@ export class InMemorySpatialStore {
           arr.push(v);
         }
         const queues = Array.from(bySource.entries())
-          .sort((a, b) => a[0].localeCompare(b[0]))
+          .sort((a, b) => (a[0] < b[0] ? -1 : a[0] > b[0] ? 1 : 0))
           .map(([, arr]) =>
-            arr
-              .map((v) => ({ v, h: stableIdHash(v.id) }))
-              .sort((a, b) => a.h - b.h)
-              .map((entry) => entry.v),
+            arr.sort(
+              (a, b) =>
+                (this.idHashes.get(a.id) ?? stableIdHash(a.id)) -
+                (this.idHashes.get(b.id) ?? stableIdHash(b.id)),
+            ),
           );
         let idx = 0;
         let added = 0;

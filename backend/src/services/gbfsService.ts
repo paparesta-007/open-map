@@ -307,10 +307,19 @@ export interface GbfsVehicleTypeInfo {
 }
 
 const CACHE_TTL_MS = 60_000;
+const STATIC_CACHE_TTL_MS = 6 * 3600_000;
 const STALE_FALLBACK_MAX_MS = 10 * 60_000;
 const FETCH_TIMEOUT_MS = 12_000;
 const MAX_ITEMS_PER_SYSTEM_CACHE = 12_000;
 const MAX_ITEM_BY_ID = 25_000;
+
+function isGbfsTrue(v: unknown): boolean {
+  return v === true || v === 1 || v === '1';
+}
+
+function isGbfsFalse(v: unknown): boolean {
+  return v === false || v === 0 || v === '0';
+}
 
 function parseTimestampToIso(val: unknown): string | undefined {
   if (typeof val === 'number' && Number.isFinite(val) && val > 0) {
@@ -436,7 +445,7 @@ export function parseGbfsFreeVehicles(
   const items: MicromobilityRecord[] = [];
 
   for (const raw of list) {
-    if (!raw || raw.is_disabled === true || raw.is_reserved === true) continue;
+    if (!raw || isGbfsTrue(raw.is_disabled) || isGbfsTrue(raw.is_reserved)) continue;
     const lat = Number(raw.lat);
     const lon = Number(raw.lon);
     if (!Number.isFinite(lat) || !Number.isFinite(lon) || (lat === 0 && lon === 0)) continue;
@@ -515,7 +524,7 @@ export function parseGbfsStations(
 
     const st = statusById.get(String(info.station_id));
     if (!st) continue;
-    if (st.is_installed === false) continue;
+    if (isGbfsFalse(st.is_installed)) continue;
 
     const rawBikes = st.num_bikes_available ?? st.num_vehicles_available;
     const rawDocks = st.num_docks_available;
@@ -550,7 +559,7 @@ export function parseGbfsStations(
       freeBikes,
       freeDocks,
       capacity,
-      isRenting: st.is_renting !== false,
+      isRenting: !isGbfsFalse(st.is_renting),
       rentalUrl: typeof rentalUrl === 'string' ? rentalUrl : undefined,
       updatedAt: parseTimestampToIso(st.last_reported) ?? feedUpdatedIso,
     });
@@ -583,6 +592,15 @@ interface SystemCacheEntry {
 export class GbfsService {
   private readonly systems: GbfsSystemConfig[];
   private readonly cache = new Map<string, SystemCacheEntry>();
+  private readonly staticCache = new Map<
+    string,
+    {
+      feeds: Record<string, string>;
+      vehicleTypes?: Map<string, GbfsVehicleTypeInfo>;
+      stationInfo?: any;
+      fetchedAtMs: number;
+    }
+  >();
   private readonly inFlight = new Map<string, Promise<MicromobilityRecord[]>>();
   private readonly itemById = new Map<string, MicromobilityRecord>();
 
@@ -646,33 +664,50 @@ export class GbfsService {
 
     const promise = (async () => {
       try {
-        const discovery = await this.fetchJson(system.discoveryUrl);
-        const feeds = parseGbfsDiscovery(discovery);
+        let staticEntry = this.staticCache.get(system.id);
+        if (!staticEntry || now - staticEntry.fetchedAtMs >= STATIC_CACHE_TTL_MS) {
+          const discovery = await this.fetchJson(system.discoveryUrl);
+          const feeds = parseGbfsDiscovery(discovery);
+          const vehicleTypesUrl = feeds.vehicle_types;
+          const stationInfoUrl = feeds.station_information;
+          const stationStatusUrl = feeds.station_status;
+          const [vtRes, stInfoRes] = await Promise.all([
+            vehicleTypesUrl ? this.fetchJson(vehicleTypesUrl).catch(() => null) : Promise.resolve(null),
+            stationInfoUrl && stationStatusUrl
+              ? this.fetchJson(stationInfoUrl).catch(() => null)
+              : Promise.resolve(null),
+          ]);
+          const vehicleTypes = vtRes ? parseGbfsVehicleTypes(vtRes, system.brandKey) : undefined;
+          staticEntry = {
+            feeds,
+            vehicleTypes,
+            stationInfo: stInfoRes,
+            fetchedAtMs: Date.now(),
+          };
+          this.staticCache.set(system.id, staticEntry);
+        }
 
-        const vehicleTypesUrl = feeds.vehicle_types;
+        const feeds = staticEntry.feeds;
         const freeVehiclesUrl = feeds.vehicle_status ?? feeds.free_bike_status;
-        const stationInfoUrl = feeds.station_information;
         const stationStatusUrl = feeds.station_status;
 
-        const [vtRes, freeRes, stInfoRes, stStatusRes] = await Promise.all([
-          vehicleTypesUrl ? this.fetchJson(vehicleTypesUrl).catch(() => null) : Promise.resolve(null),
+        const [freeRes, stStatusRes] = await Promise.all([
           freeVehiclesUrl ? this.fetchJson(freeVehiclesUrl).catch(() => null) : Promise.resolve(null),
-          stationInfoUrl && stationStatusUrl
-            ? this.fetchJson(stationInfoUrl).catch(() => null)
-            : Promise.resolve(null),
-          stationInfoUrl && stationStatusUrl
+          staticEntry.stationInfo && stationStatusUrl
             ? this.fetchJson(stationStatusUrl).catch(() => null)
             : Promise.resolve(null),
         ]);
 
-        const vehicleTypes = vtRes ? parseGbfsVehicleTypes(vtRes, system.brandKey) : undefined;
+        const vehicleTypes = staticEntry.vehicleTypes;
         const freeItems = freeRes ? parseGbfsFreeVehicles(system, freeRes, vehicleTypes) : [];
         const stationItems =
-          stInfoRes && stStatusRes ? parseGbfsStations(system, stInfoRes, stStatusRes) : [];
+          staticEntry.stationInfo && stStatusRes
+            ? parseGbfsStations(system, staticEntry.stationInfo, stStatusRes)
+            : [];
 
         const combined = [...stationItems, ...freeItems];
         // Refresh cache and lookup index only if upstream returned usable structure
-        if (freeRes || (stInfoRes && stStatusRes)) {
+        if (freeRes || (staticEntry.stationInfo && stStatusRes)) {
           const nextIds = new Set<string>();
           for (const rec of combined) {
             nextIds.add(rec.id);
@@ -737,6 +772,9 @@ export class GbfsService {
     bbox: { minLat: number; maxLat: number; minLon: number; maxLon: number },
     max = 220,
   ): Promise<MicromobilityResponse> {
+    if (bbox.maxLat - bbox.minLat > 2.0 || bbox.maxLon - bbox.minLon > 2.5) {
+      return { total: 0, systems: [], items: [] };
+    }
     const intersecting = this.systems.filter((sys) => systemIntersectsBbox(sys, bbox));
     if (intersecting.length === 0) {
       return { total: 0, systems: [], items: [] };

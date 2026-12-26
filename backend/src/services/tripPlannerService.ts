@@ -258,31 +258,46 @@ export function enrichTripOptions(options: TripOption[]): {
   }
 
   // Pick single best balanced recommendation (avoids risky/tight transfers!)
-  const safetyPenaltySec: Record<TripSafetyLevel, number> = {
-    assured: 0,
-    tight: 900, // 15m penalty vs assured
-    at_risk: 2_400, // 40m penalty
-    missed: 4_800,
+  const hasMetroLeg = (opt: TripOption): boolean =>
+    opt.legs.some((l) => l.vehicleType === 'metro');
+  const hasSharingLeg = (opt: TripOption): boolean =>
+    opt.legs.some((l) => l.mode === 'bike' || /cooltra|bikemi|lime|dott|bird|sharing/i.test(`${l.line || ''} ${l.operator || ''}`));
+
+  const computeBalancedScore = (opt: TripOption): number => {
+    const isMetro = hasMetroLeg(opt);
+    const isSharing = hasSharingLeg(opt);
+    const level = opt.safetyLevel ?? 'assured';
+    // High-frequency metro transfers (every 2-5m) shouldn't suffer a 15m 'tight' penalty
+    const safetyPen =
+      level === 'assured'
+        ? 0
+        : level === 'tight'
+          ? isMetro
+            ? 180
+            : 900
+          : level === 'at_risk'
+            ? isMetro
+              ? 900
+              : 2_400
+            : 4_800;
+    const walkPen = opt.walkingDistanceMeters > 700 ? (opt.walkingDistanceMeters - 700) * 1.4 : 0;
+    const transferPen = opt.transfers * (isMetro ? 120 : 240);
+    const metroBonus = isMetro ? -150 : 0;
+    const sharingPen = isSharing ? 480 : 0;
+    return (
+      opt.totalDurationSec +
+      safetyPen +
+      transferPen +
+      walkPen +
+      metroBonus +
+      sharingPen -
+      (opt.hasLiveData ? 120 : 0)
+    );
   };
+
   const recPool = enriched.filter((o) => o.modeBucket === 'scheduled');
   const candidates = recPool.length > 0 ? recPool : enriched;
-  const recommended = [...candidates].sort((a, b) => {
-    const aWalkPen = a.walkingDistanceMeters > 1600 ? (a.walkingDistanceMeters - 1600) * 1.4 : 0;
-    const bWalkPen = b.walkingDistanceMeters > 1600 ? (b.walkingDistanceMeters - 1600) * 1.4 : 0;
-    const scoreA =
-      a.totalDurationSec +
-      safetyPenaltySec[a.safetyLevel ?? 'assured'] +
-      a.transfers * 240 +
-      aWalkPen -
-      (a.hasLiveData ? 120 : 0);
-    const scoreB =
-      b.totalDurationSec +
-      safetyPenaltySec[b.safetyLevel ?? 'assured'] +
-      b.transfers * 240 +
-      bWalkPen -
-      (b.hasLiveData ? 120 : 0);
-    return scoreA - scoreB;
-  })[0];
+  const recommended = [...candidates].sort((a, b) => computeBalancedScore(a) - computeBalancedScore(b))[0];
 
   if (recommended) {
     recommended.recommendationLabel =
@@ -322,7 +337,43 @@ export function rankAndFilterTripOptions(
   mode: TripModeFilter = 'all',
   recommendedOptionId?: string,
 ): TripOption[] {
+  // Drop nonsensical boomerang/backtracking multi-leg itineraries where a later leg
+  // passes right back through an earlier leg's boarding station (e.g. Torino -> Milano -> Torino -> Paris).
+  const isBoomerangOption = (opt: TripOption): boolean => {
+    const tLegs = opt.legs.filter((l) => l.mode === 'transit');
+    if (tLegs.length < 2) return false;
+    for (let i = 0; i < tLegs.length - 1; i++) {
+      const legA = tLegs[i];
+      if (!Number.isFinite(legA.fromLat) || !Number.isFinite(legA.fromLon) || legA.distanceMeters < 1_500) continue;
+      const normA = (legA.fromName || '').trim().toUpperCase().replace(/[^A-Z0-9]+/g, ' ').trim();
+      for (let j = i + 1; j < tLegs.length; j++) {
+        const legB = tLegs[j];
+        const stopsToCheck = [
+          ...(legB.intermediateStops ?? []),
+          ...(Number.isFinite(legB.toLat) && Number.isFinite(legB.toLon)
+            ? [{ name: legB.toName || '', lat: legB.toLat, lon: legB.toLon }]
+            : []),
+        ];
+        for (const st of stopsToCheck) {
+          if (
+            Number.isFinite(st.lat) &&
+            Number.isFinite(st.lon) &&
+            haversineDistanceMeters(legA.fromLat, legA.fromLon, st.lat, st.lon) <= 750
+          ) {
+            return true;
+          }
+          if (normA.length >= 6) {
+            const normSt = (st.name || '').trim().toUpperCase().replace(/[^A-Z0-9]+/g, ' ').trim();
+            if (normSt && normSt === normA) return true;
+          }
+        }
+      }
+    }
+    return false;
+  };
+
   const filtered = options.filter((opt) => {
+    if (isBoomerangOption(opt)) return false;
     if (mode === 'all') return true;
     if (mode === 'transit') {
       return opt.modeSummary === 'transit' || opt.modeSummary === 'train' || opt.modeSummary === 'multimodal';
@@ -406,24 +457,90 @@ export function rankAndFilterTripOptions(
       return (a.co2Grams ?? 99_999) - (b.co2Grams ?? 99_999) || a.totalDurationSec - b.totalDurationSec;
     }
 
-    // 'recommended': put recommendedOptionId first, then assured before risky, then departure/duration
-    const aRec = a.id === recommendedOptionId ? 0 : 1;
-    const bRec = b.id === recommendedOptionId ? 0 : 1;
-    if (aRec !== bRec) return aRec - bRec;
+    // 'recommended' & 'departure': keep scheduled transit before instant private modes,
+    // and sort strictly chronologically by departure time ascending.
+    // `recommendedOptionId` / `recommendationLabel` remain metadata only (never hoisted out of order).
+    const aInstant = a.modeBucket === 'instant' ? 1 : 0;
+    const bInstant = b.modeBucket === 'instant' ? 1 : 0;
+    if (aInstant !== bInstant) return aInstant - bInstant;
     return (
-      safetyRank[a.safetyLevel ?? 'assured'] - safetyRank[b.safetyLevel ?? 'assured'] ||
       (a.departureMs ?? Number.MAX_SAFE_INTEGER) - (b.departureMs ?? Number.MAX_SAFE_INTEGER) ||
+      (a.arrivalMs ?? Number.MAX_SAFE_INTEGER) - (b.arrivalMs ?? Number.MAX_SAFE_INTEGER) ||
       a.totalDurationSec - b.totalDurationSec
     );
+  });
+
+  // Full all-vs-all Pareto & same-main-vehicle pruner (order-independent!):
+  // Drops strictly dominated options like walking 18m at 15:35 -> 16:14 on SFM when M1 leaves LATER at 15:41 -> 16:02!
+  const mainVehicleKey = (opt: TripOption): string | null => {
+    const trainLegs = opt.legs.filter((l) => l.vehicleType === 'train');
+    const mainLeg =
+      trainLegs.sort((a, b) => b.distanceMeters - a.distanceMeters)[0] ??
+      opt.legs
+        .filter(
+          (l) =>
+            l.mode === 'transit' &&
+            (l.distanceMeters >= 25_000 || /flixbus|itabus|marino|baltour|blablacar/i.test(`${l.source || ''} ${l.operator || ''}`)),
+        )
+        .sort((a, b) => b.distanceMeters - a.distanceMeters)[0];
+    if (!mainLeg) return null;
+    return mainLeg.tripId
+      ? `${mainLeg.source || ''}|${mainLeg.tripId}`
+      : `${(mainLeg.line || '').trim().toUpperCase()}|${Math.round((mainLeg.departureMs ?? 0) / 120_000)}`;
+  };
+  const scheduledPool = baseSorted.filter((o) => o.modeBucket === 'scheduled');
+  const vehicleKeyMap = new Map<string, string | null>();
+  for (const o of scheduledPool) {
+    vehicleKeyMap.set(o.id, mainVehicleKey(o));
+  }
+  const dedupedSorted = baseSorted.filter((opt) => {
+    if (opt.modeBucket !== 'scheduled' || opt.id === recommendedOptionId) return true;
+    const vKey = vehicleKeyMap.get(opt.id) ?? null;
+    const optDep = opt.departureMs ?? 0;
+    const optArr = opt.arrivalMs ?? 0;
+
+    return !scheduledPool.some((better) => {
+      if (better.id === opt.id) return false;
+      const bDep = better.departureMs ?? 0;
+      const bArr = better.arrivalMs ?? 0;
+
+      // 1) Same main train or intercity coach: drop clearly useless variants (e.g. +19m Rogoredo or +41m extra bus)
+      if (vKey && vehicleKeyMap.get(better.id) === vKey) {
+        if (bArr <= optArr - 600_000 && better.walkingDistanceMeters <= opt.walkingDistanceMeters + 600) {
+          return true;
+        }
+        if (
+          bArr <= optArr + 60_000 &&
+          bDep >= optDep + 360_000 &&
+          better.walkingDistanceMeters <= opt.walkingDistanceMeters + 250
+        ) {
+          return true;
+        }
+      }
+
+      // 2) Tolerant Pareto dominance: only drop clearly useless options (depart same/earlier,
+      //    arrive >= 12 min later with <= transfers, similar/less walk, not cheaper by >= 3 EUR)
+      const costDiff = (better.estimatedCostEur ?? 0) - (opt.estimatedCostEur ?? 0);
+      if (
+        bDep >= optDep - 60_000 &&
+        bArr <= optArr - 720_000 &&
+        better.transfers <= opt.transfers &&
+        better.walkingDistanceMeters <= opt.walkingDistanceMeters + 400 &&
+        costDiff < 3
+      ) {
+        return true;
+      }
+      return false;
+    });
   });
 
   // On intercity routes in default 'recommended' view, promote at least 1 Regionale/IC
   // and 1 Coach (FlixBus/Itabus) into the top 4 scheduled cards so users see real choice
   // instead of only Frecciarossa / Italo.
-  const isIntercity = baseSorted.some((o) => o.totalDistanceMeters >= 25_000);
+  const isIntercity = dedupedSorted.some((o) => o.totalDistanceMeters >= 25_000);
   if (sort === 'recommended' && mode === 'all' && isIntercity) {
-    const scheduled = baseSorted.filter((o) => o.modeBucket === 'scheduled');
-    const rest = baseSorted.filter((o) => o.modeBucket !== 'scheduled');
+    const scheduled = dedupedSorted.filter((o) => o.modeBucket === 'scheduled');
+    const rest = dedupedSorted.filter((o) => o.modeBucket !== 'scheduled');
     if (scheduled.length >= 3) {
       const picked: TripOption[] = [scheduled[0]];
       const pickedIds = new Set<string>([scheduled[0].id]);
@@ -444,7 +561,7 @@ export function rankAndFilterTripOptions(
     }
   }
 
-  return baseSorted;
+  return dedupedSorted;
 }
 
 export class TripPlannerService {
@@ -603,17 +720,27 @@ export class TripPlannerService {
     const departureMs =
       options?.departureMs ??
       (arriveByMs !== undefined ? Math.max(Date.now(), arriveByMs - 90 * 60_000) : Date.now());
-    const cacheKey = `${from.lat.toFixed(3)}:${from.lon.toFixed(3)}:${to.lat.toFixed(3)}:${to.lon.toFixed(3)}:${Math.round(departureMs / 60_000)}:${arriveByMs ? Math.round(arriveByMs / 60_000) : 'now'}`;
+    const transitOnlyQuery = appliedMode === 'transit' || appliedMode === 'train';
+    const cacheKey = `${from.lat.toFixed(3)}:${from.lon.toFixed(3)}:${to.lat.toFixed(3)}:${to.lon.toFixed(3)}:${Math.round(departureMs / 60_000)}:${arriveByMs ? Math.round(arriveByMs / 60_000) : 'now'}:${transitOnlyQuery ? 'tpl' : 'all'}`;
     const cached = this.planCache.get(cacheKey);
     if (cached && cached.expiresAt > Date.now()) {
       this.planCache.delete(cacheKey);
       this.planCache.set(cacheKey, cached);
-      const sorted = rankAndFilterTripOptions(
+      const allDeduped = rankAndFilterTripOptions(
         cached.rawOptions,
         appliedSort,
-        appliedMode,
+        'all',
         cached.recommendedOptionId,
       );
+      const sorted =
+        appliedMode === 'all'
+          ? allDeduped
+          : rankAndFilterTripOptions(
+              cached.rawOptions,
+              appliedSort,
+              appliedMode,
+              cached.recommendedOptionId,
+            );
       return {
         from,
         to,
@@ -624,7 +751,7 @@ export class TripPlannerService {
         recommendedOptionId: cached.recommendedOptionId,
         appliedSort,
         appliedMode,
-        availableModes: computeAvailableModes(cached.rawOptions),
+        availableModes: computeAvailableModes(allDeduped),
         sortTabs: TRIP_SORT_TABS,
         options: sorted,
         warnings: cached.warnings,
@@ -699,21 +826,23 @@ export class TripPlannerService {
         maxOptions: 16,
         arriveByMs,
       }),
-      this.fetchOsrmRoute('driving', from, to),
-      distKm <= 30 ? this.fetchOsrmRoute('cycling', from, to) : Promise.resolve(null),
-      distKm <= 15 ? this.fetchOsrmRoute('foot', from, to) : Promise.resolve(null),
-      Promise.resolve(
-        this.parkingService.getParkingsInBounds(
-          {
-            minLat: to.lat - 0.014,
-            maxLat: to.lat + 0.014,
-            minLon: to.lon - 0.018,
-            maxLon: to.lon + 0.018,
-          },
-          40,
-        ),
-      ),
-      distKm <= 25
+      transitOnlyQuery ? Promise.resolve(null) : this.fetchOsrmRoute('driving', from, to),
+      !transitOnlyQuery && distKm <= 25 ? this.fetchOsrmRoute('cycling', from, to) : Promise.resolve(null),
+      !transitOnlyQuery && distKm <= 14 ? this.fetchOsrmRoute('foot', from, to) : Promise.resolve(null),
+      transitOnlyQuery
+        ? Promise.resolve({ parkings: [] as ParkingRecord[] })
+        : Promise.resolve(
+            this.parkingService.getParkingsInBounds(
+              {
+                minLat: to.lat - 0.014,
+                maxLat: to.lat + 0.014,
+                minLon: to.lon - 0.018,
+                maxLon: to.lon + 0.018,
+              },
+              40,
+            ),
+          ),
+      !transitOnlyQuery && distKm <= 25
         ? this.gbfsService.getMicromobilityInBounds(
             {
               minLat: from.lat - 0.008,
@@ -724,7 +853,7 @@ export class TripPlannerService {
             30,
           )
         : Promise.resolve(null),
-      Promise.resolve(this.fuelPriceService.findNearestStation(from.lat, from.lon, 8_000)),
+      transitOnlyQuery ? Promise.resolve(null) : Promise.resolve(this.fuelPriceService.findNearestStation(from.lat, from.lon, 8_000)),
     ]);
 
     const allOptions: TripOption[] = [];
@@ -736,7 +865,7 @@ export class TripPlannerService {
       console.error('[TripPlannerService] queryTransitItineraries failed:', transitRes.reason);
     }
 
-    // 2. Car + Parking + MIMIT fuel cost estimate
+    // 2. Car + Parking + MIMIT fuel cost estimate (skipped on transit/train-only queries)
     const driveFallbackDist = Math.round(straightDistanceMeters * (distKm < 10 ? 1.32 : 1.22));
     const driveSpeedMs = distKm > 40 ? 23.5 : distKm > 10 ? 13.5 : 8.2; // ~85 / ~49 / ~30 km/h
     const driveData: OsrmRouteResult =
@@ -768,7 +897,7 @@ export class TripPlannerService {
     const totalCarCostEur = Number((fuelCostEur + estTollEur).toFixed(2));
 
     const nearbyParkings: ParkingRecord[] =
-      destParkingsRes.status === 'fulfilled'
+      !transitOnlyQuery && destParkingsRes.status === 'fulfilled'
         ? destParkingsRes.value.parkings
             .filter((p) => p.freeSpots !== null && p.freeSpots > 0)
             .sort(
@@ -779,7 +908,7 @@ export class TripPlannerService {
             .slice(0, 3)
         : [];
 
-    allOptions.push({
+    if (!transitOnlyQuery) allOptions.push({
       id: 'car-direct',
       modeSummary: 'car',
       title: 'In Auto',
@@ -923,7 +1052,7 @@ export class TripPlannerService {
     }
 
     // 3. Bike & Live GBFS Sharing (Lime / Dott / Bird / Cooltra / BikeMi)
-    if (distKm <= 25) {
+    if (!transitOnlyQuery && distKm <= 25) {
       const bikeFallbackDist = Math.round(straightDistanceMeters * 1.24);
       const bikeData: OsrmRouteResult =
         bikeRes.status === 'fulfilled' && bikeRes.value
@@ -1054,7 +1183,7 @@ export class TripPlannerService {
     }
 
     // 4. Walking option (always up to 14 km)
-    if (distKm <= 14) {
+    if (!transitOnlyQuery && distKm <= 14) {
       const walkFallbackDist = Math.round(straightDistanceMeters * 1.18);
       const walkData: OsrmRouteResult =
         walkRes.status === 'fulfilled' && walkRes.value
@@ -1376,12 +1505,21 @@ export class TripPlannerService {
       this.planInFlight.delete(cacheKey);
     }
 
-    const sortedOptions = rankAndFilterTripOptions(
+    const allDedupedOptions = rankAndFilterTripOptions(
       computed.rawOptions,
       appliedSort,
-      appliedMode,
+      'all',
       computed.recommendedOptionId,
     );
+    const sortedOptions =
+      appliedMode === 'all'
+        ? allDedupedOptions
+        : rankAndFilterTripOptions(
+            computed.rawOptions,
+            appliedSort,
+            appliedMode,
+            computed.recommendedOptionId,
+          );
 
     return {
       from,
@@ -1393,7 +1531,7 @@ export class TripPlannerService {
       recommendedOptionId: computed.recommendedOptionId,
       appliedSort,
       appliedMode,
-      availableModes: computeAvailableModes(computed.rawOptions),
+      availableModes: computeAvailableModes(allDedupedOptions),
       sortTabs: TRIP_SORT_TABS,
       options: sortedOptions,
       warnings: computed.warnings,

@@ -131,12 +131,62 @@ export class FlightEnrichmentService {
   private readonly airframeCache = new Map<string, CachedEntry<RawAirframeData>>();
   private readonly routeCache = new Map<string, CachedEntry<RawCallsignRoute>>();
   private readonly airportCache = new Map<string, CachedEntry<FlightAirportInfo | null>>();
+  private readonly inFlightAirframe = new Map<string, Promise<RawAirframeData>>();
+  private readonly inFlightRoute = new Map<string, Promise<RawCallsignRoute>>();
+  private readonly inFlightAirport = new Map<string, Promise<FlightAirportInfo | null>>();
   private readonly fetchImpl: typeof fetch;
   private readonly enabled: boolean;
 
   constructor(options?: { fetchFn?: typeof fetch; enabled?: boolean }) {
     this.fetchImpl = options?.fetchFn ?? fetch;
     this.enabled = options?.enabled ?? true;
+  }
+
+  /**
+   * Lightweight summary lookup for airport boards: skips Planespotters photos & SLERP curves.
+   */
+  async lookupFlightSummary(vehicle: VehicleRecord): Promise<{
+    flightInfo: {
+      originAirport?: FlightAirportInfo;
+      destinationAirport?: FlightAirportInfo;
+      airline?: string;
+      callsignIata?: string;
+      callsignIcao?: string;
+      model?: string;
+      manufacturer?: string;
+      registration?: string;
+      owner?: string;
+    };
+  }> {
+    const hex = vehicle.id.startsWith('air:') ? vehicle.id.slice(4).trim().toLowerCase() : '';
+    const cleanCallsign = vehicle.callsign.trim().toUpperCase().replace(/\s+/g, '');
+    const isLikelyCallsign =
+      cleanCallsign.length >= 4 &&
+      cleanCallsign !== hex.toUpperCase() &&
+      cleanCallsign !== vehicle.meta?.registration?.toUpperCase();
+
+    const [airframe, routeData] = this.enabled
+      ? await Promise.all([
+          hex ? this.lookupAirframe(hex, true) : Promise.resolve<RawAirframeData>({}),
+          isLikelyCallsign
+            ? this.lookupCallsignRoute(cleanCallsign)
+            : Promise.resolve<RawCallsignRoute>({}),
+        ])
+      : [{}, {}];
+
+    return {
+      flightInfo: {
+        originAirport: routeData.origin,
+        destinationAirport: routeData.destination,
+        airline: routeData.airline,
+        callsignIata: routeData.callsignIata,
+        callsignIcao: routeData.callsignIcao,
+        model: airframe.model,
+        manufacturer: airframe.manufacturer,
+        registration: airframe.registration,
+        owner: airframe.owner,
+      },
+    };
   }
 
   async buildEnrichedFlightRoute(
@@ -269,87 +319,102 @@ export class FlightEnrichmentService {
     };
   }
 
-  private async lookupAirframe(hex: string): Promise<RawAirframeData> {
+  private async lookupAirframe(hex: string, skipPhotos = false): Promise<RawAirframeData> {
     const now = Date.now();
-    const cached = this.airframeCache.get(hex);
+    const cacheKey = skipPhotos ? `${hex}:nophoto` : hex;
+    const cached = this.airframeCache.get(hex) ?? this.airframeCache.get(cacheKey);
     if (cached && cached.expiresAt > now) return cached.value;
 
-    const [adsbRes, psRes] = await Promise.allSettled([
-      this.fetchJson(`https://api.adsbdb.com/v0/aircraft/${encodeURIComponent(hex)}`),
-      this.fetchJson(`https://api.planespotters.net/pub/photos/hex/${encodeURIComponent(hex)}`),
-    ]);
+    const inflight = this.inFlightAirframe.get(cacheKey);
+    if (inflight) return inflight;
 
-    const result: RawAirframeData = {};
+    const promise = (async (): Promise<RawAirframeData> => {
+      const [adsbRes, psRes] = await Promise.allSettled([
+        this.fetchJson(`https://api.adsbdb.com/v0/aircraft/${encodeURIComponent(hex)}`),
+        skipPhotos
+          ? Promise.resolve(null)
+          : this.fetchJson(`https://api.planespotters.net/pub/photos/hex/${encodeURIComponent(hex)}`),
+      ]);
 
-    if (adsbRes.status === 'fulfilled' && adsbRes.value) {
-      const ac = (adsbRes.value as { response?: { aircraft?: Record<string, unknown> } }).response
-        ?.aircraft;
-      if (ac && typeof ac === 'object') {
-        if (typeof ac.manufacturer === 'string') result.manufacturer = ac.manufacturer;
-        if (typeof ac.type === 'string') result.model = ac.type;
-        else if (typeof ac.icao_type === 'string') result.model = ac.icao_type;
-        if (typeof ac.registration === 'string') result.registration = ac.registration;
-        if (typeof ac.registered_owner === 'string') result.owner = ac.registered_owner;
-        if (typeof ac.registered_owner_country_name === 'string') {
-          result.country = ac.registered_owner_country_name;
-        }
-        if (typeof ac.url_photo === 'string') result.photoUrl = ac.url_photo;
-        if (typeof ac.url_photo_thumbnail === 'string') {
-          result.photoThumbUrl = ac.url_photo_thumbnail;
-        }
-      }
-    }
+      const result: RawAirframeData = {};
 
-    if (psRes.status === 'fulfilled' && psRes.value) {
-      const photos = (
-        psRes.value as {
-          photos?: Array<{
-            thumbnail?: { src?: string };
-            thumbnail_large?: { src?: string };
-            photographer?: string;
-            link?: string;
-          }>;
-        }
-      ).photos;
-      if (Array.isArray(photos)) {
-        const collected: NonNullable<RawAirframeData['photos']> = [];
-        for (const item of photos) {
-          const largeSrc = item.thumbnail_large?.src || item.thumbnail?.src;
-          if (!largeSrc) continue;
-          if (collected.some((p) => p.url === largeSrc)) continue;
-          collected.push({
-            url: largeSrc,
-            thumbUrl: item.thumbnail?.src || largeSrc,
-            author: item.photographer,
-            link: item.link,
-          });
-          if (collected.length >= 5) break;
-        }
-        if (result.photoUrl && !collected.some((p) => p.url === result.photoUrl)) {
-          collected.push({
-            url: result.photoUrl,
-            thumbUrl: result.photoThumbUrl || result.photoUrl,
-          });
-        }
-        if (collected.length > 0) {
-          result.photos = collected;
-          if (!result.photoUrl) {
-            result.photoUrl = collected[0].url;
-            result.photoThumbUrl = collected[0].thumbUrl;
-            result.photoAuthor = collected[0].author;
-            result.photoLink = collected[0].link;
+      if (adsbRes.status === 'fulfilled' && adsbRes.value) {
+        const ac = (adsbRes.value as { response?: { aircraft?: Record<string, unknown> } }).response
+          ?.aircraft;
+        if (ac && typeof ac === 'object') {
+          if (typeof ac.manufacturer === 'string') result.manufacturer = ac.manufacturer;
+          if (typeof ac.type === 'string') result.model = ac.type;
+          else if (typeof ac.icao_type === 'string') result.model = ac.icao_type;
+          if (typeof ac.registration === 'string') result.registration = ac.registration;
+          if (typeof ac.registered_owner === 'string') result.owner = ac.registered_owner;
+          if (typeof ac.registered_owner_country_name === 'string') {
+            result.country = ac.registered_owner_country_name;
+          }
+          if (typeof ac.url_photo === 'string') result.photoUrl = ac.url_photo;
+          if (typeof ac.url_photo_thumbnail === 'string') {
+            result.photoThumbUrl = ac.url_photo_thumbnail;
           }
         }
       }
-    }
 
-    setBoundedLru(
-      this.airframeCache,
-      hex,
-      { value: result, expiresAt: now + CACHE_TTL_MS },
-      MAX_CACHE_ENTRIES,
-    );
-    return result;
+      if (!skipPhotos && psRes.status === 'fulfilled' && psRes.value) {
+        const photos = (
+          psRes.value as {
+            photos?: Array<{
+              thumbnail?: { src?: string };
+              thumbnail_large?: { src?: string };
+              photographer?: string;
+              link?: string;
+            }>;
+          }
+        ).photos;
+        if (Array.isArray(photos)) {
+          const collected: NonNullable<RawAirframeData['photos']> = [];
+          for (const item of photos) {
+            const largeSrc = item.thumbnail_large?.src || item.thumbnail?.src;
+            if (!largeSrc) continue;
+            if (collected.some((p) => p.url === largeSrc)) continue;
+            collected.push({
+              url: largeSrc,
+              thumbUrl: item.thumbnail?.src || largeSrc,
+              author: item.photographer,
+              link: item.link,
+            });
+            if (collected.length >= 5) break;
+          }
+          if (result.photoUrl && !collected.some((p) => p.url === result.photoUrl)) {
+            collected.push({
+              url: result.photoUrl,
+              thumbUrl: result.photoThumbUrl || result.photoUrl,
+            });
+          }
+          if (collected.length > 0) {
+            result.photos = collected;
+            if (!result.photoUrl) {
+              result.photoUrl = collected[0].url;
+              result.photoThumbUrl = collected[0].thumbUrl;
+              result.photoAuthor = collected[0].author;
+              result.photoLink = collected[0].link;
+            }
+          }
+        }
+      }
+
+      setBoundedLru(
+        this.airframeCache,
+        cacheKey,
+        { value: result, expiresAt: Date.now() + CACHE_TTL_MS },
+        MAX_CACHE_ENTRIES,
+      );
+      return result;
+    })();
+
+    this.inFlightAirframe.set(cacheKey, promise);
+    try {
+      return await promise;
+    } finally {
+      this.inFlightAirframe.delete(cacheKey);
+    }
   }
 
   private async lookupCallsignRoute(callsign: string): Promise<RawCallsignRoute> {
@@ -357,65 +422,77 @@ export class FlightEnrichmentService {
     const cached = this.routeCache.get(callsign);
     if (cached && cached.expiresAt > now) return cached.value;
 
-    const result: RawCallsignRoute = {};
+    const inflight = this.inFlightRoute.get(callsign);
+    if (inflight) return inflight;
 
-    const adsbJson = await this.fetchJson(
-      `https://api.adsbdb.com/v0/callsign/${encodeURIComponent(callsign)}`,
-    );
-    const fr = (
-      adsbJson as {
-        response?: {
-          flightroute?: {
-            callsign_iata?: string;
-            callsign_icao?: string;
-            airline?: { name?: string };
-            origin?: Record<string, unknown>;
-            destination?: Record<string, unknown>;
+    const promise = (async (): Promise<RawCallsignRoute> => {
+      const result: RawCallsignRoute = {};
+
+      const adsbJson = await this.fetchJson(
+        `https://api.adsbdb.com/v0/callsign/${encodeURIComponent(callsign)}`,
+      );
+      const fr = (
+        adsbJson as {
+          response?: {
+            flightroute?: {
+              callsign_iata?: string;
+              callsign_icao?: string;
+              airline?: { name?: string };
+              origin?: Record<string, unknown>;
+              destination?: Record<string, unknown>;
+            };
           };
-        };
-      } | null
-    )?.response?.flightroute;
+        } | null
+      )?.response?.flightroute;
 
-    if (fr && typeof fr === 'object') {
-      if (typeof fr.airline?.name === 'string') result.airline = fr.airline.name;
-      if (typeof fr.callsign_iata === 'string') result.callsignIata = fr.callsign_iata;
-      if (typeof fr.callsign_icao === 'string') result.callsignIcao = fr.callsign_icao;
-      const orig = this.parseAdsbAirport(fr.origin);
-      const dest = this.parseAdsbAirport(fr.destination);
-      if (orig) result.origin = orig;
-      if (dest) result.destination = dest;
-    }
+      if (fr && typeof fr === 'object') {
+        if (typeof fr.airline?.name === 'string') result.airline = fr.airline.name;
+        if (typeof fr.callsign_iata === 'string') result.callsignIata = fr.callsign_iata;
+        if (typeof fr.callsign_icao === 'string') result.callsignIcao = fr.callsign_icao;
+        const orig = this.parseAdsbAirport(fr.origin);
+        const dest = this.parseAdsbAirport(fr.destination);
+        if (orig) result.origin = orig;
+        if (dest) result.destination = dest;
+      }
 
-    // Fallback to HexDB if ADSBDB didn't know this callsign
-    if (!result.origin || !result.destination) {
-      const hexRoute = (await this.fetchJson(
-        `https://hexdb.io/api/v1/route/icao/${encodeURIComponent(callsign)}`,
-      )) as { route?: string } | null;
+      // Fallback to HexDB if ADSBDB didn't know this callsign
+      if (!result.origin || !result.destination) {
+        const hexRoute = (await this.fetchJson(
+          `https://hexdb.io/api/v1/route/icao/${encodeURIComponent(callsign)}`,
+        )) as { route?: string } | null;
 
-      if (hexRoute && typeof hexRoute.route === 'string' && hexRoute.route.includes('-')) {
-        const parts = hexRoute.route
-          .split('-')
-          .map((s) => s.trim().toUpperCase())
-          .filter(Boolean);
-        if (parts.length >= 2) {
-          const [origCode, destCode] = [parts[0], parts[parts.length - 1]];
-          const [origAp, destAp] = await Promise.all([
-            this.lookupHexDbAirport(origCode),
-            this.lookupHexDbAirport(destCode),
-          ]);
-          if (origAp) result.origin = origAp;
-          if (destAp) result.destination = destAp;
+        if (hexRoute && typeof hexRoute.route === 'string' && hexRoute.route.includes('-')) {
+          const parts = hexRoute.route
+            .split('-')
+            .map((s) => s.trim().toUpperCase())
+            .filter(Boolean);
+          if (parts.length >= 2) {
+            const [origCode, destCode] = [parts[0], parts[parts.length - 1]];
+            const [origAp, destAp] = await Promise.all([
+              this.lookupHexDbAirport(origCode),
+              this.lookupHexDbAirport(destCode),
+            ]);
+            if (origAp) result.origin = origAp;
+            if (destAp) result.destination = destAp;
+          }
         }
       }
-    }
 
-    setBoundedLru(
-      this.routeCache,
-      callsign,
-      { value: result, expiresAt: now + CACHE_TTL_MS },
-      MAX_CACHE_ENTRIES,
-    );
-    return result;
+      setBoundedLru(
+        this.routeCache,
+        callsign,
+        { value: result, expiresAt: Date.now() + CACHE_TTL_MS },
+        MAX_CACHE_ENTRIES,
+      );
+      return result;
+    })();
+
+    this.inFlightRoute.set(callsign, promise);
+    try {
+      return await promise;
+    } finally {
+      this.inFlightRoute.delete(callsign);
+    }
   }
 
   private parseAdsbAirport(raw: Record<string, unknown> | undefined): FlightAirportInfo | undefined {
@@ -439,34 +516,46 @@ export class FlightEnrichmentService {
     const cached = this.airportCache.get(icao);
     if (cached && cached.expiresAt > now) return cached.value;
 
-    const json = (await this.fetchJson(
-      `https://hexdb.io/api/v1/airport/icao/${encodeURIComponent(icao)}`,
-    )) as Record<string, unknown> | null;
+    const inflight = this.inFlightAirport.get(icao);
+    if (inflight) return inflight;
 
-    let parsed: FlightAirportInfo | null = null;
-    if (json && typeof json === 'object') {
-      const lat = Number(json.latitude);
-      const lon = Number(json.longitude);
-      if (Number.isFinite(lat) && Number.isFinite(lon)) {
-        parsed = {
-          iata: typeof json.iata === 'string' && json.iata ? json.iata : undefined,
-          icao: typeof json.icao === 'string' && json.icao ? json.icao : icao,
-          name: typeof json.airport === 'string' ? json.airport : icao,
-          city: typeof json.region_name === 'string' ? json.region_name : undefined,
-          country: typeof json.country_code === 'string' ? json.country_code : undefined,
-          lat,
-          lon,
-        };
+    const promise = (async (): Promise<FlightAirportInfo | null> => {
+      const json = (await this.fetchJson(
+        `https://hexdb.io/api/v1/airport/icao/${encodeURIComponent(icao)}`,
+      )) as Record<string, unknown> | null;
+
+      let parsed: FlightAirportInfo | null = null;
+      if (json && typeof json === 'object') {
+        const lat = Number(json.latitude);
+        const lon = Number(json.longitude);
+        if (Number.isFinite(lat) && Number.isFinite(lon)) {
+          parsed = {
+            iata: typeof json.iata === 'string' && json.iata ? json.iata : undefined,
+            icao: typeof json.icao === 'string' && json.icao ? json.icao : icao,
+            name: typeof json.airport === 'string' ? json.airport : icao,
+            city: typeof json.region_name === 'string' ? json.region_name : undefined,
+            country: typeof json.country_code === 'string' ? json.country_code : undefined,
+            lat,
+            lon,
+          };
+        }
       }
-    }
 
-    setBoundedLru(
-      this.airportCache,
-      icao,
-      { value: parsed, expiresAt: now + CACHE_TTL_MS * 4 },
-      MAX_CACHE_ENTRIES,
-    );
-    return parsed;
+      setBoundedLru(
+        this.airportCache,
+        icao,
+        { value: parsed, expiresAt: Date.now() + CACHE_TTL_MS * 4 },
+        MAX_CACHE_ENTRIES,
+      );
+      return parsed;
+    })();
+
+    this.inFlightAirport.set(icao, promise);
+    try {
+      return await promise;
+    } finally {
+      this.inFlightAirport.delete(icao);
+    }
   }
 
   private async fetchJson(url: string): Promise<unknown | null> {

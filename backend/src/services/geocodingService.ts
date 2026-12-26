@@ -218,6 +218,8 @@ function parseCoordinateQuery(raw: string): { lat: number; lon: number } | null 
 export class GeocodingService {
   private readonly cache = new Map<string, { createdAt: number; places: PlaceSearchResult[] }>();
   private readonly reverseCache = new Map<string, { createdAt: number; place: PlaceSearchResult }>();
+  private readonly inFlightSearch = new Map<string, Promise<PlaceSearchResult[]>>();
+  private lastNominatimAt = 0;
 
   async searchPlaces(
     query: string,
@@ -288,25 +290,101 @@ export class GeocodingService {
       return this.mergePlaces(localPlaces, cached.places, limit);
     }
 
-    try {
-      const fetchLimit = Math.max(limit, 10);
-      const [photonHits, nominatimHits] = await Promise.all([
-        this.fetchPhotonPlaces(clean, refLat, refLon, fetchLimit),
-        this.fetchNominatimPlaces(clean, refLat, refLon, fetchLimit),
-      ]);
+    const inFlight = this.inFlightSearch.get(cacheKey);
+    if (inFlight) {
+      const remotePlaces = await inFlight;
+      return this.mergePlaces(localPlaces, remotePlaces, limit);
+    }
 
-      // Merge Photon (fast prefix & shop/POI autocomplete) with Nominatim (structured addresses)
-      const combined = [...photonHits, ...nominatimHits];
+    const runPromise = (async (): Promise<PlaceSearchResult[]> => {
+      const fetchLimit = Math.max(limit, 10);
+      const photonRes = await this.fetchPhotonPlacesDetailed(clean, refLat, refLon, fetchLimit);
+      let nominatimHits: PlaceSearchResult[] = [];
+      let nominatimFailed = false;
+      // Photon-first: only hit Nominatim (strictly rate-limited 1 req/s) when Photon returned < 3 hits
+      if (photonRes.places.length < 3) {
+        const now = Date.now();
+        if (now - this.lastNominatimAt >= 1_050) {
+          this.lastNominatimAt = now;
+          const nomRes = await this.fetchNominatimPlacesDetailed(clean, refLat, refLon, fetchLimit);
+          nominatimHits = nomRes.places;
+          nominatimFailed = nomRes.failed;
+        }
+      }
+
+      const combined = [...photonRes.places, ...nominatimHits];
       const remotePlaces = this.rankAndDedupePlaces(combined, clean, refLat, refLon, fetchLimit * 2);
 
-      if (this.cache.size > 200) {
-        const oldest = this.cache.keys().next().value;
-        if (oldest) this.cache.delete(oldest);
+      // Avoid 10-minute empty cache poisoning when upstream failed / returned 429
+      const allFailed = photonRes.failed && (photonRes.places.length >= 3 || nominatimFailed || nominatimHits.length === 0);
+      if (!allFailed && (remotePlaces.length > 0 || !photonRes.failed)) {
+        if (this.cache.size > 200) {
+          const oldest = this.cache.keys().next().value;
+          if (oldest) this.cache.delete(oldest);
+        }
+        this.cache.set(cacheKey, { createdAt: Date.now(), places: remotePlaces });
       }
-      this.cache.set(cacheKey, { createdAt: Date.now(), places: remotePlaces });
+      return remotePlaces;
+    })();
+
+    this.inFlightSearch.set(cacheKey, runPromise);
+    try {
+      const remotePlaces = await runPromise;
       return this.mergePlaces(localPlaces, remotePlaces, limit);
     } catch {
       return localPlaces;
+    } finally {
+      this.inFlightSearch.delete(cacheKey);
+    }
+  }
+
+  private async fetchPhotonPlacesDetailed(
+    clean: string,
+    refLat?: number,
+    refLon?: number,
+    limit = 10,
+  ): Promise<{ places: PlaceSearchResult[]; failed: boolean }> {
+    try {
+      const places = await this.fetchPhotonPlacesOrThrow(clean, refLat, refLon, limit);
+      return { places, failed: false };
+    } catch {
+      return { places: [], failed: true };
+    }
+  }
+
+  private async fetchNominatimPlacesDetailed(
+    clean: string,
+    refLat?: number,
+    refLon?: number,
+    limit = 10,
+  ): Promise<{ places: PlaceSearchResult[]; failed: boolean }> {
+    try {
+      const places = await this.fetchNominatimPlacesOrThrow(clean, refLat, refLon, limit);
+      return { places, failed: false };
+    } catch {
+      return { places: [], failed: true };
+    }
+  }
+
+  private async fetchPhotonPlacesOrThrow(
+    clean: string,
+    refLat?: number,
+    refLon?: number,
+    limit = 10,
+  ): Promise<PlaceSearchResult[]> {
+    return this.fetchPhotonPlaces(clean, refLat, refLon, limit);
+  }
+
+  private async fetchNominatimPlacesOrThrow(
+    clean: string,
+    refLat?: number,
+    refLon?: number,
+    limit = 10,
+  ): Promise<PlaceSearchResult[]> {
+    try {
+      return await this.fetchNominatimPlaces(clean, refLat, refLon, limit);
+    } catch (err) {
+      throw err;
     }
   }
 
@@ -333,7 +411,7 @@ export class GeocodingService {
         },
         signal: AbortSignal.timeout(2_200),
       });
-      if (!res.ok) return [];
+      if (!res.ok) throw new Error(`Photon HTTP ${res.status}`);
       const payload = (await res.json()) as { features?: PhotonFeature[] };
       const features = Array.isArray(payload?.features) ? payload.features : [];
       const out: PlaceSearchResult[] = [];
@@ -370,8 +448,8 @@ export class GeocodingService {
         });
       }
       return out;
-    } catch {
-      return [];
+    } catch (err) {
+      throw err;
     }
   }
 
@@ -403,7 +481,7 @@ export class GeocodingService {
         },
         signal: AbortSignal.timeout(2_500),
       });
-      if (!res.ok) return [];
+      if (!res.ok) throw new Error(`Nominatim HTTP ${res.status}`);
       const raw = (await res.json()) as NominatimHit[];
       if (!Array.isArray(raw)) return [];
       const remotePlaces: PlaceSearchResult[] = [];
@@ -531,24 +609,23 @@ export class GeocodingService {
         hit.address?.village ||
         hit.address?.municipality ||
         '';
-      const primary =
-        labelOverride?.trim() ||
+      const basePrimary =
         hit.name?.trim() ||
         streetWithNumber ||
         hit.display_name?.split(',')[0]?.trim() ||
         fallback.name;
       const subtitle =
         [
-          streetWithNumber && streetWithNumber !== primary ? streetWithNumber : hit.address?.suburb,
+          streetWithNumber && streetWithNumber !== basePrimary ? streetWithNumber : hit.address?.suburb,
           cityPart,
           hit.address?.country,
         ]
           .filter(Boolean)
           .join(', ') || fallback.subtitle;
 
-      const resolved: PlaceSearchResult = {
+      const resolvedBase: PlaceSearchResult = {
         id: hit.place_id ? `osm:${hit.place_id}` : fallback.id,
-        name: primary,
+        name: basePrimary,
         subtitle,
         kind: streetWithNumber ? 'address' : 'point',
         lat,
@@ -558,8 +635,11 @@ export class GeocodingService {
         const oldest = this.reverseCache.keys().next().value;
         if (oldest) this.reverseCache.delete(oldest);
       }
-      this.reverseCache.set(cacheKey, { createdAt: Date.now(), place: resolved });
-      return resolved;
+      // Never poison reverseCache with a caller-specific labelOverride
+      this.reverseCache.set(cacheKey, { createdAt: Date.now(), place: resolvedBase });
+      return labelOverride?.trim()
+        ? { ...resolvedBase, name: labelOverride.trim() }
+        : resolvedBase;
     } catch {
       return fallback;
     }

@@ -32,7 +32,11 @@ export function parse5tTrafficXml(xml: string): EverydayPoiRecord[] {
     const road = attrs.Road_name || 'Sensore Traffico 5T';
     const dir = attrs.direction === 'positive' ? 'Dir. +' : attrs.direction === 'negative' ? 'Dir. -' : '';
     const status: 'ok' | 'warn' | 'critical' =
-      speed > 0 && speed < 18 ? 'critical' : speed > 0 && speed < 32 ? 'warn' : 'ok';
+      (speed === 0 && flow > 0) || (speed > 0 && speed < 18)
+        ? 'critical'
+        : speed > 0 && speed < 32
+          ? 'warn'
+          : 'ok';
 
     items.push({
       id: `traffic:5t:${attrs.lcd1 || `${lat.toFixed(5)}:${lon.toFixed(5)}`}`,
@@ -170,6 +174,15 @@ export class TrafficZtlService {
     bounds: BoundingBox,
     limit = 140,
   ): Promise<{ items: EverydayPoiRecord[]; ztlZones: ZtlZonePolygon[] }> {
+    // 5T Torino only covers the Torino metro area — skip downloads for out-of-region viewports
+    const intersectsTorino =
+      bounds.maxLat >= 44.75 &&
+      bounds.minLat <= 45.4 &&
+      bounds.maxLon >= 7.3 &&
+      bounds.minLon <= 8.05;
+    if (!intersectsTorino) {
+      return { items: [], ztlZones: [] };
+    }
     const [trafficAll, ztlAll] = await Promise.all([
       this.ensureTrafficLoaded(),
       this.ensureZtlLoaded(),

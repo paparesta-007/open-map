@@ -187,21 +187,37 @@ export class AlertsService {
         ]);
 
         const items: EverydayPoiRecord[] = [];
-        if (ingvRes.status === 'fulfilled' && ingvRes.value.ok) {
-          const data = (await ingvRes.value.json()) as { features?: EarthquakeFeature[] };
-          if (Array.isArray(data.features)) items.push(...parseEarthquakeFeatures(data.features, 'INGV'));
+        if (ingvRes.status === 'fulfilled' && ingvRes.value.ok && ingvRes.value.status !== 204) {
+          try {
+            const data = (await ingvRes.value.json()) as { features?: EarthquakeFeature[] };
+            if (Array.isArray(data.features)) items.push(...parseEarthquakeFeatures(data.features, 'INGV'));
+          } catch {
+            // Empty or malformed INGV response must not abort other feeds
+          }
         }
-        if (usgsRes.status === 'fulfilled' && usgsRes.value.ok) {
-          const data = (await usgsRes.value.json()) as { features?: EarthquakeFeature[] };
-          if (Array.isArray(data.features)) items.push(...parseEarthquakeFeatures(data.features, 'USGS'));
+        if (usgsRes.status === 'fulfilled' && usgsRes.value.ok && usgsRes.value.status !== 204) {
+          try {
+            const data = (await usgsRes.value.json()) as { features?: EarthquakeFeature[] };
+            if (Array.isArray(data.features)) items.push(...parseEarthquakeFeatures(data.features, 'USGS'));
+          } catch {
+            // Isolate per-feed parse errors
+          }
         }
-        if (gdacsRes.status === 'fulfilled' && gdacsRes.value.ok) {
-          const data = (await gdacsRes.value.json()) as { features?: GdacsFeatureRaw[] };
-          if (Array.isArray(data.features)) items.push(...parseGdacsFeatures(data.features));
+        if (gdacsRes.status === 'fulfilled' && gdacsRes.value.ok && gdacsRes.value.status !== 204) {
+          try {
+            const data = (await gdacsRes.value.json()) as { features?: GdacsFeatureRaw[] };
+            if (Array.isArray(data.features)) items.push(...parseGdacsFeatures(data.features));
+          } catch {
+            // Isolate per-feed parse errors
+          }
         }
-        if (eonetRes.status === 'fulfilled' && eonetRes.value.ok) {
-          const data = (await eonetRes.value.json()) as { events?: EonetEventRaw[] };
-          if (Array.isArray(data.events)) items.push(...parseEonetEvents(data.events));
+        if (eonetRes.status === 'fulfilled' && eonetRes.value.ok && eonetRes.value.status !== 204) {
+          try {
+            const data = (await eonetRes.value.json()) as { events?: EonetEventRaw[] };
+            if (Array.isArray(data.events)) items.push(...parseEonetEvents(data.events));
+          } catch {
+            // Isolate per-feed parse errors
+          }
         }
 
         if (items.length > 0) {

@@ -115,6 +115,20 @@ function normalizeStationKey(name: string): string {
     .join(' ');
 }
 
+const MAX_STATION_CACHE = 2000;
+const MAX_BOARD_CACHE = 100;
+const MAX_TRAIN_STATUS_CACHE = 200;
+const MAX_SMART_CARING_CACHE = 200;
+
+function setBoundedMap<K, V>(map: Map<K, V>, key: K, val: V, max: number): void {
+  if (map.has(key)) map.delete(key);
+  else if (map.size >= max) {
+    const oldest = map.keys().next().value;
+    if (oldest !== undefined) map.delete(oldest);
+  }
+  map.set(key, val);
+}
+
 export class ViaggiatrenoService {
   private readonly stationIdCache = new Map<string, { id: string | null; expiresAt: number }>();
   private readonly boardCache = new Map<string, CachedBoard>();
@@ -131,6 +145,13 @@ export class ViaggiatrenoService {
 
   constructor(options?: { fetchFn?: typeof fetch }) {
     this.fetchImpl = options?.fetchFn ?? fetch;
+  }
+
+  private setTrainStatusCache(
+    key: string,
+    entry: { status: ViaggiatrenoDetailedStatus | null; expiresAt: number },
+  ): void {
+    setBoundedMap(this.trainStatusCache, key, entry, MAX_TRAIN_STATUS_CACHE);
   }
 
   async resolveStationId(stationName: string): Promise<string | null> {
@@ -177,7 +198,7 @@ export class ViaggiatrenoService {
       }
 
       if (!Array.isArray(list) || list.length === 0) {
-        this.stationIdCache.set(normTarget, { id: null, expiresAt: Date.now() + STATION_CACHE_TTL_MS });
+        setBoundedMap(this.stationIdCache, normTarget, { id: null, expiresAt: Date.now() + STATION_CACHE_TTL_MS }, MAX_STATION_CACHE);
         return null;
       }
 
@@ -215,7 +236,7 @@ export class ViaggiatrenoService {
         bestId = null;
       }
 
-      this.stationIdCache.set(normTarget, { id: bestId, expiresAt: Date.now() + STATION_CACHE_TTL_MS });
+      setBoundedMap(this.stationIdCache, normTarget, { id: bestId, expiresAt: Date.now() + STATION_CACHE_TTL_MS }, MAX_STATION_CACHE);
       return bestId;
     } catch {
       this.cooldownUntil = Date.now() + 45_000;
@@ -348,10 +369,10 @@ export class ViaggiatrenoService {
         ingestList(await arrRes.json().catch(() => null), true);
       }
 
-      this.boardCache.set(normTarget, {
+      setBoundedMap(this.boardCache, normTarget, {
         byTrainNum,
         expiresAt: Date.now() + BOARD_CACHE_TTL_MS,
-      });
+      }, MAX_BOARD_CACHE);
       return byTrainNum;
     } catch {
       this.cooldownUntil = Date.now() + 45_000;
@@ -384,10 +405,10 @@ export class ViaggiatrenoService {
         signal: AbortSignal.timeout(DETAIL_TIMEOUT_MS),
       });
       if (!res.ok) {
-        this.smartCaringCache.set(cacheKey, {
+        setBoundedMap(this.smartCaringCache, cacheKey, {
           notices: [],
           expiresAt: Date.now() + SMART_CARING_CACHE_TTL_MS,
-        });
+        }, MAX_SMART_CARING_CACHE);
         return [];
       }
       const raw = (await res.json()) as unknown;
@@ -438,10 +459,10 @@ export class ViaggiatrenoService {
 
       notices.sort((a, b) => (b.timestampMs ?? 0) - (a.timestampMs ?? 0));
       const trimmed = notices.slice(0, 5);
-      this.smartCaringCache.set(cacheKey, {
+      setBoundedMap(this.smartCaringCache, cacheKey, {
         notices: trimmed,
         expiresAt: Date.now() + SMART_CARING_CACHE_TTL_MS,
-      });
+      }, MAX_SMART_CARING_CACHE);
       return trimmed;
     } catch {
       return [];
@@ -476,7 +497,7 @@ export class ViaggiatrenoService {
         .map((l) => l.trim())
         .filter((l) => l.includes('|'));
       if (lines.length === 0) {
-        this.trainStatusCache.set(cacheKey, { status: null, expiresAt: Date.now() + BOARD_CACHE_TTL_MS });
+        this.setTrainStatusCache(cacheKey, { status: null, expiresAt: Date.now() + BOARD_CACHE_TTL_MS });
         return null;
       }
       let candidates = lines;
@@ -488,17 +509,20 @@ export class ViaggiatrenoService {
         if (matchedLines.length > 0) candidates = matchedLines;
       }
 
-      const parsedCandidates = candidates
+      const mappedCandidates = candidates
         .map((line) => {
           const rhs = line.split('|')[1]?.trim() || '';
           const parts = rhs.split('-');
+          const trainPart = parts[0]?.trim() || '';
           const originCode = parts[1];
           const depEpoch = parts[2];
           const depEpochNum = depEpoch && /^\d{10,}$/.test(depEpoch) ? Number(depEpoch) : 0;
-          return { originCode, depEpoch, depEpochNum };
+          return { trainPart, originCode, depEpoch, depEpochNum };
         })
-        .filter((c) => Boolean(c.originCode))
-        .slice(0, 3);
+        .filter((c) => Boolean(c.originCode));
+      // Autocomplete is a prefix search ("951" returns "9510", "9511", ...): filter exact match before slice(0, 3)
+      const exactCandidates = mappedCandidates.filter((c) => c.trainPart === cleanNum);
+      const parsedCandidates = (exactCandidates.length > 0 ? exactCandidates : mappedCandidates).slice(0, 3);
 
       if (parsedCandidates.length === 0) return null;
 

@@ -642,7 +642,10 @@ export class ScheduleWorker {
 
     // Retry once after brief cooldown if any feed failed transiently (e.g. CDN/Range rate limit)
     const missing = ordered.filter(
-      (src) => src.staticGtfsUrl && !this.scheduleFeeds.some((f) => f.cfg.id === src.id),
+      (src) =>
+        src.staticGtfsUrl &&
+        !this.scheduleFeeds.some((f) => f.cfg.id === src.id) &&
+        !this.windowedFeeds.some((f) => f.cfg.id === src.id),
     );
     if (missing.length > 0 && !this.stopped) {
       await new Promise((r) => setTimeout(r, 4_000));
@@ -720,6 +723,7 @@ export class ScheduleWorker {
     sqliteStore: GtfsSqliteStore,
   ): Promise<boolean> {
     if (!sqliteStore.enabled || !src.staticGtfsUrl) return false;
+    if (this.windowedFeeds.some((f) => f.cfg.id === src.id)) return true;
     const targetSeedFeedId = src.schedule?.overlayFeedId || src.id;
     const sqliteFeedId = src.id;
     if (src.schedule?.mode !== 'metro-only') {
@@ -1266,27 +1270,33 @@ export class ScheduleWorker {
         }
       }
       const checkAfterMidnight = secOfDay < 12_600 ? secOfDay + 86_400 : secOfDay;
-      const results: Array<{ arrival: StopArrivalInfo; sortSec: number; isPassed: boolean }> = [];
+      const candidateTripIds: string[] = [];
       for (const [tripId, arr] of byTrip) {
         if (arr.sec < 0 || arr.sec > 108_000) continue;
-        const ctx = sqliteStore.getTripContext(wFeed.sqliteFeedId, tripId, '', '', 0, '');
-        if (!ctx?.tripMeta) continue;
+        candidateTripIds.push(tripId);
+      }
+      const tripMetaMap = sqliteStore.getBatchTripMeta(wFeed.sqliteFeedId, candidateTripIds);
+      const results: Array<{ arrival: StopArrivalInfo; sortSec: number; isPassed: boolean }> = [];
+      for (const tripId of candidateTripIds) {
+        const arr = byTrip.get(tripId)!;
+        const tripMeta = tripMetaMap.get(tripId);
+        if (!tripMeta) continue;
         if (
           activeSvcs &&
           activeSvcs.size > 0 &&
-          ctx.tripMeta.serviceId &&
-          !activeSvcs.has(ctx.tripMeta.serviceId)
+          tripMeta.serviceId &&
+          !activeSvcs.has(tripMeta.serviceId)
         ) {
           continue;
         }
-        if (wFeed.allowedRouteIds && !wFeed.allowedRouteIds.has(ctx.tripMeta.routeId)) {
+        if (wFeed.allowedRouteIds && !wFeed.allowedRouteIds.has(tripMeta.routeId)) {
           continue;
         }
-        const rMeta = wFeed.routes.get(ctx.tripMeta.routeId) ?? ctx.routeMeta;
+        const rMeta = wFeed.routes.get(tripMeta.routeId);
         const classified = resolveScheduledRouteType(
           wFeed.cfg,
-          ctx.tripMeta.routeId,
-          (rMeta?.shortName || ctx.tripMeta.routeId).trim(),
+          tripMeta.routeId,
+          (rMeta?.shortName || tripMeta.routeId).trim(),
           rMeta?.routeType !== undefined ? String(rMeta.routeType) : '',
         );
         if (!classified) continue;
@@ -1316,7 +1326,7 @@ export class ScheduleWorker {
             line: classified.cleanRoute || (classified.type === 'metro' ? 'M1' : 'Linea'),
             operator: wFeed.cfg.operator,
             source: wFeed.cfg.id,
-            destination: ctx.tripMeta.headsign || undefined,
+            destination: tripMeta.headsign || undefined,
             stopId,
             scheduledTimeMs: schedMs,
             realTimeMs: realMs,

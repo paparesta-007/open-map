@@ -90,6 +90,8 @@ function angularDiffDegrees(a: number, b: number): number {
 export class AirportService {
   private readonly store: InMemorySpatialStore;
   private readonly flightEnrichment: FlightEnrichmentService;
+  private readonly boardCache = new Map<string, { data: AirportBoardResponse; expiresAt: number }>();
+  private readonly inFlightBoard = new Map<string, Promise<AirportBoardResponse | null>>();
 
   constructor(store: InMemorySpatialStore, flightEnrichment: FlightEnrichmentService) {
     this.store = store;
@@ -132,33 +134,54 @@ export class AirportService {
     const airport = this.findAirport(code);
     if (!airport) return null;
 
-    // Inspect live tracked aircraft within ~180 km around the airport
-    const bbox: BoundingBox = {
-      minLat: airport.lat - 1.6,
-      maxLat: airport.lat + 1.6,
-      minLon: airport.lon - 2.2,
-      maxLon: airport.lon + 2.2,
-    };
-
-    const nearby = this.store.queryBBox(bbox, ['aircraft'], 120);
-    const ranked: Array<{ v: VehicleRecord; distM: number }> = [];
-    for (const v of nearby) {
-      if (v.meta?.isHelicopter) continue;
-      const distM = haversineDistanceMeters(airport.lat, airport.lon, v.lat, v.lon);
-      ranked.push({ v, distM });
+    const cacheKey = airport.iata;
+    const cached = this.boardCache.get(cacheKey);
+    if (cached && cached.expiresAt > Date.now()) {
+      return cached.data;
     }
-    ranked.sort((a, b) => a.distM - b.distM);
+    const inflight = this.inFlightBoard.get(cacheKey);
+    if (inflight) return inflight;
 
-    // Enrich top 24 closest commercial aircraft (cached by FlightEnrichmentService)
-    const candidates = ranked.slice(0, 24);
-    const enrichments = await Promise.all(
-      candidates.map(async ({ v, distM }) => {
-        const route = await this.flightEnrichment
-          .buildEnrichedFlightRoute(v, [])
-          .catch(() => null);
-        return { v, distM, route };
-      }),
-    );
+    const promise = (async (): Promise<AirportBoardResponse | null> => {
+      // Inspect live tracked aircraft within ~180 km around the airport
+      const bbox: BoundingBox = {
+        minLat: airport.lat - 1.6,
+        maxLat: airport.lat + 1.6,
+        minLon: airport.lon - 2.2,
+        maxLon: airport.lon + 2.2,
+      };
+
+      const nearby = this.store.queryBBox(bbox, ['aircraft'], 120);
+      const ranked: Array<{ v: VehicleRecord; distM: number }> = [];
+      for (const v of nearby) {
+        if (v.meta?.isHelicopter) continue;
+        const distM = haversineDistanceMeters(airport.lat, airport.lon, v.lat, v.lon);
+        ranked.push({ v, distM });
+      }
+      ranked.sort((a, b) => a.distM - b.distM);
+
+      // Enrich top 24 closest commercial aircraft with bounded concurrency (skip photos & SLERP)
+      const candidates = ranked.slice(0, 24);
+      const enrichments: Array<{
+        v: VehicleRecord;
+        distM: number;
+        route: { flightInfo?: Record<string, any> } | null;
+      }> = new Array(candidates.length);
+      let cursor = 0;
+      const workerCount = Math.min(6, candidates.length);
+      await Promise.all(
+        Array.from({ length: workerCount }, async () => {
+          while (cursor < candidates.length) {
+            const idx = cursor++;
+            const { v, distM } = candidates[idx];
+            const route =
+              typeof this.flightEnrichment.lookupFlightSummary === 'function'
+                ? await this.flightEnrichment.lookupFlightSummary(v).catch(() => null)
+                : await this.flightEnrichment.buildEnrichedFlightRoute(v, []).catch(() => null);
+            enrichments[idx] = { v, distM, route };
+          }
+        }),
+      );
 
     const departures: AirportBoardFlight[] = [];
     const arrivals: AirportBoardFlight[] = [];
@@ -222,11 +245,25 @@ export class AirportService {
     arrivals.sort((a, b) => a.distanceKm - b.distanceKm);
     departures.sort((a, b) => a.distanceKm - b.distanceKm);
 
-    return {
-      airport,
-      departures,
-      arrivals,
-      updatedAt: Date.now(),
-    };
+      const board: AirportBoardResponse = {
+        airport,
+        departures,
+        arrivals,
+        updatedAt: Date.now(),
+      };
+      if (this.boardCache.size >= 40) {
+        const oldest = this.boardCache.keys().next().value;
+        if (oldest !== undefined) this.boardCache.delete(oldest);
+      }
+      this.boardCache.set(cacheKey, { data: board, expiresAt: Date.now() + 15_000 });
+      return board;
+    })();
+
+    this.inFlightBoard.set(cacheKey, promise);
+    try {
+      return await promise;
+    } finally {
+      this.inFlightBoard.delete(cacheKey);
+    }
   }
 }

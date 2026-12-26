@@ -484,6 +484,10 @@ export class ShipWorker {
   private async pollNordicFeeds(): Promise<void> {
     if (this.stopped || this.isPollingNordic) return;
     if (this.shouldPoll && !this.shouldPoll()) return;
+    if (this.getFocusPoints) {
+      const pts = this.getFocusPoints();
+      if (pts.length > 0 && !pts.some((p) => p.lat > 52)) return;
+    }
     this.isPollingNordic = true;
     try {
       await this.refreshDigitrafficVesselsIfNeeded();
@@ -507,17 +511,27 @@ export class ShipWorker {
 
       const batch: VehicleRecord[] = [];
       if (dtRes.status === 'fulfilled' && dtRes.value.ok) {
-        const data = (await dtRes.value.json()) as unknown;
-        batch.push(...parseDigitrafficFeatures(data, this.digitrafficVessels));
+        try {
+          const data = (await dtRes.value.json()) as unknown;
+          batch.push(...parseDigitrafficFeatures(data, this.digitrafficVessels));
+        } catch {
+          // Malformed or timed-out body
+        }
       }
       if (kdRes.status === 'fulfilled' && kdRes.value.ok) {
-        const data = (await kdRes.value.json()) as unknown;
-        batch.push(...parseKystdatahusetFeatures(data));
+        try {
+          const data = (await kdRes.value.json()) as unknown;
+          batch.push(...parseKystdatahusetFeatures(data));
+        } catch {
+          // Malformed or timed-out body
+        }
       }
 
       if (batch.length > 0 && !this.stopped) {
         this.store.upsertBatch(batch);
       }
+    } catch {
+      // Prevent unhandled promise rejection crashing Node 22
     } finally {
       this.isPollingNordic = false;
     }

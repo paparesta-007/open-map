@@ -27,6 +27,7 @@ module.exports = {
         SCHEDULE_FEEDS_ALLOWLIST: 'milano-atm,torino-metro,roma-metro',
         ENABLE_TFL_WORKER: 'false',
         DISABLE_APP_COMPRESSION: 'true',
+        WS_PER_MESSAGE_DEFLATE: 'false',
       },
     },
   ],

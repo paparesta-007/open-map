@@ -865,6 +865,8 @@ export class RouteService {
     string,
     { data: StopArrivalsResponse; expiresAt: number }
   >();
+  private readonly inFlightStopArrivals = new Map<string, Promise<StopArrivalsResponse>>();
+  private readonly staticCacheLoadedAt = new Map<string, number>();
   private readonly tripVehicleSnapshotCache = new Map<
     string,
     { vehicle: VehicleRecord; expiresAt: number }
@@ -1611,6 +1613,26 @@ export class RouteService {
         this.backfillStopTimes(provided.previousStops ?? []);
         this.backfillStopTimes(provided.upcomingStops ?? []);
         if (provided.nextStop) this.backfillStopTimes([provided.nextStop]);
+        if (!provided.serviceAlerts || provided.serviceAlerts.length === 0) {
+          const feedCfgForAlerts = this.feedsById.get(feedId);
+          const serviceAlerts = await raceWithTimeout(
+            this.infomobility.getAlertsForService(
+              {
+                feedId,
+                line: provided.routeShortName || vehicle.meta?.routeId || vehicle.callsign,
+                operator: vehicle.meta?.operator || feedCfgForAlerts?.operator,
+                city: vehicle.meta?.city || feedCfgForAlerts?.city,
+                vehicleType: vehicle.type,
+              },
+              5,
+            ),
+            800,
+            [],
+          );
+          if (serviceAlerts.length > 0) {
+            provided.serviceAlerts = serviceAlerts;
+          }
+        }
         setBoundedLru(
           this.resolvedCache,
           vehicleId,
@@ -1640,7 +1662,7 @@ export class RouteService {
     if (this.sqliteStore.enabled && this.sqliteStore.hasDatabase(feedId, feedCfg.staticGtfsUrl)) {
       const tripUpdates = await raceWithTimeout(
         this.loadTripUpdates(feedCfg),
-        1_200,
+        2_500,
         this.tripUpdatesCache.get(feedCfg.id) ?? null,
       );
       let resolved = await this.resolveGtfsRouteFromSqlite(
@@ -2525,20 +2547,38 @@ export class RouteService {
 
     const selected = [...priorityRail, ...selectedSurface];
 
-    // Annotate twin / opposite-side stops within 65 meters
+    // Annotate twin / opposite-side stops within 65 meters using O(N) spatial micro-grid
+    const TWIN_CELL_DEG = 0.001; // ~111 m lat
+    const twinGrid = new Map<string, number[]>();
     for (let i = 0; i < selected.length; i++) {
-      let twins = 0;
-      for (let j = 0; j < selected.length; j++) {
-        if (i === j) continue;
-        const d = haversineDistanceMeters(
-          selected[i].lat,
-          selected[i].lon,
-          selected[j].lat,
-          selected[j].lon,
-        );
-        if (d <= 65) twins++;
+      const r = Math.floor(selected[i].lat / TWIN_CELL_DEG);
+      const c = Math.floor(selected[i].lon / TWIN_CELL_DEG);
+      const gKey = `${r}:${c}`;
+      let bucket = twinGrid.get(gKey);
+      if (!bucket) {
+        bucket = [];
+        twinGrid.set(gKey, bucket);
       }
-      if (twins > 0) selected[i].twinCount = twins + 1;
+      bucket.push(i);
+    }
+    for (let i = 0; i < selected.length; i++) {
+      const si = selected[i];
+      const r = Math.floor(si.lat / TWIN_CELL_DEG);
+      const c = Math.floor(si.lon / TWIN_CELL_DEG);
+      let twins = 0;
+      for (let dr = -1; dr <= 1; dr++) {
+        for (let dc = -1; dc <= 1; dc++) {
+          const bucket = twinGrid.get(`${r + dr}:${c + dc}`);
+          if (!bucket) continue;
+          for (let k = 0; k < bucket.length; k++) {
+            const j = bucket[k];
+            if (i === j) continue;
+            const d = haversineDistanceMeters(si.lat, si.lon, selected[j].lat, selected[j].lon);
+            if (d <= 65) twins++;
+          }
+        }
+      }
+      if (twins > 0) si.twinCount = twins + 1;
     }
 
     const truncated = selected.length < dedupedStops.length;
@@ -4095,7 +4135,15 @@ export class RouteService {
       const batchMap = await this.loadBatchTripStopTimes(board.cfg, new Set([board.tripId]));
       const stopRows = batchMap.get(board.tripId) ?? [];
 
-      const intermediateStops: Array<{ stopId?: string; name: string; lat: number; lon: number }> = [];
+      const intermediateStops: Array<{ stopId?: string; name: string; lat: number; lon: number; timeMs?: number }> = [];
+      const fullTripStops: Array<{
+        stopId?: string;
+        name: string;
+        lat: number;
+        lon: number;
+        timeMs?: number;
+        role: 'before' | 'board' | 'ride' | 'alight' | 'after';
+      }> = [];
       let boardRowIdx = -1;
       let alightRowIdx = -1;
       for (let i = 0; i < stopRows.length; i++) {
@@ -4103,14 +4151,43 @@ export class RouteService {
         if (stopRows[i].stopId === alightStopId) alightRowIdx = i;
       }
       if (boardRowIdx >= 0 && alightRowIdx > boardRowIdx && idx) {
-        for (let i = boardRowIdx; i <= alightRowIdx; i++) {
-          const sm = idx.stops.get(stopRows[i].stopId);
-          if (sm) {
+        const boardArrSec = stopRows[boardRowIdx].arrivalSec;
+        for (let i = 0; i < stopRows.length; i++) {
+          const row = stopRows[i];
+          const sm = idx.stops.get(row.stopId);
+          if (!sm) continue;
+          const timeMs =
+            typeof boardArrSec === 'number' &&
+            Number.isFinite(boardArrSec) &&
+            typeof row.arrivalSec === 'number' &&
+            Number.isFinite(row.arrivalSec)
+              ? Math.round(board.timeMs + (row.arrivalSec - boardArrSec) * 1000)
+              : undefined;
+          const role: 'before' | 'board' | 'ride' | 'alight' | 'after' =
+            i < boardRowIdx
+              ? 'before'
+              : i === boardRowIdx
+                ? 'board'
+                : i < alightRowIdx
+                  ? 'ride'
+                  : i === alightRowIdx
+                    ? 'alight'
+                    : 'after';
+          fullTripStops.push({
+            stopId: row.stopId,
+            name: sm.name,
+            lat: sm.lat,
+            lon: sm.lon,
+            timeMs,
+            role,
+          });
+          if (i >= boardRowIdx && i <= alightRowIdx) {
             intermediateStops.push({
-              stopId: stopRows[i].stopId,
+              stopId: row.stopId,
               name: sm.name,
               lat: sm.lat,
               lon: sm.lon,
+              timeMs,
             });
           }
         }
@@ -4231,6 +4308,7 @@ export class RouteService {
         headsign: board.headsign || undefined,
         stopCount: intermediateStops.length >= 2 ? intermediateStops.length - 1 : undefined,
         intermediateStops: intermediateStops.length >= 2 ? intermediateStops : undefined,
+        fullTripStops: fullTripStops.length >= 2 ? fullTripStops : undefined,
         delaySec: boardDelta,
         isLive: board.isLive,
         vehicleId: board.vehicleId,
@@ -4522,7 +4600,7 @@ export class RouteService {
       const longDistanceCap = isIntercity ? 450 : 200;
       const regionalCap = isIntercity ? 350 : 180;
       const coachCap = isIntercity ? 80 : 32;
-      const metroCap = isLongTrip ? 56 : 32;
+      const metroCap = isLongTrip ? 88 : 44;
       const surfaceCap = isLongTrip ? 96 : 68;
 
       const pushToFeedBucket = (
@@ -4575,10 +4653,10 @@ export class RouteService {
         } else if (isIntercityCoachFeed(h.feedId, h.cfg)) {
           if (coachHits.length < coachCap) coachHits.push(h);
         } else if (h.vehicleType === 'metro') {
-          const winBucket = Math.floor(h.timeMs / (15 * 60_000));
+          const winBucket = Math.floor(h.timeMs / (isLongTrip ? 15 * 60_000 : 10 * 60_000));
           const mk = `${h.feedId}|${h.line}|${h.headsign}|${winBucket}`;
           const cnt = windowBucketCount.get(mk) ?? 0;
-          if (cnt >= (isOut ? 2 : 1)) continue;
+          if (cnt >= (isOut ? 2 : 2)) continue;
           windowBucketCount.set(mk, cnt + 1);
           if (metroHits.length < metroCap) metroHits.push(h);
         } else {
@@ -4703,7 +4781,10 @@ export class RouteService {
             list = [];
             gridBuckets.set(cell, list);
           }
-          list.push(node);
+          // Cap dense hub cells (e.g. Roma Termini) to prevent O(N^2) latency spikes while always keeping metro/train
+          if (list.length < 18 || oHit.vehicleType === 'metro' || oHit.vehicleType === 'train') {
+            list.push(node);
+          }
 
           let bySid = outByStopId.get(row.stopId);
           if (!bySid) {
@@ -4720,7 +4801,9 @@ export class RouteService {
         { missedBoardMs: number; scheduledMarginSec: number; liveMarginSec: number; stopName: string; reason: string }
       >();
 
+      const transferLoopStartMs = Date.now();
       for (const dHit of pickedIn) {
+        if (Date.now() - transferLoopStartMs > 2_800 && bestTransferByCombo.size >= 6) break;
         const idx = getIndexForFeed(dHit.feedId, dHit.cfg);
         const rows = this.tripStopTimesCache.get(`${dHit.feedId}:${dHit.tripId}`);
         if (!idx || !rows || rows.length < 2) continue;
@@ -4815,12 +4898,19 @@ export class RouteService {
               (leg2LiveBoardMs - (outNode.arrMs + transferWalkMs)) / 1000,
             );
 
-            const depSlot = Math.floor(outNode.oHit.timeMs / (15 * 60_000));
+            const isUrbanFeederToRail =
+              outNode.oHit.vehicleType !== 'train' &&
+              !isIntercityCoachFeed(outNode.oHit.feedId, outNode.oHit.cfg) &&
+              (dHit.vehicleType === 'train' || isIntercityCoachFeed(dHit.feedId, dHit.cfg));
             // Do NOT include outNode.stopId in comboKey so for the same (leg1, leg2) corridor
             // we keep ONLY the optimal minimum-walk transfer stop (never duplicate backtracking stops).
-            const comboKey = isRailConn
-              ? `x1|${outNode.oHit.feedId}|${outNode.oHit.tripId}->${dHit.feedId}|${dHit.tripId}`
-              : `x1|${outNode.oHit.line}->${dHit.line}`;
+            // For urban feeders (metro/bus/tram) into a specific train, key by feeder LINE (not tripId)
+            // so we keep ONLY the optimal departure right before the train (never 117-min bench waits!).
+            const comboKey = isUrbanFeederToRail
+              ? `x1|${outNode.oHit.feedId}|${outNode.oHit.line}->${dHit.feedId}|${dHit.tripId}`
+              : isRailConn
+                ? `x1|${outNode.oHit.feedId}|${outNode.oHit.tripId}->${dHit.feedId}|${dHit.tripId}`
+                : `x1|${outNode.oHit.line}->${dHit.line}`;
 
             const majorHub =
               isRailConn &&
@@ -4866,7 +4956,15 @@ export class RouteService {
               continue;
             }
 
-            const maxTransferWaitSec = isIntercity ? 120 * 60 : isRailConn ? 95 * 60 : 55 * 60;
+            const maxTransferWaitSec = isUrbanFeederToRail
+              ? outNode.oHit.vehicleType === 'metro'
+                ? 30 * 60
+                : 45 * 60
+              : isIntercity
+                ? 120 * 60
+                : isRailConn
+                  ? 95 * 60
+                  : 55 * 60;
             if (liveMarginSec > maxTransferWaitSec) continue;
 
             const walkEnd = estimateWalkMetrics(dHit.stop.lat, dHit.stop.lon, to.lat, to.lon);
@@ -5050,7 +5148,9 @@ export class RouteService {
           seq?: number;
         }
         const inGridBuckets = new Map<string, InReachNode[]>();
-        for (const dHit of pickedIn) {
+        const transferLoopStartMs = Date.now();
+      for (const dHit of pickedIn) {
+        if (Date.now() - transferLoopStartMs > 2_800 && bestTransferByCombo.size >= 6) break;
           if (dHit.vehicleType === 'train') continue;
           const idxIn = getIndexForFeed(dHit.feedId, dHit.cfg);
           const rowsIn = this.tripStopTimesCache.get(`${dHit.feedId}:${dHit.tripId}`);
@@ -5091,8 +5191,8 @@ export class RouteService {
 
         const seenRailBridge = new Set<string>();
         let railBridgeAdded = 0;
-        for (const { trainO, trainD } of railCorridorPairs.slice(0, 14)) {
-          if (railBridgeAdded >= 3) break;
+        for (const { trainO, trainD } of railCorridorPairs.slice(0, 24)) {
+          if (railBridgeAdded >= 10) break;
           const bLat = Math.round(trainO.stop.lat * 140);
           const bLon = Math.round(trainO.stop.lon * 140);
           const feeders: OutReachNode[] = [];
@@ -5107,7 +5207,7 @@ export class RouteService {
               if (f.oHit.vehicleType === 'train') return false;
               if (f.arrMs <= f.oHit.timeMs + 30_000) return false;
               const dM = haversineDistanceMeters(f.lat, f.lon, trainO.stop.lat, trainO.stop.lon);
-              if (dM > 480) return false;
+              if (dM > 650) return false;
               const wMs = (dM > 0 ? Math.round(dM / 1.25) + 30 : 60) * 1000;
               const rawGapSec = Math.round((trainO.timeMs - f.arrMs) / 1000);
               const mSec = Math.round((trainO.timeMs - (f.arrMs + wMs)) / 1000);
@@ -5115,10 +5215,12 @@ export class RouteService {
               return minOk && mSec <= 55 * 60;
             })
             .sort((a, b) => {
-              // Prefer minimum transfer walk to the station first (avoid riding past the station & backtracking!),
-              // then shorter wait at the station (later boarding time).
+              // Prefer metro feeders (faster & more reliable than surface bus), then minimum transfer walk
+              const mA = a.oHit.vehicleType === 'metro' ? 0 : 1;
+              const mB = b.oHit.vehicleType === 'metro' ? 0 : 1;
               const dA = haversineDistanceMeters(a.lat, a.lon, trainO.stop.lat, trainO.stop.lon);
               const dB = haversineDistanceMeters(b.lat, b.lon, trainO.stop.lat, trainO.stop.lon);
+              if (mA !== mB && Math.abs(dA - dB) <= 220) return mA - mB;
               if (Math.abs(dA - dB) > 80) return dA - dB;
               return b.oHit.timeMs - a.oHit.timeMs;
             });
@@ -5136,7 +5238,7 @@ export class RouteService {
             .filter((eg) => {
               if (eg.dHit.timeMs <= eg.boardMs + 30_000) return false;
               const dM = haversineDistanceMeters(trainD.stop.lat, trainD.stop.lon, eg.lat, eg.lon);
-              if (dM > 480) return false;
+              if (dM > 650) return false;
               const wMs = (dM > 0 ? Math.round(dM / 1.25) + 30 : 60) * 1000;
               const rawGapSec = Math.round((eg.boardMs - trainD.timeMs) / 1000);
               const mSec = Math.round((eg.boardMs - (trainD.timeMs + wMs)) / 1000);
@@ -5144,8 +5246,11 @@ export class RouteService {
               return minOk && mSec <= 45 * 60;
             })
             .sort((a, b) => {
+              const mA = a.dHit.vehicleType === 'metro' ? 0 : 1;
+              const mB = b.dHit.vehicleType === 'metro' ? 0 : 1;
               const dA = haversineDistanceMeters(trainD.stop.lat, trainD.stop.lon, a.lat, a.lon);
               const dB = haversineDistanceMeters(trainD.stop.lat, trainD.stop.lon, b.lat, b.lon);
+              if (mA !== mB && Math.abs(dA - dB) <= 220) return mA - mB;
               return a.dHit.timeMs + dA * 1.5 - (b.dHit.timeMs + dB * 1.5);
             });
 
@@ -5153,7 +5258,7 @@ export class RouteService {
           const bestE = validEgresses[0];
           if (!bestF || !bestE) continue;
 
-          const bridgeKey = `r2|${bestF.oHit.line}->${trainO.line}->${bestE.dHit.line}`;
+          const bridgeKey = `r2|${bestF.oHit.line}->${trainO.tripId || trainO.line}->${bestE.dHit.line}`;
           if (seenRailBridge.has(bridgeKey)) continue;
           seenRailBridge.add(bridgeKey);
 
@@ -5332,7 +5437,9 @@ export class RouteService {
           }
 
           const inBestByFeedStop = new Map<string, { dHit: SchedStopHit; stopId: string; name: string; lat: number; lon: number; boardMs: number; schedBoardMs: number; seq?: number }>();
-          for (const dHit of pickedIn) {
+          const transferLoopStartMs = Date.now();
+      for (const dHit of pickedIn) {
+        if (Date.now() - transferLoopStartMs > 2_800 && bestTransferByCombo.size >= 6) break;
             candidateMidFeedIds.add(dHit.feedId);
             const idxIn = getIndexForFeed(dHit.feedId, dHit.cfg);
             const rowsIn = this.tripStopTimesCache.get(`${dHit.feedId}:${dHit.tripId}`);
@@ -5661,6 +5768,10 @@ export class RouteService {
     const filteredTransferPlansRaw = transferPlans.filter((t) => {
       const tWalk = t.walkSecTotal ?? 0;
       const tCat = getCandidateCategory(t);
+      const tHasMetro =
+        t.oHit.vehicleType === 'metro' ||
+        t.dHit.vehicleType === 'metro' ||
+        t.midBridge?.secondBoardHit?.vehicleType === 'metro';
       const legsToCheck: Array<{ feedId: string; tripId: string; line: string; arrMs: number }> = [
         {
           feedId: t.oHit.feedId,
@@ -5690,8 +5801,12 @@ export class RouteService {
         const tripKey = `${leg.feedId}|${leg.tripId}`;
         const lineArrKey = `${leg.line.trim().toUpperCase()}|${Math.round(leg.arrMs / 120_000)}`;
         const directWalk = directTripWalkMap.get(tripKey) ?? directTripWalkMap.get(lineArrKey);
-        if (directWalk !== undefined && (directWalk <= 1200 || directWalk <= tWalk + 240)) {
-          return false;
+        if (directWalk !== undefined) {
+          // Never prune a metro feeder/egress that meaningfully saves walking (>= 3.5 min)
+          if (tHasMetro && directWalk - tWalk >= 210) continue;
+          if (directWalk <= 420 || directWalk <= tWalk + 210) {
+            return false;
+          }
         }
       }
 
@@ -5703,7 +5818,8 @@ export class RouteService {
         if (dCat === 'hs_rail' && (tCat === 'regional_rail' || tCat === 'coach')) continue;
         if (dCat === 'regional_rail' && tCat === 'coach') continue;
         const dWalk = d.walkSecTotal ?? 0;
-        const walkOk = dWalk <= 1080 || dWalk <= tWalk + 180;
+        if (tHasMetro && dWalk - tWalk >= 210) continue;
+        const walkOk = dWalk <= 420 || dWalk <= tWalk + 180;
         if (!walkOk) continue;
         if (arriveByMs !== undefined) {
           if (d.totalArrMs <= arriveByMs && planOriginLeaveMs(d) >= tLeaveMs - 120_000) {
@@ -6873,26 +6989,43 @@ export class RouteService {
       includeSiblings?: boolean;
     },
   ): Promise<StopArrivalsResponse> {
+    const incKey =
+      options?.includeSiblings === undefined ? 'a' : options.includeSiblings ? '1' : '0';
+    const latKey = options?.lat !== undefined ? options.lat.toFixed(3) : '';
+    const lonKey = options?.lon !== undefined ? options.lon.toFixed(3) : '';
     const cacheKey = !process.env.VITEST
-      ? `${stopId}|${options?.feedId ?? ''}|${options?.includeSiblings ? 1 : 0}`
+      ? `${stopId}|${options?.feedId ?? ''}|${incKey}|${latKey}|${lonKey}`
       : null;
     if (cacheKey) {
       const cached = this.stopArrivalsResponseCache.get(cacheKey);
       if (cached && cached.expiresAt > Date.now()) {
         return cached.data;
       }
+      const inFlight = this.inFlightStopArrivals.get(cacheKey);
+      if (inFlight) return inFlight;
     }
 
-    const result = await this.computeStopArrivals(stopId, options);
-    if (cacheKey && result.arrivals.length > 0) {
-      setBoundedLru(
-        this.stopArrivalsResponseCache,
-        cacheKey,
-        { data: result, expiresAt: Date.now() + STOP_ARRIVALS_CACHE_TTL_MS },
-        80,
-      );
+    const run = (async () => {
+      try {
+        const result = await this.computeStopArrivals(stopId, options);
+        if (cacheKey && result.arrivals.length > 0) {
+          setBoundedLru(
+            this.stopArrivalsResponseCache,
+            cacheKey,
+            { data: result, expiresAt: Date.now() + STOP_ARRIVALS_CACHE_TTL_MS },
+            80,
+          );
+        }
+        return result;
+      } finally {
+        if (cacheKey) this.inFlightStopArrivals.delete(cacheKey);
+      }
+    })();
+
+    if (cacheKey) {
+      this.inFlightStopArrivals.set(cacheKey, run);
     }
-    return result;
+    return run;
   }
 
   private async computeStopArrivals(
@@ -7384,6 +7517,7 @@ export class RouteService {
     // Discover twin / opposite-direction stops with strict mode isolation:
     // surface bus/tram stops never absorb nearby metro/train platforms (~50-80m away).
     const siblingStops: SiblingStopInfo[] = [];
+    const siblingPoleData = new Map<string, ReturnType<typeof collectForPole>>();
     const seenSiblingKeys = new Set<string>([
       `${resolvedFeedId ?? ''}:${stopId}`,
       ...primaryAliasIds.map((aid) => `${resolvedFeedId ?? ''}:${aid}`),
@@ -7446,6 +7580,7 @@ export class RouteService {
           ) {
             seenSiblingKeys.add(sibKey);
             const sibData = collectForPole(candId, meta.code);
+            siblingPoleData.set(sibKey, sibData);
             siblingStops.push({
               stopId: candId,
               stopCode: meta.code,
@@ -7508,7 +7643,8 @@ export class RouteService {
       }
 
       for (const sib of arrivalSiblings) {
-        const sibData = collectForPole(sib.stopId, sib.stopCode);
+        const sibKey = `${sib.feedId ?? ''}:${sib.stopId}`;
+        const sibData = siblingPoleData.get(sibKey) ?? collectForPole(sib.stopId, sib.stopCode);
         const sibTag = formatPlatformTag(sib.stopId, sib.stopCode, sib.directionLabel, sib.distanceMeters);
         if (sibTag) platformTagByStop.set(sib.stopId, sibTag);
         for (const l of sibData.lines) allLinesSet.add(l);
@@ -8557,7 +8693,68 @@ export class RouteService {
       dirId,
       tuRoute,
     );
-    if (!ctx) return this.buildTrailRoute(vehicle, trail);
+    if (!ctx) {
+      // Fallback: if tripId/routeId wasn't matched in static SQLite but GTFS-RT TripUpdates has stop updates,
+      // resolve those stops directly from SQLite instead of returning an empty trail-only route!
+      if (tuEntry && tuEntry.stopUpdates.length >= 2) {
+        const stopMap = this.sqliteStore.getStopsByIds(
+          feedId,
+          tuEntry.stopUpdates.map((s) => s.stopId).filter(Boolean),
+        );
+        const rtStops: RouteStopInfo[] = [];
+        if (stopMap) {
+          for (const stu of tuEntry.stopUpdates) {
+            const meta = stopMap.get(stu.stopId);
+            if (!meta) continue;
+            const effDelay = stu.delaySec ?? tuEntry.delaySec;
+            const rtMs = stu.arrivalTimeMs;
+            rtStops.push({
+              id: stu.stopId,
+              code: meta.code,
+              name: meta.name,
+              lat: meta.lat,
+              lon: meta.lon,
+              sequence: stu.sequence,
+              arrivalTimeMs: rtMs,
+              realTimeMs: rtMs,
+              scheduledTimeMs:
+                rtMs !== undefined && typeof effDelay === 'number' ? rtMs - effDelay * 1000 : undefined,
+              delaySec: effDelay,
+            });
+          }
+        }
+        if (rtStops.length >= 2) {
+          const fallbackShape: Array<[number, number]> = rtStops.map((s) => [s.lat, s.lon]);
+          let bestIdx = 0;
+          let bestDist = Infinity;
+          for (let i = 0; i < rtStops.length; i++) {
+            const d = haversineDistanceMeters(vehicle.lat, vehicle.lon, rtStops[i].lat, rtStops[i].lon);
+            if (d < bestDist) {
+              bestDist = d;
+              bestIdx = i;
+            }
+          }
+          const nextIdx = bestDist > 60 && bestIdx + 1 < rtStops.length ? bestIdx + 1 : bestIdx;
+          rtStops.forEach((s, i) => {
+            s.isPassed = i < nextIdx;
+            s.isNext = i === nextIdx;
+          });
+          return {
+            vehicleId: vehicle.id,
+            source: 'gtfs',
+            destination: rtStops[rtStops.length - 1]?.name,
+            delaySec: tuEntry.delaySec,
+            shape: fallbackShape,
+            trail,
+            allStops: rtStops,
+            previousStops: rtStops.slice(0, nextIdx),
+            upcomingStops: rtStops.slice(nextIdx),
+            nextStop: rtStops[nextIdx],
+          };
+        }
+      }
+      return this.buildTrailRoute(vehicle, trail);
+    }
 
     const primaryTripId = tripId || tuEntry?.tripId || '';
     let staticStops = primaryTripId
@@ -9729,7 +9926,8 @@ export class RouteService {
     if (!feedCfg.staticGtfsUrl) return null;
 
     const existing = this.staticCache.get(feedCfg.id);
-    if (existing && Date.now() - existing.createdAt < STATIC_TTL_MS) {
+    const loadedAt = this.staticCacheLoadedAt.get(feedCfg.id) ?? existing?.createdAt ?? 0;
+    if (existing && Date.now() - loadedAt < STATIC_TTL_MS) {
       setBoundedLru(this.staticCache, feedCfg.id, existing, this.maxStaticFeeds);
       return existing;
     }
@@ -9739,12 +9937,7 @@ export class RouteService {
 
     const promise = (async () => {
       try {
-        let index = await this.diskCache.loadCompiledIndex(
-          feedCfg.id,
-          feedCfg.staticGtfsUrl!,
-          feedCfg.headers ?? {},
-        );
-        if (!index && this.sqliteStore.enabled && this.sqliteStore.hasDatabase(feedCfg.id, feedCfg.staticGtfsUrl)) {
+        if (this.sqliteStore.enabled && this.sqliteStore.hasDatabase(feedCfg.id, feedCfg.staticGtfsUrl)) {
           const lazyView = this.sqliteStore.createLazyIndexView(feedCfg.id, feedCfg.staticGtfsUrl);
           if (lazyView) {
             const overrides = this.stopTypeOverrides.get(feedCfg.id);
@@ -9756,6 +9949,7 @@ export class RouteService {
               lazyView.metroStopIds = metroIds;
             }
             setBoundedLru(this.staticCache, feedCfg.id, lazyView, this.maxStaticFeeds);
+            this.staticCacheLoadedAt.set(feedCfg.id, Date.now());
             const meta = this.sqliteStore.getMeta(feedCfg.id);
             if (!meta?.stopTimesReady || meta.needsHeal) {
               void this.sqliteStore.ensureStopTimesIndexed(
@@ -9768,6 +9962,11 @@ export class RouteService {
             return lazyView;
           }
         }
+        let index = await this.diskCache.loadCompiledIndex(
+          feedCfg.id,
+          feedCfg.staticGtfsUrl!,
+          feedCfg.headers ?? {},
+        );
         if (!index) {
           let files = await this.diskCache.loadStaticFiles(
             feedCfg.id,

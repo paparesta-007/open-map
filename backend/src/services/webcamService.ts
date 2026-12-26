@@ -642,9 +642,13 @@ export class WebcamService {
   }
 
   async getWebcamsInBounds(bbox: BoundingBox, max = 180): Promise<WebcamRecord[]> {
+    const intersectsPiedmont =
+      bbox.maxLat >= 43.8 && bbox.minLat <= 46.6 && bbox.maxLon >= 6.4 && bbox.minLon <= 9.4;
+    const intersectsTaa =
+      bbox.maxLat >= 45.5 && bbox.minLat <= 47.3 && bbox.maxLon >= 10.2 && bbox.minLon <= 12.7;
     const [, , windyItems] = await Promise.all([
-      this.ensureTorinoMeteo(),
-      this.ensureOpenDataHub(),
+      intersectsPiedmont ? this.ensureTorinoMeteo() : Promise.resolve(),
+      intersectsTaa ? this.ensureOpenDataHub() : Promise.resolve(),
       this.fetchWindyForBBox(bbox),
     ]);
 
@@ -699,7 +703,11 @@ export class WebcamService {
   }
 
   async getWebcamById(id: string): Promise<WebcamRecord | null> {
+    const cachedRec = this.byId.get(id);
     if (id.startsWith('windy:') && this.windyKey) {
+      if (cachedRec && Date.now() - cachedRec.updatedAt < CELL_CACHE_TTL_MS) {
+        return cachedRec;
+      }
       const numId = id.slice(6);
       try {
         const res = await fetch(
@@ -715,7 +723,10 @@ export class WebcamService {
         if (res.ok) {
           const cam = (await res.json()) as WindyWebcamItem;
           const refreshed = this.mapWindyWebcam(cam, Date.now());
-          if (refreshed) return refreshed;
+          if (refreshed) {
+            this.setById(refreshed);
+            return refreshed;
+          }
         }
       } catch {
         // Fall through to cached copy
@@ -733,37 +744,51 @@ export class WebcamService {
     id: string,
     bypassCache = false,
   ): Promise<{ buffer: Buffer; contentType: string } | null> {
-    const cam = await this.getWebcamById(id);
-    if (!cam?.previewUrl) return null;
-
     const now = Date.now();
     const cached = this.previewCache.get(id);
+    // Check previewCache BEFORE calling getWebcamById (avoids live Windy API calls on cache hit)
     if (!bypassCache && cached && now - cached.fetchedAt < PREVIEW_CACHE_TTL_MS) {
       return { buffer: cached.buffer, contentType: cached.contentType };
     }
+
+    const cam = await this.getWebcamById(id);
+    if (!cam?.previewUrl) return null;
+
+    const ALLOWED_PREVIEW_MIME = new Set([
+      'image/jpeg',
+      'image/jpg',
+      'image/png',
+      'image/webp',
+      'image/gif',
+      'image/avif',
+    ]);
+    const MAX_PREVIEW_BYTES = 3 * 1024 * 1024;
 
     try {
       const res = await fetch(cam.previewUrl, {
         headers: {
           'User-Agent': 'Mozilla/5.0 (compatible; GlobalTransit3D/1.0)',
-          Accept: 'image/avif,image/webp,image/apng,image/*,*/*;q=0.8',
+          Accept: 'image/avif,image/webp,image/png,image/jpeg,image/gif;q=0.8',
         },
         redirect: 'follow',
         signal: AbortSignal.timeout(6_500),
       });
       if (!res.ok) return null;
-      const contentType = res.headers.get('content-type') || 'image/jpeg';
-      if (!contentType.toLowerCase().startsWith('image/')) return null;
+      const rawContentType = (res.headers.get('content-type') || 'image/jpeg').split(';')[0].trim().toLowerCase();
+      if (!ALLOWED_PREVIEW_MIME.has(rawContentType)) return null;
+
+      const contentLength = Number(res.headers.get('content-length') || 0);
+      if (Number.isFinite(contentLength) && contentLength > MAX_PREVIEW_BYTES) return null;
 
       const buffer = Buffer.from(await res.arrayBuffer());
-      if (buffer.length === 0) return null;
+      if (buffer.length === 0 || buffer.length > MAX_PREVIEW_BYTES) return null;
 
-      if (this.previewCache.size >= MAX_PREVIEW_CACHE_ENTRIES) {
+      if (!this.previewCache.has(id) && this.previewCache.size >= MAX_PREVIEW_CACHE_ENTRIES) {
         const oldestKey = this.previewCache.keys().next().value;
         if (oldestKey) this.previewCache.delete(oldestKey);
       }
-      this.previewCache.set(id, { fetchedAt: now, buffer, contentType });
-      return { buffer, contentType };
+      this.previewCache.set(id, { fetchedAt: now, buffer, contentType: rawContentType });
+      return { buffer, contentType: rawContentType };
     } catch {
       return cached ? { buffer: cached.buffer, contentType: cached.contentType } : null;
     }
