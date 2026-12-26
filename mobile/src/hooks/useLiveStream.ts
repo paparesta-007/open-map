@@ -520,6 +520,9 @@ export function useLiveStream({
       return;
     }
 
+    setSelectedRoute(null);
+    setRouteLoading(true);
+
     let cancelled = false;
     const ctrl = new AbortController();
     let fastRetryTimer: ReturnType<typeof setTimeout> | null = null;

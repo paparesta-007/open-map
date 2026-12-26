@@ -21,6 +21,7 @@ import type {
   WebcamRecord,
 } from '@livetracking/shared';
 import { OPERATOR_MAP_DATA_URIS } from '../assets/operatorDataUris';
+import { FUEL_BRAND_MAP_DATA_URIS } from '../assets/fuelBrandDataUris';
 
 export interface MapVehiclePinData {
   id: string;
@@ -48,7 +49,13 @@ export interface MapPolylineData {
 
 export interface MapLibreHandle {
   flyTo: (lat: number, lon: number, zoom?: number) => void;
-  fitBounds: (minLat: number, minLon: number, maxLat: number, maxLon: number) => void;
+  fitBounds: (
+    minLat: number,
+    minLon: number,
+    maxLat: number,
+    maxLon: number,
+    padding?: number,
+  ) => void;
   setUserLocation: (lat: number, lon: number) => void;
 }
 
@@ -66,10 +73,20 @@ export interface MapSelectedPlaceData {
   name: string;
 }
 
+export interface MapThemeColors {
+  bg: string;
+  surface: string;
+  accent: string;
+  accentSoft: string;
+  well: string;
+}
+
 interface MapLibreWebViewProps {
   initialCenter: { lat: number; lon: number };
   initialZoom: number;
   mapStyle: MobileMapStyle;
+  darkMode?: boolean;
+  mapTheme?: MapThemeColors | null;
   vehicles: MapVehiclePinData[];
   stops: MapStopPin[];
   airports: AirportPin[];
@@ -91,8 +108,14 @@ function buildMapLibreHtml(
   initLat: number,
   initLon: number,
   initZoom: number,
+  initDark: boolean,
 ): string {
   const opLogosJson = JSON.stringify(OPERATOR_MAP_DATA_URIS);
+  const fuelLogosJson = JSON.stringify(FUEL_BRAND_MAP_DATA_URIS);
+  const initStyleUrl = initDark
+    ? 'https://tiles.openfreemap.org/styles/dark'
+    : 'https://tiles.openfreemap.org/styles/liberty';
+  const initBg = initDark ? '#0B0B0D' : '#f8fafc';
   return `<!DOCTYPE html>
 <html>
 <head>
@@ -100,7 +123,7 @@ function buildMapLibreHtml(
 <meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no" />
 <link rel="stylesheet" href="https://unpkg.com/maplibre-gl@5.24.1/dist/maplibre-gl.css" />
 <style>
-  html, body, #map { margin: 0; padding: 0; width: 100%; height: 100%; background: #f8fafc; overflow: hidden; transform: translateZ(0); backface-visibility: hidden; }
+  html, body, #map { margin: 0; padding: 0; width: 100%; height: 100%; background: ${initBg}; overflow: hidden; transform: translateZ(0); backface-visibility: hidden; }
   .maplibregl-ctrl-attrib { display: none !important; }
 </style>
 </head>
@@ -110,6 +133,131 @@ function buildMapLibreHtml(
 <script>
 (function() {
   var OP_LOGOS = ${opLogosJson};
+  var FUEL_LOGOS = ${fuelLogosJson};
+  function resolveFuelLogoKey(brand) {
+    var s = String(brand || '').toLowerCase();
+    if (!s) return null;
+    if (s.indexOf('q8') >= 0 || s.indexOf('kuwait') >= 0) return 'q8';
+    if (s.indexOf('agip') >= 0) return 'agip';
+    if (s.indexOf('eni') >= 0) return 'eni';
+    if (s.indexOf('esso') >= 0) return 'esso';
+    if (s.indexOf('tamoil') >= 0) return 'tamoil';
+    if (/(?:^|\b)ip(?:\b|$)/.test(s) || s.indexOf('gruppo api') >= 0) return 'ip';
+    return null;
+  }
+  function extractFuelPrices(prices) {
+    var gasolio = '';
+    var benzina = '';
+    (prices || []).forEach(function(pr) {
+      var k = String(pr.fuelType || pr.name || pr.type || pr.fuel || '').toLowerCase();
+      var val = typeof pr.price === 'number' && isFinite(pr.price) ? pr.price.toFixed(3) : '';
+      if (!val) return;
+      if (!gasolio && (k.indexOf('gasolio') >= 0 || k.indexOf('diesel') >= 0 || k.indexOf('hvo') >= 0)) gasolio = val;
+      if (!benzina && (k.indexOf('benzina') >= 0 || k.indexOf('unleaded') >= 0 || k.indexOf('e5') >= 0 || k.indexOf('e10') >= 0 || k.indexOf('super') >= 0)) benzina = val;
+    });
+    if (!gasolio && !benzina && prices && prices[0] && typeof prices[0].price === 'number') {
+      benzina = prices[0].price.toFixed(3);
+    }
+    return { gasolio: gasolio, benzina: benzina };
+  }
+
+  function ensureFuelCompositeIcon(logoKey, fallbackColor, gasolio, benzina) {
+    var hasPrices = Boolean(gasolio || benzina);
+    var key = 'fuel_cmp2_' + (logoKey || ('pump_' + fallbackColor)) + '_' + (gasolio || 'x') + '_' + (benzina || 'x');
+    if (poiIconCache[key]) return key;
+    if (map.hasImage(key)) { poiIconCache[key] = true; return key; }
+
+    var dpr = getSpriteDpr();
+    var box = 26;
+    var rowH = 10.5;
+    var rows = (gasolio ? 1 : 0) + (benzina ? 1 : 0);
+    var w = Math.max(box, hasPrices ? 46 : box);
+    var h = box + (rows > 0 ? 2 + rows * rowH : 0);
+
+    function drawIcon(img) {
+      var c = document.createElement('canvas');
+      c.width = w * dpr;
+      c.height = h * dpr;
+      var ctx = c.getContext('2d');
+      ctx.scale(dpr, dpr);
+
+      var ix = (w - box) / 2;
+      if (img) {
+        ctx.save();
+        rRect(ctx, ix + 1, 1, box - 2, box - 2, 7);
+        ctx.clip();
+        ctx.fillStyle = '#FFFFFF';
+        ctx.fillRect(ix, 0, box, box);
+        ctx.drawImage(img, ix + 1, 1, box - 2, box - 2);
+        ctx.restore();
+        ctx.strokeStyle = 'rgba(0,0,0,0.14)';
+        ctx.lineWidth = 1;
+        rRect(ctx, ix + 1, 1, box - 2, box - 2, 7);
+        ctx.stroke();
+      } else {
+        ctx.fillStyle = fallbackColor || '#EA580C';
+        rRect(ctx, ix + 1, 1, box - 2, box - 2, 7);
+        ctx.fill();
+        ctx.strokeStyle = 'rgba(255,255,255,0.92)';
+        ctx.lineWidth = 1.5;
+        ctx.stroke();
+        ctx.fillStyle = '#FFFFFF';
+        rRect(ctx, ix + 6.8, 6.8, 9.2, 12.6, 2);
+        ctx.fill();
+        ctx.fillStyle = fallbackColor || '#EA580C';
+        ctx.fillRect(ix + 8.3, 8.6, 6.2, 3.8);
+        ctx.strokeStyle = '#FFFFFF';
+        ctx.lineWidth = 1.5;
+        ctx.beginPath();
+        ctx.moveTo(ix + 16.0, 10.2);
+        ctx.lineTo(ix + 18.8, 12.6);
+        ctx.lineTo(ix + 18.8, 17.6);
+        ctx.stroke();
+      }
+
+      // Clean colored text ONLY (no B/G label prefix, no box) with crisp white halo
+      var py = box + 7;
+      ctx.font = '800 9.2px system-ui, -apple-system, sans-serif';
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.lineJoin = 'round';
+      ctx.lineWidth = 3.2;
+      ctx.strokeStyle = currentDark ? 'rgba(15,23,42,0.92)' : 'rgba(255,255,255,0.96)';
+
+      if (benzina) {
+        ctx.strokeText(benzina, w / 2, py);
+        ctx.fillStyle = currentDark ? '#4ADE80' : '#15803D';
+        ctx.fillText(benzina, w / 2, py);
+        py += rowH;
+      }
+      if (gasolio) {
+        ctx.strokeText(gasolio, w / 2, py);
+        ctx.fillStyle = currentDark ? '#FBBF24' : '#B45309';
+        ctx.fillText(gasolio, w / 2, py);
+      }
+
+      if (map.hasImage(key)) map.removeImage(key);
+      map.addImage(key, ctx.getImageData(0, 0, c.width, c.height), { pixelRatio: dpr });
+    }
+
+    drawIcon(null);
+    poiIconCache[key] = true;
+    var uri = logoKey ? FUEL_LOGOS[logoKey] : null;
+    if (uri) {
+      var img = new Image();
+      img.onload = function() {
+        try {
+          drawIcon(img);
+          map.triggerRepaint && map.triggerRepaint();
+        } catch (e) {}
+      };
+      img.src = uri;
+    }
+    return key;
+  }
+  var STYLE_LIGHT = 'https://tiles.openfreemap.org/styles/liberty';
+  var STYLE_DARK = 'https://tiles.openfreemap.org/styles/dark';
+  var currentDark = ${initDark ? 'true' : 'false'};
   var post = function(obj) {
     if (window.ReactNativeWebView && window.ReactNativeWebView.postMessage) {
       window.ReactNativeWebView.postMessage(JSON.stringify(obj));
@@ -118,7 +266,7 @@ function buildMapLibreHtml(
 
   var map = new maplibregl.Map({
     container: 'map',
-    style: 'https://tiles.openfreemap.org/styles/liberty',
+    style: '${initStyleUrl}',
     center: [${initLon}, ${initLat}],
     zoom: ${initZoom},
     attributionControl: false,
@@ -597,6 +745,24 @@ function buildMapLibreHtml(
         ctx.lineTo(41.5, 48);
         ctx.stroke();
       } else if (t === 'metro') {
+        if (OP_LOGOS['metro_it'] && !stopIconCache['metro_logo_loading_' + key]) {
+          stopIconCache['metro_logo_loading_' + key] = true;
+          var mLogoImg = new Image();
+          mLogoImg.onload = function() {
+            try {
+              var lc = document.createElement('canvas');
+              lc.width = 64;
+              lc.height = 64;
+              var lctx = lc.getContext('2d');
+              lctx.drawImage(mLogoImg, 4, 4, 56, 56);
+              if (map.hasImage(key)) map.removeImage(key);
+              map.addImage(key, lctx.getImageData(0, 0, 64, 64), { pixelRatio: 2 });
+              stopIconCache[key] = true;
+              map.triggerRepaint && map.triggerRepaint();
+            } catch (e) {}
+          };
+          mLogoImg.src = OP_LOGOS['metro_it'];
+        }
         ctx.strokeStyle = '#FFFFFF';
         ctx.lineWidth = 3.2;
         ctx.beginPath();
@@ -860,6 +1026,38 @@ function buildMapLibreHtml(
       });
     }
 
+    if (!map.getLayer('building-3d')) {
+      try {
+        var styleObj = map.getStyle();
+        var sources = (styleObj && styleObj.sources) || {};
+        var bSource = sources.openmaptiles ? 'openmaptiles' : null;
+        if (!bSource) {
+          for (var sName in sources) {
+            if (Object.prototype.hasOwnProperty.call(sources, sName) && sources[sName].type === 'vector') {
+              bSource = sName;
+              break;
+            }
+          }
+        }
+        if (bSource) {
+          map.addLayer({
+            id: 'building-3d',
+            source: bSource,
+            'source-layer': 'building',
+            type: 'fill-extrusion',
+            minzoom: 14,
+            layout: { visibility: lastState.mapStyle === '3d' ? 'visible' : 'none' },
+            paint: {
+              'fill-extrusion-color': currentDark ? '#2C313A' : '#DCE3EC',
+              'fill-extrusion-height': ['coalesce', ['get', 'render_height'], ['get', 'height'], 12],
+              'fill-extrusion-base': ['coalesce', ['get', 'render_min_height'], ['get', 'min_height'], 0],
+              'fill-extrusion-opacity': currentDark ? 0.86 : 0.78
+            }
+          });
+        }
+      } catch (e) {}
+    }
+
     if (!map.getSource('routes-src')) {
       map.addSource('routes-src', { type: 'geojson', data: { type: 'FeatureCollection', features: [] } });
       map.addLayer({
@@ -900,9 +1098,9 @@ function buildMapLibreHtml(
           'symbol-sort-key': ['get', 'sortKey']
         },
         paint: {
-          'text-color': '#1D1D1F',
-          'text-halo-color': 'rgba(255,255,255,0.95)',
-          'text-halo-width': 2.0
+          'text-color': currentDark ? '#E5E7EB' : '#1D1D1F',
+          'text-halo-color': currentDark ? 'rgba(11,11,13,0.88)' : 'rgba(255,255,255,0.92)',
+          'text-halo-width': currentDark ? 1.4 : 2.0
         }
       });
       map.addLayer({
@@ -924,9 +1122,9 @@ function buildMapLibreHtml(
           'symbol-sort-key': ['get', 'sortKey']
         },
         paint: {
-          'text-color': '#1D1D1F',
-          'text-halo-color': 'rgba(255,255,255,0.95)',
-          'text-halo-width': 2.0
+          'text-color': currentDark ? '#E5E7EB' : '#1D1D1F',
+          'text-halo-color': currentDark ? 'rgba(11,11,13,0.88)' : 'rgba(255,255,255,0.92)',
+          'text-halo-width': currentDark ? 1.4 : 2.0
         }
       });
       map.addLayer({
@@ -961,7 +1159,11 @@ function buildMapLibreHtml(
           'text-optional': true,
           'text-allow-overlap': false
         },
-        paint: { 'text-color': '#0F172A', 'text-halo-color': '#FFFFFF', 'text-halo-width': 1.8 }
+        paint: {
+          'text-color': currentDark ? '#E5E7EB' : '#0F172A',
+          'text-halo-color': currentDark ? 'rgba(11,11,13,0.88)' : '#FFFFFF',
+          'text-halo-width': currentDark ? 1.4 : 1.8
+        }
       });
       map.addLayer({
         id: 'pois-layer',
@@ -991,7 +1193,11 @@ function buildMapLibreHtml(
           'text-anchor': 'top',
           'text-max-width': 12
         },
-        paint: { 'text-color': '#0F172A', 'text-halo-color': 'rgba(255,255,255,0.95)', 'text-halo-width': 2.2 }
+        paint: {
+          'text-color': currentDark ? '#E5E7EB' : '#0F172A',
+          'text-halo-color': currentDark ? 'rgba(11,11,13,0.88)' : 'rgba(255,255,255,0.92)',
+          'text-halo-width': currentDark ? 1.4 : 2.2
+        }
       });
       map.addLayer({
         id: 'selected-place-layer',
@@ -1209,9 +1415,36 @@ function buildMapLibreHtml(
     map.getSource('stops-src').setData({ type: 'FeatureCollection', features: sFeatures });
   }
 
+  var lastPoiDeclutterZoom = -1;
+  function declutterPoiList(items, zoom, scoreFn) {
+    if (!items || items.length === 0) return [];
+    if (zoom >= 15.8) return items;
+    // Zoom-adaptive degree cell size (~48-70px spacing at current zoom)
+    var cellDeg = zoom >= 14.8 ? 0.0022 : zoom >= 13.8 ? 0.004 : zoom >= 12.6 ? 0.007 : 0.014;
+    var maxItems = zoom >= 14.8 ? 70 : zoom >= 13.8 ? 42 : zoom >= 12.6 ? 24 : 14;
+    var sorted = items.slice().sort(function(a, b) {
+      return scoreFn(b) - scoreFn(a);
+    });
+    var occupied = {};
+    var kept = [];
+    for (var i = 0; i < sorted.length && kept.length < maxItems; i++) {
+      var it = sorted[i];
+      if (typeof it.lat !== 'number' || typeof it.lon !== 'number') continue;
+      var gx = Math.floor(it.lon / cellDeg);
+      var gy = Math.floor(it.lat / cellDeg);
+      var k = gx + ':' + gy;
+      if (occupied[k]) continue;
+      occupied[k] = 1;
+      kept.push(it);
+    }
+    return kept;
+  }
+
   function setPois(st) {
     if (!mapReady) { pendingQueue.pois = st; return; }
     ensureSourcesAndLayers();
+    var zoom = map.getZoom ? (map.getZoom() || 13) : 13;
+    lastPoiDeclutterZoom = zoom;
     var pFeatures = [];
     (st.airports || []).forEach(function(a) {
       var code = a.iata || a.icao || 'AIR';
@@ -1226,7 +1459,10 @@ function buildMapLibreHtml(
         geometry: { type: 'Point', coordinates: [a.lon, a.lat] }
       });
     });
-    (st.parkings || []).forEach(function(p) {
+    var visParkings = declutterPoiList(st.parkings || [], zoom, function(p) {
+      return (p.freeSpots != null ? 1000 + Math.min(999, p.freeSpots) : 0) + (p.capacity ? Math.min(500, p.capacity) : 0);
+    });
+    visParkings.forEach(function(p) {
       var pColor = p.availability === 'full' ? '#DC2626' : p.availability === 'low' ? '#D97706' : '#0284C7';
       var pText = p.freeSpots != null ? 'P ' + Math.max(0, Math.round(p.freeSpots)) : 'P';
       pFeatures.push({
@@ -1240,9 +1476,16 @@ function buildMapLibreHtml(
         geometry: { type: 'Point', coordinates: [p.lon, p.lat] }
       });
     });
-    (st.fuelStations || []).forEach(function(f) {
-      var priceTxt = (f.prices && f.prices[0]) ? '€' + f.prices[0].price.toFixed(2) : (f.brand || 'Fuel').slice(0, 6);
-      var bLow = String(f.brand || '').toLowerCase();
+    var visFuels = declutterPoiList(st.fuelStations || [], zoom, function(f) {
+      var hasLogo = resolveFuelLogoKey(String(f.brand || f.operator || '').toLowerCase()) ? 100 : 0;
+      var hasPrice = (f.prices && f.prices.length > 0) ? 50 : 0;
+      var minP = (f.prices && f.prices[0] && typeof f.prices[0].price === 'number') ? (10 - f.prices[0].price) : 0;
+      return hasLogo + hasPrice + minP;
+    });
+    visFuels.forEach(function(f) {
+      var fp = extractFuelPrices(f.prices);
+      var bLow = String(f.brand || f.operator || '').toLowerCase();
+      var logoKey = resolveFuelLogoKey(bLow);
       var fColor = bLow.indexOf('eni') >= 0 ? '#D97706' : bLow.indexOf('q8') >= 0 ? '#0284C7' : bLow.indexOf('ip') >= 0 ? '#E11D48' : '#EA580C';
       pFeatures.push({
         type: 'Feature',
@@ -1250,7 +1493,7 @@ function buildMapLibreHtml(
           kind: 'fuel',
           id: f.id,
           label: '',
-          poiIcon: ensurePoiIcon('fuel', fColor, priceTxt, bLow.slice(0, 4))
+          poiIcon: ensureFuelCompositeIcon(logoKey, fColor, fp.gasolio, fp.benzina)
         },
         geometry: { type: 'Point', coordinates: [f.lon, f.lat] }
       });
@@ -1625,21 +1868,45 @@ function buildMapLibreHtml(
     isMoving = true;
   });
 
+  var auto3dActive = false;
+  function syncAuto3dBuildings() {
+    if (!map.getLayer('building-3d')) return;
+    var pitch = map.getPitch ? map.getPitch() : 0;
+    var wants3d = lastState.mapStyle === '3d' || pitch > 15;
+    if (wants3d && !auto3dActive) {
+      auto3dActive = true;
+      try { map.setLayoutProperty('building-3d', 'visibility', 'visible'); } catch (e) {}
+    } else if (!wants3d && auto3dActive && pitch <= 10) {
+      auto3dActive = false;
+      try { map.setLayoutProperty('building-3d', 'visibility', 'none'); } catch (e) {}
+    }
+  }
+  map.on('pitch', syncAuto3dBuildings);
+  map.on('pitchend', syncAuto3dBuildings);
+
   map.on('moveend', function() {
     isMoving = false;
     emitRegion();
+    syncAuto3dBuildings();
+    var zNow = map.getZoom() || 0;
     if (deferredPatch) {
       var p = deferredPatch;
       deferredPatch = null;
       patchVehicles(p);
-    } else if (Math.abs((map.getZoom() || 0) - lastDeclutterZoom) >= 0.18) {
+    } else if (Math.abs(zNow - lastDeclutterZoom) >= 0.18) {
       applyDeclutteredVehicles(false);
+    }
+    if (Math.abs(zNow - lastPoiDeclutterZoom) >= 0.25 && lastState) {
+      setPois(lastState);
     }
   });
 
   map.on('zoomend', function() {
     if (!isMoving) {
       applyDeclutteredVehicles(false);
+      if (Math.abs((map.getZoom() || 0) - lastPoiDeclutterZoom) >= 0.25 && lastState) {
+        setPois(lastState);
+      }
     }
   });
 
@@ -1692,24 +1959,121 @@ function buildMapLibreHtml(
     post({ type: 'tapEmpty', lat: e.lngLat.lat, lon: e.lngLat.lng });
   });
 
-  window.__ltSetMapStyle = setMapStyle;
-  window.__ltSetPolylines = setPolylines;
-  window.__ltSetStops = setStops;
-  window.__ltSetPois = setPois;
-  window.__ltSetVehicles = setVehicles;
-  window.__ltPatchVehicles = patchVehicles;
-  window.__ltSetSelectedPlace = setSelectedPlace;
+  var lastState = { mapStyle: 'normal', polylines: null, stops: null, pois: null, vehicles: null, selectedPlace: null, userLoc: null };
+  function setDarkMode(isDark) {
+    var next = Boolean(isDark);
+    if (next === currentDark) return;
+    currentDark = next;
+    var bg = next ? '#0B0B0D' : '#f8fafc';
+    try {
+      document.documentElement.style.background = bg;
+      document.body.style.background = bg;
+      var el = document.getElementById('map');
+      if (el) el.style.background = bg;
+    } catch (e) {}
+    if (!mapReady) return;
+    layersReady = false;
+    badgeCache = {};
+    badgeImgLoading = {};
+    coneCache = {};
+    stopIconCache = {};
+    poiIconCache = {};
+    renderedVehicleSigs = {};
+    renderedConeSigs = {};
+    map.once('style.load', function() {
+      try { suppressBaseTransitPois(); } catch (e) {}
+      try { ensureSourcesAndLayers(); } catch (e) {}
+      try { if (map.getLayer('building-3d')) map.setLayoutProperty('building-3d', 'visibility', lastState.mapStyle === '3d' ? 'visible' : 'none'); } catch (e) {}
+      try { setMapStyle(lastState.mapStyle); } catch (e) {}
+      try { if (lastState.polylines !== null) setPolylines(lastState.polylines); } catch (e) {}
+      try { if (lastState.stops !== null) setStops(lastState.stops); } catch (e) {}
+      try { if (lastState.pois !== null) setPois(lastState.pois); } catch (e) {}
+      try { if (lastState.vehicles !== null) setVehicles(lastState.vehicles); } catch (e) {}
+      try { if (lastState.selectedPlace !== null) setSelectedPlace(lastState.selectedPlace); } catch (e) {}
+      try { if (lastState.userLoc) window.__ltUserLoc(lastState.userLoc[0], lastState.userLoc[1]); } catch (e) {}
+      origPaintCache = {};
+      try { if (lastState.mapTheme) applyMapTheme(lastState.mapTheme); } catch (e) {}
+    });
+    map.setStyle(next ? STYLE_DARK : STYLE_LIGHT);
+  }
+
+  var origPaintCache = {};
+  function saveAndSetPaint(layerId, prop, value) {
+    try {
+      if (!map.getLayer(layerId)) return;
+      var k = layerId + '|' + prop;
+      if (!(k in origPaintCache)) {
+        origPaintCache[k] = map.getPaintProperty(layerId, prop);
+      }
+      map.setPaintProperty(layerId, prop, value);
+    } catch (e) {}
+  }
+  function restoreAllPaint() {
+    Object.keys(origPaintCache).forEach(function(k) {
+      var parts = k.split('|');
+      try {
+        if (map.getLayer(parts[0])) {
+          map.setPaintProperty(parts[0], parts[1], origPaintCache[k]);
+        }
+      } catch (e) {}
+    });
+  }
+  function applyMapTheme(theme) {
+    if (!mapReady || !map.getStyle()) return;
+    if (!theme) {
+      restoreAllPaint();
+      return;
+    }
+    var layers = map.getStyle().layers || [];
+    for (var i = 0; i < layers.length; i++) {
+      var l = layers[i];
+      var id = (l.id || '').toLowerCase();
+      var sl = (l['source-layer'] || '').toLowerCase();
+      if (l.type === 'background') {
+        saveAndSetPaint(l.id, 'background-color', theme.bg);
+      } else if (l.type === 'fill' && (sl === 'water' || id.indexOf('water') >= 0)) {
+        saveAndSetPaint(l.id, 'fill-color', theme.accentSoft);
+      } else if (l.type === 'fill' && (sl === 'park' || sl === 'landcover' || id.indexOf('park') >= 0 || id.indexOf('grass') >= 0 || id.indexOf('wood') >= 0 || id.indexOf('green') >= 0)) {
+        saveAndSetPaint(l.id, 'fill-color', theme.well);
+      } else if (l.type === 'fill' && (sl === 'building' || id.indexOf('building') >= 0)) {
+        saveAndSetPaint(l.id, 'fill-color', theme.surface);
+      } else if (l.type === 'fill-extrusion' && (sl === 'building' || id.indexOf('building') >= 0)) {
+        saveAndSetPaint(l.id, 'fill-extrusion-color', theme.well);
+      }
+    }
+  }
+
+  window.__ltSetDarkMode = setDarkMode;
+  window.__ltSetMapTheme = function(t) { lastState.mapTheme = t; applyMapTheme(t); };
+  window.__ltSetMapStyle = function(s) { lastState.mapStyle = s; setMapStyle(s); };
+  window.__ltSetPolylines = function(p) { lastState.polylines = p; setPolylines(p); };
+  window.__ltSetStops = function(s) { lastState.stops = s; setStops(s); };
+  window.__ltSetPois = function(p) { lastState.pois = p; setPois(p); };
+  window.__ltSetVehicles = function(v) { lastState.vehicles = v; setVehicles(v); };
+  window.__ltPatchVehicles = function(delta) {
+    patchVehicles(delta);
+    try {
+      var list = [];
+      for (var k in rawVehiclesById) {
+        if (Object.prototype.hasOwnProperty.call(rawVehiclesById, k)) list.push(rawVehiclesById[k]);
+      }
+      lastState.vehicles = list;
+    } catch (e) {}
+  };
+  window.__ltSetSelectedPlace = function(p) { lastState.selectedPlace = p; setSelectedPlace(p); };
   window.__ltFlyTo = function(lat, lon, zoom) {
     map.flyTo({ center: [lon, lat], zoom: zoom || map.getZoom(), duration: 420 });
   };
-  window.__ltFitBounds = function(minLat, minLon, maxLat, maxLon) {
+  window.__ltFitBounds = function(minLat, minLon, maxLat, maxLon, pad) {
+    var hasPad = typeof pad === 'number' && isFinite(pad);
     map.fitBounds([[minLon, minLat], [maxLon, maxLat]], {
-      padding: { top: 100, right: 36, bottom: 290, left: 36 },
+      padding: hasPad ? pad : { top: 100, right: 36, bottom: 290, left: 36 },
       maxZoom: 15.5,
-      duration: 550
+      duration: 450
     });
   };
   window.__ltUserLoc = function(lat, lon) {
+    lastState.userLoc = [lat, lon];
     if (!mapReady || !map.getSource('user-loc-src')) return;
     map.getSource('user-loc-src').setData({
       type: 'FeatureCollection',
@@ -1728,6 +2092,8 @@ export const MapLibreWebView = React.memo(
       initialCenter,
       initialZoom,
       mapStyle,
+      darkMode = false,
+      mapTheme = null,
       vehicles,
       stops,
       airports,
@@ -1751,7 +2117,7 @@ export const MapLibreWebView = React.memo(
     const prevVehiclesRef = useRef<Map<string, { sig: string; pin: MapVehiclePinData }>>(new Map());
 
     const html = useMemo(
-      () => buildMapLibreHtml(initialCenter.lat, initialCenter.lon, initialZoom),
+      () => buildMapLibreHtml(initialCenter.lat, initialCenter.lon, initialZoom, darkMode),
       // eslint-disable-next-line react-hooks/exhaustive-deps
       [],
     );
@@ -1778,6 +2144,7 @@ export const MapLibreWebView = React.memo(
       prevVehiclesRef.current = nextMap;
       webViewRef.current.injectJavaScript(
         `window.__ltSetMapStyle && window.__ltSetMapStyle(${JSON.stringify(mapStyle)});` +
+          `window.__ltSetMapTheme && window.__ltSetMapTheme(${JSON.stringify(mapTheme ?? null)});` +
           `window.__ltSetPolylines && window.__ltSetPolylines(${JSON.stringify(polylines)});` +
           `window.__ltSetStops && window.__ltSetStops(${JSON.stringify(stops)});` +
           `window.__ltSetPois && window.__ltSetPois(${JSON.stringify(poisPayload)});` +
@@ -1787,6 +2154,20 @@ export const MapLibreWebView = React.memo(
     };
 
     // Independent granular effects: changing vehicles never re-serializes stops/POIs/polylines!
+    useEffect(() => {
+      if (!readyRef.current || !webViewRef.current) return;
+      webViewRef.current.injectJavaScript(
+        `window.__ltSetDarkMode && window.__ltSetDarkMode(${JSON.stringify(Boolean(darkMode))});true;`,
+      );
+    }, [darkMode]);
+
+    useEffect(() => {
+      if (!readyRef.current || !webViewRef.current) return;
+      webViewRef.current.injectJavaScript(
+        `window.__ltSetMapTheme && window.__ltSetMapTheme(${JSON.stringify(mapTheme ?? null)});true;`,
+      );
+    }, [mapTheme]);
+
     useEffect(() => {
       if (!readyRef.current || !webViewRef.current) return;
       webViewRef.current.injectJavaScript(
@@ -1864,9 +2245,15 @@ export const MapLibreWebView = React.memo(
             `window.__ltFlyTo && window.__ltFlyTo(${lat},${lon},${zoom ?? 'undefined'});true;`,
           );
         },
-        fitBounds: (minLat: number, minLon: number, maxLat: number, maxLon: number) => {
+        fitBounds: (
+          minLat: number,
+          minLon: number,
+          maxLat: number,
+          maxLon: number,
+          padding?: number,
+        ) => {
           webViewRef.current?.injectJavaScript(
-            `window.__ltFitBounds && window.__ltFitBounds(${minLat},${minLon},${maxLat},${maxLon});true;`,
+            `window.__ltFitBounds && window.__ltFitBounds(${minLat},${minLon},${maxLat},${maxLon},${padding ?? 'undefined'});true;`,
           );
         },
         setUserLocation: (lat: number, lon: number) => {

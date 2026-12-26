@@ -87,10 +87,11 @@ import {
 import { API_HTTP_BASE, apiClient } from '../api';
 import { getBundledOperatorIcon } from '../assets/operatorIcons';
 import { LIQUID_COLORS, LIQUID_FONT, liquidStyles } from '../theme/liquidGlass';
+import { usePlatformTheme } from '../theme/PlatformThemeContext';
 import { planTripLocally } from '../utils/localTripPlanner';
+import { ApplePageWrapper } from './ApplePageWrapper';
 import { CompactLineBadge } from './CompactBadges';
 import { DraggableBottomSheet } from './DraggableBottomSheet';
-import { LiquidGlassSurface } from './LiquidGlassSurface';
 import type { ScheduledTripSelection } from './StopArrivalsSheet';
 
 // ---------------------------------------------------------------------------
@@ -150,15 +151,15 @@ function mergeTripOptions(existing: TripOption[], incoming: TripOption[]): TripO
 function safetyBadgeMeta(level?: TripOption['safetyLevel'], customLabel?: string) {
   if (!level) return null;
   if (level === 'assured') {
-    return { label: customLabel || 'Coincidenza sicura', bg: '#DCFCE7', fg: '#15803D', border: '#BBF7D0' };
+    return { label: customLabel || 'Coincidenza sicura', fg: LIQUID_COLORS.success };
   }
   if (level === 'tight') {
-    return { label: customLabel || 'Stretta', bg: '#FFFBEB', fg: '#92400E', border: '#FDE68A' };
+    return { label: customLabel || 'Stretta', fg: LIQUID_COLORS.warn };
   }
   if (level === 'at_risk') {
-    return { label: customLabel || 'A rischio', bg: '#FEF2F2', fg: '#B91C1C', border: '#FECACA' };
+    return { label: customLabel || 'A rischio', fg: LIQUID_COLORS.danger };
   }
-  return { label: customLabel || 'Persa', bg: '#FEF2F2', fg: '#991B1B', border: '#FCA5A5' };
+  return { label: customLabel || 'Persa', fg: LIQUID_COLORS.danger };
 }
 
 function resolveWebCategoryLabel(opt: TripOption): string {
@@ -723,9 +724,15 @@ export const TripPlannerSheet = React.memo(function TripPlannerSheet({
               <ArrowLeft size={15} color="#1C1C1E" />
             </Pressable>
           )}
-          <Text style={[styles.appleTitle, fullPage && !detailOption && styles.appleLargeTitle]}>
-            {detailOption ? 'Dettagli viaggio' : 'Percorso'}
-          </Text>
+          {fullPage && !detailOption ? (
+            <Text style={styles.itinEditorialTitle}>
+              Pianifica il tuo <Text style={styles.itinEditorialAccent}>viaggio</Text>
+            </Text>
+          ) : (
+            <Text style={styles.appleTitle}>
+              {detailOption ? 'Dettagli viaggio' : 'Percorso'}
+            </Text>
+          )}
         </View>
         <View style={styles.rowGap5}>
           {loading && <ActivityIndicator size="small" color={LIQUID_COLORS.inkSubtle} />}
@@ -808,12 +815,15 @@ export const TripPlannerSheet = React.memo(function TripPlannerSheet({
                         style={styles.routeTapFlex}
                       >
                         <View style={styles.dotOrigin} />
-                        <Text
-                          numberOfLines={1}
-                          style={[styles.appleRouteText, !from?.name && styles.appleRoutePlaceholder]}
-                        >
-                          {from?.name || 'Origine'}
-                        </Text>
+                        <View style={styles.itinFieldStack}>
+                          <Text style={styles.itinFieldLabel}>PARTENZA</Text>
+                          <Text
+                            numberOfLines={1}
+                            style={[styles.appleRouteText, !from?.name && styles.appleRoutePlaceholder]}
+                          >
+                            {from?.name || 'Cerca indirizzo o fermata'}
+                          </Text>
+                        </View>
                       </Pressable>
                       <View style={styles.routeInlineActions}>
                         <Pressable
@@ -880,12 +890,15 @@ export const TripPlannerSheet = React.memo(function TripPlannerSheet({
                         style={styles.routeTapFlex}
                       >
                         <View style={styles.dotDest} />
-                        <Text
-                          numberOfLines={1}
-                          style={[styles.appleRouteText, !to?.name && styles.appleRoutePlaceholder]}
-                        >
-                          {to?.name || 'Destinazione'}
-                        </Text>
+                        <View style={styles.itinFieldStack}>
+                          <Text style={styles.itinFieldLabel}>DESTINAZIONE</Text>
+                          <Text
+                            numberOfLines={1}
+                            style={[styles.appleRouteText, !to?.name && styles.appleRoutePlaceholder]}
+                          >
+                            {to?.name || 'Dove vuoi andare?'}
+                          </Text>
+                        </View>
                       </Pressable>
                       <View style={styles.routeInlineActions}>
                         <Pressable
@@ -1031,21 +1044,12 @@ export const TripPlannerSheet = React.memo(function TripPlannerSheet({
           </View>
 
           {(safety || opt.coincidenceSummary?.headline) && (
-            <View
-              style={[
-                styles.heroAlertBanner,
-                safety
-                  ? { backgroundColor: safety.bg, borderColor: safety.border }
-                  : { backgroundColor: '#FFFBEB', borderColor: '#FDE68A' },
-              ]}
-            >
-              <AlertTriangle size={14} color={safety?.fg ?? '#92400E'} style={{ marginTop: 1 }} />
-              <View style={{ flex: 1, minWidth: 0 }}>
-                <Text style={[styles.heroAlertBody, { color: safety?.fg ?? '#92400E' }]}>
-                  {safety ? `${safety.label} · ` : ''}
-                  {opt.coincidenceSummary?.headline || ''}
-                </Text>
-              </View>
+            <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6, marginTop: 2 }}>
+              <AlertTriangle size={13} color={safety?.fg ?? LIQUID_COLORS.warn} />
+              <Text style={[styles.heroAlertBody, { flex: 1, color: safety?.fg ?? LIQUID_COLORS.warn }]}>
+                {safety ? `${safety.label} · ` : ''}
+                {opt.coincidenceSummary?.headline || ''}
+              </Text>
             </View>
           )}
 
@@ -1572,6 +1576,46 @@ export const TripPlannerSheet = React.memo(function TripPlannerSheet({
                   </Text>
                 </View>
 
+                <View style={styles.webGroupCard}>
+                  <Text style={styles.recentHeaderLabel}>TRATTE RAPIDE</Text>
+                  {[
+                    {
+                      label: 'Torino Porta Nuova → Milano Centrale',
+                      from: { name: 'Torino Porta Nuova', lat: 45.0623, lon: 7.6783 },
+                      to: { name: 'Milano Centrale', lat: 45.4859, lon: 9.2043 },
+                    },
+                    {
+                      label: 'Torino Lingotto → Piazza Castello',
+                      from: { name: 'Torino Lingotto', lat: 45.0309, lon: 7.6644 },
+                      to: { name: 'Piazza Castello, Torino', lat: 45.0713, lon: 7.6856 },
+                    },
+                    {
+                      label: 'Milano Centrale → Roma Termini',
+                      from: { name: 'Milano Centrale', lat: 45.4859, lon: 9.2043 },
+                      to: { name: 'Roma Termini', lat: 41.9009, lon: 12.502 },
+                    },
+                  ].map((qr, idx, arr) => (
+                    <Pressable
+                      key={qr.label}
+                      style={({ pressed }) => [
+                        styles.recentRowItem,
+                        idx < arr.length - 1 && styles.webGroupRowBorder,
+                        pressed && { opacity: 0.72 },
+                      ]}
+                      onPress={() => {
+                        onChangeFrom(qr.from);
+                        onChangeTo(qr.to);
+                      }}
+                    >
+                      <Route size={14} color={LIQUID_COLORS.success} />
+                      <Text numberOfLines={1} style={styles.recentRowText}>
+                        {qr.label}
+                      </Text>
+                      <ChevronRight size={14} color={LIQUID_COLORS.inkSubtle} />
+                    </Pressable>
+                  ))}
+                </View>
+
                 {(homePlace || workPlace) && (
                   <View style={styles.timingRow}>
                     {homePlace && (
@@ -1778,10 +1822,7 @@ export const TripPlannerSheet = React.memo(function TripPlannerSheet({
                           <Text style={styles.optionConsigliato}>Consigliato</Text>
                         )}
                         {isScheduled && opt.hasLiveData && (
-                          <View style={styles.liveInlineWrap}>
-                            <View style={styles.liveDotTiny} />
-                            <Text style={styles.liveInlineText}>Live</Text>
-                          </View>
+                          <Text style={styles.liveInlineText}>Live</Text>
                         )}
                       </View>
                       <Text style={styles.appleDuration}>
@@ -1825,16 +1866,9 @@ export const TripPlannerSheet = React.memo(function TripPlannerSheet({
                     </View>
 
                     {safety && opt.safetyLevel && opt.safetyLevel !== 'assured' && (
-                      <View
-                        style={[
-                          styles.safetyPill,
-                          { alignSelf: 'flex-start', backgroundColor: safety.bg, borderColor: safety.border },
-                        ]}
-                      >
-                        <Text style={[styles.safetyPillText, { color: safety.fg }]}>
-                          {safety.label}
-                        </Text>
-                      </View>
+                      <Text style={{ fontSize: 12, fontWeight: '600', color: safety.fg }}>
+                        {safety.label}
+                      </Text>
                     )}
                   </Pressable>
                 </View>
@@ -1859,13 +1893,9 @@ export const TripPlannerSheet = React.memo(function TripPlannerSheet({
 
   if (fullPage) {
     return (
-      <LiquidGlassSurface
-        variant="fullPage"
-        style={[styles.fullPageContainer, { paddingTop: Math.max(12, topInset + 8) }]}
-      >
-        <View style={styles.fullPageHeader}>{headerNode}</View>
+      <ApplePageWrapper topInset={topInset} bottomInset={bottomInset} header={headerNode}>
         {plannerBody}
-      </LiquidGlassSurface>
+      </ApplePageWrapper>
     );
   }
 
@@ -2190,10 +2220,7 @@ export const LineTimetableSheet = React.memo(function LineTimetableSheet({
         </View>
         <View style={styles.rowGap5}>
           {l.liveCount > 0 && (
-            <View style={styles.liveInlineWrap}>
-              <View style={styles.liveDotTiny} />
-              <Text style={styles.liveInlineText}>{l.liveCount} live</Text>
-            </View>
+            <Text style={styles.liveInlineText}>{l.liveCount} live</Text>
           )}
           <ChevronRight size={15} color={LIQUID_COLORS.inkSubtle} />
         </View>
@@ -2827,13 +2854,9 @@ export const LineTimetableSheet = React.memo(function LineTimetableSheet({
 
   if (fullPage) {
     return (
-      <LiquidGlassSurface
-        variant="fullPage"
-        style={[styles.fullPageContainer, { paddingTop: Math.max(12, topInset + 8) }]}
-      >
-        <View style={styles.fullPageHeader}>{headerNode}</View>
+      <ApplePageWrapper topInset={topInset} bottomInset={bottomInset} header={headerNode}>
         {timetableBody}
-      </LiquidGlassSurface>
+      </ApplePageWrapper>
     );
   }
 
@@ -3185,8 +3208,16 @@ export const NearbyHubSheet = React.memo(function NearbyHubSheet({
                                 </Text>
                               </View>
                               <View style={styles.webArrivalRight}>
-                                {isLive && <View style={styles.liveDotTiny} />}
-                                {eta ? <Text style={styles.webArrivalEta}>{eta}</Text> : null}
+                                {eta ? (
+                                  <Text
+                                    style={[
+                                      styles.webArrivalEta,
+                                      isLive && { color: LIQUID_COLORS.success },
+                                    ]}
+                                  >
+                                    {eta}
+                                  </Text>
+                                ) : null}
                               </View>
                             </Pressable>
                           );
@@ -3420,13 +3451,9 @@ export const NearbyHubSheet = React.memo(function NearbyHubSheet({
 
   if (fullPage) {
     return (
-      <LiquidGlassSurface
-        variant="fullPage"
-        style={[styles.fullPageContainer, { paddingTop: Math.max(12, topInset + 8) }]}
-      >
-        <View style={styles.fullPageHeader}>{headerNode}</View>
+      <ApplePageWrapper topInset={topInset} bottomInset={bottomInset} header={headerNode}>
         {nearbyBody}
-      </LiquidGlassSurface>
+      </ApplePageWrapper>
     );
   }
 
@@ -3461,6 +3488,7 @@ export const PoiDetailSheet = React.memo(function PoiDetailSheet({
   onSelectVehicleById: (vehicleId: string) => void;
   onClose: () => void;
 }) {
+  const { palette } = usePlatformTheme();
   const [airportBoard, setAirportBoard] = useState<AirportBoardResponse | null>(null);
   const [env, setEnv] = useState<EnvironmentPointSummary | null>(null);
   const [loading, setLoading] = useState(false);
@@ -3511,26 +3539,26 @@ export const PoiDetailSheet = React.memo(function PoiDetailSheet({
     <View style={styles.sheetHead}>
       <View style={styles.sheetTopRow}>
         <View style={styles.sheetTitleWrap}>
-          <View style={[styles.badgeIcon, { backgroundColor: LIQUID_COLORS.well }]}>
+          <View style={[styles.badgeIcon, { backgroundColor: palette.well }]}>
             {poi.kind === 'airport' ? (
-              <Plane size={15} color={LIQUID_COLORS.inkPrimary} />
+              <Plane size={15} color={palette.text} />
             ) : poi.kind === 'parking' ? (
-              <ParkingSquare size={15} color={LIQUID_COLORS.accent} />
+              <ParkingSquare size={15} color={palette.accent} />
             ) : poi.kind === 'fuel' ? (
-              <Fuel size={15} color={LIQUID_COLORS.inkPrimary} />
+              <Fuel size={15} color={palette.text} />
             ) : poi.kind === 'micromobility' ? (
-              <Zap size={15} color={LIQUID_COLORS.successBright} />
+              <Zap size={15} color={palette.success} />
             ) : poi.kind === 'webcam' ? (
-              <Camera size={15} color={LIQUID_COLORS.accent} />
+              <Camera size={15} color={palette.accent} />
             ) : (
-              <Sparkles size={15} color={LIQUID_COLORS.accent} />
+              <Sparkles size={15} color={palette.accent} />
             )}
           </View>
           <View style={{ flex: 1, minWidth: 0 }}>
-            <Text numberOfLines={1} style={styles.sheetTitle}>
+            <Text numberOfLines={1} style={[styles.sheetTitle, { color: palette.text }]}>
               {title}
             </Text>
-            <Text numberOfLines={1} style={styles.subtitleSmall}>
+            <Text numberOfLines={1} style={[styles.subtitleSmall, { color: palette.textMuted }]}>
               {poi.kind === 'airport'
                 ? `${poi.item.iata}/${poi.item.icao} · ${poi.item.city}`
                 : poi.kind === 'parking'
@@ -3548,12 +3576,18 @@ export const PoiDetailSheet = React.memo(function PoiDetailSheet({
           </View>
         </View>
         <View style={styles.rowGap5}>
-          <Pressable onPress={() => onNavigateHere(navPoint)} style={styles.goBtn}>
-            <Route size={13} color="#FFFFFF" />
-            <Text style={styles.goBtnText}>Vai</Text>
+          <Pressable
+            onPress={() => onNavigateHere(navPoint)}
+            style={[styles.goBtn, { backgroundColor: palette.accent }]}
+          >
+            <Route size={13} color={palette.accentFg} />
+            <Text style={[styles.goBtnText, { color: palette.accentFg }]}>Vai</Text>
           </Pressable>
-          <Pressable onPress={onClose} style={styles.iconBtn}>
-            <X size={15} color="#475569" />
+          <Pressable
+            onPress={onClose}
+            style={[styles.iconBtn, { backgroundColor: palette.well }]}
+          >
+            <X size={15} color={palette.textMuted} />
           </Pressable>
         </View>
       </View>
@@ -3599,13 +3633,26 @@ export const PoiDetailSheet = React.memo(function PoiDetailSheet({
 
         {poi.kind === 'fuel' && (
           <View style={{ gap: 6 }}>
-            <Text style={styles.sectionTitle}>Prezzi carburante</Text>
+            <Text style={[styles.sectionTitle, { color: palette.textMuted }]}>
+              Prezzi carburante
+            </Text>
             {poi.item.prices.map((pr, i) => (
-              <View key={i} style={styles.priceRow}>
-                <Text style={styles.suggestTitle}>
+              <View
+                key={i}
+                style={[
+                  styles.priceRow,
+                  {
+                    backgroundColor: palette.surfaceAlt,
+                    borderBottomColor: palette.sep,
+                  },
+                ]}
+              >
+                <Text style={[styles.suggestTitle, { color: palette.text }]}>
                   {pr.fuel} {pr.isSelf ? '(Self)' : '(Servito)'}
                 </Text>
-                <Text style={styles.priceValue}>€{pr.price.toFixed(3)}</Text>
+                <Text style={[styles.priceValue, { color: palette.success }]}>
+                  €{pr.price.toFixed(3)}
+                </Text>
               </View>
             ))}
           </View>
@@ -4096,8 +4143,30 @@ const styles = StyleSheet.create({
     fontFamily: LIQUID_FONT,
     fontSize: 20,
     fontWeight: '700',
-    color: LIQUID_COLORS.inkPrimary,
+    color: '#111827',
     letterSpacing: -0.4,
+  },
+  itinEditorialTitle: {
+    fontFamily: LIQUID_FONT,
+    fontSize: 26,
+    fontWeight: '800',
+    color: '#111827',
+    letterSpacing: -0.8,
+  },
+  itinEditorialAccent: {
+    color: '#1959EE',
+  },
+  itinFieldStack: {
+    flex: 1,
+    minWidth: 0,
+    gap: 1,
+  },
+  itinFieldLabel: {
+    fontFamily: LIQUID_FONT,
+    fontSize: 10,
+    fontWeight: '700',
+    letterSpacing: 0.6,
+    color: '#8A909E',
   },
   appleLargeTitle: {
     fontSize: 24,
@@ -4127,11 +4196,16 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     backgroundColor: '#FFFFFF',
     borderRadius: 18,
-    borderWidth: 1,
-    borderColor: '#CBD5E1',
-    paddingLeft: 13,
+    borderWidth: StyleSheet.hairlineWidth,
+    borderColor: 'rgba(15, 23, 42, 0.08)',
+    paddingLeft: 14,
     paddingRight: 8,
-    paddingVertical: 2,
+    paddingVertical: 4,
+    shadowColor: '#0F172A',
+    shadowOpacity: 0.04,
+    shadowRadius: 10,
+    shadowOffset: { width: 0, height: 3 },
+    elevation: 1,
   },
   appleRouteCol: {
     flex: 1,
@@ -4170,18 +4244,18 @@ const styles = StyleSheet.create({
     marginLeft: 18,
   },
   dotOrigin: {
-    width: 9,
-    height: 9,
+    width: 10,
+    height: 10,
     borderRadius: 999,
-    borderWidth: 2,
-    borderColor: '#16A34A',
+    borderWidth: 2.5,
+    borderColor: '#1959EE',
     backgroundColor: '#FFFFFF',
   },
   dotDest: {
-    width: 9,
-    height: 9,
+    width: 10,
+    height: 10,
     borderRadius: 999,
-    backgroundColor: '#DC2626',
+    backgroundColor: '#E05A47',
   },
   appleRouteText: {
     flex: 1,
@@ -4205,10 +4279,13 @@ const styles = StyleSheet.create({
     height: 38,
     borderRadius: 999,
     backgroundColor: '#FFFFFF',
-    borderWidth: 1,
-    borderColor: '#CBD5E1',
     alignItems: 'center',
     justifyContent: 'center',
+    shadowColor: '#000000',
+    shadowOpacity: 0.05,
+    shadowRadius: 6,
+    shadowOffset: { width: 0, height: 2 },
+    elevation: 1,
   },
   timingPillRow: {
     flexDirection: 'row',
@@ -4223,8 +4300,6 @@ const styles = StyleSheet.create({
     paddingVertical: 7,
     borderRadius: 999,
     backgroundColor: '#FFFFFF',
-    borderWidth: 1,
-    borderColor: '#CBD5E1',
   },
   timingPillText: {
     fontSize: 13.5,
@@ -4233,12 +4308,12 @@ const styles = StyleSheet.create({
   },
   emptyHintCard: {
     backgroundColor: '#FFFFFF',
-    borderRadius: 20,
-    borderWidth: 1,
-    borderColor: '#CBD5E1',
+    borderRadius: 16,
     paddingHorizontal: 18,
     paddingVertical: 20,
     alignItems: 'center',
+    borderWidth: 1,
+    borderColor: '#E5E7EB',
   },
   emptyHintText: {
     fontSize: 13.5,
@@ -4272,11 +4347,11 @@ const styles = StyleSheet.create({
   },
   wizardCard: {
     backgroundColor: '#FFFFFF',
-    borderRadius: 22,
-    borderWidth: 1,
-    borderColor: '#CBD5E1',
+    borderRadius: 18,
     padding: 16,
     gap: 4,
+    borderWidth: 1,
+    borderColor: '#E5E7EB',
   },
   wizardStepBadge: {
     fontSize: 12,
@@ -4315,11 +4390,11 @@ const styles = StyleSheet.create({
   },
   wtCard: {
     backgroundColor: '#FFFFFF',
-    borderRadius: 22,
-    borderWidth: 1,
-    borderColor: '#CBD5E1',
+    borderRadius: 18,
     paddingHorizontal: 14,
     paddingVertical: 16,
+    borderWidth: 1,
+    borderColor: '#E5E7EB',
   },
   wtRow: {
     flexDirection: 'row',
@@ -4624,25 +4699,26 @@ const styles = StyleSheet.create({
   appleOptionRow: {
     position: 'relative',
     backgroundColor: '#FFFFFF',
-    borderRadius: 22,
+    borderRadius: 18,
     padding: 16,
-    borderWidth: 1,
-    borderColor: '#CBD5E1',
+    borderWidth: StyleSheet.hairlineWidth,
+    borderColor: 'rgba(15, 23, 42, 0.07)',
     shadowColor: '#0F172A',
     shadowOpacity: 0.04,
-    shadowRadius: 8,
+    shadowRadius: 10,
     shadowOffset: { width: 0, height: 2 },
-    elevation: 2,
+    elevation: 1,
     gap: 9,
   },
   appleOptionRowActive: {
-    borderColor: LIQUID_COLORS.accent,
-    backgroundColor: '#FFFFFF',
-    shadowColor: LIQUID_COLORS.accent,
-    shadowOpacity: 0.10,
+    borderColor: '#1959EE',
+    borderWidth: 1.5,
+    backgroundColor: '#F8FBFF',
+    shadowColor: '#1959EE',
+    shadowOpacity: 0.08,
     shadowRadius: 12,
     shadowOffset: { width: 0, height: 4 },
-    elevation: 3,
+    elevation: 2,
   },
   appleOptionTop: {
     flexDirection: 'row',
@@ -5202,13 +5278,10 @@ const styles = StyleSheet.create({
     paddingHorizontal: 11,
     paddingVertical: 6,
     borderRadius: 999,
-    backgroundColor: '#FFFFFF',
-    borderWidth: 1,
-    borderColor: '#CBD5E1',
+    backgroundColor: LIQUID_COLORS.well,
   },
   compactDayChipActive: {
-    backgroundColor: '#14161A',
-    borderColor: '#14161A',
+    backgroundColor: '#1C1C1E',
   },
   compactDayText: {
     fontSize: 12.5,
@@ -5221,8 +5294,6 @@ const styles = StyleSheet.create({
   compactTimeBox: {
     borderRadius: 10,
     backgroundColor: '#FFFFFF',
-    borderWidth: 1,
-    borderColor: '#CBD5E1',
     paddingHorizontal: 10,
     paddingVertical: 5,
     minWidth: 74,
@@ -5238,10 +5309,10 @@ const styles = StyleSheet.create({
   wtCompactSummary: {
     backgroundColor: '#FFFFFF',
     borderRadius: 16,
-    borderWidth: 1,
-    borderColor: '#CBD5E1',
-    padding: 12,
+    padding: 14,
     gap: 8,
+    borderWidth: 1,
+    borderColor: '#E5E7EB',
   },
   wtSummaryRoute: {
     fontSize: 14.5,
@@ -5281,12 +5352,8 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     gap: 4,
     alignSelf: 'flex-start',
-    paddingHorizontal: 10,
-    paddingVertical: 5,
-    borderRadius: 999,
-    backgroundColor: '#F8FAFC',
-    borderWidth: 1,
-    borderColor: '#CBD5E1',
+    paddingHorizontal: 6,
+    paddingVertical: 4,
     marginTop: 2,
   },
   wtStopsToggleText: {
@@ -5298,7 +5365,7 @@ const styles = StyleSheet.create({
     marginTop: 4,
     paddingLeft: 8,
     borderLeftWidth: 2,
-    borderLeftColor: '#E2E8F0',
+    borderLeftColor: 'rgba(60, 60, 67, 0.14)',
     gap: 5,
   },
   wtSubStopRow: {
@@ -5325,19 +5392,15 @@ const styles = StyleSheet.create({
     color: LIQUID_COLORS.inkSecondary,
   },
   wtSubStopPlat: {
-    fontSize: 10.5,
-    fontWeight: '700',
+    fontSize: 11.5,
+    fontWeight: '500',
     color: LIQUID_COLORS.inkMuted,
-    backgroundColor: '#F1F5F9',
-    paddingHorizontal: 5,
-    paddingVertical: 1,
-    borderRadius: 4,
   },
   wtAfterSection: {
     marginTop: 4,
     paddingTop: 6,
     borderTopWidth: StyleSheet.hairlineWidth,
-    borderTopColor: '#E2E8F0',
+    borderTopColor: 'rgba(60, 60, 67, 0.10)',
     gap: 4,
   },
   wtAfterHeader: {
@@ -5348,9 +5411,9 @@ const styles = StyleSheet.create({
   fullPageHeader: {
     paddingHorizontal: 16,
     paddingBottom: 10,
-    borderBottomWidth: 1,
-    borderBottomColor: '#E2E8F0',
-    backgroundColor: '#FFFFFF',
+    borderBottomWidth: StyleSheet.hairlineWidth,
+    borderBottomColor: 'rgba(60, 60, 67, 0.10)',
+    backgroundColor: 'rgba(255, 255, 255, 0.86)',
   },
   mapActionChip: {
     flexDirection: 'row',
@@ -5418,7 +5481,7 @@ const styles = StyleSheet.create({
     width: 3,
     borderTopRightRadius: 4,
     borderBottomRightRadius: 4,
-    backgroundColor: LIQUID_COLORS.accent,
+    backgroundColor: '#1959EE',
   },
   optionKickerLeft: {
     flex: 1,
@@ -5430,12 +5493,12 @@ const styles = StyleSheet.create({
   optionKickerText: {
     fontSize: 12,
     fontWeight: '600',
-    color: LIQUID_COLORS.inkMuted,
+    color: '#64748B',
   },
   optionConsigliato: {
     fontSize: 12,
     fontWeight: '600',
-    color: LIQUID_COLORS.accent,
+    color: '#1959EE',
   },
   liveInlineWrap: {
     flexDirection: 'row',
@@ -5446,12 +5509,12 @@ const styles = StyleSheet.create({
     width: 6,
     height: 6,
     borderRadius: 999,
-    backgroundColor: '#15803D',
+    backgroundColor: '#2D7A56',
   },
   liveInlineText: {
     fontSize: 11.5,
     fontWeight: '600',
-    color: '#15803D',
+    color: '#2D7A56',
     fontVariant: ['tabular-nums'],
   },
   optionMiddleRow: {
@@ -5493,12 +5556,10 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     gap: 8,
-    backgroundColor: '#FFFFFF',
-    borderRadius: 16,
-    borderWidth: 1,
-    borderColor: '#CBD5E1',
+    backgroundColor: LIQUID_COLORS.well,
+    borderRadius: 12,
     paddingHorizontal: 13,
-    height: 44,
+    height: 42,
   },
   webWellSegItem: {
     flex: 1,
@@ -5531,10 +5592,10 @@ const styles = StyleSheet.create({
   },
   webGroupCard: {
     backgroundColor: '#FFFFFF',
-    borderRadius: 20,
-    borderWidth: 1,
-    borderColor: '#CBD5E1',
+    borderRadius: 16,
     overflow: 'hidden',
+    borderWidth: 1,
+    borderColor: '#E5E7EB',
   },
   webGroupRow: {
     flexDirection: 'row',
@@ -5629,10 +5690,10 @@ const styles = StyleSheet.create({
   },
   webStopGroupCard: {
     backgroundColor: '#FFFFFF',
-    borderRadius: 22,
-    borderWidth: 1,
-    borderColor: '#CBD5E1',
+    borderRadius: 18,
     overflow: 'hidden',
+    borderWidth: 1,
+    borderColor: '#E5E7EB',
   },
   webStopHeaderRow: {
     flexDirection: 'row',
@@ -5735,10 +5796,10 @@ const styles = StyleSheet.create({
   },
   webServiceCard: {
     backgroundColor: '#FFFFFF',
-    borderRadius: 22,
-    borderWidth: 1,
-    borderColor: '#CBD5E1',
+    borderRadius: 18,
     padding: 16,
+    borderWidth: 1,
+    borderColor: '#E5E7EB',
   },
   webServiceRow: {
     flexDirection: 'row',

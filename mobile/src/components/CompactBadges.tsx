@@ -8,6 +8,7 @@ import {
   resolveRoadmapColor,
   type VehicleType,
 } from '@livetracking/shared';
+import { LIQUID_COLORS } from '../theme/liquidGlass';
 
 interface LineBadgeProps {
   line: string;
@@ -104,30 +105,10 @@ export function CompactOperatorBadge({
 
   if (!logo && !operator) return null;
 
-  const bgHex = logo?.mainColor ?? '#F1F5F9';
-  const fgHex = logo
-    ? logo.mainColor.toUpperCase() === '#FFFFFF'
-      ? logo.ringColor || '#111827'
-      : logo.roadmapTextColor || '#FFFFFF'
-    : '#334155';
-
   return (
-    <View
-      style={[
-        styles.opBadge,
-        {
-          backgroundColor: bgHex,
-          borderColor: logo?.ringColor ?? '#CBD5E1',
-        },
-      ]}
-    >
-      <Text
-        numberOfLines={1}
-        style={[styles.opBadgeText, { color: fgHex }]}
-      >
-        {logo?.label ?? operator}
-      </Text>
-    </View>
+    <Text numberOfLines={1} style={styles.operatorLabel}>
+      {logo?.label ?? operator}
+    </Text>
   );
 }
 
@@ -148,19 +129,19 @@ export function CompactDelayBadge({
 
   if (!info) return null;
 
-  const palette =
+  const textColor =
     info.tone === 'late' || info.tone === 'cancelled'
-      ? { bg: '#FEE2E2', fg: '#B91C1C' }
+      ? LIQUID_COLORS.danger
       : info.tone === 'early'
-        ? { bg: '#E0F2FE', fg: '#0369A1' }
+        ? LIQUID_COLORS.accent
         : info.tone === 'ontime'
-          ? { bg: '#DCFCE7', fg: '#15803D' }
-          : { bg: '#F1F5F9', fg: '#475569' };
+          ? LIQUID_COLORS.success
+          : LIQUID_COLORS.inkMuted;
 
   return (
-    <View style={[styles.delayPill, { backgroundColor: palette.bg }]}>
-      <Text style={[styles.delayText, { color: palette.fg }]}>{info.label}</Text>
-    </View>
+    <Text numberOfLines={1} style={[styles.delayText, { color: textColor }]}>
+      {info.label}
+    </Text>
   );
 }
 
@@ -169,43 +150,35 @@ const styles = StyleSheet.create({
     minWidth: 32,
     paddingHorizontal: 8,
     paddingVertical: 4,
-    borderRadius: 8,
+    borderRadius: 7,
     alignItems: 'center',
     justifyContent: 'center',
   },
   lineBadgeCompact: {
-    minWidth: 24,
+    minWidth: 26,
     paddingHorizontal: 6,
-    paddingVertical: 2,
+    paddingVertical: 2.5,
     borderRadius: 6,
   },
   lineBadgeText: {
     fontSize: 13,
-    fontWeight: '800',
+    fontWeight: '700',
     letterSpacing: -0.2,
   },
   lineBadgeTextCompact: {
-    fontSize: 11,
-    fontWeight: '800',
+    fontSize: 11.5,
+    fontWeight: '700',
+    letterSpacing: -0.1,
   },
-  opBadge: {
-    paddingHorizontal: 6,
-    paddingVertical: 2,
-    borderRadius: 6,
-    borderWidth: 1,
+  operatorLabel: {
+    fontSize: 12,
+    fontWeight: '600',
+    color: LIQUID_COLORS.inkMuted,
     maxWidth: 120,
   },
-  opBadgeText: {
-    fontSize: 10,
-    fontWeight: '700',
-  },
-  delayPill: {
-    paddingHorizontal: 6,
-    paddingVertical: 2,
-    borderRadius: 999,
-  },
   delayText: {
-    fontSize: 10.5,
-    fontWeight: '700',
+    fontSize: 12,
+    fontWeight: '600',
+    fontVariant: ['tabular-nums'],
   },
 });

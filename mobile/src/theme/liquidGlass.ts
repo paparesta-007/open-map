@@ -2,62 +2,58 @@ import { Platform, StyleSheet } from 'react-native';
 
 /**
  * ============================================================================
- * GLOBAL MOBILE LIQUID GLASS STYLESHEET (iOS 26 + Android Backdrop-Aware)
+ * GLOBAL MOBILE LIQUID GLASS STYLESHEET (Apple iOS 26 / Maps Aesthetic)
  * ============================================================================
- * Nota: il solo StyleSheet non fa refraction/blur reale su Android.
- * Abbina questi stili a:
- *  - iOS 26+: UIGlassEffect / expo-glass-effect / @sbaiahmed1/react-native-blur
- *  - Android 12/13+: @sbaiahmed1/react-native-blur o shader AGSL (API 33+)
- *    e assicurati che dietro ci sia sfondo/gradiente/media (non bianco pieno).
+ * Real translucent blur is applied via `LiquidGlassBackdrop` (`expo-blur`).
+ * Surfaces avoid harsh opaque white boxes and heavy gray borders, using
+ * hairline specular rims, soft shadows, and iOS system grouped neutrals.
  */
 export const LIQUID_FONT = Platform.select({
-  ios: 'System',
+  ios: 'Roboto',
   android: 'sans-serif',
-  default: 'System',
+  default: 'sans-serif',
 });
 
 const IS_ANDROID = Platform.OS === 'android';
 
 export const LIQUID_GLASS_CONFIG = {
-  /** Intensita' consigliata per BlurView / shader (0 - 100) */
+  /** BlurView intensity (0 - 100) */
   blur: {
-    sheet: IS_ANDROID ? 28 : 45,
-    fullPage: IS_ANDROID ? 32 : 55,
-    floating: IS_ANDROID ? 24 : 38,
+    sheet: IS_ANDROID ? 28 : 48,
+    fullPage: IS_ANDROID ? 24 : 40,
+    floating: IS_ANDROID ? 28 : 52,
   },
-  /**
-   * Veli molto piu' leggeri rispetto a 0.84-0.97 per evitare l'effetto "muro bianco".
-   * Su Android teniamo un leggero tint in piu' solo dove serve leggibilita'.
-   */
+  /** Translucent veil tints over native blur */
   overlay: {
-    sheet: IS_ANDROID ? 'rgba(255, 255, 255, 0.84)' : 'rgba(255, 255, 255, 0.56)',
-    fullPage: IS_ANDROID ? 'rgba(255, 255, 255, 0.80)' : 'rgba(255, 255, 255, 0.52)',
-    floating: IS_ANDROID ? 'rgba(255, 255, 255, 0.86)' : 'rgba(255, 255, 255, 0.58)',
+    sheet: IS_ANDROID ? 'rgba(255, 255, 255, 0.88)' : 'rgba(255, 255, 255, 0.82)',
+    fullPage: IS_ANDROID ? 'rgba(255, 255, 255, 0.96)' : 'rgba(255, 255, 255, 0.94)',
+    floating: IS_ANDROID ? 'rgba(255, 255, 255, 0.82)' : 'rgba(255, 255, 255, 0.68)',
   },
-  /** Parametri ottici per shader / librerie che supportano refraction & rim */
+  /** Optical parameters */
   optics: {
     refraction: IS_ANDROID ? 0.22 : 0.35,
     thickness: IS_ANDROID ? 10 : 14,
     rimHighlight: true,
   },
-  /** Raggi standard */
+  /** Standard Apple corner radii */
   radius: {
-    sheet: 30,
-    modal: 30,
-    card: 20,
-    optionCard: 22,
-    well: 18,
-    activeSeg: 14,
+    sheet: 28,
+    modal: 28,
+    card: 16,
+    optionCard: 18,
+    well: 14,
+    activeSeg: 11,
     pill: 999,
   },
 } as const;
 
 export const LIQUID_COLORS = {
+  pageCanvas: '#FFFFFF',
   sheetBg: '#FFFFFF',
-  sheetHeaderBg: '#FFFFFF',
+  sheetHeaderBg: 'transparent',
   fullPageBg: '#FFFFFF',
-  fullPageHeaderBg: '#FFFFFF',
-  floatingBg: '#FFFFFF',
+  fullPageHeaderBg: 'rgba(255, 255, 255, 0.94)',
+  floatingBg: 'transparent',
 
   surface: '#FFFFFF',
   surfaceStrong: '#FFFFFF',
@@ -65,56 +61,52 @@ export const LIQUID_COLORS = {
   cardGlass: '#FFFFFF',
   cardActive: '#FFFFFF',
   activeSegBg: '#FFFFFF',
-  well: '#E8ECF2',
-  pill: '#FFFFFF',
-  pillActive: '#14161A',
+  well: 'rgba(118, 118, 128, 0.12)',
+  pill: 'rgba(118, 118, 128, 0.12)',
+  pillActive: '#1C1C1E',
 
-  borderLight: '#CBD5E1',
-  borderSubtle: '#E2E8F0',
-  borderGlass: '#CBD5E1',
-  borderRimBottom: '#CBD5E1',
+  borderLight: 'rgba(60, 60, 67, 0.10)',
+  borderSubtle: 'rgba(60, 60, 67, 0.08)',
+  borderGlass: 'rgba(255, 255, 255, 0.72)',
+  borderRimBottom: 'rgba(60, 60, 67, 0.12)',
 
-  inkPrimary: '#111318',
-  inkSecondary: '#262B34',
-  inkMuted: '#3E4552',
-  inkSubtle: '#525866',
+  inkPrimary: '#1C1C1E',
+  inkSecondary: '#3A3A3C',
+  inkMuted: '#6E6E73',
+  inkSubtle: '#8E8E93',
 
-  accent: '#0066CC',
-  brandBlue: '#1959EE',
-  accentSoft: 'rgba(0, 102, 204, 0.12)',
-  accentBorder: 'rgba(0, 102, 204, 0.36)',
+  accent: '#007AFF',
+  brandBlue: '#007AFF',
+  accentSoft: 'rgba(0, 122, 255, 0.12)',
+  accentBorder: 'rgba(0, 122, 255, 0.30)',
 
-  danger: '#B91C1C',
-  dangerBright: '#B91C1C',
-  dangerSoft: 'rgba(185, 28, 28, 0.12)',
-  success: '#15803D',
-  successBright: '#16A34A',
-  successSoft: 'rgba(21, 128, 61, 0.14)',
-  warn: '#B45309',
-  warnSoft: 'rgba(180, 83, 9, 0.14)',
+  danger: '#FF3B30',
+  dangerBright: '#FF3B30',
+  dangerSoft: 'rgba(255, 59, 48, 0.10)',
+  success: '#34C759',
+  successBright: '#34C759',
+  successSoft: 'rgba(52, 199, 89, 0.12)',
+  warn: '#FF9500',
+  warnSoft: 'rgba(255, 149, 0, 0.12)',
 };
 
 export const liquidStyles = StyleSheet.create({
   sheet: {
-    backgroundColor: '#FFFFFF',
+    backgroundColor: 'transparent',
     borderTopLeftRadius: LIQUID_GLASS_CONFIG.radius.sheet,
     borderTopRightRadius: LIQUID_GLASS_CONFIG.radius.sheet,
-    borderTopWidth: 1,
-    borderLeftWidth: 1,
-    borderRightWidth: 1,
-    borderTopColor: '#CBD5E1',
-    borderLeftColor: '#E2E8F0',
-    borderRightColor: '#E2E8F0',
-    shadowColor: '#090D16',
-    shadowOpacity: 0.16,
+    borderTopWidth: StyleSheet.hairlineWidth,
+    borderTopColor: 'rgba(255, 255, 255, 0.85)',
+    shadowColor: '#000000',
+    shadowOpacity: 0.14,
     shadowRadius: 24,
     shadowOffset: { width: 0, height: -8 },
-    elevation: IS_ANDROID ? 8 : 14,
+    elevation: IS_ANDROID ? 10 : 14,
   },
   sheetHeader: {
-    backgroundColor: LIQUID_COLORS.sheetHeaderBg,
+    backgroundColor: 'transparent',
     borderBottomWidth: StyleSheet.hairlineWidth,
-    borderBottomColor: LIQUID_COLORS.borderRimBottom,
+    borderBottomColor: 'rgba(60, 60, 67, 0.10)',
   },
   fullPage: {
     position: 'absolute',
@@ -123,66 +115,58 @@ export const liquidStyles = StyleSheet.create({
     right: 0,
     bottom: 0,
     zIndex: 35,
+    backgroundColor: LIQUID_COLORS.pageCanvas,
   },
   fullPageHeader: {
     paddingHorizontal: 16,
     paddingBottom: 10,
     borderBottomWidth: StyleSheet.hairlineWidth,
-    borderBottomColor: LIQUID_COLORS.borderRimBottom,
-    backgroundColor: LIQUID_COLORS.fullPageHeaderBg,
+    borderBottomColor: 'rgba(60, 60, 67, 0.10)',
+    backgroundColor: 'rgba(255, 255, 255, 0.86)',
   },
   floatingIsland: {
-    backgroundColor: '#FFFFFF',
+    backgroundColor: 'transparent',
     borderRadius: LIQUID_GLASS_CONFIG.radius.pill,
-    borderWidth: 1,
-    borderColor: '#CBD5E1',
-    shadowColor: '#070B14',
-    shadowOpacity: 0.14,
-    shadowRadius: 16,
+    borderWidth: StyleSheet.hairlineWidth,
+    borderColor: IS_ANDROID ? 'rgba(0, 0, 0, 0.08)' : 'rgba(255, 255, 255, 0.80)',
+    shadowColor: '#000000',
+    shadowOpacity: 0.12,
+    shadowRadius: 18,
     shadowOffset: { width: 0, height: 6 },
     elevation: 6,
   },
   glassPill: {
-    backgroundColor: '#FFFFFF',
+    backgroundColor: 'transparent',
     borderRadius: LIQUID_GLASS_CONFIG.radius.pill,
-    borderWidth: 1,
-    borderColor: '#CBD5E1',
-    shadowColor: '#090D16',
-    shadowOpacity: 0.10,
-    shadowRadius: 10,
-    shadowOffset: { width: 0, height: 3 },
-    elevation: IS_ANDROID ? 2 : 5,
+    borderWidth: StyleSheet.hairlineWidth,
+    borderColor: IS_ANDROID ? 'rgba(0, 0, 0, 0.08)' : 'rgba(255, 255, 255, 0.80)',
+    shadowColor: '#000000',
+    shadowOpacity: 0.12,
+    shadowRadius: 18,
+    shadowOffset: { width: 0, height: 6 },
+    elevation: IS_ANDROID ? 4 : 6,
   },
   glassWell: {
     backgroundColor: LIQUID_COLORS.well,
     borderRadius: LIQUID_GLASS_CONFIG.radius.well,
-    borderWidth: 1,
-    borderColor: '#CBD5E1',
-    padding: 4,
+    padding: 3,
     flexDirection: 'row',
     alignItems: 'center',
   },
   activeSeg: {
     backgroundColor: '#FFFFFF',
     borderRadius: LIQUID_GLASS_CONFIG.radius.activeSeg,
-    borderWidth: 1,
-    borderColor: '#CBD5E1',
-    shadowColor: '#090D16',
+    shadowColor: '#000000',
     shadowOpacity: 0.08,
-    shadowRadius: 6,
-    shadowOffset: { width: 0, height: 2 },
-    elevation: IS_ANDROID ? 0 : 3,
+    shadowRadius: 4,
+    shadowOffset: { width: 0, height: 1 },
+    elevation: IS_ANDROID ? 1 : 2,
   },
   glassCard: {
     backgroundColor: '#FFFFFF',
     borderRadius: LIQUID_GLASS_CONFIG.radius.card,
     borderWidth: 1,
-    borderColor: '#CBD5E1',
-    shadowColor: '#090D16',
-    shadowOpacity: 0.05,
-    shadowRadius: 10,
-    shadowOffset: { width: 0, height: 3 },
-    elevation: IS_ANDROID ? 0 : 2,
+    borderColor: '#E5E7EB',
   },
   glassCardActive: {
     backgroundColor: LIQUID_COLORS.cardActive,
@@ -193,31 +177,26 @@ export const liquidStyles = StyleSheet.create({
   glassGroupCard: {
     backgroundColor: LIQUID_COLORS.card,
     borderRadius: LIQUID_GLASS_CONFIG.radius.card,
-    borderWidth: StyleSheet.hairlineWidth,
-    borderColor: 'rgba(15, 23, 42, 0.08)',
+    borderWidth: 1,
+    borderColor: '#E5E7EB',
     overflow: 'hidden',
   },
   glassGroupRowBorder: {
     borderBottomWidth: StyleSheet.hairlineWidth,
-    borderBottomColor: LIQUID_COLORS.borderRimBottom,
+    borderBottomColor: 'rgba(60, 60, 67, 0.08)',
   },
   glassSearchBar: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: 8,
-    backgroundColor: LIQUID_COLORS.pill,
-    borderRadius: 16,
-    borderWidth: 1,
-    borderTopColor: 'rgba(255, 255, 255, 0.80)',
-    borderColor: LIQUID_COLORS.borderLight,
+    backgroundColor: LIQUID_COLORS.well,
+    borderRadius: 12,
     paddingHorizontal: 12,
     height: 40,
   },
   glassIconBtn: {
     backgroundColor: LIQUID_COLORS.well,
     borderRadius: LIQUID_GLASS_CONFIG.radius.pill,
-    borderWidth: 1,
-    borderColor: LIQUID_COLORS.borderSubtle,
   },
   title: {
     fontFamily: LIQUID_FONT,
@@ -228,10 +207,10 @@ export const liquidStyles = StyleSheet.create({
   },
   largeTitle: {
     fontFamily: LIQUID_FONT,
-    fontSize: 24,
+    fontSize: 28,
     fontWeight: '700',
     color: LIQUID_COLORS.inkPrimary,
-    letterSpacing: -0.5,
+    letterSpacing: -0.6,
   },
   sectionLabel: {
     fontFamily: LIQUID_FONT,

@@ -2,11 +2,11 @@ import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   ActivityIndicator,
   Animated,
+  Dimensions,
   Easing,
   Image,
   Linking,
   Modal,
-  Platform,
   Pressable,
   ScrollView,
   Share,
@@ -49,9 +49,10 @@ import {
 } from '@livetracking/shared';
 import { getBundledOperatorIcon } from '../assets/operatorIcons';
 import { LIQUID_COLORS, liquidStyles } from '../theme/liquidGlass';
+import { usePlatformTheme } from '../theme/PlatformThemeContext';
 import { CompactOperatorBadge } from './CompactBadges';
 import { DraggableBottomSheet } from './DraggableBottomSheet';
-import { LiquidGlassBackdrop } from './LiquidGlassSurface';
+import { ConfirmActionModal } from './ConfirmActionModal';
 
 interface VehicleDetailSheetProps {
   vehicle: VehicleRecord | null;
@@ -119,73 +120,71 @@ function StopLeftClock({
   isCancelled?: boolean;
   routeDelaySec?: number;
 }) {
+  const { palette } = usePlatformTheme();
   const { scheduledStr, actualStr, isDelayed, isEarly, showStruckScheduled } = computeStopTiming(
     stop,
     isCancelled,
     routeDelaySec,
   );
+  const schedArrStr = formatClockTime(stop.scheduledArrivalMs);
+  const realArrStr = formatClockTime(stop.realArrivalMs);
+  const schedDepStr = formatClockTime(stop.scheduledDepartureMs);
+  const realDepStr = formatClockTime(stop.realDepartureMs);
+  const hasDistinctArrDep = Boolean(
+    (schedArrStr || realArrStr) &&
+      (schedDepStr || realDepStr) &&
+      (schedArrStr !== schedDepStr || realArrStr !== realDepStr),
+  );
+  const timeColor =
+    mode === 'passed'
+      ? palette.textTertiary
+      : isDelayed
+        ? palette.danger
+        : isEarly
+          ? palette.isDark
+            ? palette.accentSoftFg
+            : palette.accent
+          : palette.text;
+
+  if (hasDistinctArrDep) {
+    const arrPrimary = realArrStr ?? schedArrStr;
+    const depPrimary = realDepStr ?? schedDepStr;
+    const arrChanged = Boolean(schedArrStr && realArrStr && schedArrStr !== realArrStr);
+    const depChanged = Boolean(schedDepStr && realDepStr && schedDepStr !== realDepStr);
+    return (
+      <View style={styles.leftClockCol}>
+        <Text style={[styles.leftClockSub, { color: timeColor }]}>
+          A {arrPrimary}
+        </Text>
+        {arrChanged && (
+          <Text style={[styles.leftClockStruck, { color: palette.textTertiary }]}>
+            {schedArrStr}
+          </Text>
+        )}
+        <Text style={[styles.leftClockPrimary, { color: timeColor }]}>
+          P {depPrimary}
+        </Text>
+        {depChanged && (
+          <Text style={[styles.leftClockStruck, { color: palette.textTertiary }]}>
+            {schedDepStr}
+          </Text>
+        )}
+      </View>
+    );
+  }
+
   const primaryTime = actualStr ?? scheduledStr ?? '--:--';
 
   return (
     <View style={styles.leftClockCol}>
-      <Text
-        style={[
-          styles.leftClockPrimary,
-          mode === 'passed'
-            ? styles.leftClockPassed
-            : isDelayed
-              ? styles.leftClockDelayed
-              : isEarly
-                ? styles.leftClockEarly
-                : styles.leftClockUpcoming,
-        ]}
-      >
+      <Text style={[styles.leftClockPrimary, { color: timeColor }]}>
         {primaryTime}
       </Text>
       {showStruckScheduled && (
-        <Text style={styles.leftClockStruck}>{scheduledStr}</Text>
+        <Text style={[styles.leftClockStruck, { color: palette.textTertiary }]}>
+          {scheduledStr}
+        </Text>
       )}
-    </View>
-  );
-}
-
-function StopDelayBadge({
-  stop,
-  isCancelled,
-  routeDelaySec,
-}: {
-  stop: RouteStopInfo;
-  isCancelled?: boolean;
-  routeDelaySec?: number;
-}) {
-  const { delayMin, isDelayed, isEarly } = computeStopTiming(
-    stop,
-    isCancelled,
-    routeDelaySec,
-  );
-  if (!isDelayed && !isEarly) return null;
-  if (isCancelled) {
-    return (
-      <View style={[styles.delayPill, styles.delayPillLate]}>
-        <Text style={[styles.delayPillText, styles.delayPillTextLate]}>Sopp.</Text>
-      </View>
-    );
-  }
-  return (
-    <View
-      style={[
-        styles.delayPill,
-        isDelayed ? styles.delayPillLate : styles.delayPillEarly,
-      ]}
-    >
-      <Text
-        style={[
-          styles.delayPillText,
-          isDelayed ? styles.delayPillTextLate : styles.delayPillTextEarly,
-        ]}
-      >
-        {delayMin > 0 ? `+${delayMin}'` : `${delayMin}'`}
-      </Text>
     </View>
   );
 }
@@ -209,8 +208,32 @@ export const VehicleDetailSheet = React.memo(function VehicleDetailSheet({
   onOpenTimetable,
   onClose,
 }: VehicleDetailSheetProps) {
+  const { isAndroid, palette } = usePlatformTheme();
   const [showAllPrevious, setShowAllPrevious] = useState(false);
   const [infoPopoverOpen, setInfoPopoverOpen] = useState(false);
+  const [pendingExternalUrl, setPendingExternalUrl] = useState<string | null>(null);
+  const infoSlideX = useRef(new Animated.Value(Dimensions.get('window').width)).current;
+  useEffect(() => {
+    const screenW = Dimensions.get('window').width;
+    if (infoPopoverOpen) {
+      infoSlideX.setValue(screenW);
+      Animated.timing(infoSlideX, {
+        toValue: 0,
+        duration: 240,
+        easing: Easing.out(Easing.cubic),
+        useNativeDriver: true,
+      }).start();
+    }
+  }, [infoPopoverOpen, infoSlideX]);
+  const closeInfoPage = () => {
+    const screenW = Dimensions.get('window').width;
+    Animated.timing(infoSlideX, {
+      toValue: screenW,
+      duration: 200,
+      easing: Easing.in(Easing.cubic),
+      useNativeDriver: true,
+    }).start(() => setInfoPopoverOpen(false));
+  };
   const [trailingCollapsed, setTrailingCollapsed] = useState(false);
   const [actionsExpanded, setActionsExpanded] = useState(false);
   const [nowMs, setNowMs] = useState(() => Date.now());
@@ -397,27 +420,49 @@ export const VehicleDetailSheet = React.memo(function VehicleDetailSheet({
     vehicle.callsign ||
     'Corsa live';
 
+  // GTT often sends top-level tripUpdate.delay = 0 even when upcoming stopTimeUpdates
+  // are -2/-3 min early or late. Prefer the next upcoming stop's real deviation when top-level is 0/missing.
+  const nextStopDerivedDelaySec = useMemo(() => {
+    const first = upcomingPreview[0];
+    if (!first) return undefined;
+    if (typeof first.delaySec === 'number' && Number.isFinite(first.delaySec)) {
+      return first.delaySec;
+    }
+    if (first.realTimeMs != null && first.scheduledTimeMs != null) {
+      return Math.round((first.realTimeMs - first.scheduledTimeMs) / 1000);
+    }
+    return undefined;
+  }, [upcomingPreview]);
+
+  const effectiveDelaySec =
+    typeof route?.delaySec === 'number' && Math.abs(route.delaySec) >= 60
+      ? route.delaySec
+      : typeof nextStopDerivedDelaySec === 'number' && Math.abs(nextStopDerivedDelaySec) >= 60
+        ? nextStopDerivedDelaySec
+        : route?.delaySec;
+
   const hasRealTime = isSurfaceTransit
     ? (!vehicle.meta?.isScheduled && vehicle.meta?.tripStatus !== 'scheduled') ||
-      typeof route?.delaySec === 'number' ||
+      typeof effectiveDelaySec === 'number' ||
       Boolean(route?.isCancelled)
     : true;
 
   const delayStatus = isSurfaceTransit
-    ? formatDelayStatus(route?.delaySec, route?.isCancelled, {
+    ? formatDelayStatus(effectiveDelaySec, route?.isCancelled, {
         isScheduled: !hasRealTime,
+        hasLivePosition: hasRealTime,
       })
     : null;
 
   const delayColor = !delayStatus
-    ? LIQUID_COLORS.inkMuted
+    ? palette.textMuted
     : delayStatus.tone === 'cancelled' || delayStatus.tone === 'late'
-      ? LIQUID_COLORS.dangerBright
+      ? palette.danger
       : delayStatus.tone === 'early'
         ? '#0284C7'
-        : delayStatus.tone === 'scheduled'
-          ? LIQUID_COLORS.inkMuted
-          : LIQUID_COLORS.success;
+        : delayStatus.tone === 'scheduled' || delayStatus.tone === 'unknown'
+          ? palette.textMuted
+          : palette.success;
 
   const hiddenPreviousCount = previousStops.length > 1 ? previousStops.length - 1 : 0;
   const visiblePreviousStops =
@@ -481,12 +526,33 @@ export const VehicleDetailSheet = React.memo(function VehicleDetailSheet({
     onFitRoute || (route && (route.shape.length >= 2 || route.allStops.length >= 2)),
   );
 
+  const isDelayedStatus = Boolean(
+    delayStatus && /ritard|\+/i.test(delayStatus.label),
+  );
+  const logoBoxBg = palette.isDark ? '#FFFFFF' : isAndroid ? '#EFF1EC' : '#FFFFFF';
+  const closeCircleBg = palette.well;
+  const inkMain = palette.text;
+  const inkMuted = palette.textMuted;
+  const amberPillBg = palette.isDark ? 'rgba(245, 158, 11, 0.22)' : isAndroid ? '#F8E7B9' : '#FEF3D6';
+  const amberPillFg = palette.isDark ? '#FCD34D' : isAndroid ? '#7C5308' : '#9A6B16';
+  const platConfBg = palette.accentSoft;
+  const platConfFg = palette.accentSoftFg;
+  const platPlanBg = palette.well;
+  const platPlanFg = palette.textMuted;
+  const footerPrimaryBg = palette.accentSoft;
+  const footerPrimaryFg = palette.accentSoftFg;
+  const footerCircleBg = palette.isDark ? palette.surfaceAlt : palette.surface;
+  const footerCircleFg = palette.isDark ? palette.text : isAndroid ? '#1B241E' : '#007AFF';
+
   const headerNode = (
     <View style={styles.headerContainer}>
       {onBackToStop && (
-        <Pressable onPress={onBackToStop} style={styles.backPill}>
-          <ChevronLeft size={14} color={LIQUID_COLORS.inkPrimary} />
-          <Text numberOfLines={1} style={styles.backPillText}>
+        <Pressable
+          onPress={onBackToStop}
+          style={[styles.backPill, { backgroundColor: closeCircleBg }]}
+        >
+          <ChevronLeft size={14} color={inkMain} />
+          <Text numberOfLines={1} style={[styles.backPillText, { color: inkMain }]}>
             Torna a {sourceStopName || 'fermata'}
           </Text>
         </Pressable>
@@ -495,7 +561,16 @@ export const VehicleDetailSheet = React.memo(function VehicleDetailSheet({
       <View style={styles.headerTopRow}>
         <View style={styles.headerIdentity}>
           {bundledOpIcon ? (
-            <View style={styles.logoCard}>
+            <View
+              style={[
+                styles.logoCard,
+                {
+                  backgroundColor: logoBoxBg,
+                  borderWidth: isAndroid ? 0 : StyleSheet.hairlineWidth,
+                  borderColor: 'rgba(0,0,0,0.08)',
+                },
+              ]}
+            >
               <Image
                 source={bundledOpIcon}
                 style={styles.headerLogo}
@@ -503,7 +578,7 @@ export const VehicleDetailSheet = React.memo(function VehicleDetailSheet({
               />
             </View>
           ) : remotePhotoUrl ? (
-            <View style={styles.logoCard}>
+            <View style={[styles.logoCard, { backgroundColor: logoBoxBg }]}>
               <Image
                 source={{ uri: remotePhotoUrl }}
                 style={styles.headerLogo}
@@ -526,38 +601,48 @@ export const VehicleDetailSheet = React.memo(function VehicleDetailSheet({
 
           <View style={styles.headerTextWrap}>
             <View style={styles.titleLineRow}>
-              <Text numberOfLines={1} style={styles.headerTitle}>
+              <Text numberOfLines={1} style={[styles.headerTitle, { color: inkMain }]}>
                 {vehicle.callsign}
               </Text>
-              <View
-                style={[
-                  styles.liveDot,
-                  {
-                    backgroundColor: hasRealTime
-                      ? LIQUID_COLORS.successBright
-                      : LIQUID_COLORS.inkSubtle,
-                  },
-                ]}
-              />
+              {isDelayedStatus && delayStatus ? (
+                <View style={styles.delayPillSoft}>
+                  <View style={styles.delayDotRed} />
+                  <Text numberOfLines={1} style={styles.delayPillSoftText}>
+                    {delayStatus.label}
+                  </Text>
+                </View>
+              ) : null}
             </View>
-            {(railServiceLabel || delayStatus || isCompletedTrip) && (
+            {(railServiceLabel || (!isDelayedStatus && delayStatus) || isCompletedTrip) && (
               <View style={styles.subtitleRow}>
                 {railServiceLabel && (
-                  <Text style={styles.headerMeta}>{railServiceLabel}</Text>
+                  <Text style={[styles.headerMeta, { color: inkMuted }]}>{railServiceLabel}</Text>
                 )}
-                {railServiceLabel && (delayStatus || isCompletedTrip) && (
+                {railServiceLabel && ((!isDelayedStatus && delayStatus) || isCompletedTrip) && (
                   <Text style={styles.metaSep}>·</Text>
                 )}
                 {isCompletedTrip && (
-                  <Text style={styles.headerMeta}>Corsa conclusa</Text>
+                  <Text style={[styles.headerMeta, { color: inkMuted }]}>Corsa conclusa</Text>
                 )}
-                {isCompletedTrip && delayStatus && (
+                {isCompletedTrip && !isDelayedStatus && delayStatus && (
                   <Text style={styles.metaSep}>·</Text>
                 )}
-                {delayStatus && (
-                  <Text numberOfLines={1} style={[styles.delayHeadline, { color: delayColor }]}>
-                    {delayStatus.label}
-                  </Text>
+                {!isDelayedStatus && delayStatus && (
+                  routeLoading && totalStopsCount === 0 ? (
+                    <View
+                      style={{
+                        width: 92,
+                        height: 14,
+                        borderRadius: 999,
+                        backgroundColor: palette.well,
+                        marginTop: 2,
+                      }}
+                    />
+                  ) : (
+                    <Text numberOfLines={1} style={[styles.delayHeadline, { color: delayColor }]}>
+                      {delayStatus.label}
+                    </Text>
+                  )
                 )}
               </View>
             )}
@@ -566,28 +651,38 @@ export const VehicleDetailSheet = React.memo(function VehicleDetailSheet({
 
         <Pressable
           onPress={onClose}
-          style={({ pressed }) => [styles.closeBtn, pressed && { opacity: 0.72 }]}
+          style={({ pressed }) => [
+            styles.closeBtn,
+            { backgroundColor: closeCircleBg },
+            pressed && { opacity: 0.72 },
+          ]}
           hitSlop={6}
           accessibilityRole="button"
           accessibilityLabel="Chiudi scheda mezzo"
         >
-          <X size={17} color={LIQUID_COLORS.inkSecondary} />
+          <X size={17} color={inkMain} />
         </Pressable>
       </View>
 
-      {/* Clean Direction + Quiet Timestamp + Non partito inline */}
+      {/* Clean Direction + Soft Amber Non partito pill or quiet timestamp */}
       <View style={styles.directionBlock}>
         <View style={styles.directionValueRow}>
-          <ArrowRight size={15} color={roadmapColor.hex} />
-          <Text numberOfLines={2} ellipsizeMode="tail" style={styles.directionValue}>
+          <ArrowRight size={15} color={inkMain} />
+          <Text
+            numberOfLines={2}
+            ellipsizeMode="tail"
+            style={[styles.directionValue, { color: inkMain }]}
+          >
             {headerTitle}
           </Text>
           {isNotDeparted ? (
-            <View style={styles.notDepartedPill}>
-              <Text style={styles.notDepartedText}>Non partito</Text>
+            <View style={[styles.statusChipAmber, { backgroundColor: amberPillBg }]}>
+              <Text style={[styles.statusChipAmberText, { color: amberPillFg }]}>
+                Non partito
+              </Text>
             </View>
           ) : (
-            <Text style={styles.updatedAgoText}>
+            <Text style={[styles.updatedAgoText, { color: inkMuted }]}>
               {formatUpdatedAgo(vehicle.updatedAt || nowMs, nowMs)}
             </Text>
           )}
@@ -598,18 +693,17 @@ export const VehicleDetailSheet = React.memo(function VehicleDetailSheet({
           (visibleOfficialNotice && !visibleAnomalyType)) && (
           <View style={styles.metaStatusRow}>
             {visibleAnomalyType && (
-              <View style={styles.anomalyInline}>
-                <View style={styles.anomalyDot} />
-                <Text style={styles.anomalyText}>{visibleAnomalyType}</Text>
-              </View>
+              <Text style={styles.anomalyText}>{visibleAnomalyType}</Text>
             )}
             {visibleAnomalyType && lastDetectedStopName && !isCompletedTrip && (
               <Text style={styles.metaSep}>·</Text>
             )}
             {lastDetectedStopName && !isCompletedTrip && (
-              <Text numberOfLines={1} style={styles.beaconText}>
+              <Text numberOfLines={1} style={[styles.beaconText, { color: inkMuted }]}>
                 Ultima boa:{' '}
-                <Text style={styles.beaconStrong}>{lastDetectedStopName}</Text>
+                <Text style={[styles.beaconStrong, { color: inkMain }]}>
+                  {lastDetectedStopName}
+                </Text>
                 {lastDetectedTimeMs ? ` (${formatClockTime(lastDetectedTimeMs)})` : ''}
               </Text>
             )}
@@ -628,14 +722,11 @@ export const VehicleDetailSheet = React.memo(function VehicleDetailSheet({
     inputRange: [0, 1],
     outputRange: [108, 44],
   });
-  const inquadraLabelOpacity = compactAnim.interpolate({
-    inputRange: [0, 0.45],
-    outputRange: [1, 0],
-    extrapolate: 'clamp',
-  });
+  const trailingCount = (canFitRoute ? 1 : 0) + (hasInfoBtn || canOpenTimetable ? 1 : 0) + 1;
+  const expandedTrailingW = trailingCount * 38 + Math.max(0, trailingCount - 1) * 4 + 8;
   const trailingWidth = trailingCompactAnim.interpolate({
     inputRange: [0, 1],
-    outputRange: [86, 44],
+    outputRange: [expandedTrailingW, 44],
   });
   const trailingExpandedOpacity = trailingCompactAnim.interpolate({
     inputRange: [0, 0.45],
@@ -649,199 +740,45 @@ export const VehicleDetailSheet = React.memo(function VehicleDetailSheet({
   });
   const trailingBadgeRight = trailingCompactAnim.interpolate({
     inputRange: [0, 1],
-    outputRange: [44, -2],
+    outputRange: [(trailingCount - 1) * 42 + 4, -2],
   });
 
   const floatingFooterNode = (
     <>
-      {/* Full-Height Scrollable Liquid Glass Infomobility & Smart Caring Modal */}
-      <Modal
-        visible={Boolean(infoPopoverOpen && (unifiedNotices.length > 0 || viaggiatrenoUrl))}
-        transparent
-        animationType="fade"
-        onRequestClose={() => setInfoPopoverOpen(false)}
-      >
-        <View style={styles.infoModalBackdrop}>
-          <Pressable
-            style={StyleSheet.absoluteFill}
-            onPress={() => setInfoPopoverOpen(false)}
-          />
-          <View style={styles.infoModalCard}>
-            <View style={styles.popoverHeader}>
-              <View style={styles.popoverTitleRow}>
-                <Bell size={16} color={LIQUID_COLORS.danger} />
-                <Text style={styles.popoverTitle}>Avvisi e infomobilità</Text>
-                {unifiedNotices.length > 0 && (
-                  <View style={styles.popoverCountPill}>
-                    <Text style={styles.popoverCountText}>{unifiedNotices.length}</Text>
-                  </View>
-                )}
-              </View>
-              <Pressable
-                onPress={() => setInfoPopoverOpen(false)}
-                style={({ pressed }) => [styles.popoverCloseBtn, pressed && { opacity: 0.72 }]}
-                hitSlop={8}
-                accessibilityRole="button"
-                accessibilityLabel="Chiudi avvisi"
-              >
-                <X size={16} color={LIQUID_COLORS.inkMuted} />
-              </Pressable>
-            </View>
-
-            <ScrollView
-              style={styles.infoModalScroll}
-              contentContainerStyle={styles.infoModalContent}
-              showsVerticalScrollIndicator
-            >
-              {highPriorityNotices.length > 0 && (
-                <View style={styles.noticeGroup}>
-                  <Text style={styles.noticeGroupTitle}>Avvisi prioritari</Text>
-                  {highPriorityNotices.map((n, idx) => (
-                    <View
-                      key={`hi-${n.source}-${n.timestampMs ?? idx}-${idx}`}
-                      style={[styles.noticeCard, styles.noticeCardHigh]}
-                    >
-                      <View style={styles.noticeMetaRow}>
-                        <Text style={[styles.noticeSource, { color: LIQUID_COLORS.danger }]}>
-                          {n.source}
-                        </Text>
-                        {n.timestampMs ? (
-                          <Text style={styles.noticeTime}>{formatClockTime(n.timestampMs)}</Text>
-                        ) : null}
-                      </View>
-                      {n.title && n.title !== n.text ? (
-                        <Text style={styles.noticeTitle}>{n.title}</Text>
-                      ) : null}
-                      <Text style={styles.noticeBody}>{n.text}</Text>
-                      {n.url ? (
-                        <Pressable
-                          onPress={() => void Linking.openURL(n.url!)}
-                          style={styles.noticeLinkRow}
-                        >
-                          <Text style={styles.noticeLinkText}>Apri dettagli</Text>
-                          <ExternalLink size={12} color={LIQUID_COLORS.accent} />
-                        </Pressable>
-                      ) : null}
-                    </View>
-                  ))}
-                </View>
-              )}
-
-              {normalNotices.length > 0 && (
-                <View style={styles.noticeGroup}>
-                  <Text style={styles.noticeGroupTitle}>
-                    {highPriorityNotices.length > 0 ? 'Altri aggiornamenti' : 'Aggiornamenti'}
-                  </Text>
-                  {normalNotices.map((n, idx) => (
-                    <View
-                      key={`norm-${n.source}-${n.timestampMs ?? idx}-${idx}`}
-                      style={[styles.noticeCard, styles.noticeCardNormal]}
-                    >
-                      <View style={styles.noticeMetaRow}>
-                        <Text style={styles.noticeSource}>{n.source}</Text>
-                        {n.timestampMs ? (
-                          <Text style={styles.noticeTime}>{formatClockTime(n.timestampMs)}</Text>
-                        ) : null}
-                      </View>
-                      {n.title && n.title !== n.text ? (
-                        <Text style={styles.noticeTitle}>{n.title}</Text>
-                      ) : null}
-                      <Text style={styles.noticeBody}>{n.text}</Text>
-                      {n.url ? (
-                        <Pressable
-                          onPress={() => void Linking.openURL(n.url!)}
-                          style={styles.noticeLinkRow}
-                        >
-                          <Text style={styles.noticeLinkText}>Apri dettagli</Text>
-                          <ExternalLink size={12} color={LIQUID_COLORS.accent} />
-                        </Pressable>
-                      ) : null}
-                    </View>
-                  ))}
-                </View>
-              )}
-
-              {viaggiatrenoUrl && (
-                <Pressable
-                  onPress={() => void Linking.openURL(viaggiatrenoUrl)}
-                  style={({ pressed }) => [styles.vtFullBtn, pressed && { opacity: 0.78 }]}
-                >
-                  <Text style={styles.vtFullBtnText}>Apri scheda ufficiale su ViaggiaTreno</Text>
-                  <ExternalLink size={15} color={LIQUID_COLORS.danger} />
-                </Pressable>
-              )}
-            </ScrollView>
-          </View>
-        </View>
-      </Modal>
-
-      {/* Single-pill Floating Bottom Action Bar (280ms width morph, zero re-render during animation) */}
+      {/* Single Right-Aligned Icon Action Group (no "Inquadra" text; collapses on scroll) */}
       <View style={styles.floatingBar} pointerEvents="box-none">
-        {canFitRoute ? (
-          <Animated.View
-            style={[
-              styles.inquadraOuter,
-              { width: inquadraWidth },
-            ]}
-          >
-            <View style={styles.pillClip}>
-              {Platform.OS === 'ios' && (
-                <LiquidGlassBackdrop variant="floating" borderRadius={999} />
-              )}
-              <Pressable
-                onPress={() => {
-                  if (onFitRoute) onFitRoute();
-                  else onCenterVehicle?.(vehicle);
-                }}
-                style={({ pressed }) => [
-                  styles.inquadraInner,
-                  pressed && { opacity: 0.72 },
-                ]}
-                accessibilityLabel="Inquadra linea"
-              >
-                <Maximize2 size={16} color={LIQUID_COLORS.accent} />
-                <Animated.Text
-                  numberOfLines={1}
-                  style={[styles.inquadraText, { opacity: inquadraLabelOpacity }]}
-                >
-                  Inquadra
-                </Animated.Text>
-              </Pressable>
-            </View>
-          </Animated.View>
-        ) : (
-          <View />
-        )}
-
         <Animated.View
           style={[
             styles.trailingOuter,
-            { width: hasSecondTrailingBtn ? trailingWidth : 44 },
+            {
+              width: hasSecondTrailingBtn || canFitRoute ? trailingWidth : 44,
+              backgroundColor: footerCircleBg,
+              shadowOpacity: isAndroid ? 0.08 : 0.14,
+            },
           ]}
         >
           <View style={styles.pillClip}>
-            {Platform.OS === 'ios' && (
-              <LiquidGlassBackdrop variant="floating" borderRadius={999} />
-            )}
             <Animated.View
               pointerEvents={
-                hasSecondTrailingBtn && trailingCollapsed && !actionsExpanded ? 'none' : 'auto'
+                (hasSecondTrailingBtn || canFitRoute) && trailingCollapsed && !actionsExpanded
+                  ? 'none'
+                  : 'auto'
               }
               style={[
                 styles.trailingExpandedRow,
-                hasSecondTrailingBtn && { opacity: trailingExpandedOpacity },
+                (hasSecondTrailingBtn || canFitRoute) && { opacity: trailingExpandedOpacity },
               ]}
             >
               {hasInfoBtn ? (
                 unifiedNotices.length === 0 && viaggiatrenoUrl ? (
                   <Pressable
-                    onPress={() => void Linking.openURL(viaggiatrenoUrl)}
+                    onPress={() => setPendingExternalUrl(viaggiatrenoUrl)}
                     style={({ pressed }) => [styles.trailingBtn, pressed && { opacity: 0.72 }]}
                     accessibilityLabel="Apri info treno su ViaggiaTreno"
                   >
                     <Info
                       size={17}
-                      color={isProblem ? LIQUID_COLORS.danger : LIQUID_COLORS.success}
+                      color={isProblem ? LIQUID_COLORS.danger : footerCircleFg}
                     />
                   </Pressable>
                 ) : (
@@ -873,16 +810,29 @@ export const VehicleDetailSheet = React.memo(function VehicleDetailSheet({
                   style={({ pressed }) => [styles.trailingBtn, pressed && { opacity: 0.72 }]}
                   accessibilityLabel="Apri orari linea"
                 >
-                  <CalendarClock size={17} color={LIQUID_COLORS.accent} />
+                  <CalendarClock size={17} color={footerCircleFg} />
                 </Pressable>
               ) : null}
+
+              {canFitRoute && (
+                <Pressable
+                  onPress={() => {
+                    if (onFitRoute) onFitRoute();
+                    else onCenterVehicle?.(vehicle);
+                  }}
+                  style={({ pressed }) => [styles.trailingBtn, pressed && { opacity: 0.72 }]}
+                  accessibilityLabel="Inquadra linea"
+                >
+                  <Maximize2 size={17} color={footerCircleFg} />
+                </Pressable>
+              )}
 
               <Pressable
                 onPress={handleShare}
                 style={({ pressed }) => [styles.trailingBtn, pressed && { opacity: 0.72 }]}
                 accessibilityLabel="Condividi posizione"
               >
-                <Share2 size={16} color={LIQUID_COLORS.inkSecondary} />
+                <Share2 size={16} color={footerCircleFg} />
               </Pressable>
             </Animated.View>
 
@@ -903,7 +853,7 @@ export const VehicleDetailSheet = React.memo(function VehicleDetailSheet({
                   ]}
                   accessibilityLabel="Espandi azioni"
                 >
-                  <MoreHorizontal size={18} color={LIQUID_COLORS.inkPrimary} />
+                  <MoreHorizontal size={18} color={inkMain} />
                 </Pressable>
               </Animated.View>
             )}
@@ -930,6 +880,173 @@ export const VehicleDetailSheet = React.memo(function VehicleDetailSheet({
           )}
         </Animated.View>
       </View>
+      {/* Dedicated full-screen Infomobilità & Avvisi page with right-to-left slide animation */}
+      <Modal
+        visible={Boolean(infoPopoverOpen && (unifiedNotices.length > 0 || viaggiatrenoUrl))}
+        transparent
+        animationType="none"
+        statusBarTranslucent
+        onRequestClose={closeInfoPage}
+      >
+        <Animated.View
+          style={{
+            flex: 1,
+            backgroundColor: palette.bg,
+            transform: [{ translateX: infoSlideX }],
+          }}
+        >
+          <View
+            style={{
+              flexDirection: 'row',
+              alignItems: 'center',
+              justifyContent: 'space-between',
+              paddingTop: 52,
+              paddingBottom: 14,
+              paddingHorizontal: 16,
+              backgroundColor: palette.surface,
+              borderBottomWidth: StyleSheet.hairlineWidth,
+              borderBottomColor: palette.sep,
+            }}
+          >
+            <Pressable
+              onPress={closeInfoPage}
+              style={({ pressed }) => [
+                {
+                  flexDirection: 'row',
+                  alignItems: 'center',
+                  gap: 6,
+                  paddingVertical: 6,
+                  paddingRight: 10,
+                },
+                pressed && { opacity: 0.7 },
+              ]}
+              hitSlop={8}
+              accessibilityRole="button"
+              accessibilityLabel="Indietro"
+            >
+              <X size={20} color={inkMain} />
+              <Text style={{ fontSize: 15, fontWeight: '600', color: inkMain }}>Chiudi</Text>
+            </Pressable>
+            <View style={{ flexDirection: 'row', alignItems: 'center', gap: 7 }}>
+              <Bell size={16} color={palette.danger} />
+              <Text style={[styles.popoverTitle, { color: inkMain }]}>
+                Infomobilità
+              </Text>
+              {unifiedNotices.length > 0 && (
+                <View
+                  style={[
+                    styles.popoverCountPill,
+                    { backgroundColor: palette.dangerBg },
+                  ]}
+                >
+                  <Text style={[styles.popoverCountText, { color: palette.danger }]}>
+                    {unifiedNotices.length}
+                  </Text>
+                </View>
+              )}
+            </View>
+            <View style={{ width: 62 }} />
+          </View>
+
+          <ScrollView
+            style={{ flex: 1 }}
+            contentContainerStyle={{ padding: 16, gap: 12, paddingBottom: 40 }}
+            showsVerticalScrollIndicator
+          >
+            {unifiedNotices.map((n, idx) => (
+              <View
+                key={`${n.source}-${n.timestampMs ?? idx}-${idx}`}
+                style={[
+                  styles.noticeCard,
+                  n.priority === 'high'
+                    ? [
+                        {
+                          backgroundColor: palette.surface,
+                          borderColor: palette.isDark
+                            ? 'rgba(248, 113, 113, 0.28)'
+                            : palette.border,
+                        },
+                      ]
+                    : [
+                        styles.noticeCardNormal,
+                        { backgroundColor: palette.surface, borderColor: palette.border },
+                      ],
+                ]}
+              >
+                <View style={styles.noticeMetaRow}>
+                  <Text
+                    style={[
+                      styles.noticeSource,
+                      n.priority === 'high'
+                        ? { color: palette.danger }
+                        : { color: inkMuted },
+                    ]}
+                  >
+                    {n.source}
+                  </Text>
+                  {n.timestampMs ? (
+                    <Text style={[styles.noticeTime, { color: palette.textTertiary }]}>
+                      {formatClockTime(n.timestampMs)}
+                    </Text>
+                  ) : null}
+                </View>
+                {n.title && n.title !== n.text ? (
+                  <Text style={[styles.noticeTitle, { color: inkMain }]}>{n.title}</Text>
+                ) : null}
+                <Text style={[styles.noticeBody, { color: inkMuted }]}>{n.text}</Text>
+                {n.url ? (
+                  <Pressable
+                    onPress={() => setPendingExternalUrl(n.url!)}
+                    style={styles.noticeLinkRow}
+                  >
+                    <Text
+                      style={[
+                        styles.noticeLinkText,
+                        { color: palette.isDark ? palette.accentSoftFg : palette.accent },
+                      ]}
+                    >
+                      Dettagli
+                    </Text>
+                    <ExternalLink
+                      size={11}
+                      color={palette.isDark ? palette.accentSoftFg : palette.accent}
+                    />
+                  </Pressable>
+                ) : null}
+              </View>
+            ))}
+
+            {viaggiatrenoUrl && (
+              <Pressable
+                onPress={() => setPendingExternalUrl(viaggiatrenoUrl)}
+                style={({ pressed }) => [
+                  styles.vtFullBtn,
+                  { backgroundColor: palette.surface, borderColor: palette.border },
+                  pressed && { opacity: 0.78 },
+                ]}
+              >
+                <Text style={[styles.vtFullBtnText, { color: inkMain }]}>
+                  Apri scheda ufficiale su ViaggiaTreno
+                </Text>
+                <ExternalLink size={14} color={palette.danger} />
+              </Pressable>
+            )}
+          </ScrollView>
+        </Animated.View>
+      </Modal>
+      <ConfirmActionModal
+        visible={Boolean(pendingExternalUrl)}
+        title="Aprire link esterno?"
+        message="Stai per uscire dall'app e aprire questa pagina nel browser."
+        confirmLabel="Apri"
+        cancelLabel="Annulla"
+        onCancel={() => setPendingExternalUrl(null)}
+        onConfirm={() => {
+          const url = pendingExternalUrl;
+          setPendingExternalUrl(null);
+          if (url) void Linking.openURL(url);
+        }}
+      />
     </>
   );
 
@@ -941,21 +1058,25 @@ export const VehicleDetailSheet = React.memo(function VehicleDetailSheet({
       header={headerNode}
       floatingFooter={floatingFooterNode}
     >
-      {({ bottomPadding }) => (
+      {({ bottomPadding, onContentScroll }) => (
       <View style={styles.sheetInner}>
         <ScrollView
           style={styles.bodyScroll}
           contentContainerStyle={[styles.bodyContent, { paddingBottom: bottomPadding }]}
           showsVerticalScrollIndicator
-          onScroll={handleScroll}
+          scrollEnabled={!infoPopoverOpen}
+          onScroll={(e) => {
+            onContentScroll(e.nativeEvent.contentOffset.y);
+            handleScroll(e);
+          }}
           scrollEventThrottle={16}
         >
           {/* Stops / Roadmap */}
           <View style={styles.sectionHead}>
-            <Text style={styles.sectionTitle}>
+            <Text style={[styles.sectionTitle, { color: inkMuted }]}>
               {routeLoading && totalStopsCount === 0
-                ? 'Fermate'
-                : `Fermate · ${totalStopsCount}`}
+                ? 'FERMATE'
+                : `FERMATE · ${totalStopsCount}`}
             </Text>
             {routeLoading && (
               <ActivityIndicator size="small" color={LIQUID_COLORS.accent} />
@@ -979,7 +1100,7 @@ export const VehicleDetailSheet = React.memo(function VehicleDetailSheet({
             </View>
           ) : totalStopsCount === 0 ? (
             <View style={[styles.emptyBox, liquidStyles.glassCard]}>
-              <Text style={styles.emptyText}>
+              <Text style={[styles.emptyText, { color: inkMuted }]}>
                 {route?.routeLongName || 'Telemetria live attiva · Nessuna lista fermate disponibile.'}
               </Text>
             </View>
@@ -991,12 +1112,12 @@ export const VehicleDetailSheet = React.memo(function VehicleDetailSheet({
                   <View style={styles.timelineColSpacer} />
                   <Pressable
                     onPress={() => setShowAllPrevious((v) => !v)}
-                    style={[styles.prevToggleBtn, liquidStyles.glassPill]}
+                    style={styles.prevToggleBtn}
                   >
                     {showAllPrevious ? (
-                      <ChevronUp size={13} color={LIQUID_COLORS.inkMuted} />
+                      <ChevronUp size={13} color={LIQUID_COLORS.accent} />
                     ) : (
-                      <ChevronDown size={13} color={LIQUID_COLORS.inkMuted} />
+                      <ChevronDown size={13} color={LIQUID_COLORS.accent} />
                     )}
                     <Text style={styles.prevToggleText}>
                       {showAllPrevious
@@ -1042,26 +1163,35 @@ export const VehicleDetailSheet = React.memo(function VehicleDetailSheet({
                     style={styles.stopCardPassed}
                   >
                     <View style={styles.stopInfo}>
-                      <Text numberOfLines={2} ellipsizeMode="tail" style={styles.stopNamePassed}>
+                      <Text
+                        numberOfLines={2}
+                        ellipsizeMode="tail"
+                        style={[styles.stopNamePassed, { color: inkMuted }]}
+                      >
                         {st.name}
                       </Text>
                       {st.platformLabel ? (
-                        <Text
+                        <View
                           style={[
-                            styles.platformTag,
-                            st.isPlatformConfirmed && styles.platformConfirmed,
+                            styles.platformPill,
+                            {
+                              backgroundColor: st.isPlatformConfirmed ? platConfBg : platPlanBg,
+                            },
                           ]}
                         >
-                          {st.isPlatformConfirmed ? '✓ ' : ''}
-                          {st.platformLabel}
-                        </Text>
+                          <Text
+                            style={[
+                              styles.platformPillText,
+                              {
+                                color: st.isPlatformConfirmed ? platConfFg : platPlanFg,
+                              },
+                            ]}
+                          >
+                            {st.platformLabel}
+                          </Text>
+                        </View>
                       ) : null}
                     </View>
-                    <StopDelayBadge
-                      stop={st}
-                      isCancelled={route?.isCancelled}
-                      routeDelaySec={route?.delaySec}
-                    />
                   </Pressable>
                 </View>
               ))}
@@ -1095,21 +1225,28 @@ export const VehicleDetailSheet = React.memo(function VehicleDetailSheet({
                   ) : isCompletedTrip ? (
                     <View style={styles.completedDot} />
                   ) : (
-                    <View style={styles.vehicleRailCircle}>
-                      <VehicleMarkerIcon type={vehicle.type} color={LIQUID_COLORS.inkPrimary} />
+                    <View
+                      style={[
+                        styles.vehicleRailCircle,
+                        {
+                          backgroundColor: palette.accentSoft,
+                          borderColor: palette.accent,
+                        },
+                      ]}
+                    >
+                      <VehicleMarkerIcon
+                        type={vehicle.type}
+                        color={palette.accentSoftFg}
+                      />
                     </View>
                   )}
                 </View>
                 <View style={styles.markerTextWrap}>
                   {route?.isCancelled && (
-                    <View style={styles.cancelledBadge}>
-                      <Text style={styles.cancelledBadgeText}>Corsa annullata</Text>
-                    </View>
+                    <Text style={styles.cancelledBadgeText}>Corsa annullata</Text>
                   )}
                   {!route?.isCancelled && isCompletedTrip && (
-                    <View style={styles.completedBadge}>
-                      <Text style={styles.completedBadgeText}>Arrivato al capolinea</Text>
-                    </View>
+                    <Text style={styles.completedBadgeText}>Arrivato al capolinea</Text>
                   )}
                 </View>
               </View>
@@ -1153,28 +1290,41 @@ export const VehicleDetailSheet = React.memo(function VehicleDetailSheet({
                           ellipsizeMode="tail"
                           style={[
                             styles.stopName,
+                            { color: inkMain },
                             isNext && styles.stopNameNext,
                           ]}
                         >
                           {st.name}
                         </Text>
                         {st.platformLabel ? (
-                          <Text
+                          <View
                             style={[
-                              styles.platformTag,
-                              st.isPlatformConfirmed && styles.platformConfirmed,
+                              styles.platformPill,
+                              st.isPlatformConfirmed
+                                ? { backgroundColor: platConfBg }
+                                : {
+                                    backgroundColor: 'transparent',
+                                    borderWidth: 1,
+                                    borderStyle: 'dashed',
+                                    borderColor: palette.isDark
+                                      ? 'rgba(255, 255, 255, 0.28)'
+                                      : 'rgba(60, 60, 67, 0.34)',
+                                  },
                             ]}
                           >
-                            {st.isPlatformConfirmed ? '✓ ' : ''}
-                            {st.platformLabel}
-                          </Text>
+                            <Text
+                              style={[
+                                styles.platformPillText,
+                                {
+                                  color: st.isPlatformConfirmed ? platConfFg : palette.textMuted,
+                                },
+                              ]}
+                            >
+                              {st.platformLabel}
+                            </Text>
+                          </View>
                         ) : null}
                       </View>
-                      <StopDelayBadge
-                        stop={st}
-                        isCancelled={route?.isCancelled}
-                        routeDelaySec={route?.delaySec}
-                      />
                     </Pressable>
                   </View>
                 );
@@ -1182,6 +1332,7 @@ export const VehicleDetailSheet = React.memo(function VehicleDetailSheet({
             </View>
           )}
         </ScrollView>
+
       </View>
       )}
     </DraggableBottomSheet>
@@ -1220,17 +1371,14 @@ const styles = StyleSheet.create({
     gap: 10,
   },
   logoCard: {
-    width: 48,
-    height: 40,
-    borderRadius: 10,
-    backgroundColor: '#FFFFFF',
-    borderWidth: 1,
-    borderColor: '#E5E7EB',
+    width: 42,
+    height: 42,
+    borderRadius: 12,
     alignItems: 'center',
     justifyContent: 'center',
     paddingHorizontal: 4,
   },
-  headerLogo: { width: 38, height: 28 },
+  headerLogo: { width: 32, height: 24 },
   typeAvatar: {
     width: 40,
     height: 40,
@@ -1239,7 +1387,36 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
   },
   headerTextWrap: { flex: 1, minWidth: 0 },
-  titleLineRow: { flexDirection: 'row', alignItems: 'center', gap: 7 },
+  titleLineRow: { flexDirection: 'row', alignItems: 'center', flexWrap: 'wrap', gap: 7 },
+  delayPillSoft: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 5,
+    backgroundColor: '#FCE8E8',
+    paddingHorizontal: 8,
+    paddingVertical: 2.5,
+    borderRadius: 999,
+  },
+  delayDotRed: {
+    width: 6,
+    height: 6,
+    borderRadius: 999,
+    backgroundColor: '#B91C1C',
+  },
+  delayPillSoftText: {
+    fontSize: 11.5,
+    fontWeight: '700',
+    color: '#B91C1C',
+  },
+  statusChipAmber: {
+    paddingHorizontal: 9,
+    paddingVertical: 3,
+    borderRadius: 999,
+  },
+  statusChipAmberText: {
+    fontSize: 11.5,
+    fontWeight: '700',
+  },
   headerTitle: {
     fontSize: 20,
     fontWeight: '700',
@@ -1247,7 +1424,6 @@ const styles = StyleSheet.create({
     letterSpacing: -0.4,
     flexShrink: 1,
   },
-  liveDot: { width: 9, height: 9, borderRadius: 999 },
   subtitleRow: {
     flexDirection: 'row',
     alignItems: 'center',
@@ -1284,18 +1460,10 @@ const styles = StyleSheet.create({
     color: LIQUID_COLORS.inkPrimary,
     flex: 1,
   },
-  notDepartedPill: {
-    borderRadius: 999,
-    backgroundColor: '#FFFBEB',
-    borderWidth: 1,
-    borderColor: '#FDE68A',
-    paddingHorizontal: 8,
-    paddingVertical: 2,
-  },
   notDepartedText: {
-    fontSize: 11,
-    fontWeight: '700',
-    color: '#92400E',
+    fontSize: 12.5,
+    fontWeight: '600',
+    color: LIQUID_COLORS.warn,
   },
   metaStatusRow: {
     flexDirection: 'row',
@@ -1304,9 +1472,7 @@ const styles = StyleSheet.create({
     gap: 6,
     marginTop: 4,
   },
-  anomalyInline: { flexDirection: 'row', alignItems: 'center', gap: 5 },
-  anomalyDot: { width: 6, height: 6, borderRadius: 999, backgroundColor: LIQUID_COLORS.dangerBright },
-  anomalyText: { fontSize: 11.5, fontWeight: '700', color: LIQUID_COLORS.danger },
+  anomalyText: { fontSize: 12, fontWeight: '600', color: LIQUID_COLORS.danger },
   beaconText: { fontSize: 11.5, color: LIQUID_COLORS.inkMuted },
   beaconStrong: { fontWeight: '600', color: LIQUID_COLORS.inkPrimary },
   officialNoticeText: { fontSize: 11.5, fontWeight: '600', color: '#92400E' },
@@ -1320,9 +1486,9 @@ const styles = StyleSheet.create({
     marginBottom: 12,
   },
   sectionTitle: {
-    fontSize: 13.5,
-    fontWeight: '600',
-    letterSpacing: -0.1,
+    fontSize: 12,
+    fontWeight: '700',
+    letterSpacing: 0.5,
     color: LIQUID_COLORS.inkMuted,
   },
   skeletonWrap: { gap: 12, paddingVertical: 8 },
@@ -1334,29 +1500,25 @@ const styles = StyleSheet.create({
   emptyText: { fontSize: 13, color: LIQUID_COLORS.inkMuted },
   roadmapContainer: { gap: 0 },
   prevToggleRow: { flexDirection: 'row', alignItems: 'center', marginBottom: 8 },
-  leftClockSpacer: { width: 48 },
+  leftClockSpacer: { width: 54 },
   timelineColSpacer: { width: 32 },
   prevToggleBtn: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: 5,
-    paddingHorizontal: 12,
-    paddingVertical: 6,
-    borderRadius: 999,
-    backgroundColor: 'rgba(255, 255, 255, 0.72)',
-    borderWidth: 1,
-    borderColor: 'rgba(255, 255, 255, 0.92)',
+    paddingHorizontal: 8,
+    paddingVertical: 5,
   },
-
-  prevToggleText: { fontSize: 13, fontWeight: '500', color: LIQUID_COLORS.inkPrimary },
+  prevToggleText: { fontSize: 13, fontWeight: '600', color: LIQUID_COLORS.accent },
   roadmapRow: { flexDirection: 'row', alignItems: 'center', minHeight: 46 },
   markerRow: { flexDirection: 'row', alignItems: 'center', minHeight: 38 },
-  leftClockCol: { width: 48, alignItems: 'flex-end', paddingRight: 6 },
-  leftClockPrimary: { fontSize: 13.5, fontWeight: '600', fontVariant: ['tabular-nums'] },
+  leftClockCol: { width: 54, alignItems: 'flex-end', paddingRight: 6 },
+  leftClockPrimary: { fontSize: 12.5, fontWeight: '700', fontVariant: ['tabular-nums'] },
+  leftClockSub: { fontSize: 10.5, fontWeight: '600', fontVariant: ['tabular-nums'], opacity: 0.85 },
   leftClockPassed: { color: LIQUID_COLORS.inkSubtle },
   leftClockUpcoming: { color: LIQUID_COLORS.inkPrimary },
-  leftClockDelayed: { color: LIQUID_COLORS.dangerBright },
-  leftClockEarly: { color: '#6D28D9' },
+  leftClockDelayed: { color: '#B91C1C' },
+  leftClockEarly: { color: LIQUID_COLORS.accent },
   leftClockStruck: {
     fontSize: 11.5,
     color: LIQUID_COLORS.inkSubtle,
@@ -1418,22 +1580,8 @@ const styles = StyleSheet.create({
     backgroundColor: '#6B7280',
   },
   markerTextWrap: { flex: 1, paddingLeft: 6 },
-  cancelledBadge: {
-    alignSelf: 'flex-start',
-    borderRadius: 999,
-    backgroundColor: '#FEF2F2',
-    paddingHorizontal: 10,
-    paddingVertical: 4,
-  },
-  cancelledBadgeText: { fontSize: 11.5, fontWeight: '600', color: LIQUID_COLORS.danger },
-  completedBadge: {
-    alignSelf: 'flex-start',
-    borderRadius: 999,
-    backgroundColor: 'rgba(15,23,42,0.06)',
-    paddingHorizontal: 10,
-    paddingVertical: 4,
-  },
-  completedBadgeText: { fontSize: 11.5, fontWeight: '600', color: LIQUID_COLORS.inkSecondary },
+  cancelledBadgeText: { fontSize: 12.5, fontWeight: '600', color: LIQUID_COLORS.danger },
+  completedBadgeText: { fontSize: 12.5, fontWeight: '600', color: LIQUID_COLORS.inkMuted },
   stopCardPassed: {
     flex: 1,
     minHeight: 44,
@@ -1458,24 +1606,71 @@ const styles = StyleSheet.create({
   },
   stopInfo: { flex: 1, minWidth: 0, flexDirection: 'row', alignItems: 'center', gap: 6, flexWrap: 'wrap' },
   stopNamePassed: { fontSize: 14, fontWeight: '500', color: LIQUID_COLORS.inkMuted, flexShrink: 1 },
-  stopName: { fontSize: 14.5, fontWeight: '500', color: LIQUID_COLORS.inkPrimary, flexShrink: 1 },
-  stopNameNext: { fontSize: 15, fontWeight: '700', color: LIQUID_COLORS.inkPrimary },
+  stopName: { fontSize: 14.5, fontWeight: '500', flexShrink: 1 },
+  stopNameNext: { fontSize: 15, fontWeight: '700' },
   platformTag: {
-    fontSize: 11.5,
-    fontWeight: '600',
+    fontSize: 12.5,
+    fontWeight: '500',
     color: LIQUID_COLORS.inkMuted,
-    backgroundColor: 'rgba(15,23,42,0.055)',
-    paddingHorizontal: 7,
-    paddingVertical: 2,
-    borderRadius: 6,
   },
-  platformConfirmed: { color: LIQUID_COLORS.success, backgroundColor: '#ECFDF5' },
-  delayPill: { borderRadius: 6, paddingHorizontal: 6, paddingVertical: 2 },
-  delayPillLate: { backgroundColor: '#FEF2F2' },
-  delayPillEarly: { backgroundColor: '#F5F3FF' },
-  delayPillText: { fontSize: 11.5, fontWeight: '700', fontVariant: ['tabular-nums'] },
-  delayPillTextLate: { color: LIQUID_COLORS.dangerBright },
-  delayPillTextEarly: { color: '#6D28D9' },
+  platformPill: {
+    paddingHorizontal: 8,
+    paddingVertical: 2.5,
+    borderRadius: 999,
+  },
+  platformPillText: {
+    fontSize: 11.5,
+    fontWeight: '700',
+    fontVariant: ['tabular-nums'],
+  },
+  platformConfirmed: { color: LIQUID_COLORS.success, fontWeight: '600' },
+  popoverOverlayLayer: {
+    position: 'absolute',
+    top: 0,
+    left: 0,
+    right: 0,
+    bottom: 0,
+    zIndex: 50,
+    justifyContent: 'flex-end',
+  },
+  popoverDismissScrim: {
+    position: 'absolute',
+    top: 0,
+    left: 0,
+    right: 0,
+    bottom: 0,
+    backgroundColor: 'rgba(0, 0, 0, 0.22)',
+  },
+  inlinePopover: {
+    position: 'absolute',
+    left: 12,
+    right: 12,
+    bottom: 64,
+    zIndex: 30,
+    maxHeight: 290,
+    borderRadius: 22,
+    borderWidth: 1,
+    padding: 14,
+    shadowColor: '#0F172A',
+    shadowOpacity: 0.16,
+    shadowRadius: 24,
+    shadowOffset: { width: 0, height: 8 },
+    elevation: 14,
+  },
+  inlinePopoverScroll: {
+    flexGrow: 0,
+  },
+  inlinePopoverContent: {
+    gap: 8,
+    paddingBottom: 2,
+  },
+  popoverCloseBtnSm: {
+    width: 28,
+    height: 28,
+    borderRadius: 999,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
   infoModalBackdrop: {
     flex: 1,
     backgroundColor: 'rgba(15, 23, 42, 0.36)',
@@ -1485,7 +1680,7 @@ const styles = StyleSheet.create({
     paddingTop: 48,
   },
   infoModalCard: {
-    maxHeight: '85%',
+    maxHeight: '78%',
     backgroundColor: '#FFFFFF',
     borderRadius: 26,
     borderWidth: 1,
@@ -1537,10 +1732,8 @@ const styles = StyleSheet.create({
   },
   noticeCard: { borderRadius: 14, padding: 13, borderWidth: 1, gap: 4 },
   noticeCardHigh: {
-    backgroundColor: '#FEF2F2',
-    borderColor: '#FECACA',
-    borderLeftWidth: 3.5,
-    borderLeftColor: LIQUID_COLORS.danger,
+    backgroundColor: '#FFFFFF',
+    borderColor: 'rgba(31, 36, 33, 0.08)',
   },
   noticeCardNormal: { backgroundColor: 'rgba(15,23,42,0.035)', borderColor: 'rgba(15,23,42,0.08)' },
   noticeMetaRow: {
@@ -1574,7 +1767,8 @@ const styles = StyleSheet.create({
     bottom: 12,
     flexDirection: 'row',
     alignItems: 'center',
-    justifyContent: 'space-between',
+    justifyContent: 'flex-end',
+    gap: 8,
     zIndex: 25,
   },
   pillClip: {
@@ -1585,13 +1779,10 @@ const styles = StyleSheet.create({
   inquadraOuter: {
     height: 44,
     borderRadius: 999,
-    backgroundColor: '#FFFFFF',
-    borderWidth: 1,
-    borderColor: '#CBD5E1',
-    shadowColor: '#0F172A',
+    shadowColor: '#000000',
     shadowOpacity: 0.14,
     shadowRadius: 12,
-    shadowOffset: { width: 0, height: 4 },
+    shadowOffset: { width: 0, height: 3 },
     elevation: 4,
   },
   inquadraInner: {
@@ -1601,18 +1792,15 @@ const styles = StyleSheet.create({
     paddingLeft: 14,
     gap: 7,
   },
-  inquadraText: { fontSize: 13, fontWeight: '600', color: LIQUID_COLORS.inkPrimary },
+  inquadraText: { fontSize: 13, fontWeight: '700', color: LIQUID_COLORS.inkPrimary },
   trailingOuter: {
     height: 44,
     borderRadius: 999,
     position: 'relative',
-    backgroundColor: '#FFFFFF',
-    borderWidth: 1,
-    borderColor: '#CBD5E1',
-    shadowColor: '#0F172A',
+    shadowColor: '#000000',
     shadowOpacity: 0.14,
     shadowRadius: 12,
-    shadowOffset: { width: 0, height: 4 },
+    shadowOffset: { width: 0, height: 3 },
     elevation: 4,
   },
   trailingExpandedRow: {

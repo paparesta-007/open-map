@@ -305,13 +305,15 @@ export async function planTripLocally(opts: {
     if (sort === 'cheapest') {
       return (a.estimatedCostEur ?? 0) - (b.estimatedCostEur ?? 0) || a.totalDurationSec - b.totalDurationSec;
     }
-    if (sort === 'departure') return a.departureMs - b.departureMs;
-    // 'recommended': favor transit if competitive, otherwise fastest
-    const score = (o: TripOption) => {
-      const transitBonus = o.modeSummary === 'transit' || o.modeSummary === 'train' ? -240 : 0;
-      return o.totalDurationSec + o.transfers * 180 + transitBonus;
-    };
-    return score(a) - score(b);
+    // 'departure' and 'recommended': scheduled transit first, strictly chronological by departureMs
+    const aInstant = a.modeBucket === 'instant' ? 1 : 0;
+    const bInstant = b.modeBucket === 'instant' ? 1 : 0;
+    if (aInstant !== bInstant) return aInstant - bInstant;
+    return (
+      (a.departureMs ?? Number.MAX_SAFE_INTEGER) - (b.departureMs ?? Number.MAX_SAFE_INTEGER) ||
+      (a.arrivalMs ?? Number.MAX_SAFE_INTEGER) - (b.arrivalMs ?? Number.MAX_SAFE_INTEGER) ||
+      a.totalDurationSec - b.totalDurationSec
+    );
   });
 
   const recommendedOptionId = options[0]?.id;

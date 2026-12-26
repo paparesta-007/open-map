@@ -1,19 +1,22 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { Animated, Platform, Pressable, StyleSheet, Text, View } from 'react-native';
+import { Animated, Pressable, StyleSheet, Text, View } from 'react-native';
 import type { VehicleTrackingMode } from '@livetracking/shared';
 import {
   CalendarClock,
-  Compass,
+  Home,
   LocateFixed,
   Map as MapIcon,
   Route,
+  TrainFront,
   X,
 } from 'lucide-react-native';
 import { LIQUID_COLORS, LIQUID_FONT, liquidStyles } from '../theme/liquidGlass';
+import { usePlatformTheme } from '../theme/PlatformThemeContext';
+import { AnimatedSegmentedControl } from './AnimatedSegmentedControl';
 import type { MobileMapStyle } from './MapLibreWebView';
 import { LiquidGlassBackdrop } from './LiquidGlassSurface';
 
-export type MobileNavTab = 'map' | 'routes' | 'nearby' | 'timetables';
+export type MobileNavTab = 'home' | 'map' | 'routes' | 'stations' | 'nearby' | 'timetables';
 
 interface BottomTabBarProps {
   activeTab: MobileNavTab;
@@ -31,44 +34,160 @@ interface BottomTabBarProps {
   onToggleOptions?: () => void;
 }
 
-const TABS: Array<{
+const TABS: {
   id: MobileNavTab;
   label: string;
-  renderIcon: (color: string) => React.ReactNode;
-}> = [
+  renderIcon: (color: string, focused?: boolean) => React.ReactNode;
+}[] = [
+  {
+    id: 'home',
+    label: 'Home',
+    renderIcon: (color, focused) => (
+      <Home
+        size={18}
+        color={color}
+        strokeWidth={focused ? 2.3 : 1.85}
+        fill={focused ? color : 'none'}
+        fillOpacity={focused ? 0.22 : 0}
+      />
+    ),
+  },
   {
     id: 'map',
     label: 'Mappa',
-    renderIcon: (color) => <MapIcon size={16} color={color} />,
+    renderIcon: (color, focused) => (
+      <MapIcon
+        size={18}
+        color={color}
+        strokeWidth={focused ? 2.3 : 1.85}
+        fill={focused ? color : 'none'}
+        fillOpacity={focused ? 0.2 : 0}
+      />
+    ),
   },
   {
     id: 'routes',
     label: 'Percorsi',
-    renderIcon: (color) => <Route size={16} color={color} />,
+    renderIcon: (color, focused) => (
+      <Route size={18} color={color} strokeWidth={focused ? 2.4 : 1.85} />
+    ),
   },
   {
-    id: 'nearby',
-    label: 'Vicino',
-    renderIcon: (color) => <Compass size={16} color={color} />,
+    id: 'stations',
+    label: 'Stazioni',
+    renderIcon: (color, focused) => (
+      <TrainFront
+        size={18}
+        color={color}
+        strokeWidth={focused ? 2.3 : 1.85}
+        fill={focused ? color : 'none'}
+        fillOpacity={focused ? 0.18 : 0}
+      />
+    ),
   },
   {
     id: 'timetables',
     label: 'Orari',
-    renderIcon: (color) => <CalendarClock size={16} color={color} />,
+    renderIcon: (color, focused) => (
+      <CalendarClock
+        size={18}
+        color={color}
+        strokeWidth={focused ? 2.3 : 1.85}
+        fill={focused ? color : 'none'}
+        fillOpacity={focused ? 0.18 : 0}
+      />
+    ),
   },
 ];
 
-const MAP_STYLE_OPTIONS: Array<{ id: MobileMapStyle; label: string }> = [
+const MAP_STYLE_OPTIONS: { id: MobileMapStyle; label: string }[] = [
   { id: 'normal', label: 'Normale' },
   { id: 'satellite', label: 'Satellite' },
   { id: '3d', label: '3D' },
 ];
 
-const TRACKING_OPTIONS: Array<{ id: VehicleTrackingMode; label: string }> = [
+const TRACKING_OPTIONS: { id: VehicleTrackingMode; label: string }[] = [
   { id: 'normal', label: 'Normale' },
   { id: 'fast', label: 'Fast' },
   { id: 'livesim', label: 'LiveSim' },
 ];
+
+function M3TabItem({
+  active,
+  label,
+  renderIcon,
+  onPress,
+  pillBg,
+  activeIconColor,
+  inactiveIconColor,
+  activeLabelColor,
+  inactiveLabelColor,
+}: {
+  active: boolean;
+  label: string;
+  renderIcon: (color: string, focused?: boolean) => React.ReactNode;
+  onPress: () => void;
+  pillBg: string;
+  activeIconColor: string;
+  inactiveIconColor: string;
+  activeLabelColor: string;
+  inactiveLabelColor: string;
+}) {
+  const [anim] = useState(() => new Animated.Value(active ? 1 : 0));
+
+  useEffect(() => {
+    Animated.spring(anim, {
+      toValue: active ? 1 : 0,
+      useNativeDriver: true,
+      tension: 210,
+      friction: 22,
+    }).start();
+  }, [active, anim]);
+
+  const iconColor = active ? activeIconColor : inactiveIconColor;
+  const pillScaleX = anim.interpolate({
+    inputRange: [0, 1],
+    outputRange: [0.35, 1],
+  });
+  const pillScaleY = anim.interpolate({
+    inputRange: [0, 1],
+    outputRange: [0.7, 1],
+  });
+
+  return (
+    <Pressable
+      onPress={onPress}
+      style={({ pressed }) => [styles.m3TabBtn, pressed && styles.m3TabPressed]}
+      accessibilityRole="tab"
+      accessibilityState={{ selected: active }}
+    >
+      <View style={styles.m3IconPillOuter}>
+        <Animated.View
+          pointerEvents="none"
+          style={[
+            styles.m3IconPillBg,
+            {
+              backgroundColor: pillBg,
+              opacity: anim,
+              transform: [{ scaleX: pillScaleX }, { scaleY: pillScaleY }],
+            },
+          ]}
+        />
+        {renderIcon(iconColor, active)}
+      </View>
+      <Text
+        numberOfLines={1}
+        style={[
+          styles.m3TabLabel,
+          { color: active ? activeLabelColor : inactiveLabelColor },
+          active && styles.m3TabLabelActive,
+        ]}
+      >
+        {label}
+      </Text>
+    </Pressable>
+  );
+}
 
 export const BottomTabBar = React.memo(function BottomTabBar({
   activeTab,
@@ -85,16 +204,15 @@ export const BottomTabBar = React.memo(function BottomTabBar({
   optionsOpen = false,
   onToggleOptions,
 }: BottomTabBarProps) {
+  const { isAndroid, palette } = usePlatformTheme();
   const [barWidth, setBarWidth] = useState(0);
   const slideAnim = useRef(new Animated.Value(0)).current;
-  const activeIdx = Math.max(
-    0,
-    TABS.findIndex((t) => t.id === activeTab),
-  );
+  const activeIdx = TABS.findIndex((t) => t.id === activeTab);
+  const showSlidingPill = activeIdx >= 0;
   const segWidth = barWidth > 16 ? (barWidth - 8) / TABS.length : 0;
 
   useEffect(() => {
-    if (segWidth <= 0) return;
+    if (segWidth <= 0 || activeIdx < 0) return;
     Animated.spring(slideAnim, {
       toValue: activeIdx * segWidth,
       useNativeDriver: true,
@@ -106,154 +224,235 @@ export const BottomTabBar = React.memo(function BottomTabBar({
   return (
     <View
       style={[
-        styles.wrapper,
-        { bottom: Math.max(10, bottomInset + 6) },
+        isAndroid ? styles.m3Wrapper : styles.wrapper,
+        !isAndroid && { bottom: Math.max(10, bottomInset + 6) },
       ]}
       pointerEvents="box-none"
     >
-      {/* Web-identical Floating Liquid Glass Map Options Sheet above dock */}
+      {/* Floating Apple Liquid Glass Map Options Sheet above dock */}
       {optionsOpen && activeTab === 'map' && (
-        <View style={styles.optionsSheet}>
-          <LiquidGlassBackdrop variant="sheet" borderRadius={26} />
-          <View style={styles.optionsHeader}>
-            <View>
-              <Text style={styles.optionsTitle}>Opzioni mappa</Text>
-              <Text style={styles.optionsSub}>
-                {totalVehicles.toLocaleString('it-IT')} mezzi live · {totalActiveLayers} livelli
-              </Text>
+        <View style={[styles.optionsShadow, isAndroid && styles.m3OptionsPad]}>
+          <View style={styles.optionsSheet}>
+            <LiquidGlassBackdrop variant="sheet" borderRadius={26} />
+            <View style={styles.optionsHeader}>
+              <View>
+                <Text style={[styles.optionsTitle, { color: palette.text }]}>
+                  Opzioni mappa
+                </Text>
+                {totalVehicles > 0 && (
+                  <Text style={[styles.optionsSub, { color: palette.textMuted }]}>
+                    {totalVehicles.toLocaleString('it-IT')} mezzi live
+                    {totalActiveLayers > 0 ? ` · ${totalActiveLayers} livelli` : ''}
+                  </Text>
+                )}
+              </View>
+              <Pressable
+                onPress={onToggleOptions}
+                hitSlop={6}
+                accessibilityRole="button"
+                accessibilityLabel="Chiudi opzioni mappa"
+                style={({ pressed }) => [
+                  styles.optionsCloseBtn,
+                  { backgroundColor: palette.well },
+                  pressed && { opacity: 0.72 },
+                ]}
+              >
+                <X size={16} color={palette.textMuted} />
+              </Pressable>
             </View>
-            <Pressable
-              onPress={onToggleOptions}
-              hitSlop={6}
-              accessibilityRole="button"
-              accessibilityLabel="Chiudi opzioni mappa"
-              style={({ pressed }) => [styles.optionsCloseBtn, pressed && { opacity: 0.72 }]}
-            >
-              <X size={16} color={LIQUID_COLORS.inkMuted} />
-            </Pressable>
-          </View>
 
-          {onChangeMapStyle && (
-            <View style={[liquidStyles.glassWell, styles.optionsWell]}>
-              {MAP_STYLE_OPTIONS.map((opt) => {
-                const active = mapStyle === opt.id;
+            {onChangeMapStyle && (
+              <View style={styles.optionsWell}>
+                <AnimatedSegmentedControl
+                  options={MAP_STYLE_OPTIONS}
+                  value={mapStyle}
+                  onChange={(id) => onChangeMapStyle(id as MobileMapStyle)}
+                  isAndroid={isAndroid}
+                  trackBg={palette.well}
+                  activeBg={
+                    isAndroid
+                      ? palette.accentSoft
+                      : palette.isDark
+                        ? 'rgba(255, 255, 255, 0.16)'
+                        : '#FFFFFF'
+                  }
+                  activeTextColor={isAndroid ? palette.accentSoftFg : palette.text}
+                  inactiveTextColor={palette.textMuted}
+                  height={40}
+                  radius={999}
+                />
+              </View>
+            )}
+
+            {onChangeTrackingMode && (
+              <View style={styles.trackingSection}>
+                <Text style={[styles.trackingHeading, { color: palette.textMuted }]}>
+                  Fluidità mappa
+                </Text>
+                <AnimatedSegmentedControl
+                  options={TRACKING_OPTIONS}
+                  value={trackingMode}
+                  onChange={(id) => onChangeTrackingMode(id as VehicleTrackingMode)}
+                  isAndroid={isAndroid}
+                  trackBg={palette.well}
+                  activeBg={
+                    isAndroid
+                      ? palette.accentSoft
+                      : palette.isDark
+                        ? 'rgba(255, 255, 255, 0.16)'
+                        : '#FFFFFF'
+                  }
+                  activeTextColor={isAndroid ? palette.accentSoftFg : palette.text}
+                  inactiveTextColor={palette.textMuted}
+                  height={40}
+                  radius={999}
+                />
+              </View>
+            )}
+          </View>
+        </View>
+      )}
+
+      {isAndroid ? (
+        /* Material 3 Floating GPS button (on Map) + Flat Anchored Navigation Bar */
+        <>
+          {onLocateMe && activeTab === 'map' && (
+            <View style={styles.m3GpsRow} pointerEvents="box-none">
+              <Pressable
+                onPress={onLocateMe}
+                accessibilityRole="button"
+                accessibilityLabel="Centra sulla mia posizione"
+                style={({ pressed }) => [
+                  styles.m3GpsBtn,
+                  {
+                    backgroundColor: locatingUser ? palette.accent : palette.accentSoft,
+                    borderColor: palette.border,
+                  },
+                  pressed && { opacity: 0.78 },
+                ]}
+              >
+                <LocateFixed
+                  size={20}
+                  color={locatingUser ? palette.accentFg : palette.accentSoftFg}
+                />
+              </Pressable>
+            </View>
+          )}
+          <View
+            style={[
+              styles.m3NavBar,
+              {
+                backgroundColor: palette.surfaceAlt,
+                paddingBottom: Math.max(12, bottomInset + 6),
+              },
+            ]}
+          >
+            {TABS.map((t) => (
+              <M3TabItem
+                key={t.id}
+                active={activeTab === t.id}
+                label={t.label}
+                renderIcon={t.renderIcon}
+                onPress={() => onSelectTab(t.id)}
+                pillBg={palette.accentSoft}
+                activeIconColor={palette.accentSoftFg}
+                inactiveIconColor={palette.textMuted}
+                activeLabelColor={palette.text}
+                inactiveLabelColor={palette.textMuted}
+              />
+            ))}
+          </View>
+        </>
+      ) : (
+        /* Apple iOS 26 Floating Liquid Glass Capsule Dock + Separated 52x52 GPS Island */
+        <View style={styles.dockRow} pointerEvents="box-none">
+          <View style={[styles.barShadow, liquidStyles.floatingIsland]}>
+            <View
+              onLayout={(e) => setBarWidth(e.nativeEvent.layout.width)}
+              style={styles.bar}
+            >
+              <LiquidGlassBackdrop variant="floating" borderRadius={999} />
+              {segWidth > 0 && showSlidingPill && (
+                <Animated.View
+                  pointerEvents="none"
+                  style={[
+                    styles.slidingPill,
+                    {
+                      width: segWidth,
+                      backgroundColor: palette.isDark
+                        ? 'rgba(255, 255, 255, 0.16)'
+                        : 'rgba(255, 255, 255, 0.88)',
+                      transform: [{ translateX: slideAnim }],
+                    },
+                  ]}
+                />
+              )}
+
+              {TABS.map((t) => {
+                const active = activeTab === t.id;
+                const activeColor = palette.isDark ? palette.accentSoftFg : palette.accent;
+                const color = active ? activeColor : palette.textMuted;
                 return (
                   <Pressable
-                    key={opt.id}
-                    onPress={() => onChangeMapStyle(opt.id)}
+                    key={t.id}
+                    onPress={() => onSelectTab(t.id)}
                     style={({ pressed }) => [
-                      styles.wellSegBtn,
-                      active && liquidStyles.activeSeg,
+                      styles.tabBtn,
+                      segWidth === 0 &&
+                        active && {
+                          backgroundColor: palette.isDark
+                            ? 'rgba(255, 255, 255, 0.16)'
+                            : 'rgba(255, 255, 255, 0.88)',
+                        },
                       pressed && { opacity: 0.72 },
                     ]}
+                    accessibilityRole="tab"
                     accessibilityState={{ selected: active }}
                   >
-                    <Text style={[styles.wellSegText, active && styles.wellSegTextActive]}>
-                      {opt.label}
+                    {t.renderIcon(color)}
+                    <Text
+                      numberOfLines={1}
+                      style={[
+                        styles.tabLabel,
+                        { color: palette.textMuted },
+                        active && { color: activeColor, fontWeight: '600' },
+                      ]}
+                    >
+                      {t.label}
                     </Text>
                   </Pressable>
                 );
               })}
             </View>
-          )}
+          </View>
 
-          {onChangeTrackingMode && (
-            <View style={styles.trackingSection}>
-              <Text style={styles.trackingHeading}>Fluidità mappa</Text>
-              <View style={liquidStyles.glassWell}>
-                {TRACKING_OPTIONS.map((m) => {
-                  const active = trackingMode === m.id;
-                  return (
-                    <Pressable
-                      key={m.id}
-                      onPress={() => onChangeTrackingMode(m.id)}
-                      style={({ pressed }) => [
-                        styles.wellSegBtn,
-                        active && liquidStyles.activeSeg,
-                        pressed && { opacity: 0.72 },
-                      ]}
-                      accessibilityState={{ selected: active }}
-                    >
-                      <Text style={[styles.wellSegText, active && styles.wellSegTextActive]}>
-                        {m.label}
-                      </Text>
-                    </Pressable>
-                  );
-                })}
-              </View>
+          {onLocateMe && activeTab === 'map' && (
+            <View
+              style={[
+                styles.gpsShadow,
+                liquidStyles.floatingIsland,
+                locatingUser && { backgroundColor: palette.accent },
+              ]}
+            >
+              <Pressable
+                onPress={onLocateMe}
+                accessibilityRole="button"
+                style={({ pressed }) => [
+                  styles.gpsBtn,
+                  pressed && { opacity: 0.72 },
+                ]}
+                accessibilityLabel="Centra sulla mia posizione"
+              >
+                {!locatingUser && <LiquidGlassBackdrop variant="floating" borderRadius={999} />}
+                <LocateFixed
+                  size={20}
+                  color={locatingUser ? palette.accentFg : palette.text}
+                />
+              </Pressable>
             </View>
           )}
         </View>
       )}
-
-      {/* Apple iOS 26 Floating Liquid Glass Capsule Dock + Separated 50x50 GPS Island */}
-      <View style={styles.dockRow} pointerEvents="box-none">
-        <View
-          onLayout={(e) => setBarWidth(e.nativeEvent.layout.width)}
-          style={[styles.bar, liquidStyles.floatingIsland]}
-        >
-          <LiquidGlassBackdrop variant="floating" borderRadius={999} />
-          {segWidth > 0 && (
-            <Animated.View
-              pointerEvents="none"
-              style={[
-                styles.slidingPill,
-                liquidStyles.activeSeg,
-                {
-                  width: segWidth,
-                  transform: [{ translateX: slideAnim }],
-                },
-              ]}
-            />
-          )}
-
-          {TABS.map((t) => {
-            const active = activeTab === t.id;
-            const color = active ? LIQUID_COLORS.inkPrimary : LIQUID_COLORS.inkSubtle;
-            return (
-              <Pressable
-                key={t.id}
-                onPress={() => onSelectTab(t.id)}
-                style={({ pressed }) => [
-                  styles.tabBtn,
-                  segWidth === 0 && active && styles.tabBtnFallbackActive,
-                  pressed && { opacity: 0.72 },
-                ]}
-                accessibilityRole="tab"
-                accessibilityState={{ selected: active }}
-              >
-                {t.renderIcon(color)}
-                <Text
-                  numberOfLines={1}
-                  style={[styles.tabLabel, active && styles.tabLabelActive]}
-                >
-                  {t.label}
-                </Text>
-              </Pressable>
-            );
-          })}
-        </View>
-
-        {onLocateMe && activeTab === 'map' && (
-          <Pressable
-            onPress={onLocateMe}
-            accessibilityRole="button"
-            style={({ pressed }) => [
-              styles.gpsBtn,
-              liquidStyles.floatingIsland,
-              locatingUser && styles.gpsBtnActive,
-              pressed && { opacity: 0.72 },
-            ]}
-            accessibilityLabel="Centra sulla mia posizione"
-          >
-            {!locatingUser && <LiquidGlassBackdrop variant="floating" borderRadius={999} />}
-            <LocateFixed
-              size={20}
-              color={locatingUser ? '#FFFFFF' : LIQUID_COLORS.inkPrimary}
-            />
-          </Pressable>
-        )}
-      </View>
     </View>
   );
 });
@@ -261,24 +460,103 @@ export const BottomTabBar = React.memo(function BottomTabBar({
 const styles = StyleSheet.create({
   wrapper: {
     position: 'absolute',
-    left: 16,
-    right: 16,
+    left: 14,
+    right: 14,
     zIndex: 45,
-    gap: 8,
+    gap: 10,
+  },
+  m3Wrapper: {
+    position: 'absolute',
+    left: 0,
+    right: 0,
+    bottom: 0,
+    zIndex: 45,
+    gap: 10,
+  },
+  m3OptionsPad: {
+    marginHorizontal: 14,
+  },
+  m3GpsRow: {
+    alignItems: 'flex-end',
+    paddingHorizontal: 16,
+    marginBottom: 4,
+  },
+  m3GpsBtn: {
+    width: 48,
+    height: 48,
+    borderRadius: 16,
+    borderWidth: StyleSheet.hairlineWidth,
+    alignItems: 'center',
+    justifyContent: 'center',
+    shadowColor: '#000000',
+    shadowOpacity: 0.16,
+    shadowRadius: 8,
+    shadowOffset: { width: 0, height: 3 },
+    elevation: 5,
+  },
+  m3NavBar: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-around',
+    paddingTop: 10,
+    paddingHorizontal: 8,
+  },
+  m3TabBtn: {
+    flex: 1,
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 4,
+    borderRadius: 16,
+    overflow: 'hidden',
+    paddingVertical: 2,
+  },
+  m3TabPressed: {
+    opacity: 0.72,
+  },
+  m3IconPillOuter: {
+    width: 56,
+    height: 30,
+    borderRadius: 15,
+    alignItems: 'center',
+    justifyContent: 'center',
+    position: 'relative',
+  },
+  m3IconPillBg: {
+    position: 'absolute',
+    top: 0,
+    left: 0,
+    right: 0,
+    bottom: 0,
+    borderRadius: 15,
+    backgroundColor: '#C6E7D4',
+  },
+  m3TabLabel: {
+    fontFamily: LIQUID_FONT,
+    fontSize: 11,
+    lineHeight: 13,
+    fontWeight: '500',
+  },
+  m3TabLabelActive: {
+    fontWeight: '700',
   },
   dockRow: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 8,
+    gap: 10,
+  },
+  barShadow: {
+    flex: 1,
+    borderRadius: 999,
+    borderWidth: 0,
   },
   bar: {
-    flex: 1,
     position: 'relative',
     flexDirection: 'row',
     alignItems: 'center',
-    height: 50,
+    height: 54,
     padding: 4,
     borderRadius: 999,
+    overflow: 'hidden',
   },
   slidingPill: {
     position: 'absolute',
@@ -286,6 +564,12 @@ const styles = StyleSheet.create({
     bottom: 4,
     left: 4,
     borderRadius: 999,
+    backgroundColor: 'rgba(255, 255, 255, 0.88)',
+    shadowColor: '#000000',
+    shadowOpacity: 0.08,
+    shadowRadius: 8,
+    shadowOffset: { width: 0, height: 2 },
+    elevation: 2,
   },
   tabBtn: {
     flex: 1,
@@ -294,46 +578,54 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
     gap: 2,
-    minHeight: 44,
+    minHeight: 46,
     borderRadius: 999,
-    paddingHorizontal: 4,
+    paddingHorizontal: 2,
   },
   tabBtnFallbackActive: {
-    backgroundColor: LIQUID_COLORS.activeSegBg,
+    backgroundColor: 'rgba(255, 255, 255, 0.88)',
   },
   tabLabel: {
     fontFamily: LIQUID_FONT,
-    fontSize: 10.5,
-    lineHeight: 13,
+    fontSize: 10,
+    lineHeight: 12,
     fontWeight: '500',
-    color: LIQUID_COLORS.inkSubtle,
+    color: LIQUID_COLORS.inkMuted,
   },
   tabLabelActive: {
-    color: LIQUID_COLORS.inkPrimary,
+    color: LIQUID_COLORS.accent,
     fontWeight: '600',
   },
+  gpsShadow: {
+    width: 52,
+    height: 52,
+    borderRadius: 999,
+    borderWidth: 0,
+  },
   gpsBtn: {
-    width: 50,
-    height: 50,
+    width: 52,
+    height: 52,
     borderRadius: 999,
     alignItems: 'center',
     justifyContent: 'center',
+    overflow: 'hidden',
   },
   gpsBtnActive: {
     backgroundColor: LIQUID_COLORS.accent,
-    borderColor: LIQUID_COLORS.accent,
+  },
+  optionsShadow: {
+    borderRadius: 26,
+    shadowColor: '#000000',
+    shadowOpacity: 0.14,
+    shadowRadius: 22,
+    shadowOffset: { width: 0, height: 8 },
+    elevation: 12,
   },
   optionsSheet: {
-    backgroundColor: '#FFFFFF',
+    position: 'relative',
     borderRadius: 26,
-    borderWidth: 1,
-    borderColor: '#CBD5E1',
+    overflow: 'hidden',
     padding: 16,
-    shadowColor: '#0F172A',
-    shadowOpacity: 0.14,
-    shadowRadius: 20,
-    shadowOffset: { width: 0, height: 8 },
-    elevation: 14,
   },
   optionsHeader: {
     flexDirection: 'row',
@@ -343,32 +635,33 @@ const styles = StyleSheet.create({
   },
   optionsTitle: {
     fontFamily: LIQUID_FONT,
-    fontSize: 15,
+    fontSize: 16,
     fontWeight: '600',
     color: LIQUID_COLORS.inkPrimary,
+    letterSpacing: -0.2,
   },
   optionsSub: {
     fontFamily: LIQUID_FONT,
-    fontSize: 12,
+    fontSize: 12.5,
     color: LIQUID_COLORS.inkMuted,
     fontVariant: ['tabular-nums'],
     marginTop: 1,
   },
   optionsCloseBtn: {
-    width: 36,
-    height: 36,
+    width: 32,
+    height: 32,
     borderRadius: 999,
-    backgroundColor: 'rgba(15,23,42,0.06)',
+    backgroundColor: LIQUID_COLORS.well,
     alignItems: 'center',
     justifyContent: 'center',
   },
   optionsWell: {
-    marginBottom: 12,
+    marginBottom: 14,
   },
   wellSegBtn: {
     flex: 1,
-    minHeight: 42,
-    borderRadius: 12,
+    minHeight: 38,
+    borderRadius: 11,
     alignItems: 'center',
     justifyContent: 'center',
     paddingHorizontal: 8,

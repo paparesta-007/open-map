@@ -26,10 +26,10 @@ import {
 } from '@livetracking/shared';
 import { apiClient } from '../api';
 import { getBundledOperatorIcon } from '../assets/operatorIcons';
-import { LIQUID_COLORS, liquidStyles } from '../theme/liquidGlass';
+import { LIQUID_COLORS } from '../theme/liquidGlass';
+import { usePlatformTheme } from '../theme/PlatformThemeContext';
 import { CompactLineBadge } from './CompactBadges';
 import { DraggableBottomSheet } from './DraggableBottomSheet';
-import { LiquidGlassBackdrop } from './LiquidGlassSurface';
 
 export interface ScheduledTripSelection {
   feedId: string;
@@ -65,6 +65,7 @@ export const StopArrivalsSheet = React.memo(function StopArrivalsSheet({
   onSelectVehicleById,
   onClose,
 }: StopArrivalsSheetProps) {
+  const { palette } = usePlatformTheme();
   const [data, setData] = useState<StopArrivalsResponse | null>(null);
   const [loading, setLoading] = useState(false);
   const [lineFilter, setLineFilter] = useState<string | null>(null);
@@ -103,16 +104,19 @@ export const StopArrivalsSheet = React.memo(function StopArrivalsSheet({
     compactAnim.setValue(0);
   }, [selectionKey, compactAnim]);
 
+  const [hideActions, setHideActions] = useState(false);
+
   const handleScroll = useCallback((e: NativeSyntheticEvent<NativeScrollEvent>) => {
     const nextTop = e.nativeEvent.contentOffset.y;
     const nextCompact = nextTop > 24;
     if (nextCompact !== compactRef.current) {
       compactRef.current = nextCompact;
+      setHideActions(nextCompact);
       Animated.timing(compactAnim, {
         toValue: nextCompact ? 1 : 0,
-        duration: 280,
+        duration: 220,
         easing: Easing.out(Easing.cubic),
-        useNativeDriver: false,
+        useNativeDriver: true,
       }).start();
     }
   }, [compactAnim]);
@@ -220,7 +224,11 @@ export const StopArrivalsSheet = React.memo(function StopArrivalsSheet({
       const isCancelled = Boolean(arr.isCancelled);
       return (
         <Pressable
-          style={[styles.arrivalRow, isCancelled && styles.arrivalRowCancelled]}
+          style={[
+            styles.arrivalRow,
+            { borderBottomColor: palette.sep },
+            isCancelled && styles.arrivalRowCancelled,
+          ]}
           onPress={() => {
             const tripFallback: ScheduledTripSelection | undefined =
               feedId && arr.tripId
@@ -272,52 +280,131 @@ export const StopArrivalsSheet = React.memo(function StopArrivalsSheet({
             compact
           />
           <View style={styles.arrivalMid}>
-            <Text numberOfLines={2} ellipsizeMode="tail" style={styles.arrivalDest}>
-              {arr.destination || arr.origin || arr.line}
+            <Text
+              numberOfLines={2}
+              ellipsizeMode="tail"
+              style={[styles.arrivalDest, { color: palette.text }]}
+            >
+              {(() => {
+                const curNorm = (data?.stopName || selection.stopName || '')
+                  .toLowerCase()
+                  .replace(/[^a-z0-9]/g, '');
+                const destNorm = (arr.destination || '').toLowerCase().replace(/[^a-z0-9]/g, '');
+                const isTerminatingHere =
+                  Boolean(curNorm && destNorm && (destNorm === curNorm || destNorm.includes(curNorm) || curNorm.includes(destNorm)));
+                if (isTerminatingHere && arr.origin) {
+                  return `da ${arr.origin}`;
+                }
+                return arr.destination || arr.origin || arr.line;
+              })()}
             </Text>
             {arr.platformLabel ? (
-              <Text style={styles.platformTag}>{arr.platformLabel}</Text>
+              arr.vehicleType === 'train' && !arr.isPlatformConfirmed ? (
+                <View
+                  style={[
+                    styles.platformPill,
+                    {
+                      backgroundColor: 'transparent',
+                      borderWidth: 1,
+                      borderColor: palette.isDark
+                        ? 'rgba(255, 255, 255, 0.16)'
+                        : 'rgba(60, 60, 67, 0.18)',
+                    },
+                  ]}
+                >
+                  <Text
+                    style={[
+                      styles.platformPillText,
+                      { color: palette.textMuted },
+                    ]}
+                  >
+                    Bin. —
+                  </Text>
+                </View>
+              ) : (
+                <View
+                  style={[
+                    styles.platformPill,
+                    arr.isPlatformConfirmed
+                      ? { backgroundColor: palette.accentSoft }
+                      : {
+                          backgroundColor: 'transparent',
+                          borderWidth: 1,
+                          borderStyle: 'dashed',
+                          borderColor: palette.isDark
+                            ? 'rgba(255, 255, 255, 0.28)'
+                            : 'rgba(60, 60, 67, 0.34)',
+                        },
+                  ]}
+                >
+                  <Text
+                    style={[
+                      styles.platformPillText,
+                      {
+                        color: arr.isPlatformConfirmed
+                          ? palette.accentSoftFg
+                          : palette.textMuted,
+                      },
+                    ]}
+                  >
+                    {arr.platformLabel}
+                  </Text>
+                </View>
+              )
             ) : null}
           </View>
 
           <View style={styles.arrivalRight}>
             {isCancelled ? (
-              <View style={styles.cancelledPill}>
-                <Text style={styles.cancelledPillText}>Soppresso</Text>
-              </View>
+              <Text style={[styles.cancelledText, { color: palette.danger }]}>
+                Soppresso
+              </Text>
             ) : (
               <View style={styles.etaTopRow}>
-                {arr.isLive && <View style={styles.liveDot} />}
-                <Text style={styles.etaMain}>
+                {arr.isLive && (
+                  <View style={[styles.liveDot, { backgroundColor: palette.success }]} />
+                )}
+                <Text style={[styles.etaMain, { color: palette.text }]}>
                   {formatCompactMinutes(effMs) ?? '--'}
                 </Text>
                 {delayMin !== 0 && (
                   <Text
                     style={[
                       styles.delayInline,
-                      isLate ? styles.delayLate : styles.delayEarly,
+                      {
+                        color: isLate
+                          ? palette.danger
+                          : palette.isDark
+                            ? '#34D399'
+                            : '#1F7A4C',
+                      },
                     ]}
                   >
-                    ({delayMin > 0 ? `+${delayMin}` : delayMin})
+                    {delayMin > 0 ? `+${delayMin}'` : `${delayMin}'`}
                   </Text>
                 )}
               </View>
             )}
             <View style={styles.clockRow}>
               {isCancelled ? (
-                <Text style={styles.clockStruck}>{scheduledStr ?? actualStr ?? '--:--'}</Text>
+                <Text style={[styles.clockStruck, { color: palette.textTertiary }]}>
+                  {scheduledStr ?? actualStr ?? '--:--'}
+                </Text>
               ) : (
                 <>
                   {showStruck && (
-                    <Text style={styles.clockStruck}>{scheduledStr}</Text>
+                    <Text style={[styles.clockStruck, { color: palette.textTertiary }]}>
+                      {scheduledStr}
+                    </Text>
                   )}
                   <Text
                     style={[
                       styles.clockMain,
+                      { color: palette.textMuted },
                       isLate
-                        ? styles.delayLate
+                        ? { color: palette.danger }
                         : isEarly
-                          ? styles.delayEarly
+                          ? { color: palette.isDark ? '#34D399' : '#1F7A4C' }
                           : undefined,
                     ]}
                   >
@@ -330,21 +417,28 @@ export const StopArrivalsSheet = React.memo(function StopArrivalsSheet({
         </Pressable>
       );
     },
-    [data?.feedId, onOpenTimetable, onSelectVehicleById, selection],
+    [data?.feedId, onOpenTimetable, onSelectVehicleById, palette, selection],
   );
 
   if (!selection) return null;
 
+  const primaryBg = palette.accent;
+  const activeChipBg = palette.accent;
+  const activeChipFg = palette.accentFg;
+  const softChipBg = palette.well;
+  const inkMain = palette.text;
+  const inkMuted = palette.textMuted;
+
   const headerNode = (
     <View style={styles.header}>
-      {/* Header: title + close X (action pills moved to floating bottom bar matching browser) */}
+      {/* Header: title + Refresh + Close X */}
       <View style={styles.topMicroRow}>
         <View style={{ flex: 1, minWidth: 0 }}>
-          <Text numberOfLines={2} style={styles.title}>
+          <Text numberOfLines={2} style={[styles.title, { color: inkMain }]}>
             {data?.stopName || selection.stopName}
           </Text>
           {data?.directionLabel ? (
-            <Text numberOfLines={1} style={styles.codeText}>
+            <Text numberOfLines={1} style={[styles.codeText, { color: inkMuted }]}>
               {data.directionLabel}
             </Text>
           ) : null}
@@ -352,21 +446,29 @@ export const StopArrivalsSheet = React.memo(function StopArrivalsSheet({
         <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
           <Pressable
             onPress={() => void load()}
-            style={({ pressed }) => [styles.closeBtn, pressed && { opacity: 0.72 }]}
+            style={({ pressed }) => [
+              styles.closeBtn,
+              { backgroundColor: softChipBg },
+              pressed && { opacity: 0.72 },
+            ]}
             hitSlop={6}
             accessibilityRole="button"
             accessibilityLabel="Aggiorna arrivi"
           >
-            <RefreshCw size={15} color={LIQUID_COLORS.inkSecondary} />
+            <RefreshCw size={15} color={inkMain} />
           </Pressable>
           <Pressable
             onPress={onClose}
-            style={({ pressed }) => [styles.closeBtn, pressed && { opacity: 0.72 }]}
+            style={({ pressed }) => [
+              styles.closeBtn,
+              { backgroundColor: softChipBg },
+              pressed && { opacity: 0.72 },
+            ]}
             hitSlop={6}
             accessibilityRole="button"
             accessibilityLabel="Chiudi fermata"
           >
-            <X size={17} color={LIQUID_COLORS.inkSecondary} />
+            <X size={17} color={inkMain} />
           </Pressable>
         </View>
       </View>
@@ -383,24 +485,34 @@ export const StopArrivalsSheet = React.memo(function StopArrivalsSheet({
           accessibilityState={{ selected: includeSiblings }}
           style={({ pressed }) => [
             styles.filterPill,
-            includeSiblings && {
-              backgroundColor: LIQUID_COLORS.accent,
-              borderColor: LIQUID_COLORS.accent,
-            },
+            { backgroundColor: includeSiblings ? activeChipBg : softChipBg },
             pressed && { opacity: 0.78 },
           ]}
         >
-          <Text style={[styles.filterText, includeSiblings && styles.filterTextActive]}>
+          <Text
+            style={[
+              styles.filterText,
+              { color: includeSiblings ? activeChipFg : inkMain },
+            ]}
+          >
             Entrambi i sensi
           </Text>
         </Pressable>
         {distinctLines.length > 0 && (
           <Pressable
             onPress={() => setLineFilter(null)}
-            style={[styles.filterPill, !lineFilter && styles.filterPillActive]}
+            style={[
+              styles.filterPill,
+              { backgroundColor: !lineFilter ? activeChipBg : softChipBg },
+            ]}
           >
-            <Text style={[styles.filterText, !lineFilter && styles.filterTextActive]}>
-              Tutte ({allArrivals.length})
+            <Text
+              style={[
+                styles.filterText,
+                { color: !lineFilter ? activeChipFg : inkMain },
+              ]}
+            >
+              Tutte
             </Text>
           </Pressable>
         )}
@@ -410,9 +522,17 @@ export const StopArrivalsSheet = React.memo(function StopArrivalsSheet({
             <Pressable
               key={item.line}
               onPress={() => setLineFilter(active ? null : item.line)}
-              style={[styles.filterPill, active && styles.filterPillActive]}
+              style={[
+                styles.filterPill,
+                { backgroundColor: active ? activeChipBg : softChipBg },
+              ]}
             >
-              <Text style={[styles.filterText, active && styles.filterTextActive]}>
+              <Text
+                style={[
+                  styles.filterText,
+                  { color: active ? activeChipFg : inkMain },
+                ]}
+              >
                 {item.line}
               </Text>
             </Pressable>
@@ -422,52 +542,69 @@ export const StopArrivalsSheet = React.memo(function StopArrivalsSheet({
     </View>
   );
 
-  const vaiWidth = compactAnim.interpolate({
-    inputRange: [0, 1],
-    outputRange: [72, 44],
-  });
-  const vaiLabelOpacity = compactAnim.interpolate({
-    inputRange: [0, 0.45],
-    outputRange: [1, 0],
-    extrapolate: 'clamp',
-  });
-
   const floatingFooterNode = (
-    <View style={styles.floatingBar} pointerEvents="box-none">
-      <Animated.View style={[styles.vaiOuter, { width: vaiWidth }]}>
-        <View style={styles.pillClip}>
-          <Pressable
-            onPress={() => onNavigateToStop(selection)}
-            style={({ pressed }) => [styles.vaiInner, pressed && { opacity: 0.78 }]}
-            accessibilityLabel="Vai alla fermata"
-          >
-            <Send size={14} color="#FFFFFF" />
-            <Animated.Text
-              numberOfLines={1}
-              style={[styles.vaiPillText, { opacity: vaiLabelOpacity }]}
-            >
-              Vai
-            </Animated.Text>
-          </Pressable>
-        </View>
-      </Animated.View>
-      <Pressable
-        onPress={onToggleFavorite}
-        style={({ pressed }) => [
-          styles.favFloatingBtn,
-          liquidStyles.floatingIsland,
-          isFavorite && styles.circleBtnFav,
-          pressed && { opacity: 0.72 },
+    <Animated.View
+      style={[
+        styles.floatingBar,
+        {
+          opacity: compactAnim.interpolate({
+            inputRange: [0, 1],
+            outputRange: [1, 0],
+          }),
+          transform: [
+            {
+              translateY: compactAnim.interpolate({
+                inputRange: [0, 1],
+                outputRange: [0, 28],
+              }),
+            },
+          ],
+        },
+      ]}
+      pointerEvents={hideActions ? 'none' : 'box-none'}
+    >
+      <View
+        style={[
+          styles.groupedPill,
+          {
+            backgroundColor: palette.surfaceAlt,
+            borderWidth: StyleSheet.hairlineWidth,
+            borderColor: palette.border,
+          },
         ]}
       >
-        {!isFavorite && <LiquidGlassBackdrop variant="floating" borderRadius={999} />}
-        <Star
-          size={16}
-          color={isFavorite ? '#EAB308' : LIQUID_COLORS.inkSecondary}
-          fill={isFavorite ? '#EAB308' : 'transparent'}
+        <Pressable
+          onPress={() => onNavigateToStop(selection)}
+          style={({ pressed }) => [styles.groupedBtn, pressed && { opacity: 0.72 }]}
+          accessibilityLabel="Vai alla fermata"
+        >
+          <Send size={16} color={primaryBg} />
+        </Pressable>
+        <View
+          style={[
+            styles.groupedSep,
+            { backgroundColor: palette.sep },
+          ]}
         />
-      </Pressable>
-    </View>
+        <Pressable
+          onPress={onToggleFavorite}
+          style={({ pressed }) => [
+            styles.groupedBtn,
+            isFavorite && {
+              backgroundColor: palette.isDark ? 'rgba(234, 179, 8, 0.22)' : '#FEF9C3',
+            },
+            pressed && { opacity: 0.72 },
+          ]}
+          accessibilityLabel={isFavorite ? 'Rimuovi dai preferiti' : 'Aggiungi ai preferiti'}
+        >
+          <Star
+            size={16}
+            color={isFavorite ? '#EAB308' : inkMain}
+            fill={isFavorite ? '#EAB308' : 'transparent'}
+          />
+        </Pressable>
+      </View>
+    </Animated.View>
   );
 
   return (
@@ -478,16 +615,18 @@ export const StopArrivalsSheet = React.memo(function StopArrivalsSheet({
       header={headerNode}
       floatingFooter={floatingFooterNode}
     >
-      {({ bottomPadding }) => (
+      {({ bottomPadding, onContentScroll }) => (
       <View style={{ flex: 1, position: 'relative' }}>
         {loading && !data ? (
           <View style={styles.loadingWrap}>
-            <ActivityIndicator size="small" color={LIQUID_COLORS.accent} />
-            <Text style={styles.loadingText}>Caricamento arrivi...</Text>
+            <ActivityIndicator size="small" color={palette.accent} />
+            <Text style={[styles.loadingText, { color: palette.textMuted }]}>
+              Caricamento arrivi...
+            </Text>
           </View>
         ) : filtered.length === 0 ? (
           <View style={styles.emptyWrap}>
-            <Text style={styles.emptyText}>
+            <Text style={[styles.emptyText, { color: palette.textMuted }]}>
               Nessun passaggio live o programmato trovato per questa fermata.
             </Text>
           </View>
@@ -498,7 +637,10 @@ export const StopArrivalsSheet = React.memo(function StopArrivalsSheet({
             keyExtractor={(item, idx) => `${item.tripId || item.line}-${idx}`}
             style={styles.scroll}
             contentContainerStyle={[styles.listContent, { paddingBottom: bottomPadding }]}
-            onScroll={handleScroll}
+            onScroll={(e) => {
+              onContentScroll(e.nativeEvent.contentOffset.y);
+              handleScroll(e);
+            }}
             scrollEventThrottle={16}
             initialNumToRender={14}
             maxToRenderPerBatch={14}
@@ -546,58 +688,47 @@ const styles = StyleSheet.create({
     letterSpacing: -0.4,
   },
   arrivalRowCancelled: {
-    opacity: 0.5,
-    backgroundColor: LIQUID_COLORS.dangerSoft,
+    opacity: 0.55,
   },
-  cancelledPill: {
-    borderRadius: 999,
-    backgroundColor: LIQUID_COLORS.dangerSoft,
-    paddingHorizontal: 7,
-    paddingVertical: 2,
-  },
-  cancelledPillText: {
-    fontSize: 10.5,
-    fontWeight: '700',
+  cancelledText: {
+    fontSize: 12.5,
+    fontWeight: '600',
     color: LIQUID_COLORS.danger,
   },
   floatingBar: {
     position: 'absolute',
-    left: 12,
-    right: 12,
+    left: 14,
+    right: 14,
     bottom: 12,
     flexDirection: 'row',
     alignItems: 'center',
-    justifyContent: 'space-between',
+    justifyContent: 'flex-end',
     zIndex: 20,
   },
-  pillClip: {
-    flex: 1,
-    borderRadius: 999,
-    overflow: 'hidden',
-  },
-  vaiOuter: {
+  groupedPill: {
     height: 44,
     borderRadius: 999,
-    backgroundColor: LIQUID_COLORS.accent,
-    shadowColor: LIQUID_COLORS.accent,
-    shadowOpacity: 0.24,
-    shadowRadius: 10,
-    shadowOffset: { width: 0, height: 4 },
-    elevation: 6,
-  },
-  vaiInner: {
-    flex: 1,
     flexDirection: 'row',
     alignItems: 'center',
-    paddingLeft: 15,
-    gap: 6,
+    overflow: 'hidden',
+    paddingHorizontal: 3,
+    shadowColor: '#000000',
+    shadowOpacity: 0.14,
+    shadowRadius: 12,
+    shadowOffset: { width: 0, height: 3 },
+    elevation: 4,
   },
-  favFloatingBtn: {
-    width: 44,
-    height: 44,
+  groupedBtn: {
+    width: 38,
+    height: 38,
     borderRadius: 999,
     alignItems: 'center',
     justifyContent: 'center',
+  },
+  groupedSep: {
+    width: StyleSheet.hairlineWidth,
+    height: 18,
+    marginHorizontal: 2,
   },
   actionsRow: {
     flexDirection: 'row',
@@ -622,15 +753,12 @@ const styles = StyleSheet.create({
     width: 34,
     height: 34,
     borderRadius: 999,
-    backgroundColor: '#FFFFFF',
-    borderWidth: 1,
-    borderColor: '#E2E8F0',
+    backgroundColor: LIQUID_COLORS.well,
     alignItems: 'center',
     justifyContent: 'center',
   },
   circleBtnFav: {
     backgroundColor: '#FEF9C3',
-    borderColor: '#FDE047',
   },
   filterRow: {
     gap: 8,
@@ -638,18 +766,15 @@ const styles = StyleSheet.create({
     paddingTop: 2,
   },
   filterPill: {
-    minHeight: 36,
+    minHeight: 34,
     justifyContent: 'center',
     paddingHorizontal: 14,
-    paddingVertical: 7,
+    paddingVertical: 6,
     borderRadius: 999,
     backgroundColor: LIQUID_COLORS.well,
-    borderWidth: StyleSheet.hairlineWidth,
-    borderColor: 'rgba(15,23,42,0.08)',
   },
   filterPillActive: {
     backgroundColor: LIQUID_COLORS.pillActive,
-    borderColor: LIQUID_COLORS.pillActive,
   },
   filterText: {
     fontSize: 13,
@@ -711,14 +836,26 @@ const styles = StyleSheet.create({
     color: LIQUID_COLORS.inkPrimary,
   },
   platformTag: {
+    fontSize: 12.5,
+    fontWeight: '500',
+    color: LIQUID_COLORS.inkMuted,
+  },
+  platformPill: {
     alignSelf: 'flex-start',
+    paddingHorizontal: 7,
+    paddingVertical: 1.5,
+    borderRadius: 999,
+    marginTop: 2,
+  },
+  platformPillText: {
     fontSize: 11,
     fontWeight: '700',
-    color: LIQUID_COLORS.inkSecondary,
-    backgroundColor: LIQUID_COLORS.well,
-    paddingHorizontal: 7,
-    paddingVertical: 2,
-    borderRadius: 6,
+    fontVariant: ['tabular-nums'],
+  },
+  liveDot: {
+    width: 6,
+    height: 6,
+    borderRadius: 999,
   },
   arrivalRight: {
     alignItems: 'flex-end',
@@ -727,13 +864,7 @@ const styles = StyleSheet.create({
   etaTopRow: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 4,
-  },
-  liveDot: {
-    width: 7,
-    height: 7,
-    borderRadius: 999,
-    backgroundColor: LIQUID_COLORS.successBright,
+    gap: 5,
   },
   etaMain: {
     fontSize: 14,
@@ -750,7 +881,7 @@ const styles = StyleSheet.create({
     color: LIQUID_COLORS.danger,
   },
   delayEarly: {
-    color: '#6D28D9',
+    color: '#1F7A4C',
   },
   clockRow: {
     flexDirection: 'row',

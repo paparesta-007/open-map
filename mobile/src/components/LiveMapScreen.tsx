@@ -1,5 +1,5 @@
-import React, { useCallback, useMemo, useRef, useState } from 'react';
-import { Pressable, StyleSheet, Text, View } from 'react-native';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { Platform, Pressable, StyleSheet, Text, View } from 'react-native';
 import * as Location from 'expo-location';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { X } from 'lucide-react-native';
@@ -38,20 +38,25 @@ import {
   type MobileMapStyle,
 } from './MapLibreWebView';
 import {
-  LineTimetableSheet,
   NearbyHubSheet,
   PoiDetailSheet,
-  TripPlannerSheet,
   type SelectedMobilePoi,
 } from './PlannerTimetableSheet';
+import { OrariScreen } from './OrariScreen';
+import { ItineraryScreen } from './ItineraryScreen';
 import {
   StopArrivalsSheet,
   type ScheduledTripSelection,
 } from './StopArrivalsSheet';
 import { TopSearchHud } from './TopSearchHud';
 import { BottomTabBar, type MobileNavTab } from './BottomTabBar';
+import { HomeWelcomeScreen, type RfiStationShortcut } from './HomeWelcomeScreen';
+import { LiquidGlassBackdrop } from './LiquidGlassSurface';
+import { StationMonitorScreen } from './StationMonitorScreen';
+import { FuelPricesScreen } from './FuelPricesScreen';
 import { VehicleDetailSheet } from './VehicleDetailSheet';
 import { LIQUID_COLORS, liquidStyles } from '../theme/liquidGlass';
+import { usePlatformTheme } from '../theme/PlatformThemeContext';
 import type { AirportPin, FuelStationRecord, MicromobilityRecord, ParkingRecord } from '@livetracking/shared';
 
 const INITIAL_CENTER = { lat: 45.0703, lon: 7.6869 };
@@ -77,6 +82,7 @@ const EMPTY_STOPS: MapStopPin[] = [];
 
 export function LiveMapScreen() {
   const insets = useSafeAreaInsets();
+  const { mapThemed, palette } = usePlatformTheme();
   const mapRef = useRef<MapLibreHandle | null>(null);
 
   const {
@@ -104,10 +110,10 @@ export function LiveMapScreen() {
   });
   const [mapStyle, setMapStyle] = useState<MobileMapStyle>('normal');
   const [enabledTypes, setEnabledTypes] = useState<Set<VehicleType>>(
-    () => new Set(ALL_VEHICLE_TYPES),
+    () => new Set<VehicleType>(['metro', 'bus', 'tram', 'train']),
   );
   const [overlays, setOverlays] = useState<MobileOverlaysState>({
-    airports: true,
+    airports: false,
     parking: false,
     fuel: false,
     micromobility: false,
@@ -120,7 +126,11 @@ export function LiveMapScreen() {
     essentials: false,
   });
 
-  const [activeTab, setActiveTab] = useState<MobileNavTab>('map');
+  const [activeTab, setActiveTab] = useState<MobileNavTab>('home');
+  const [hasOpenedMap, setHasOpenedMap] = useState(false);
+  const [fuelPageOpen, setFuelPageOpen] = useState(false);
+  const [initialStation, setInitialStation] = useState<RfiStationShortcut | null>(null);
+  const pendingFlyToRef = useRef<{ lat: number; lon: number; delta: number } | null>(null);
   const [mapOptionsOpen, setMapOptionsOpen] = useState(false);
   const [locatingUser, setLocatingUser] = useState(false);
   const [selectedVehicleId, setSelectedVehicleId] = useState<string | null>(null);
@@ -209,19 +219,15 @@ export function LiveMapScreen() {
         return;
       }
       setMapOptionsOpen(false);
-      if (tab === 'routes' && !tripFrom) {
-        setTripFrom({
-          lat: viewport.center.lat,
-          lon: viewport.center.lon,
-          name: 'Centro mappa',
-        });
+      if (tab === 'map') {
+        setHasOpenedMap(true);
       }
       if (tab !== 'map') {
         clearSheets();
       }
       setActiveTab(tab);
     },
-    [activeTab, clearSheets, tripFrom, viewport.center.lat, viewport.center.lon],
+    [activeTab, clearSheets],
   );
 
   const totalActiveLayers = useMemo(() => {
@@ -240,8 +246,26 @@ export function LiveMapScreen() {
   }, [enabledTypes.size, overlays]);
 
   const animateTo = useCallback((lat: number, lon: number, delta = 0.035) => {
-    mapRef.current?.flyTo(lat, lon, deltaToZoom(delta));
+    if (mapRef.current) {
+      mapRef.current.flyTo(lat, lon, deltaToZoom(delta));
+    } else {
+      pendingFlyToRef.current = { lat, lon, delta };
+    }
   }, []);
+
+  useEffect(() => {
+    if (!hasOpenedMap) return;
+    const pending = pendingFlyToRef.current;
+    if (!pending) return;
+    const timer = setTimeout(() => {
+      if (mapRef.current && pendingFlyToRef.current) {
+        const p = pendingFlyToRef.current;
+        pendingFlyToRef.current = null;
+        mapRef.current.flyTo(p.lat, p.lon, deltaToZoom(p.delta));
+      }
+    }, 250);
+    return () => clearTimeout(timer);
+  }, [hasOpenedMap]);
 
   const handleLocateMe = useCallback(async (): Promise<TripPlannerPoint | null> => {
     setLocatingUser(true);
@@ -266,7 +290,12 @@ export function LiveMapScreen() {
   }, [animateTo]);
 
   const splitActiveShape = useMemo(() => {
-    if (!selectedVehicle || !selectedRoute?.shape || selectedRoute.shape.length < 2) {
+    if (
+      !selectedVehicle ||
+      !selectedRoute?.shape ||
+      selectedRoute.shape.length < 2 ||
+      (selectedRoute.vehicleId && selectedRoute.vehicleId !== selectedVehicle.id)
+    ) {
       return null;
     }
     return splitRouteAtVehicle(
@@ -524,6 +553,7 @@ export function LiveMapScreen() {
   const handleSelectFavorite = useCallback(
     (fav: FavoriteItem) => {
       clearSheets();
+      setHasOpenedMap(true);
       setActiveTab('map');
       if (fav.kind === 'stop' && fav.stopId) {
         setSelectedStop({
@@ -567,6 +597,7 @@ export function LiveMapScreen() {
 
   const handleShowOptionOnMap = useCallback((opt: TripOption) => {
     setActiveTripOption(opt);
+    setHasOpenedMap(true);
     setActiveTab('map');
     const pts: Array<[number, number]> = [];
     for (const leg of opt.legs) {
@@ -594,6 +625,7 @@ export function LiveMapScreen() {
   }, []);
 
   const handleShowLineOnMap = useCallback(() => {
+    setHasOpenedMap(true);
     setActiveTab('map');
     const pts = (lineFocus?.shapes ?? []).flatMap((s) => s.shape);
     if (pts.length >= 2) {
@@ -727,10 +759,46 @@ export function LiveMapScreen() {
   );
 
   const handleCloseSubTab = useCallback(() => {
+    setHasOpenedMap(true);
     setActiveTab('map');
   }, []);
 
+  const handleOpenStationFromHome = useCallback((station: RfiStationShortcut) => {
+    setInitialStation(station);
+    setActiveTab('stations');
+  }, []);
+
+  const handleClearInitialStation = useCallback(() => {
+    setInitialStation(null);
+  }, []);
+
+  const handleOpenQuickRoute = useCallback((from: TripPlannerPoint, to: TripPlannerPoint) => {
+    setTripFrom(from);
+    setTripTo(to);
+    setActiveTab('routes');
+  }, []);
+
+  const handlePlanToPlace = useCallback((p: PlaceSearchResult) => {
+    setTripFrom(null);
+    setTripTo({ lat: p.lat, lon: p.lon, name: p.name });
+    setActiveTab('routes');
+  }, []);
+
+  const handleTrackRfiTrainOnMap = useCallback(
+    (vehicleId: string, lat?: number, lon?: number) => {
+      clearSheets();
+      setHasOpenedMap(true);
+      setActiveTab('map');
+      setSelectedVehicleId(vehicleId);
+      if (lat != null && lon != null && Number.isFinite(lat) && Number.isFinite(lon)) {
+        animateTo(lat, lon, 0.04);
+      }
+    },
+    [animateTo, clearSheets],
+  );
+
   const handleRequestMapPick = useCallback((target: 'from' | 'to') => {
+    setHasOpenedMap(true);
     setActiveTab('map');
     setMapPickTarget(target);
   }, []);
@@ -738,6 +806,7 @@ export function LiveMapScreen() {
   const handleSelectParkingToMap = useCallback(
     (p: ParkingRecord) => {
       clearSheets();
+      setHasOpenedMap(true);
       setActiveTab('map');
       setSelectedPoi({ kind: 'parking', item: p });
       animateTo(p.lat, p.lon, 0.018);
@@ -748,6 +817,7 @@ export function LiveMapScreen() {
   const handleSelectFuelToMap = useCallback(
     (f: FuelStationRecord) => {
       clearSheets();
+      setHasOpenedMap(true);
       setActiveTab('map');
       setSelectedPoi({ kind: 'fuel', item: f });
       animateTo(f.lat, f.lon, 0.018);
@@ -758,6 +828,7 @@ export function LiveMapScreen() {
   const handleSelectMicromobilityToMap = useCallback(
     (m: MicromobilityRecord) => {
       clearSheets();
+      setHasOpenedMap(true);
       setActiveTab('map');
       setSelectedPoi({ kind: 'micromobility', item: m });
       animateTo(m.lat, m.lon, 0.015);
@@ -768,6 +839,7 @@ export function LiveMapScreen() {
   const handleSelectAirportToMap = useCallback(
     (a: AirportPin) => {
       clearSheets();
+      setHasOpenedMap(true);
       setActiveTab('map');
       setSelectedPoi({ kind: 'airport', item: a });
       animateTo(a.lat, a.lon, 0.08);
@@ -778,13 +850,7 @@ export function LiveMapScreen() {
   const handlePlanTo = useCallback(
     (pt: TripPlannerPoint) => {
       clearSheets();
-      if (!tripFromRef.current) {
-        setTripFrom({
-          lat: viewportCenterRef.current.lat,
-          lon: viewportCenterRef.current.lon,
-          name: 'Centro mappa',
-        });
-      }
+      setTripFrom(null);
       setTripTo(pt);
       setActiveTab('routes');
     },
@@ -794,6 +860,7 @@ export function LiveMapScreen() {
   const handleSelectStopAndOpenMap = useCallback(
     (stop: StopSelection) => {
       clearSheets();
+      setHasOpenedMap(true);
       setActiveTab('map');
       setSelectedStop(stop);
       if (stop.lat && stop.lon) animateTo(stop.lat, stop.lon, 0.015);
@@ -804,6 +871,7 @@ export function LiveMapScreen() {
   const handleSelectVehicleToMap = useCallback(
     (id: string) => {
       clearSheets();
+      setHasOpenedMap(true);
       setActiveTab('map');
       setSelectedVehicleId(id);
     },
@@ -813,6 +881,7 @@ export function LiveMapScreen() {
   const handleTimetableSelectVehicle = useCallback(
     (id: string | null, tripFallback?: ScheduledTripSelection) => {
       clearSheets();
+      setHasOpenedMap(true);
       setActiveTab('map');
       if (id) {
         setSelectedVehicleId(id);
@@ -896,13 +965,7 @@ export function LiveMapScreen() {
   const handleNavigateToStop = useCallback(
     (stop: StopSelection) => {
       clearSheets();
-      if (!tripFromRef.current) {
-        setTripFrom({
-          lat: viewportCenterRef.current.lat,
-          lon: viewportCenterRef.current.lon,
-          name: 'Centro mappa',
-        });
-      }
+      setTripFrom(null);
       setTripTo({
         lat: stop.lat ?? viewportCenterRef.current.lat,
         lon: stop.lon ?? viewportCenterRef.current.lon,
@@ -945,31 +1008,98 @@ export function LiveMapScreen() {
   const handleClosePoiSheet = useCallback(() => setSelectedPoi(null), []);
 
   const anyDetailSheetOpen = Boolean(selectedVehicle || selectedStop || selectedPoi);
-  const showBottomTabBar = activeTab !== 'map' || (!anyDetailSheetOpen && !mapPickTarget);
+  const showBottomTabBar =
+    !fuelPageOpen && (activeTab !== 'map' || (!anyDetailSheetOpen && !mapPickTarget));
 
   return (
-    <View style={styles.root}>
-      <MapLibreWebView
-        ref={mapRef}
-        initialCenter={INITIAL_CENTER}
-        initialZoom={INITIAL_ZOOM}
-        mapStyle={mapStyle}
-        vehicles={vehiclePins}
-        stops={visibleStops}
-        airports={airports}
-        parkings={parkings}
-        fuelStations={fuelStations}
-        micromobility={micromobility}
-        webcams={webcams}
-        everyday={everyday}
-        polylines={polylines}
-        selectedPlace={selectedPlacePin}
-        onRegionChange={setViewport}
-        onSelectVehicle={handleSelectVehicleFromMap}
-        onSelectStop={handleSelectStopFromMap}
-        onSelectPoi={handleSelectPoiFromMap}
-        onTapEmpty={handleTapEmptyFromMap}
-      />
+    <View style={[styles.root, { backgroundColor: palette.bg }]}>
+      {hasOpenedMap && (
+        <MapLibreWebView
+          ref={mapRef}
+          initialCenter={INITIAL_CENTER}
+          initialZoom={INITIAL_ZOOM}
+          mapStyle={mapStyle}
+          darkMode={palette.isDark}
+          mapTheme={
+            mapThemed
+              ? {
+                  bg: palette.bg,
+                  surface: palette.surface,
+                  accent: palette.accent,
+                  accentSoft: palette.accentSoft,
+                  well: palette.well,
+                }
+              : null
+          }
+          vehicles={vehiclePins}
+          stops={visibleStops}
+          airports={airports}
+          parkings={parkings}
+          fuelStations={fuelStations}
+          micromobility={micromobility}
+          webcams={webcams}
+          everyday={everyday}
+          polylines={polylines}
+          selectedPlace={selectedPlacePin}
+          onRegionChange={setViewport}
+          onSelectVehicle={handleSelectVehicleFromMap}
+          onSelectStop={handleSelectStopFromMap}
+          onSelectPoi={handleSelectPoiFromMap}
+          onTapEmpty={handleTapEmptyFromMap}
+        />
+      )}
+
+      {activeTab === 'home' && (
+        <HomeWelcomeScreen
+          topInset={insets.top}
+          bottomInset={insets.bottom}
+          homePlace={homePlace}
+          workPlace={workPlace}
+          favorites={favorites}
+          onNavigateTab={openTab}
+          onOpenStation={handleOpenStationFromHome}
+          onOpenQuickRoute={handleOpenQuickRoute}
+          onPlanToPlace={handlePlanToPlace}
+          onSelectFavorite={handleSelectFavorite}
+          onOpenOverlay={(key) => {
+            setOverlays((prev) => ({ ...prev, [key]: true }));
+            setHasOpenedMap(true);
+            openTab('map');
+          }}
+          onOpenFuelPage={() => setFuelPageOpen(true)}
+        />
+      )}
+
+      {fuelPageOpen && (
+        <FuelPricesScreen
+          visible={fuelPageOpen}
+          topInset={insets.top}
+          bottomInset={insets.bottom}
+          initialCenter={viewport.center}
+          onRequestCurrentLocation={handleLocateMe}
+          onNavigateToStation={(st) => {
+            setFuelPageOpen(false);
+            setTripFrom(null);
+            setTripTo({
+              lat: st.lat,
+              lon: st.lon,
+              name: st.name || st.brand || 'Distributore',
+            });
+            setActiveTab('routes');
+          }}
+          onBack={() => setFuelPageOpen(false)}
+        />
+      )}
+
+      {activeTab === 'stations' && (
+        <StationMonitorScreen
+          topInset={insets.top}
+          bottomInset={insets.bottom}
+          initialStation={initialStation}
+          onClearInitialStation={handleClearInitialStation}
+          onTrackTrainOnMap={handleTrackRfiTrainOnMap}
+        />
+      )}
 
       {/* Top Search + Category Filter HUD (visible on Mappa tab) */}
       {activeTab === 'map' && (
@@ -1014,7 +1144,8 @@ export function LiveMapScreen() {
             { top: Math.max(66, insets.top + 56) },
           ]}
         >
-          <Text style={styles.mapPickText}>
+          <LiquidGlassBackdrop variant="floating" borderRadius={999} />
+          <Text style={[styles.mapPickText, { color: palette.text }]}>
             Tocca la mappa per scegliere {mapPickTarget === 'from' ? 'partenza' : 'destinazione'}
           </Text>
           <Pressable
@@ -1024,7 +1155,14 @@ export function LiveMapScreen() {
             }}
             hitSlop={8}
           >
-            <Text style={styles.mapPickCancel}>Annulla</Text>
+            <Text
+              style={[
+                styles.mapPickCancel,
+                { color: palette.isDark ? palette.accentSoftFg : palette.accent },
+              ]}
+            >
+              Annulla
+            </Text>
           </Pressable>
         </View>
       )}
@@ -1035,21 +1173,34 @@ export function LiveMapScreen() {
           style={[
             styles.activeOverlayChip,
             liquidStyles.floatingIsland,
-            { bottom: Math.max(72, insets.bottom + 68) },
+            {
+              bottom: Platform.OS === 'android'
+                ? Math.max(80, insets.bottom + 76)
+                : Math.max(76, insets.bottom + 72),
+              ...(Platform.OS === 'android' ? { right: 76 } : {}),
+            },
           ]}
         >
+          <LiquidGlassBackdrop variant="floating" borderRadius={999} />
           <Pressable
             onPress={() => setActiveTab('routes')}
             style={{ flex: 1, flexDirection: 'row', alignItems: 'center', gap: 6 }}
           >
-            <Text numberOfLines={1} style={styles.activeOverlayText}>
+            <Text numberOfLines={1} style={[styles.activeOverlayText, { color: palette.text }]}>
               Percorso · {Math.max(1, Math.round(activeTripOption.totalDurationSec / 60))} min (
               {activeTripOption.transfers})
             </Text>
-            <Text style={styles.mapPickCancel}>Dettagli</Text>
+            <Text
+              style={[
+                styles.mapPickCancel,
+                { color: palette.isDark ? palette.accentSoftFg : palette.accent },
+              ]}
+            >
+              Dettagli
+            </Text>
           </Pressable>
           <Pressable onPress={() => setActiveTripOption(null)} hitSlop={8}>
-            <X size={14} color={LIQUID_COLORS.inkMuted} />
+            <X size={14} color={palette.textMuted} />
           </Pressable>
         </View>
       )}
@@ -1063,51 +1214,65 @@ export function LiveMapScreen() {
             style={[
               styles.activeOverlayChip,
               liquidStyles.floatingIsland,
-              { bottom: Math.max(72, insets.bottom + 68) },
+              {
+              bottom: Platform.OS === 'android'
+                ? Math.max(80, insets.bottom + 76)
+                : Math.max(76, insets.bottom + 72),
+              ...(Platform.OS === 'android' ? { right: 76 } : {}),
+            },
             ]}
           >
+            <LiquidGlassBackdrop variant="floating" borderRadius={999} />
             <Pressable
               onPress={() => setActiveTab('timetables')}
               style={{ flex: 1, flexDirection: 'row', alignItems: 'center', gap: 6 }}
             >
-              <Text numberOfLines={1} style={styles.activeOverlayText}>
+              <Text numberOfLines={1} style={[styles.activeOverlayText, { color: palette.text }]}>
                 Linea {lineFocus.line} in mappa
               </Text>
-              <Text style={styles.mapPickCancel}>Orari</Text>
+              <Text
+                style={[
+                  styles.mapPickCancel,
+                  { color: palette.isDark ? palette.accentSoftFg : palette.accent },
+                ]}
+              >
+                Orari
+              </Text>
             </Pressable>
             <Pressable onPress={() => setLineFocus(null)} hitSlop={8}>
-              <X size={14} color={LIQUID_COLORS.inkMuted} />
+              <X size={14} color={palette.textMuted} />
             </Pressable>
           </View>
         )}
 
-      {/* 3 Dedicated Full-Page Views: Percorsi | Vicino | Orari */}
-      <TripPlannerSheet
-        visible={activeTab === 'routes'}
-        fullPage
-        topInset={insets.top}
-        bottomInset={insets.bottom}
-        from={tripFrom}
-        to={tripTo}
-        viewportCenter={viewport.center}
-        homePlace={homePlace}
-        workPlace={workPlace}
-        recentTrips={recentTrips}
-        reminders={reminders}
-        onSetHomePlace={setHomePlace}
-        onSetWorkPlace={setWorkPlace}
-        onPushRecentTrip={pushRecentTrip}
-        onToggleReminder={toggleReminder}
-        onRequestMapPick={handleRequestMapPick}
-        onSelectParking={handleSelectParkingToMap}
-        onShowOptionOnMap={handleShowOptionOnMap}
-        onChangeFrom={setTripFrom}
-        onChangeTo={setTripTo}
-        onSelectedOptionChange={setActiveTripOption}
-        onRequestCurrentLocation={handleLocateMe}
-        onSelectVehicleById={handleSelectVehicleToMap}
-        onClose={handleCloseSubTab}
-      />
+      {/* 3 Dedicated Full-Page Views: Percorsi (/itinerario) | Vicino | Orari */}
+      {activeTab === 'routes' && (
+        <ItineraryScreen
+          visible={activeTab === 'routes'}
+          topInset={insets.top}
+          bottomInset={insets.bottom}
+          from={tripFrom}
+          to={tripTo}
+          viewportCenter={viewport.center}
+          homePlace={homePlace}
+          workPlace={workPlace}
+          recentTrips={recentTrips}
+          reminders={reminders}
+          onSetHomePlace={setHomePlace}
+          onSetWorkPlace={setWorkPlace}
+          onPushRecentTrip={pushRecentTrip}
+          onToggleReminder={toggleReminder}
+          onRequestMapPick={handleRequestMapPick}
+          onSelectParking={handleSelectParkingToMap}
+          onShowOptionOnMap={handleShowOptionOnMap}
+          onChangeFrom={setTripFrom}
+          onChangeTo={setTripTo}
+          onSelectedOptionChange={setActiveTripOption}
+          onRequestCurrentLocation={handleLocateMe}
+          onSelectVehicleById={handleSelectVehicleToMap}
+          onClose={handleCloseSubTab}
+        />
+      )}
 
       <NearbyHubSheet
         visible={activeTab === 'nearby'}
@@ -1126,7 +1291,7 @@ export function LiveMapScreen() {
         onClose={handleCloseSubTab}
       />
 
-      <LineTimetableSheet
+      <OrariScreen
         visible={activeTab === 'timetables'}
         fullPage
         topInset={insets.top}
@@ -1147,7 +1312,13 @@ export function LiveMapScreen() {
       {selectedVehicle && (
         <VehicleDetailSheet
           vehicle={selectedVehicle}
-          route={selectedRoute}
+          route={
+            selectedRoute &&
+            selectedVehicle &&
+            (!selectedRoute.vehicleId || selectedRoute.vehicleId === selectedVehicle.id)
+              ? selectedRoute
+              : null
+          }
           routeLoading={routeLoading}
           isFavorite={isFavorite(`veh:${selectedVehicle.id}`)}
           sourceStopName={sourceStop?.stopName}
@@ -1219,6 +1390,8 @@ const styles = StyleSheet.create({
     gap: 10,
     paddingHorizontal: 14,
     paddingVertical: 10,
+    borderRadius: 999,
+    overflow: 'hidden',
     zIndex: 40,
   },
   mapPickText: {
@@ -1234,14 +1407,16 @@ const styles = StyleSheet.create({
   },
   activeOverlayChip: {
     position: 'absolute',
-    left: 14,
-    right: 14,
+    left: 16,
+    right: 16,
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
     gap: 10,
     paddingHorizontal: 14,
-    paddingVertical: 9,
+    paddingVertical: 10,
+    borderRadius: 999,
+    overflow: 'hidden',
     zIndex: 25,
   },
   activeOverlayText: {

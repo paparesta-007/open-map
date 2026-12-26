@@ -9,8 +9,7 @@ import {
   type ScaledSize,
 } from 'react-native';
 
-import { LIQUID_COLORS, liquidStyles } from '../theme/liquidGlass';
-import { LiquidGlassBackdrop } from './LiquidGlassSurface';
+import { usePlatformTheme } from '../theme/PlatformThemeContext';
 
 export type MobileSheetSnap = 'peek' | 'half' | 'full';
 
@@ -39,7 +38,12 @@ interface DraggableBottomSheetProps {
    * of the screen on the native UI thread regardless of sheet drag position.
    */
   floatingFooter?: React.ReactNode;
-  children?: React.ReactNode | ((ctx: { bottomPadding: number }) => React.ReactNode);
+  children?:
+    | React.ReactNode
+    | ((ctx: {
+        bottomPadding: number;
+        onContentScroll: (offsetY: number) => void;
+      }) => React.ReactNode);
 }
 
 export function DraggableBottomSheet({
@@ -51,6 +55,7 @@ export function DraggableBottomSheet({
   floatingFooter,
   children,
 }: DraggableBottomSheetProps) {
+  const { isAndroid, palette } = usePlatformTheme();
   const [windowH, setWindowH] = useState(() => Dimensions.get('window').height);
   const snaps = useMemo(() => getMobileSnapHeights(windowH), [windowH]);
 
@@ -71,6 +76,10 @@ export function DraggableBottomSheet({
   snapRef.current = currentSnap;
   const onCloseRef = useRef(onClose);
   onCloseRef.current = onClose;
+  const bodyScrollYRef = useRef(0);
+  const handleContentScroll = useCallback((offsetY: number) => {
+    bodyScrollYRef.current = offsetY;
+  }, []);
 
   useEffect(() => {
     const sub = Dimensions.addEventListener('change', ({ window }: { window: ScaledSize }) => {
@@ -179,6 +188,47 @@ export function DraggableBottomSheet({
     [animateToOffset, offsetForSnap, resolveNextSnap, snaps.full, translateYAnim],
   );
 
+  // Allow pulling DOWN from the very top of the scroll content to collapse/dismiss
+  // the sheet without having to reach all the way up to the top grabber bar.
+  const bodyPanResponder = useMemo(
+    () =>
+      PanResponder.create({
+        onStartShouldSetPanResponder: () => false,
+        onMoveShouldSetPanResponderCapture: (_evt, gs) =>
+          bodyScrollYRef.current <= 2 &&
+          gs.dy > 10 &&
+          Math.abs(gs.dy) > Math.abs(gs.dx) * 1.4,
+        onPanResponderGrant: () => {
+          translateYAnim.stopAnimation((val) => {
+            dragStartOffsetRef.current =
+              typeof val === 'number' ? val : offsetForSnap(snapRef.current);
+            activeOffsetRef.current = dragStartOffsetRef.current;
+          });
+        },
+        onPanResponderMove: (_evt, gs) => {
+          const maxOffset = onCloseRef.current ? snaps.full - 32 : offsetForSnap('peek');
+          const next = Math.max(0, Math.min(maxOffset, dragStartOffsetRef.current + gs.dy));
+          activeOffsetRef.current = next;
+          translateYAnim.setValue(next);
+        },
+        onPanResponderRelease: (_evt, gs) => {
+          const finalOffset = activeOffsetRef.current;
+          const decision = resolveNextSnap(finalOffset, gs.vy);
+          const closeFn = onCloseRef.current;
+          if (decision === 'dismiss' && closeFn) {
+            animateToOffset(snaps.full + 40, closeFn);
+          } else if (decision !== 'dismiss') {
+            setSnap(decision);
+            animateToOffset(offsetForSnap(decision));
+          }
+        },
+        onPanResponderTerminate: () => {
+          animateToOffset(offsetForSnap(snapRef.current));
+        },
+      }),
+    [animateToOffset, offsetForSnap, resolveNextSnap, snaps.full, translateYAnim],
+  );
+
   const currentBottomPad = offsetForSnap(currentSnap);
   const peekOffset = offsetForSnap('peek');
   const footerTranslateY = useMemo(
@@ -195,29 +245,34 @@ export function DraggableBottomSheet({
 
   const renderedChildren =
     typeof children === 'function'
-      ? children({ bottomPadding: currentBottomPad + (floatingFooter ? 86 : 24) })
+      ? children({
+          bottomPadding: currentBottomPad + (floatingFooter ? 86 : 24),
+          onContentScroll: handleContentScroll,
+        })
       : children;
 
   return (
-      <Animated.View
-          style={[
-              styles.sheet,
-              liquidStyles.sheet,
-              {
-                  backgroundColor: 'transparent', // <-- evita il doppio velo / chiazze
-                  height: snaps.full,
-                  transform: [{ translateY: translateYAnim }],
-              },
-          ]}
-      >
-
-      <LiquidGlassBackdrop
-        variant="sheet"
-        borderTopLeftRadius={28}
-        borderTopRightRadius={28}
-      />
+    <Animated.View
+      style={[
+        styles.sheet,
+        {
+          backgroundColor: palette.bg,
+          height: snaps.full,
+          transform: [{ translateY: translateYAnim }],
+        },
+      ]}
+    >
       {/* Grabber + Pinned Header: draggable together */}
-      <View {...handlePanResponder.panHandlers} style={[styles.dragZone, liquidStyles.sheetHeader]}>
+      <View
+        {...handlePanResponder.panHandlers}
+        style={[
+          styles.sheetHeaderWrap,
+          {
+            borderBottomWidth: StyleSheet.hairlineWidth,
+            borderBottomColor: palette.sep,
+          },
+        ]}
+      >
         <Pressable
           accessibilityRole="adjustable"
           accessibilityLabel="Trascina o tocca per ridimensionare"
@@ -229,14 +284,21 @@ export function DraggableBottomSheet({
           }}
           style={styles.grabberRow}
         >
-          <View style={styles.grabberPill} />
+          <View
+            style={[
+              styles.grabberPill,
+              { backgroundColor: palette.sep },
+            ]}
+          />
         </Pressable>
 
         <View style={styles.headerWrap}>{header}</View>
       </View>
 
-      {/* Full-height body: never clipped during upward drag so stops/content underneath show immediately */}
-      <View style={styles.bodyWrap}>{renderedChildren}</View>
+      {/* Full-height body: never clipped during upward drag; pull-down at top collapses sheet */}
+      <View style={styles.bodyWrap} {...bodyPanResponder.panHandlers}>
+        {renderedChildren}
+      </View>
 
       {/* Pinned floating bar anchored to the bottom of the screen on the UI thread */}
       {floatingFooter && (
@@ -261,10 +323,17 @@ const styles = StyleSheet.create({
     right: 0,
     bottom: 0,
     zIndex: 40,
+    borderTopLeftRadius: 28,
+    borderTopRightRadius: 28,
     overflow: 'hidden',
+    shadowColor: '#000000',
+    shadowOpacity: 0.12,
+    shadowRadius: 20,
+    shadowOffset: { width: 0, height: -6 },
+    elevation: 12,
   },
-  dragZone: {
-    backgroundColor: LIQUID_COLORS.sheetHeaderBg,
+  sheetHeaderWrap: {
+    backgroundColor: 'transparent',
   },
   grabberRow: {
     width: '100%',
@@ -275,9 +344,8 @@ const styles = StyleSheet.create({
   },
   grabberPill: {
     width: 36,
-    height: 4,
+    height: 4.5,
     borderRadius: 999,
-    backgroundColor: 'rgba(29,29,31,0.18)',
   },
   headerWrap: {
     paddingHorizontal: 16,
