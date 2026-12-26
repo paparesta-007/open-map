@@ -24,7 +24,7 @@ export function formatDelayBadge(
 export function formatDelayStatus(
   delaySec?: number,
   isCancelled?: boolean,
-  options?: { isScheduled?: boolean },
+  options?: { isScheduled?: boolean; hasLivePosition?: boolean },
 ): DelayBadgeInfo {
   const badge = formatDelayBadge(delaySec, isCancelled);
   if (badge) return badge;
@@ -34,8 +34,14 @@ export function formatDelayStatus(
       tone: 'scheduled',
     };
   }
+  if (options?.hasLivePosition) {
+    return {
+      label: 'Posizione live · Orario programmato',
+      tone: 'scheduled',
+    };
+  }
   return {
-    label: 'In orario',
+    label: 'Orario programmato',
     tone: 'unknown',
   };
 }

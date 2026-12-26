@@ -457,7 +457,10 @@ export function TelemetryCard({
 
   const cardinal = formatCardinalDirection(vehicle.heading);
   const delayStatus = isSurfaceTransit
-    ? formatDelayStatus(route?.delaySec, route?.isCancelled, { isScheduled: !hasRealTime })
+    ? formatDelayStatus(route?.delaySec, route?.isCancelled, {
+        isScheduled: !hasRealTime,
+        hasLivePosition: hasRealTime,
+      })
     : null;
 
   const isCurrentRoute = Boolean(route && route.vehicleId === vehicle.id);
@@ -490,7 +493,7 @@ export function TelemetryCard({
       ? 'text-[#DC2626]'
       : delayStatus.tone === 'early'
         ? 'text-[#0284C7]'
-        : delayStatus.tone === 'scheduled'
+        : delayStatus.tone === 'scheduled' || delayStatus.tone === 'unknown'
           ? 'text-[#636366]'
           : 'text-[#15803D]';
 
