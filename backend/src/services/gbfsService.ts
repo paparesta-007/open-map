@@ -6,6 +6,7 @@ import type {
   MicromobilityVehicleCategory,
 } from '../types.js';
 import { haversineDistanceMeters } from '../utils/geo.js';
+import { isSafeExternalHttpUrl } from './everydayPoiUtils.js';
 
 export const GBFS_SYSTEMS: GbfsSystemConfig[] = [
   // ── Italia ────────────────────────────────────────────────────────────────
@@ -633,6 +634,9 @@ export class GbfsService {
   }
 
   private async fetchJson(url: string): Promise<any> {
+    if (!isSafeExternalHttpUrl(url)) {
+      throw new Error(`Blocked unsafe external URL: ${url}`);
+    }
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), FETCH_TIMEOUT_MS);
     try {

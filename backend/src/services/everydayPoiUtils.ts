@@ -209,15 +209,54 @@ export class GridCellCache<T> {
   }
 }
 
+const MAX_QUEUE_SIZE = 8;
 let overpassQueue: Promise<unknown> = Promise.resolve();
-let overpassCooldownUntil = 0;
+let overpassQueuedCount = 0;
+const OVERPASS_MIRRORS = [
+  'https://overpass.openstreetmap.fr/api/interpreter',
+  'https://overpass-api.de/api/interpreter',
+];
+const overpassMirrorCooldownUntil = new Map<string, number>();
 let photonCooldownUntil = 0;
 let nominatimQueue: Promise<unknown> = Promise.resolve();
+let nominatimQueuedCount = 0;
 let lastNominatimAt = 0;
 let nominatimCooldownUntil = 0;
 
+/**
+ * Validates that an external URL uses http/https and does not target loopback, link-local,
+ * cloud metadata (169.254.169.254), or private RFC1918 / IPv6 ULA ranges.
+ */
+export function isSafeExternalHttpUrl(rawUrl: string): boolean {
+  try {
+    const parsed = new URL(rawUrl);
+    if (parsed.protocol !== 'https:' && parsed.protocol !== 'http:') return false;
+    const host = parsed.hostname.toLowerCase().replace(/^\[|\]$/g, '');
+    if (!host || host === 'localhost' || host.endsWith('.localhost') || host.endsWith('.local')) {
+      return false;
+    }
+    if (host === '::1' || host === '0.0.0.0' || host.startsWith('fc') || host.startsWith('fd') || host.startsWith('fe80:')) {
+      return false;
+    }
+    const ipv4 = /^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/.exec(host);
+    if (ipv4) {
+      const a = Number(ipv4[1]);
+      const b = Number(ipv4[2]);
+      if (a === 0 || a === 10 || a === 127) return false;
+      if (a === 169 && b === 254) return false;
+      if (a === 172 && b >= 16 && b <= 31) return false;
+      if (a === 192 && b === 168) return false;
+      if (a === 100 && b >= 64 && b <= 127) return false;
+    }
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 export function isOverpassInCooldown(): boolean {
-  return Date.now() < overpassCooldownUntil;
+  const now = Date.now();
+  return OVERPASS_MIRRORS.every((m) => now < (overpassMirrorCooldownUntil.get(m) ?? 0));
 }
 
 export interface OverpassElement {
@@ -311,46 +350,64 @@ export async function fetchNominatimAmenityElements(
     }
   };
 
-  const next = nominatimQueue.then(run, run);
+  if (nominatimQueuedCount >= MAX_QUEUE_SIZE) {
+    return [];
+  }
+  nominatimQueuedCount++;
+  const next = nominatimQueue
+    .then(run, run)
+    .finally(() => {
+      nominatimQueuedCount = Math.max(0, nominatimQueuedCount - 1);
+    });
   nominatimQueue = next.catch(() => []);
   return next;
 }
 
 /**
- * Query Overpass sequentially (fast French mirror) with strict 3.2s budget and 30s backoff on timeout/429/5xx.
+ * Query Overpass sequentially across mirrors with queue cap, per-mirror cooldown and strict timeout.
  */
 export async function fetchOverpassElements(
   query: string,
   timeoutMs = 3_200,
 ): Promise<OverpassElement[]> {
+  if (overpassQueuedCount >= MAX_QUEUE_SIZE || isOverpassInCooldown()) {
+    return [];
+  }
   const run = async (): Promise<OverpassElement[]> => {
-    if (Date.now() < overpassCooldownUntil) {
-      return [];
-    }
-    try {
-      const res = await fetch('https://overpass.openstreetmap.fr/api/interpreter', {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/x-www-form-urlencoded;charset=UTF-8',
-          'User-Agent': 'LiveTracking/1.0 (+https://github.com/livetracking)',
-        },
-        body: new URLSearchParams({ data: query }).toString(),
-        signal: AbortSignal.timeout(timeoutMs),
-      });
-      if (res.status === 429 || res.status >= 500) {
-        overpassCooldownUntil = Date.now() + 30_000;
-        return [];
+    for (const mirror of OVERPASS_MIRRORS) {
+      if (Date.now() < (overpassMirrorCooldownUntil.get(mirror) ?? 0)) {
+        continue;
       }
-      if (!res.ok) return [];
-      const json = (await res.json()) as { elements?: OverpassElement[] };
-      return Array.isArray(json.elements) ? json.elements : [];
-    } catch {
-      overpassCooldownUntil = Date.now() + 25_000;
-      return [];
+      try {
+        const res = await fetch(mirror, {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/x-www-form-urlencoded;charset=UTF-8',
+            'User-Agent': 'LiveTracking/1.0 (+https://github.com/livetracking)',
+          },
+          body: new URLSearchParams({ data: query }).toString(),
+          signal: AbortSignal.timeout(timeoutMs),
+        });
+        if (res.status === 429 || res.status >= 500) {
+          overpassMirrorCooldownUntil.set(mirror, Date.now() + 30_000);
+          continue;
+        }
+        if (!res.ok) continue;
+        const json = (await res.json()) as { elements?: OverpassElement[] };
+        return Array.isArray(json.elements) ? json.elements : [];
+      } catch {
+        overpassMirrorCooldownUntil.set(mirror, Date.now() + 25_000);
+      }
     }
+    return [];
   };
 
-  const next = overpassQueue.then(run, run);
+  overpassQueuedCount++;
+  const next = overpassQueue
+    .then(run, run)
+    .finally(() => {
+      overpassQueuedCount = Math.max(0, overpassQueuedCount - 1);
+    });
   overpassQueue = next.catch(() => []);
   return next;
 }

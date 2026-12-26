@@ -41,16 +41,22 @@ export class EverydayService {
 
   private rememberPois(items: EverydayPoiRecord[]): void {
     for (const item of items) {
-      this.poiIndex.set(item.id, item);
-      if (this.poiIndex.size > 4000) {
+      if (this.poiIndex.has(item.id)) {
+        this.poiIndex.delete(item.id);
+      } else if (this.poiIndex.size >= 4000) {
         const oldest = this.poiIndex.keys().next().value;
         if (oldest !== undefined) this.poiIndex.delete(oldest);
       }
+      this.poiIndex.set(item.id, item);
     }
   }
 
   getById(id: string): EverydayPoiRecord | undefined {
-    return this.poiIndex.get(id);
+    const hit = this.poiIndex.get(id);
+    if (!hit) return undefined;
+    this.poiIndex.delete(id);
+    this.poiIndex.set(id, hit);
+    return hit;
   }
 
   async getInBounds(
@@ -68,67 +74,57 @@ export class EverydayService {
     }
 
     const totalCap = options?.maxTotal ?? 320;
-    const perLayerCap = options?.maxPerLayer ?? Math.max(60, Math.min(120, Math.ceil(totalCap / requested.length) + 20));
+    const perLayerCap =
+      options?.maxPerLayer ??
+      Math.max(15, Math.min(120, Math.ceil(totalCap / requested.length) + 12));
     const subfilter = options?.essentialsSubfilter ?? 'all';
 
-    const counts: Partial<Record<EverydayLayerKey, number>> = {};
-    const buckets: EverydayPoiRecord[][] = [];
+    const buckets: EverydayPoiRecord[][] = new Array(requested.length).fill([]);
     let ztlZones: ZtlZonePolygon[] = [];
 
-    const tasks = requested.map(async (layer) => {
+    const tasks = requested.map(async (layer, idx) => {
       try {
         if (layer === 'ev') {
-          const items = await withTimeout(
+          buckets[idx] = await withTimeout(
             this.ev.getInBounds(bounds, perLayerCap),
             LAYER_DEADLINE_MS,
             [],
           );
-          counts.ev = items.length;
-          buckets.push(items);
         } else if (layer === 'air') {
-          const items = await withTimeout(
+          buckets[idx] = await withTimeout(
             this.airWeather.getInBounds(bounds, perLayerCap),
             LAYER_DEADLINE_MS,
             [],
           );
-          counts.air = items.length;
-          buckets.push(items);
         } else if (layer === 'traffic') {
           const res = await withTimeout(
             this.trafficZtl.getInBounds(bounds, perLayerCap),
             LAYER_DEADLINE_MS,
             { items: [], ztlZones: [] },
           );
-          counts.traffic = res.items.length;
-          buckets.push(res.items);
+          buckets[idx] = res.items;
           ztlZones = res.ztlZones;
         } else if (layer === 'locker') {
-          const items = await withTimeout(
+          buckets[idx] = await withTimeout(
             this.locker.getInBounds(bounds, perLayerCap),
             LAYER_DEADLINE_MS,
             [],
           );
-          counts.locker = items.length;
-          buckets.push(items);
         } else if (layer === 'alerts') {
-          const items = await withTimeout(
+          buckets[idx] = await withTimeout(
             this.alerts.getInBounds(bounds, perLayerCap),
             LAYER_DEADLINE_MS,
             [],
           );
-          counts.alerts = items.length;
-          buckets.push(items);
         } else if (layer === 'essentials') {
-          const items = await withTimeout(
+          buckets[idx] = await withTimeout(
             this.essentials.getInBounds(bounds, subfilter, perLayerCap),
             LAYER_DEADLINE_MS,
             [],
           );
-          counts.essentials = items.length;
-          buckets.push(items);
         }
       } catch {
-        counts[layer] = 0;
+        buckets[idx] = [];
       }
     });
 
@@ -137,6 +133,13 @@ export class EverydayService {
     const interleaved = interleaveRoundRobin(buckets, totalCap * 2);
     const deduped = dedupePois(interleaved).slice(0, totalCap);
     this.rememberPois(deduped);
+
+    // Compute counts post-dedup and post-slice so sum(counts) === total
+    const counts: Partial<Record<EverydayLayerKey, number>> = {};
+    for (const layer of requested) counts[layer] = 0;
+    for (const item of deduped) {
+      counts[item.layer] = (counts[item.layer] ?? 0) + 1;
+    }
 
     return {
       total: deduped.length,

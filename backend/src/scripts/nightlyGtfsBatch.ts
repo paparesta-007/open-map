@@ -23,15 +23,24 @@ async function main(): Promise<void> {
     `[NightlyGtfsBatch] Avvio CLI isolato (feeds: ${argIds?.length ? argIds.join(',') : 'IT + priority'})`,
   );
 
-  const res = await routeService.runNightlyGtfsBatch(argIds);
-  const elapsedSec = ((Date.now() - startedAt) / 1000).toFixed(1);
-  const rssMb = Math.round(process.memoryUsage().rss / 1_048_576);
+  let exitCode = 0;
+  try {
+    const res = await routeService.runNightlyGtfsBatch(argIds);
+    const elapsedSec = ((Date.now() - startedAt) / 1000).toFixed(1);
+    const peakRssMb = Math.round((process.resourceUsage().maxRSS || 0) / 1024);
+    const currentRssMb = Math.round(process.memoryUsage().rss / 1_048_576);
 
-  console.log(
-    `[NightlyGtfsBatch] Completato in ${elapsedSec}s — refreshed=${res.refreshed}, failed=${res.failed}, cleaned=${res.cleanedFiles}, peakRss=${rssMb}MB`,
-  );
-  store.stopCleanup();
-  process.exit(0);
+    console.log(
+      `[NightlyGtfsBatch] Completato in ${elapsedSec}s — refreshed=${res.refreshed}, failed=${res.failed}, cleaned=${res.cleanedFiles}, rss=${currentRssMb}MB, peakRss=${peakRssMb}MB`,
+    );
+    if (res.failed > 0 && res.refreshed === 0) {
+      exitCode = 1;
+    }
+  } finally {
+    store.stopCleanup();
+    routeService.getSqliteStore().closeAll();
+  }
+  process.exit(exitCode);
 }
 
 main().catch((err) => {

@@ -190,41 +190,36 @@ export class EvChargerService {
 
   private async loadOsmCell(bounds: BoundingBox): Promise<EverydayPoiRecord[]> {
     const cells = boundsToGridCells(bounds, 0.14, 2);
-    const cLat = (bounds.minLat + bounds.maxLat) / 2;
-    const cLon = (bounds.minLon + bounds.maxLon) / 2;
-    const cell =
-      cells[0] ?? {
-        key: `wide:${Math.round(cLat * 4)}:${Math.round(cLon * 4)}`,
-        minLat: cLat - 0.12,
-        maxLat: cLat + 0.12,
-        minLon: cLon - 0.12,
-        maxLon: cLon + 0.12,
-        centerLat: cLat,
-        centerLon: cLon,
-      };
+    if (cells.length === 0) {
+      return [];
+    }
+    const perCell = await Promise.all(
+      cells.map(async (cell) => {
+        const cacheKey = `ev:${cell.key}`;
+        const osmItems = await this.osmCellCache.getOrLoad(cacheKey, async () => {
+          let elements = isOverpassInCooldown()
+            ? []
+            : await fetchOverpassElements(
+                `[out:json][timeout:5];(node["amenity"="charging_station"](${cell.minLat},${cell.minLon},${cell.maxLat},${cell.maxLon});way["amenity"="charging_station"](${cell.minLat},${cell.minLon},${cell.maxLat},${cell.maxLon}););out center 80;`,
+                2_200,
+              );
+          if (elements.length === 0) {
+            elements = await fetchNominatimAmenityElements('charging_station', cell, 45, 3_000);
+          }
+          const out: EverydayPoiRecord[] = [];
+          for (const el of elements) {
+            const coords = extractOverpassCoords(el);
+            if (!coords) continue;
+            out.push(mapOsmEvToPoi(`ev:osm:${el.type}:${el.id}`, coords.lat, coords.lon, el.tags));
+          }
+          return out;
+        });
 
-    const cacheKey = `ev:${cell.key}`;
-    const osmItems = await this.osmCellCache.getOrLoad(cacheKey, async () => {
-      let elements = isOverpassInCooldown()
-        ? []
-        : await fetchOverpassElements(
-            `[out:json][timeout:5];(node["amenity"="charging_station"](${cell.minLat},${cell.minLon},${cell.maxLat},${cell.maxLon});way["amenity"="charging_station"](${cell.minLat},${cell.minLon},${cell.maxLat},${cell.maxLon}););out center 80;`,
-            2_200,
-          );
-      if (elements.length === 0) {
-        elements = await fetchNominatimAmenityElements('charging_station', cell, 45, 3_000);
-      }
-      const out: EverydayPoiRecord[] = [];
-      for (const el of elements) {
-        const coords = extractOverpassCoords(el);
-        if (!coords) continue;
-        out.push(mapOsmEvToPoi(`ev:osm:${el.type}:${el.id}`, coords.lat, coords.lon, el.tags));
-      }
-      return out;
-    });
-
-    if (osmItems.length > 0) return osmItems;
-    return this.loadPhotonEv(cell.centerLat, cell.centerLon);
+        if (osmItems.length > 0) return osmItems;
+        return this.loadPhotonEv(cell.centerLat, cell.centerLon);
+      }),
+    );
+    return perCell.flat();
   }
 
   async getInBounds(bounds: BoundingBox, limit = 140): Promise<EverydayPoiRecord[]> {

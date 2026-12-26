@@ -13,9 +13,38 @@ interface ClientSession {
   hasSubscribed: boolean;
   clientSupportsDelta: boolean;
   isAlive: boolean;
-  lastVehiclesById: Map<string, string> | null;
+  lastVehiclesById: Map<string, number> | null;
   lastSnapshotSig?: string;
   lastSentAt?: number;
+}
+
+function fnv1aMix(h: number, n: number): number {
+  h ^= n | 0;
+  return Math.imul(h, 16777619);
+}
+
+function fnv1aStr(h: number, s: string | undefined): number {
+  if (!s) return h;
+  for (let i = 0; i < s.length; i++) {
+    h ^= s.charCodeAt(i);
+    h = Math.imul(h, 16777619);
+  }
+  return h;
+}
+
+function vehicleFingerprintHash(v: ReturnType<InMemorySpatialStore['queryBBox']>[number]): number {
+  let h = 2166136261;
+  h = fnv1aMix(h, Math.round(v.lat * 1e5));
+  h = fnv1aMix(h, Math.round(v.lon * 1e5));
+  h = fnv1aMix(h, Math.round(v.altitude ?? 0));
+  h = fnv1aMix(h, Math.round(v.heading ?? 0));
+  h = fnv1aMix(h, Math.round(v.speed ?? 0));
+  h = fnv1aStr(h, v.callsign);
+  h = fnv1aStr(h, v.meta?.routeId);
+  h = fnv1aStr(h, v.meta?.stopId);
+  h = fnv1aStr(h, v.meta?.currentStatus);
+  h = fnv1aStr(h, v.meta?.tripId);
+  return h >>> 0;
 }
 
 const IS_BUN = typeof (globalThis as { Bun?: unknown }).Bun !== 'undefined';
@@ -318,67 +347,27 @@ export class ClientGateway {
 
     let vehicles: ReturnType<InMemorySpatialStore['queryBBox']> = [];
     if (effectiveFilters.length > 0) {
-      if (isRegionalDotZoom) {
-        const macroTypes = effectiveFilters.filter(
-          (t) => t === 'aircraft' || t === 'train',
-        );
-        const urbanDotTypes = effectiveFilters.filter(
-          (t) => t === 'bus' || t === 'tram' || t === 'metro' || t === 'ship',
-        );
-        const seen = new Set<string>();
-        const pushUnique = (list: typeof vehicles) => {
-          for (const v of list) {
-            if (!seen.has(v.id)) {
-              seen.add(v.id);
-              vehicles.push(v);
-            }
-          }
-        };
-        if (macroTypes.length > 0) {
-          pushUnique(
-            this.store.queryBBox(session.bbox, macroTypes, maxResults, session.search),
-          );
-        }
-        if (effectiveFilters.includes('bus')) {
-          pushUnique(
-            this.store.queryBBox(
-              session.bbox,
-              ['bus'],
-              Math.min(80, maxResults),
-              session.search,
-              true,
-            ),
-          );
-        }
-        if (urbanDotTypes.length > 0) {
-          pushUnique(
-            this.store.queryBBox(
-              session.bbox,
-              urbanDotTypes,
-              REGIONAL_URBAN_DOT_LIMIT,
-              session.search,
-            ),
-          );
-        }
-      } else {
-        vehicles = this.store.queryBBox(
-          session.bbox,
-          effectiveFilters,
-          maxResults,
-          session.search,
-        );
-      }
+      // Single unified queryBBox pass (replaces the old 3x regional dot zoom scans + Set dedupe)
+      const cap = isRegionalDotZoom
+        ? Math.min(maxResults, REGIONAL_URBAN_DOT_LIMIT)
+        : maxResults;
+      vehicles = this.store.queryBBox(
+        session.bbox,
+        effectiveFilters,
+        cap,
+        session.search,
+      );
     }
 
     const now = Date.now();
     if (session.clientSupportsDelta) {
-      const nextFingerprints = new Map<string, string>();
+      const nextFingerprints = new Map<string, number>();
       const upserted: typeof vehicles = [];
       const prevMap = session.lastVehiclesById;
 
       for (let i = 0; i < vehicles.length; i++) {
         const v = vehicles[i];
-        const fp = `${Math.round(v.lat * 1e5)}|${Math.round(v.lon * 1e5)}|${Math.round(v.heading ?? 0)}|${Math.round(v.speed ?? 0)}|${v.callsign}|${v.meta?.routeId ?? ''}`;
+        const fp = vehicleFingerprintHash(v);
         nextFingerprints.set(v.id, fp);
         if (prevMap && prevMap.get(v.id) !== fp) {
           upserted.push(v);

@@ -154,77 +154,72 @@ export class EssentialsService {
 
   private async loadPharmacyAndWater(bounds: BoundingBox): Promise<EverydayPoiRecord[]> {
     const cells = boundsToGridCells(bounds, 0.14, 2);
-    const cLat = (bounds.minLat + bounds.maxLat) / 2;
-    const cLon = (bounds.minLon + bounds.maxLon) / 2;
-    const cell =
-      cells[0] ?? {
-        key: `wide:${Math.round(cLat * 4)}:${Math.round(cLon * 4)}`,
-        minLat: cLat - 0.12,
-        maxLat: cLat + 0.12,
-        minLon: cLon - 0.12,
-        maxLon: cLon + 0.12,
-        centerLat: cLat,
-        centerLon: cLon,
-      };
+    if (cells.length === 0) {
+      return [];
+    }
+    const perCell = await Promise.all(
+      cells.map(async (cell) => {
+        const cacheKey = `ess:${cell.key}`;
+        const osmItems = await this.osmCellCache.getOrLoad(cacheKey, async () => {
+          let elements = isOverpassInCooldown()
+            ? []
+            : await fetchOverpassElements(
+                `[out:json][timeout:5];(node["amenity"="pharmacy"](${cell.minLat},${cell.minLon},${cell.maxLat},${cell.maxLon});way["amenity"="pharmacy"](${cell.minLat},${cell.minLon},${cell.maxLat},${cell.maxLon});node["amenity"="drinking_water"](${cell.minLat},${cell.minLon},${cell.maxLat},${cell.maxLon}););out center 100;`,
+                2_200,
+              );
+          if (elements.length === 0) {
+            const [pharmEls, waterEls] = await Promise.all([
+              fetchNominatimAmenityElements('pharmacy', cell, 40, 3_000),
+              fetchNominatimAmenityElements('drinking_water', cell, 30, 3_000),
+            ]);
+            elements = [...pharmEls, ...waterEls];
+          }
+          const out: EverydayPoiRecord[] = [];
+          for (const el of elements) {
+            const coords = extractOverpassCoords(el);
+            if (!coords) continue;
+            const tags = el.tags ?? {};
+            if (tags.amenity === 'pharmacy') {
+              const addr = [tags['addr:street'], tags['addr:housenumber']].filter(Boolean).join(' ');
+              const is24 = (tags.opening_hours || '').includes('24/7');
+              out.push({
+                id: `pharmacy:osm:${el.type}:${el.id}`,
+                layer: 'essentials',
+                category: 'pharmacy',
+                title: tags.name || 'Farmacia',
+                subtitle: tags.dispensing === 'yes' ? 'Farmacia con preparazione' : 'Farmacia',
+                lat: coords.lat,
+                lon: coords.lon,
+                source: 'OpenStreetMap (ODbL)',
+                status: is24 ? 'ok' : 'neutral',
+                badge: is24 ? '24/7' : 'Farmacia',
+                address: addr || undefined,
+                phone: tags.phone || tags['contact:phone'] || undefined,
+                openingHours: tags.opening_hours || undefined,
+              });
+            } else if (tags.amenity === 'drinking_water') {
+              out.push({
+                id: `water:osm:${el.type}:${el.id}`,
+                layer: 'essentials',
+                category: 'water',
+                title: tags.name || 'Fontanella acqua potabile',
+                subtitle: tags.bottle === 'yes' ? 'Riempimento borracce' : 'Acqua potabile gratuita',
+                lat: coords.lat,
+                lon: coords.lon,
+                source: 'OpenStreetMap (ODbL)',
+                status: 'ok',
+                badge: 'Acqua',
+              });
+            }
+          }
+          return out;
+        });
 
-    const cacheKey = `ess:${cell.key}`;
-    const osmItems = await this.osmCellCache.getOrLoad(cacheKey, async () => {
-      let elements = isOverpassInCooldown()
-        ? []
-        : await fetchOverpassElements(
-            `[out:json][timeout:5];(node["amenity"="pharmacy"](${cell.minLat},${cell.minLon},${cell.maxLat},${cell.maxLon});way["amenity"="pharmacy"](${cell.minLat},${cell.minLon},${cell.maxLat},${cell.maxLon});node["amenity"="drinking_water"](${cell.minLat},${cell.minLon},${cell.maxLat},${cell.maxLon}););out center 100;`,
-            2_200,
-          );
-      if (elements.length === 0) {
-        const [pharmEls, waterEls] = await Promise.all([
-          fetchNominatimAmenityElements('pharmacy', cell, 40, 3_000),
-          fetchNominatimAmenityElements('drinking_water', cell, 30, 3_000),
-        ]);
-        elements = [...pharmEls, ...waterEls];
-      }
-      const out: EverydayPoiRecord[] = [];
-      for (const el of elements) {
-        const coords = extractOverpassCoords(el);
-        if (!coords) continue;
-        const tags = el.tags ?? {};
-        if (tags.amenity === 'pharmacy') {
-          const addr = [tags['addr:street'], tags['addr:housenumber']].filter(Boolean).join(' ');
-          const is24 = (tags.opening_hours || '').includes('24/7');
-          out.push({
-            id: `pharmacy:osm:${el.type}:${el.id}`,
-            layer: 'essentials',
-            category: 'pharmacy',
-            title: tags.name || 'Farmacia',
-            subtitle: tags.dispensing === 'yes' ? 'Farmacia con preparazione' : 'Farmacia',
-            lat: coords.lat,
-            lon: coords.lon,
-            source: 'OpenStreetMap (ODbL)',
-            status: is24 ? 'ok' : 'neutral',
-            badge: is24 ? '24/7' : 'Farmacia',
-            address: addr || undefined,
-            phone: tags.phone || tags['contact:phone'] || undefined,
-            openingHours: tags.opening_hours || undefined,
-          });
-        } else if (tags.amenity === 'drinking_water') {
-          out.push({
-            id: `water:osm:${el.type}:${el.id}`,
-            layer: 'essentials',
-            category: 'water',
-            title: tags.name || 'Fontanella acqua potabile',
-            subtitle: tags.bottle === 'yes' ? 'Riempimento borracce' : 'Acqua potabile gratuita',
-            lat: coords.lat,
-            lon: coords.lon,
-            source: 'OpenStreetMap (ODbL)',
-            status: 'ok',
-            badge: 'Acqua',
-          });
-        }
-      }
-      return out;
-    });
-
-    if (osmItems.length > 0) return osmItems;
-    return this.loadPhotonEssentials(cell.centerLat, cell.centerLon);
+        if (osmItems.length > 0) return osmItems;
+        return this.loadPhotonEssentials(cell.centerLat, cell.centerLon);
+      }),
+    );
+    return perCell.flat();
   }
 
   async getInBounds(

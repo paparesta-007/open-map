@@ -1,5 +1,6 @@
 import type { BoundingBox } from '../types.js';
 import { haversineDistanceMeters } from '../utils/geo.js';
+import { isSafeExternalHttpUrl } from './everydayPoiUtils.js';
 
 export interface WebcamRecord {
   id: string;
@@ -752,7 +753,7 @@ export class WebcamService {
     }
 
     const cam = await this.getWebcamById(id);
-    if (!cam?.previewUrl) return null;
+    if (!cam?.previewUrl || !isSafeExternalHttpUrl(cam.previewUrl)) return null;
 
     const ALLOWED_PREVIEW_MIME = new Set([
       'image/jpeg',

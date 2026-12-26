@@ -657,7 +657,7 @@ export class GeocodingService {
     const tokens = q.split(/\s+/).filter(Boolean);
     const hits: Array<{ v: VehicleRecord; score: number }> = [];
 
-    for (const v of store.queryBBox({ minLat: -90, maxLat: 90, minLon: -180, maxLon: 180 }, undefined, 100_000)) {
+    store.forEachVehicle((v) => {
       const callL = v.callsign.toLowerCase();
       const routeL = (v.meta?.routeId || '').toLowerCase();
       const opL = (v.meta?.operator || '').toLowerCase();
@@ -667,7 +667,7 @@ export class GeocodingService {
       const idL = v.id.toLowerCase();
 
       const hay = `${callL} ${routeL} ${opL} ${cityL} ${originL} ${destL} ${idL}`;
-      if (!tokens.every((t) => hay.includes(t))) continue;
+      if (!tokens.every((t) => hay.includes(t))) return;
 
       let score = 0;
       if (callL === q || routeL === q) score += 120;
@@ -682,7 +682,7 @@ export class GeocodingService {
       }
 
       hits.push({ v, score });
-    }
+    });
 
     hits.sort((a, b) => b.score - a.score);
     return hits.slice(0, limit).map((h) => h.v);

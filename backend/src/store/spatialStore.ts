@@ -40,7 +40,18 @@ export class InMemorySpatialStore {
   private readonly vehicles = new Map<string, VehicleRecord>();
   private readonly cellIndex = new Map<string, number>();
   private readonly idHashes = new Map<string, number>();
+  private readonly tripIndex = new Map<string, Set<string>>();
   private readonly cells = new Map<number, Set<string>>();
+  private readonly statsCounts: Record<VehicleType, number> = {
+    aircraft: 0,
+    ship: 0,
+    train: 0,
+    metro: 0,
+    tram: 0,
+    bus: 0,
+  };
+  private statsTotal = 0;
+  private lastStatsPurgeAt = 0;
   /** Interleaved [lat0, lon0, lat1, lon1, ...] capped at MAX_TRAIL_POINTS * 2 numbers */
   private readonly trails = new Map<string, number[]>();
   private readonly ttlMs: number;
@@ -121,6 +132,35 @@ export class InMemorySpatialStore {
     }
     targetSet.add(normalized.id);
 
+    const prevRecord = this.vehicles.get(normalized.id);
+    if (prevRecord) {
+      if (prevRecord.type !== normalized.type) {
+        this.statsCounts[prevRecord.type] = Math.max(0, this.statsCounts[prevRecord.type] - 1);
+        this.statsCounts[normalized.type]++;
+      }
+      const prevTrip = prevRecord.meta?.tripId;
+      if (prevTrip && prevTrip !== normalized.meta?.tripId) {
+        const tSet = this.tripIndex.get(prevTrip);
+        if (tSet) {
+          tSet.delete(normalized.id);
+          if (tSet.size === 0) this.tripIndex.delete(prevTrip);
+        }
+      }
+    } else {
+      this.statsCounts[normalized.type]++;
+      this.statsTotal++;
+    }
+
+    const nextTrip = normalized.meta?.tripId;
+    if (nextTrip) {
+      let tSet = this.tripIndex.get(nextTrip);
+      if (!tSet) {
+        tSet = new Set<string>();
+        this.tripIndex.set(nextTrip, tSet);
+      }
+      tSet.add(normalized.id);
+    }
+
     this.cellIndex.set(normalized.id, nextCell);
     if (!this.idHashes.has(normalized.id)) {
       this.idHashes.set(normalized.id, stableIdHash(normalized.id));
@@ -157,6 +197,19 @@ export class InMemorySpatialStore {
   }
 
   delete(id: string): void {
+    const existing = this.vehicles.get(id);
+    if (existing) {
+      this.statsCounts[existing.type] = Math.max(0, this.statsCounts[existing.type] - 1);
+      this.statsTotal = Math.max(0, this.statsTotal - 1);
+      const tId = existing.meta?.tripId;
+      if (tId) {
+        const tSet = this.tripIndex.get(tId);
+        if (tSet) {
+          tSet.delete(id);
+          if (tSet.size === 0) this.tripIndex.delete(tId);
+        }
+      }
+    }
     const cell = this.cellIndex.get(id);
     if (cell !== undefined) {
       const set = this.cells.get(cell);
@@ -169,6 +222,36 @@ export class InMemorySpatialStore {
     this.vehicles.delete(id);
     this.idHashes.delete(id);
     this.trails.delete(id);
+  }
+
+  /**
+   * O(1) indexed lookup of an active live vehicle by GTFS tripId (optionally constrained to feedId).
+   */
+  findByTripId(tripId: string, feedId?: string): VehicleRecord | undefined {
+    const set = this.tripIndex.get(tripId);
+    if (!set || set.size === 0) return undefined;
+    const now = Date.now();
+    for (const id of set) {
+      const v = this.vehicles.get(id);
+      if (!v || now - v.updatedAt > this.ttlMs) continue;
+      if (feedId) {
+        const src = v.meta?.source || v.id.split(':')[0];
+        if (src !== feedId) continue;
+      }
+      return v;
+    }
+    return undefined;
+  }
+
+  /**
+   * Zero-allocation iteration over non-expired vehicles without copying into an array.
+   */
+  forEachVehicle(cb: (v: VehicleRecord) => void): void {
+    const now = Date.now();
+    for (const v of this.vehicles.values()) {
+      if (now - v.updatedAt > this.ttlMs) continue;
+      cb(v);
+    }
   }
 
   purgeExpired(now = Date.now()): number {
@@ -365,23 +448,20 @@ export class InMemorySpatialStore {
 
   getStats(): StoreStats {
     const now = Date.now();
-    const stats: StoreStats = {
-      aircraft: 0,
-      ship: 0,
-      train: 0,
-      metro: 0,
-      tram: 0,
-      bus: 0,
-      total: 0,
-    };
-
-    for (const v of this.vehicles.values()) {
-      if (now - v.updatedAt > this.ttlMs) continue;
-      stats[v.type]++;
-      stats.total++;
+    // Lazy expiry sweep at most once every 10s so getStats() stays O(1) on hot WS ticks
+    if (now - this.lastStatsPurgeAt >= 10_000) {
+      this.lastStatsPurgeAt = now;
+      this.purgeExpired(now);
     }
-
-    return stats;
+    return {
+      aircraft: this.statsCounts.aircraft,
+      ship: this.statsCounts.ship,
+      train: this.statsCounts.train,
+      metro: this.statsCounts.metro,
+      tram: this.statsCounts.tram,
+      bus: this.statsCounts.bus,
+      total: this.statsTotal,
+    };
   }
 
   getInternalCounts(): { vehicles: number; cellKeys: number; trails: number } {

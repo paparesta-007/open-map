@@ -114,7 +114,8 @@ export interface ParsedStationsResult {
 }
 
 export function parseMimitStationsCsv(rawCsv: string): ParsedStationsResult {
-  const lines = rawCsv.split(/\r?\n/);
+  const cleaned = rawCsv.charCodeAt(0) === 0xfeff ? rawCsv.slice(1) : rawCsv;
+  const lines = cleaned.split(/\r?\n/);
   const stationsById = new Map<string, FuelStationRecord>();
   let headerIdx = -1;
   let delimiter = '|';
@@ -265,6 +266,8 @@ export class FuelPriceService {
   readonly dbPath: string;
   private db: SqliteDb | null = null;
   private dbHasRtree = false;
+  private dbHasFuelFlags = false;
+  private dbHasFts = false;
   private dbTotalStations = 0;
   private dbStmts = new Map<string, SqliteStmt>();
 
@@ -311,6 +314,8 @@ export class FuelPriceService {
       this.db = null;
     }
     this.dbHasRtree = false;
+    this.dbHasFuelFlags = false;
+    this.dbHasFts = false;
   }
 
   private openReadOnlyDb(): boolean {
@@ -322,6 +327,11 @@ export class FuelPriceService {
       const rtree = db
         .prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='stations_rtree'")
         .get();
+      const fts = db
+        .prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='stations_fts'")
+        .get();
+      const cols = db.prepare('PRAGMA table_info(stations)').all() as Array<{ name?: string }>;
+      const hasFuelFlags = cols.some((c) => c.name === 'has_gasolio');
       const metaRows = db.prepare('SELECT key, value FROM meta').all() as Array<{
         key: string;
         value: string;
@@ -329,6 +339,8 @@ export class FuelPriceService {
       const meta = new Map(metaRows.map((r) => [r.key, r.value]));
       this.db = db;
       this.dbHasRtree = Boolean(rtree);
+      this.dbHasFuelFlags = hasFuelFlags;
+      this.dbHasFts = Boolean(fts);
       this.extractedAt = meta.get('extractedAt') || undefined;
       this.savedAt = Number(meta.get('savedAt') || 0);
       this.dbTotalStations = Number(meta.get('totalStations') || 0);
@@ -361,13 +373,18 @@ export class FuelPriceService {
           lat REAL NOT NULL,
           lon REAL NOT NULL,
           prices_json TEXT NOT NULL,
-          search_text TEXT NOT NULL
+          search_text TEXT NOT NULL,
+          has_benzina INTEGER NOT NULL DEFAULT 0,
+          has_gasolio INTEGER NOT NULL DEFAULT 0,
+          has_gpl INTEGER NOT NULL DEFAULT 0,
+          has_metano INTEGER NOT NULL DEFAULT 0,
+          has_self INTEGER NOT NULL DEFAULT 0
         );
       `);
       const insMeta = db.prepare('INSERT OR REPLACE INTO meta (key, value) VALUES (?, ?)');
       const insStation = db.prepare(
-        `INSERT INTO stations (id, operator, brand, station_type, name, address, city, province, lat, lon, prices_json, search_text)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        `INSERT INTO stations (id, operator, brand, station_type, name, address, city, province, lat, lon, prices_json, search_text, has_benzina, has_gasolio, has_gpl, has_metano, has_self)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       );
       const savedAt = Date.now();
       db.transaction(() => {
@@ -377,6 +394,19 @@ export class FuelPriceService {
         for (let i = 0; i < stations.length; i++) {
           const s = stations[i];
           const searchText = `${s.brand} ${s.name} ${s.address} ${s.city} ${s.province}`.toLowerCase();
+          let hasBenzina = 0;
+          let hasGasolio = 0;
+          let hasGpl = 0;
+          let hasMetano = 0;
+          let hasSelf = 0;
+          for (const p of s.prices) {
+            const norm = normalizeFuelCategory(p.fuel).toLowerCase();
+            if (norm.includes('benzina')) hasBenzina = 1;
+            else if (norm.includes('gasolio') || norm.includes('diesel')) hasGasolio = 1;
+            else if (norm.includes('gpl')) hasGpl = 1;
+            else if (norm.includes('metano')) hasMetano = 1;
+            if (p.isSelf) hasSelf = 1;
+          }
           insStation.run(
             s.id,
             s.operator,
@@ -390,6 +420,11 @@ export class FuelPriceService {
             s.lon,
             JSON.stringify(s.prices),
             searchText,
+            hasBenzina,
+            hasGasolio,
+            hasGpl,
+            hasMetano,
+            hasSelf,
           );
         }
       })();
@@ -402,6 +437,20 @@ export class FuelPriceService {
       } catch {
         // Fallback B-Tree index created below
       }
+      try {
+        db.exec(`
+          CREATE VIRTUAL TABLE stations_fts USING fts5(
+            id UNINDEXED,
+            search_text,
+            content='stations',
+            content_rowid='rowid',
+            tokenize='unicode61 remove_diacritics 2'
+          );
+          INSERT INTO stations_fts(stations_fts) VALUES('rebuild');
+        `);
+      } catch {
+        // Fallback LIKE search remains available
+      }
       db.exec('CREATE INDEX idx_stations_lat_lon ON stations(lat, lon);');
       db.exec('PRAGMA optimize; PRAGMA journal_mode = WAL; PRAGMA wal_checkpoint(TRUNCATE);');
       db.close();
@@ -411,7 +460,8 @@ export class FuelPriceService {
       try { fs.rmSync(`${this.dbPath}-shm`, { force: true }); } catch {}
       fs.renameSync(tmpPath, this.dbPath);
 
-      this.openReadOnlyDb();
+      const reopened = this.openReadOnlyDb();
+      if (!reopened) return false;
       // Keep 0 station JS objects in V8 heap when backed by SQLite
       this.stations = [];
       this.stationsById.clear();
@@ -419,6 +469,9 @@ export class FuelPriceService {
     } catch {
       try { db.close(); } catch {}
       try { fs.rmSync(tmpPath, { force: true }); } catch {}
+      if (!this.db && fs.existsSync(this.dbPath)) {
+        this.openReadOnlyDb();
+      }
       return false;
     }
   }
@@ -630,23 +683,54 @@ export class FuelPriceService {
     maxLat: number,
     minLon: number,
     maxLon: number,
+    options?: {
+      centerLat?: number;
+      centerLon?: number;
+      maxStations?: number;
+      fuelFilter?: string;
+      selfOnly?: boolean;
+    },
   ): FuelStationRecord[] {
     if (!this.db) return [];
-    const stmt = this.dbHasRtree
-      ? this.getStmt(
-          'bbox_rtree',
-          `SELECT s.id, s.operator, s.brand, s.station_type, s.name, s.address, s.city, s.province, s.lat, s.lon, s.prices_json
-           FROM stations_rtree r
-           JOIN stations s ON s.rowid = r.id
-           WHERE r.max_lat >= ? AND r.min_lat <= ? AND r.max_lon >= ? AND r.min_lon <= ?`,
-        )
-      : this.getStmt(
-          'bbox_btree',
-          `SELECT id, operator, brand, station_type, name, address, city, province, lat, lon, prices_json
-           FROM stations
-           WHERE lat BETWEEN ? AND ? AND lon BETWEEN ? AND ?`,
-        );
-    const rows = (stmt?.all(minLat, maxLat, minLon, maxLon) ?? []) as Array<{
+    const cLat = options?.centerLat ?? (minLat + maxLat) / 2;
+    const cLon = options?.centerLon ?? (minLon + maxLon) / 2;
+    const limit = options?.maxStations ?? 500;
+    const fuel = options?.fuelFilter ?? '';
+    const fuelCol =
+      this.dbHasFuelFlags && fuel
+        ? fuel === 'benzina'
+          ? 's.has_benzina = 1'
+          : fuel === 'gasolio' || fuel === 'diesel'
+            ? 's.has_gasolio = 1'
+            : fuel === 'gpl'
+              ? 's.has_gpl = 1'
+              : fuel === 'metano'
+                ? 's.has_metano = 1'
+                : ''
+        : '';
+    const selfClause = this.dbHasFuelFlags && options?.selfOnly ? 's.has_self = 1' : '';
+    const extraFilters = [fuelCol, selfClause].filter(Boolean).join(' AND ');
+    const whereExtra = extraFilters ? ` AND ${extraFilters}` : '';
+
+    // Push filter + spatial sort + LIMIT into SQL so JSON.parse only runs on <= maxStations final rows
+    const canPushLimit = this.dbHasFuelFlags && (!fuel || Boolean(fuelCol));
+    const sql = this.dbHasRtree
+      ? `SELECT s.id, s.operator, s.brand, s.station_type, s.name, s.address, s.city, s.province, s.lat, s.lon, s.prices_json
+         FROM stations_rtree r
+         JOIN stations s ON s.rowid = r.id
+         WHERE r.max_lat >= ? AND r.min_lat <= ? AND r.max_lon >= ? AND r.min_lon <= ?${whereExtra}
+         ORDER BY ((s.lat - ?) * (s.lat - ?) + (s.lon - ?) * (s.lon - ?))${canPushLimit ? ' LIMIT ?' : ''}`
+      : `SELECT s.id, s.operator, s.brand, s.station_type, s.name, s.address, s.city, s.province, s.lat, s.lon, s.prices_json
+         FROM stations s
+         WHERE s.lat BETWEEN ? AND ? AND s.lon BETWEEN ? AND ?${whereExtra}
+         ORDER BY ((s.lat - ?) * (s.lat - ?) + (s.lon - ?) * (s.lon - ?))${canPushLimit ? ' LIMIT ?' : ''}`;
+
+    const stmtKey = `bbox:${this.dbHasRtree ? 'rt' : 'bt'}:${fuelCol}:${selfClause}:${canPushLimit ? 'lim' : 'all'}`;
+    const stmt = this.getStmt(stmtKey, sql);
+    const params = canPushLimit
+      ? [minLat, maxLat, minLon, maxLon, cLat, cLat, cLon, cLon, limit]
+      : [minLat, maxLat, minLon, maxLon, cLat, cLat, cLon, cLon];
+    const rows = (stmt?.all(...params) ?? []) as Array<{
       id: string;
       operator: string;
       brand: string;
@@ -690,7 +774,13 @@ export class FuelPriceService {
 
     const candidates =
       this.useSqlite && this.db
-        ? this.querySqliteBBox(bbox.minLat, bbox.maxLat, bbox.minLon, bbox.maxLon)
+        ? this.querySqliteBBox(bbox.minLat, bbox.maxLat, bbox.minLon, bbox.maxLon, {
+            centerLat,
+            centerLon,
+            maxStations,
+            fuelFilter,
+            selfOnly,
+          })
         : this.stations;
 
     const matching: Array<{ station: FuelStationRecord; distSq: number; bestPrice: number }> = [];
@@ -737,13 +827,12 @@ export class FuelPriceService {
 
     let candidates: FuelStationRecord[];
     if (this.useSqlite && this.db) {
-      const clauses = tokens.map(() => 'search_text LIKE ?').join(' AND ');
-      const rows = this.db
-        .prepare(
-          `SELECT id, operator, brand, station_type, name, address, city, province, lat, lon, prices_json
-           FROM stations WHERE ${clauses} LIMIT 120`,
-        )
-        .all(...tokens.map((t) => `%${t}%`)) as Array<{
+      const hasCoords = lat !== undefined && lon !== undefined && Number.isFinite(lat) && Number.isFinite(lon);
+      const orderClause = hasCoords
+        ? ' ORDER BY ((s.lat - ?) * (s.lat - ?) + (s.lon - ?) * (s.lon - ?))'
+        : '';
+      const coordParams = hasCoords ? [lat, lat, lon, lon] : [];
+      type RawStationRow = {
         id: string;
         operator: string;
         brand: string;
@@ -755,7 +844,39 @@ export class FuelPriceService {
         lat: number;
         lon: number;
         prices_json: string;
-      }>;
+      };
+      let rows: RawStationRow[] = [];
+      if (this.dbHasFts) {
+        try {
+          const ftsQuery = tokens
+            .map((t) => t.replace(/["'*^():-]/g, '').trim())
+            .filter(Boolean)
+            .map((t) => `"${t}"*`)
+            .join(' AND ');
+          if (ftsQuery) {
+            rows = this.db
+              .prepare(
+                `SELECT s.id, s.operator, s.brand, s.station_type, s.name, s.address, s.city, s.province, s.lat, s.lon, s.prices_json
+                 FROM stations_fts f
+                 JOIN stations s ON s.rowid = f.rowid
+                 WHERE stations_fts MATCH ?${orderClause} LIMIT 60`,
+              )
+              .all(ftsQuery, ...coordParams) as RawStationRow[];
+          }
+        } catch {
+          rows = [];
+        }
+      }
+      if (rows.length === 0) {
+        const escLike = (s: string) => s.replace(/[\\%_]/g, (m) => `\\${m}`);
+        const clauses = tokens.map(() => "s.search_text LIKE ? ESCAPE '\\'").join(' AND ');
+        rows = this.db
+          .prepare(
+            `SELECT s.id, s.operator, s.brand, s.station_type, s.name, s.address, s.city, s.province, s.lat, s.lon, s.prices_json
+             FROM stations s WHERE ${clauses}${orderClause} LIMIT 60`,
+          )
+          .all(...tokens.map((t) => `%${escLike(t)}%`), ...coordParams) as RawStationRow[];
+      }
       candidates = rows.map((r) => this.rowToStation(r));
     } else {
       candidates = this.stations;

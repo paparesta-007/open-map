@@ -1752,16 +1752,8 @@ export class RouteService {
   ): Promise<{ vehicle: VehicleRecord; route: VehicleRouteDetails } | null> {
     if (!feedId || !tripId) return null;
 
-    // 1) Prefer live vehicle if active in store for this trip
-    const allLive = this.store.queryBBox(
-      { minLat: -90, maxLat: 90, minLon: -180, maxLon: 180 },
-      ['train', 'metro', 'tram', 'bus', 'ship'],
-      120_000,
-    );
-    const liveMatch = allLive.find((v) => {
-      const src = v.meta?.source || v.id.split(':')[0];
-      return src === feedId && v.meta?.tripId === tripId;
-    });
+    // 1) Prefer live vehicle if active in store for this trip (O(1) via tripIndex)
+    const liveMatch = this.store.findByTripId(tripId, feedId);
     if (liveMatch) {
       const route = await this.getVehicleRoute(liveMatch.id);
       if (route) return { vehicle: liveMatch, route };
@@ -6545,16 +6537,13 @@ export class RouteService {
       }
     }
 
-    // Collect live vehicles operating this line
+    // Collect live vehicles operating this line (zero-alloc iteration)
     const liveVehiclesByTrip = new Map<string, VehicleRecord>();
     const liveVehiclesForLine: VehicleRecord[] = [];
-    for (const v of this.store.queryBBox(
-      { minLat: -90, maxLat: 90, minLon: -180, maxLon: 180 },
-      ['train', 'metro', 'tram', 'bus', 'ship'],
-      90_000,
-    )) {
+    this.store.forEachVehicle((v) => {
+      if (v.type === 'aircraft') return;
       const src = v.meta?.source || v.id.split(':')[0];
-      if (src !== feedId) continue;
+      if (src !== feedId) return;
       const vLine = (v.meta?.routeId || v.callsign || '').trim().toUpperCase();
       const rawR = v.meta?.rawRouteId?.trim().toUpperCase();
       if (
@@ -6566,7 +6555,7 @@ export class RouteService {
         if (v.meta?.tripId) liveVehiclesByTrip.set(v.meta.tripId, v);
         resolvedVehicleType = v.type;
       }
-    }
+    });
 
     // Expand contextual stop filter across sibling platforms at the same station
     const filterStopIds = new Set<string>();
@@ -6621,7 +6610,12 @@ export class RouteService {
     };
     const allCandidates: ActiveTripCandidate[] = [];
     if (idx && matchingRouteIds.size > 0) {
-      for (const [tripId, tMeta] of idx.trips) {
+      const sqlTrips =
+        this.sqliteStore.enabled && this.sqliteStore.hasDatabase(feedId, cfg.staticGtfsUrl)
+          ? this.sqliteStore.getTripsByRouteIds(feedId, matchingRouteIds)
+          : null;
+      const tripEntries = sqlTrips ?? idx.trips;
+      for (const [tripId, tMeta] of tripEntries) {
         if (!matchingRouteIds.has(tMeta.routeId)) continue;
         if (activeToday && tMeta.serviceId && !activeToday.has(tMeta.serviceId)) continue;
         const directionId = Number.isFinite(tMeta.directionId) ? tMeta.directionId : 0;
@@ -6799,7 +6793,10 @@ export class RouteService {
 
         const tuEntry = tuFeed?.byTripId.get(t.tripId);
         const liveV = liveVehiclesByTrip.get(t.tripId);
-        const firstStu = tuEntry?.stopUpdates.find((u) => u.stopId === rows[0].stopId);
+        const stuByStop = tuEntry?.stopUpdates.length
+          ? new Map(tuEntry.stopUpdates.map((u) => [u.stopId, u]))
+          : null;
+        const firstStu = stuByStop?.get(rows[0].stopId);
         const delaySec = firstStu?.delaySec ?? tuEntry?.delaySec;
         const rtDepMs =
           firstStu?.arrivalTimeMs ??
@@ -6816,7 +6813,7 @@ export class RouteService {
 
         for (const r of rows) {
           const sPos = templateStopIdx.get(r.stopId);
-          const stuMatch = tuEntry?.stopUpdates.find((u) => u.stopId === r.stopId);
+          const stuMatch = stuByStop?.get(r.stopId);
           const sBaseMs =
             r.arrivalSec !== undefined ? dayInfo.midnightEpochMs + r.arrivalSec * 1000 : undefined;
           const sDelay = stuMatch?.delaySec ?? delaySec;

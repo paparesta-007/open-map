@@ -1,5 +1,6 @@
 import './loadEnv.js';
 import { createServerApp } from './app.js';
+import { SCHEDULE_TRANSIT_FEEDS } from './config/transitFeeds.js';
 import { FlightWorker } from './workers/flightWorker.js';
 import { ScheduleWorker } from './workers/scheduleWorker.js';
 import { ShipWorker } from './workers/shipWorker.js';
@@ -41,7 +42,7 @@ async function bootstrap(): Promise<void> {
 
   const transitWorker = new TransitWorker(store);
   transitWorker.setActiveViewportsProvider(() => gateway.getActiveViewports());
-  routeService.registerFeeds(transitWorker.getFeeds());
+  routeService.registerFeeds([...transitWorker.getFeeds(), ...SCHEDULE_TRANSIT_FEEDS]);
   const routeShortNameCache = new Map<string, Map<string, string>>();
   transitWorker.setRouteShortNameProvider((feedId, rawRouteId) => {
     let map = routeShortNameCache.get(feedId);
@@ -57,10 +58,13 @@ async function bootstrap(): Promise<void> {
     }
     return map.get(rawRouteId);
   });
-  const scheduleWorker = new ScheduleWorker(store, routeService);
+  const scheduleWorker = new ScheduleWorker(store, routeService, {
+    shouldEmit: () => gateway.getClientCount() > 0,
+  });
 
-  await fastify.listen({ port: PORT, host: '0.0.0.0' });
-  console.log(`[Server] Backend LiveTracking in ascolto su http://localhost:${PORT} (WS: /ws)`);
+  const HOST = process.env.HOST || (process.env.NODE_ENV === 'production' ? '127.0.0.1' : '0.0.0.0');
+  await fastify.listen({ port: PORT, host: HOST });
+  console.log(`[Server] Backend LiveTracking in ascolto su http://${HOST}:${PORT} (WS: /ws)`);
 
   gateway.start();
   flightWorker.start();
@@ -76,17 +80,25 @@ async function bootstrap(): Promise<void> {
   routeService.startBackgroundCacheRefresh();
   void routeService.prewarmFeeds(undefined, 1);
 
+  let isShuttingDown = false;
   const shutdown = async () => {
+    if (isShuttingDown) return;
+    isShuttingDown = true;
     flightWorker.stop();
     shipWorker.stop();
     transitWorker.stop();
     scheduleWorker.stop();
     fuelPriceService.stop();
-  parkingService.stop();
+    parkingService.stop();
     routeService.stopBackgroundCacheRefresh();
     gateway.stop();
     store.stopCleanup();
-    await fastify.close();
+    routeService.getSqliteStore().closeAll();
+    try {
+      await fastify.close();
+    } catch {
+      // ignore close error on shutdown
+    }
     process.exit(0);
   };
 

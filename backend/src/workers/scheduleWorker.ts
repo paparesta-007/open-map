@@ -336,6 +336,7 @@ export class ScheduleWorker {
   private isPollingTfl = false;
   private isPollingRt = false;
   private stopped = false;
+  private readonly shouldEmit?: () => boolean;
 
   constructor(
     store: InMemorySpatialStore,
@@ -343,10 +344,12 @@ export class ScheduleWorker {
     options?: {
       scheduleFeeds?: TransitFeedConfig[];
       tflFeeds?: TransitFeedConfig[];
+      shouldEmit?: () => boolean;
     },
   ) {
     this.store = store;
     this.routeService = routeService;
+    this.shouldEmit = options?.shouldEmit;
     const allowlist = process.env.SCHEDULE_FEEDS_ALLOWLIST?.split(',')
       .map((s) => s.trim())
       .filter(Boolean);
@@ -413,6 +416,7 @@ export class ScheduleWorker {
     }, 600).unref();
 
     this.schedTimer = setInterval(() => {
+      if (this.shouldEmit && !this.shouldEmit()) return;
       this.emitActiveScheduledVehicles();
     }, 10_000);
     this.schedTimer.unref();

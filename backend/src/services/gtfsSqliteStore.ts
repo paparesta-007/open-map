@@ -3,6 +3,10 @@ import fs from 'node:fs';
 import fsp from 'node:fs/promises';
 import { createRequire } from 'node:module';
 import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+const SQLITE_MODULE_DIR = path.dirname(fileURLToPath(import.meta.url));
+const DEFAULT_GTFS_CACHE_DIR = path.resolve(SQLITE_MODULE_DIR, '../../.cache/gtfs');
 import type {
   CompactGtfsIndex,
   GtfsCalendarDateEntry,
@@ -143,7 +147,7 @@ function parseGtfsClockToSec(raw: string): number | undefined {
 }
 
 function hashUrlKey(url: string): string {
-  return `url_${crypto.createHash('sha256').update(url).digest('hex').slice(0, 16)}`;
+  return `url_${crypto.createHash('sha256').update(url.trim()).digest('hex').slice(0, 16)}`;
 }
 
 export class GtfsSqliteStore {
@@ -161,7 +165,7 @@ export class GtfsSqliteStore {
       (process.env.GTFS_SQLITE_ENABLED !== 'false' &&
         process.env.GTFS_DISK_CACHE !== 'false' &&
         !process.env.VITEST);
-    const defaultDir = path.resolve(process.cwd(), '.cache/gtfs');
+    const defaultDir = DEFAULT_GTFS_CACHE_DIR;
     this.cacheDir = path.resolve(options?.cacheDir ?? (process.env.GTFS_CACHE_DIR || defaultDir));
     this.maxOpenDbs = Math.max(2, options?.maxOpenDbs ?? 16);
   }
@@ -1332,16 +1336,33 @@ export class GtfsSqliteStore {
       let tripsCount = 0;
       let rawRows = 0;
 
-      const rows = db
-        .prepare('SELECT trip_id, stop_id, seq, arrival_sec FROM stop_times ORDER BY trip_id, seq')
-        .all() as Array<{
+      // Stream stop_times via iterate() and finish the read cursor BEFORE starting any writes
+      // on the same better-sqlite3 connection (otherwise SQLite throws "connection is busy").
+      // Deduplicating patterns first shrinks peak heap dramatically compared to .all().
+      const pendingPatterns: Array<{
+        patId: number;
+        stopRids: Int32Array;
+        seqs: Int32Array;
+        deltas: Int32Array;
+      }> = [];
+      const pendingTripRids: number[] = [];
+      const pendingPatIds: number[] = [];
+      const pendingStartSecs: number[] = [];
+      const pendingEndSecs: number[] = [];
+
+      const stStmt = db.prepare(
+        'SELECT trip_id, stop_id, seq, arrival_sec FROM stop_times ORDER BY trip_id, seq',
+      );
+      const rows = (
+        typeof stStmt.iterate === 'function' ? stStmt.iterate() : stStmt.all()
+      ) as Iterable<{
         trip_id: string;
         stop_id: string;
         seq: number;
         arrival_sec: number | null;
       }>;
 
-      db.transaction(() => {
+      {
         let curTripId = '';
         let curTripRid = -1;
         let curRows: Array<{ stopRid: number; seq: number; sec: number }> = [];
@@ -1381,24 +1402,17 @@ export class GtfsSqliteStore {
           if (patId === undefined) {
             patId = nextPatternId++;
             patternKeyToId.set(patKey, patId);
-            insPat.run(
-              patId,
-              Buffer.from(stopRids.buffer, stopRids.byteOffset, stopRids.byteLength),
-              Buffer.from(seqs.buffer, seqs.byteOffset, seqs.byteLength),
-              Buffer.from(deltas.buffer, deltas.byteOffset, deltas.byteLength),
-            );
-            for (let j = 0; j < n; j++) {
-              const d = deltas[j];
-              insPatStop.run(stopRids[j], patId, j, d === MISSING_SEC_SENTINEL ? null : d, seqs[j]);
-            }
+            pendingPatterns.push({ patId, stopRids, seqs, deltas });
           }
-          insTripPat.run(curTripRid, patId, startSec, endSec);
+          pendingTripRids.push(curTripRid);
+          pendingPatIds.push(patId);
+          pendingStartSecs.push(startSec);
+          pendingEndSecs.push(endSec);
           tripsCount++;
           rawRows += n;
         };
 
-        for (let i = 0; i < rows.length; i++) {
-          const r = rows[i];
+        for (const r of rows) {
           const tripRid = tripIdToRid.get(r.trip_id);
           const stopRid = stopIdToRid.get(r.stop_id);
           if (tripRid === undefined || stopRid === undefined) continue;
@@ -1415,6 +1429,30 @@ export class GtfsSqliteStore {
           });
         }
         flushTrip();
+      }
+
+      db.transaction(() => {
+        for (let p = 0; p < pendingPatterns.length; p++) {
+          const { patId, stopRids, seqs, deltas } = pendingPatterns[p];
+          insPat.run(
+            patId,
+            Buffer.from(stopRids.buffer, stopRids.byteOffset, stopRids.byteLength),
+            Buffer.from(seqs.buffer, seqs.byteOffset, seqs.byteLength),
+            Buffer.from(deltas.buffer, deltas.byteOffset, deltas.byteLength),
+          );
+          for (let j = 0; j < stopRids.length; j++) {
+            const d = deltas[j];
+            insPatStop.run(stopRids[j], patId, j, d === MISSING_SEC_SENTINEL ? null : d, seqs[j]);
+          }
+        }
+        for (let t = 0; t < pendingTripRids.length; t++) {
+          insTripPat.run(
+            pendingTripRids[t],
+            pendingPatIds[t],
+            pendingStartSecs[t],
+            pendingEndSecs[t],
+          );
+        }
 
         db.exec(`
           DROP TABLE IF EXISTS stop_times;
@@ -1991,11 +2029,101 @@ export class GtfsSqliteStore {
     const entry = this.getEntry(feedId);
     if (!entry || !entry.stopTimesReady || tripIds.size === 0) return null;
     const out = new Map<string, SqliteStopTimeRow[]>();
-    for (const tid of tripIds) {
-      const rows = this.getTripStopTimes(feedId, tid);
-      if (rows && rows.length > 0) out.set(tid, rows);
+    if (entry.stopTimesVersion !== 2) {
+      for (const tid of tripIds) {
+        const rows = this.getTripStopTimes(feedId, tid);
+        if (rows && rows.length > 0) out.set(tid, rows);
+      }
+      return out;
     }
-    return out;
+
+    try {
+      const idsArr = Array.from(tripIds);
+      const CHUNK = 500;
+      const decodedTrips: Array<{
+        tripId: string;
+        startSec: number;
+        stopRids: Int32Array;
+        seqs: Int32Array;
+        deltas: Int32Array;
+      }> = [];
+      const patCache = new Map<number, { stopRids: Int32Array; seqs: Int32Array; deltas: Int32Array }>();
+      const neededStopRids = new Set<number>();
+
+      for (let i = 0; i < idsArr.length; i += CHUNK) {
+        const chunk = idsArr.slice(i, i + CHUNK);
+        const placeholders = chunk.map(() => '?').join(',');
+        const stmt = entry.db.prepare(
+          `SELECT t.trip_id, tp.pattern_id, tp.start_sec, p.stop_rids, p.seqs, p.deltas
+           FROM trips t
+           JOIN st_trip_patterns tp ON tp.trip_rid = t.rowid
+           JOIN st_patterns p ON p.pattern_id = tp.pattern_id
+           WHERE t.trip_id IN (${placeholders})`,
+        );
+        const rows = stmt.all(...chunk) as Array<{
+          trip_id: string;
+          pattern_id: number;
+          start_sec: number;
+          stop_rids: Buffer | Uint8Array;
+          seqs: Buffer | Uint8Array;
+          deltas: Buffer | Uint8Array;
+        }>;
+        for (const r of rows) {
+          let pat = patCache.get(r.pattern_id);
+          if (!pat) {
+            pat = {
+              stopRids: toAlignedInt32Array(r.stop_rids),
+              seqs: toAlignedInt32Array(r.seqs),
+              deltas: toAlignedInt32Array(r.deltas),
+            };
+            patCache.set(r.pattern_id, pat);
+            for (let k = 0; k < pat.stopRids.length; k++) {
+              neededStopRids.add(pat.stopRids[k]);
+            }
+          }
+          decodedTrips.push({
+            tripId: r.trip_id,
+            startSec: r.start_sec,
+            stopRids: pat.stopRids,
+            seqs: pat.seqs,
+            deltas: pat.deltas,
+          });
+        }
+      }
+
+      const stopIdByRid = new Map<number, string>();
+      if (neededStopRids.size > 0) {
+        const ridArr = Array.from(neededStopRids);
+        for (let i = 0; i < ridArr.length; i += CHUNK) {
+          const chunk = ridArr.slice(i, i + CHUNK);
+          const placeholders = chunk.map(() => '?').join(',');
+          const sRows = entry.db
+            .prepare(`SELECT rowid, stop_id FROM stops WHERE rowid IN (${placeholders})`)
+            .all(...chunk) as Array<{ rowid: number; stop_id: string }>;
+          for (const sr of sRows) {
+            stopIdByRid.set(sr.rowid, sr.stop_id);
+          }
+        }
+      }
+
+      for (const dt of decodedTrips) {
+        const arr: SqliteStopTimeRow[] = [];
+        for (let k = 0; k < dt.stopRids.length; k++) {
+          const sid = stopIdByRid.get(dt.stopRids[k]);
+          if (!sid) continue;
+          const d = dt.deltas[k];
+          arr.push({
+            stopId: sid,
+            sequence: dt.seqs[k],
+            arrivalSec: d === MISSING_SEC_SENTINEL ? undefined : dt.startSec + d,
+          });
+        }
+        if (arr.length > 0) out.set(dt.tripId, arr);
+      }
+      return out;
+    } catch {
+      return null;
+    }
   }
 
   getStopsArrivals(
@@ -2107,6 +2235,54 @@ export class GtfsSqliteStore {
       const out: Array<[number, number]> = [];
       for (let i = 0; i + 1 < flat.length; i += 2) {
         out.push([flat[i], flat[i + 1]]);
+      }
+      return out;
+    } catch {
+      return null;
+    }
+  }
+
+  /**
+   * Indexed lookup of trips belonging to a specific set of route_ids (avoids full table scan).
+   */
+  getTripsByRouteIds(
+    feedId: string,
+    routeIds: Set<string>,
+  ): Array<[string, GtfsTripMeta]> | null {
+    if (routeIds.size === 0) return [];
+    const entry = this.getEntry(feedId);
+    if (!entry) return null;
+    const idsArr = Array.from(routeIds);
+    const CHUNK = 500;
+    const out: Array<[string, GtfsTripMeta]> = [];
+    try {
+      for (let i = 0; i < idsArr.length; i += CHUNK) {
+        const chunk = idsArr.slice(i, i + CHUNK);
+        const placeholders = chunk.map(() => '?').join(',');
+        const rows = entry.db
+          .prepare(
+            `SELECT trip_id, route_id, service_id, headsign, direction_id, shape_id FROM trips WHERE route_id IN (${placeholders})`,
+          )
+          .all(...chunk) as Array<{
+          trip_id: string;
+          route_id: string;
+          service_id: string | null;
+          headsign: string;
+          direction_id: number;
+          shape_id: string;
+        }>;
+        for (const r of rows) {
+          out.push([
+            r.trip_id,
+            {
+              routeId: r.route_id,
+              serviceId: r.service_id ?? undefined,
+              headsign: r.headsign,
+              directionId: r.direction_id,
+              shapeId: r.shape_id,
+            },
+          ]);
+        }
       }
       return out;
     } catch {

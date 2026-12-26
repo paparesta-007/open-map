@@ -41,10 +41,19 @@ fi
 
 echo "[tune-vm] 4/4 Installazione cron job notturno GTFS (02:00 Europe/Rome)..."
 REPO_DIR="$(cd "$(dirname "$0")/.." && pwd)"
-CRON_CMD="TZ=Europe/Rome nice -n 15 /usr/bin/env bash -lc 'cd ${REPO_DIR}/backend && (command -v bun >/dev/null && bun dist/scripts/nightlyGtfsBatch.js || node --max-old-space-size=256 dist/scripts/nightlyGtfsBatch.js) >> ${HOME}/.pm2/logs/gtfs-batch.log 2>&1'"
+APP_USER="${SUDO_USER:-$USER}"
+APP_HOME="$(getent passwd "$APP_USER" | cut -d: -f6)"
+APP_HOME="${APP_HOME:-$HOME}"
+mkdir -p "${APP_HOME}/.pm2/logs"
+chown -R "${APP_USER}:${APP_USER}" "${APP_HOME}/.pm2" 2>/dev/null || true
+CRON_CMD="/usr/bin/env bash -lc 'cd ${REPO_DIR}/backend && (command -v bun >/dev/null && bun dist/scripts/nightlyGtfsBatch.js || node --max-old-space-size=256 dist/scripts/nightlyGtfsBatch.js) >> ${APP_HOME}/.pm2/logs/gtfs-batch.log 2>&1'"
 CRON_LINE="0 2 * * * ${CRON_CMD}"
 
-(crontab -l 2>/dev/null | grep -v 'nightlyGtfsBatch.js' || true; echo "${CRON_LINE}") | crontab -
+(
+  crontab -u "$APP_USER" -l 2>/dev/null | grep -v 'nightlyGtfsBatch.js' | grep -v '^CRON_TZ=' || true
+  echo "CRON_TZ=Europe/Rome"
+  echo "${CRON_LINE}"
+) | crontab -u "$APP_USER" -
 
 echo "[tune-vm] Fatto! RAM libera attuale:"
 free -m
