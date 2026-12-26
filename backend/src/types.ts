@@ -521,7 +521,15 @@ export interface TripLeg {
   source?: string;
   headsign?: string;
   stopCount?: number;
-  intermediateStops?: Array<{ stopId?: string; name: string; lat: number; lon: number }>;
+  intermediateStops?: Array<{ stopId?: string; name: string; lat: number; lon: number; timeMs?: number }>;
+  fullTripStops?: Array<{
+    stopId?: string;
+    name: string;
+    lat: number;
+    lon: number;
+    timeMs?: number;
+    role: 'before' | 'board' | 'ride' | 'alight' | 'after';
+  }>;
   delaySec?: number;
   isLive?: boolean;
   vehicleId?: string;
