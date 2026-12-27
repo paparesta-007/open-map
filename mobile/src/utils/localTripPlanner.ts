@@ -24,6 +24,16 @@ interface OsrmRouteResult {
 const osrmCache = new Map<string, { ts: number; data: OsrmRouteResult }>();
 const shapeCache = new Map<string, { ts: number; shape: Array<[number, number]> }>();
 const CACHE_TTL_MS = 5 * 60_000;
+const MAX_CACHE_ENTRIES = 60;
+
+function setBoundedCache<T>(map: Map<string, T>, key: string, value: T): void {
+  if (map.has(key)) map.delete(key);
+  map.set(key, value);
+  if (map.size > MAX_CACHE_ENTRIES) {
+    const oldest = map.keys().next().value;
+    if (oldest !== undefined) map.delete(oldest);
+  }
+}
 
 function bboxAround(lat: number, lon: number, radiusMeters: number): BoundingBox {
   const dLat = radiusMeters / 111_320;
@@ -62,6 +72,12 @@ async function fetchOsrmDirect(
     ],
   };
 
+  if (signal?.aborted) {
+    const abortErr = new Error('Aborted');
+    abortErr.name = 'AbortError';
+    throw abortErr;
+  }
+
   try {
     const ctrl = new AbortController();
     const onAbort = () => ctrl.abort();
@@ -91,13 +107,14 @@ async function fetchOsrmDirect(
         durationSec: Math.max(45, Math.round(best.duration)),
         shape: coords.length >= 2 ? coords : fallback.shape,
       };
-      osrmCache.set(key, { ts: Date.now(), data: out });
+      setBoundedCache(osrmCache, key, { ts: Date.now(), data: out });
       return out;
     } finally {
       clearTimeout(timeout);
       signal?.removeEventListener('abort', onAbort);
     }
-  } catch {
+  } catch (err) {
+    if (signal?.aborted) throw err;
     return fallback;
   }
 }
@@ -107,7 +124,7 @@ async function getCachedLineShape(feedId: string, line: string): Promise<Array<[
   const cached = shapeCache.get(key);
   if (cached && Date.now() - cached.ts < CACHE_TTL_MS) return cached.shape;
   const shape = await apiClient.getLineShape(feedId, line);
-  shapeCache.set(key, { ts: Date.now(), shape });
+  setBoundedCache(shapeCache, key, { ts: Date.now(), shape });
   return shape;
 }
 
@@ -303,7 +320,9 @@ export async function planTripLocally(opts: {
       return a.transfers - b.transfers || a.totalDurationSec - b.totalDurationSec;
     }
     if (sort === 'cheapest') {
-      return (a.estimatedCostEur ?? 0) - (b.estimatedCostEur ?? 0) || a.totalDurationSec - b.totalDurationSec;
+      const costA = typeof a.estimatedCostEur === 'number' ? a.estimatedCostEur : Number.POSITIVE_INFINITY;
+      const costB = typeof b.estimatedCostEur === 'number' ? b.estimatedCostEur : Number.POSITIVE_INFINITY;
+      return costA - costB || a.totalDurationSec - b.totalDurationSec;
     }
     // 'departure' and 'recommended': scheduled transit first, strictly chronological by departureMs
     const aInstant = a.modeBucket === 'instant' ? 1 : 0;
@@ -356,6 +375,7 @@ async function computeLocalTransitOptions(params: {
   } catch {
     return [];
   }
+  if (signal?.aborted) return [];
 
   const pickClosest = (list: MapStopPin[], lat: number, lon: number, max: number) =>
     list
@@ -391,6 +411,7 @@ async function computeLocalTransitOptions(params: {
       ),
     ),
   ]);
+  if (signal?.aborted) return [];
 
   // Index destination lines -> closest stop serving that line
   const destByLine = new Map<
@@ -443,8 +464,8 @@ async function computeLocalTransitOptions(params: {
       const destMatch = destByLine.get(key);
       if (!destMatch || destMatch.stop.stopId === boardStop.stopId) continue;
 
-      const depMs = arr.realTimeMs ?? arr.scheduledTimeMs ?? nowMs + 5 * 60_000;
-      if (depMs < nowMs + walkToBoardSec * 1000 - 30_000) continue;
+      const depMs = arr.realTimeMs ?? arr.scheduledTimeMs ?? nowMs + walkToBoardSec * 1000 + 180_000;
+      if (depMs < nowMs + walkToBoardSec * 1000) continue;
 
       seenLines.add(key);
       candidates.push({
@@ -459,11 +480,12 @@ async function computeLocalTransitOptions(params: {
   });
 
   const topCandidates = candidates.slice(0, 4);
-  if (topCandidates.length === 0) return [];
+  if (topCandidates.length === 0 || signal?.aborted) return [];
 
   const shapes = await Promise.all(
     topCandidates.map((c) => getCachedLineShape(c.feedId, c.arrival.line).catch(() => [])),
   );
+  if (signal?.aborted) return [];
 
   const out: TripOption[] = [];
   topCandidates.forEach((c, idx) => {

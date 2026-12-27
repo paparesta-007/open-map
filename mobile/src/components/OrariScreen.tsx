@@ -1,9 +1,12 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   ActivityIndicator,
   Animated,
+  BackHandler,
   Image,
+  Platform,
   Pressable,
+  RefreshControl,
   ScrollView,
   StyleSheet,
   Text,
@@ -214,33 +217,63 @@ export const OrariScreen = React.memo(function OrariScreen({
     setWizardStopQuery('');
   }, [targetFeedId, targetLine]);
 
-  // Load nearby lines when browsing directory
+  const [timetableError, setTimetableError] = useState(false);
+  const [refreshTick, setRefreshTick] = useState(0);
+  const [tripLimit, setTripLimit] = useState(80);
+  const prevTargetLineKeyRef = useRef<string>('');
+  const areaLinesRef = useRef<LineSearchResult[]>([]);
+  areaLinesRef.current = areaLines;
+  const reminderIdSet = useMemo(() => new Set(reminders.map((r) => r.id)), [reminders]);
+
+  // Android Hardware Back: close stopPicker -> clear target back to directory -> onClose
+  useEffect(() => {
+    if (!visible || Platform.OS !== 'android') return;
+    const sub = BackHandler.addEventListener('hardwareBackPress', () => {
+      if (stopPickerOpen) {
+        setStopPickerOpen(false);
+        return true;
+      }
+      if (target) {
+        onSelectTarget(null);
+        return true;
+      }
+      return false;
+    });
+    return () => sub.remove();
+  }, [visible, stopPickerOpen, target, onSelectTarget]);
+
+  // Load nearby lines when browsing directory (debounced)
   useEffect(() => {
     if (!visible || target) return;
     const ctrl = new AbortController();
-    setAreaLoading(true);
-    const params = new URLSearchParams({
-      minLat: String(viewportCenter.lat - 0.08),
-      maxLat: String(viewportCenter.lat + 0.08),
-      minLon: String(viewportCenter.lon - 0.1),
-      maxLon: String(viewportCenter.lon + 0.1),
-      limit: '120',
-    });
-    fetch(`${API_HTTP_BASE}/api/lines/area?${params.toString()}`, { signal: ctrl.signal })
-      .then((res) => (res.ok ? res.json() : { lines: [] }))
-      .then((json: { lines?: LineSearchResult[] }) => {
-        if (!ctrl.signal.aborted) {
-          setAreaLines(Array.isArray(json.lines) ? json.lines : []);
-        }
-      })
-      .catch(() => {
-        if (!ctrl.signal.aborted) setAreaLines([]);
-      })
-      .finally(() => {
-        if (!ctrl.signal.aborted) setAreaLoading(false);
+    const timer = setTimeout(() => {
+      setAreaLoading(true);
+      const params = new URLSearchParams({
+        minLat: String(viewportCenter.lat - 0.08),
+        maxLat: String(viewportCenter.lat + 0.08),
+        minLon: String(viewportCenter.lon - 0.1),
+        maxLon: String(viewportCenter.lon + 0.1),
+        limit: '120',
       });
-    return () => ctrl.abort();
-  }, [visible, target, viewportCenter.lat, viewportCenter.lon]);
+      fetch(`${API_HTTP_BASE}/api/lines/area?${params.toString()}`, { signal: ctrl.signal })
+        .then((res) => (res.ok ? res.json() : { lines: [] }))
+        .then((json: { lines?: LineSearchResult[] }) => {
+          if (!ctrl.signal.aborted) {
+            setAreaLines(Array.isArray(json.lines) ? json.lines : []);
+          }
+        })
+        .catch(() => {
+          if (!ctrl.signal.aborted) setAreaLines([]);
+        })
+        .finally(() => {
+          if (!ctrl.signal.aborted) setAreaLoading(false);
+        });
+    }, 250);
+    return () => {
+      clearTimeout(timer);
+      ctrl.abort();
+    };
+  }, [visible, target, viewportCenter.lat, viewportCenter.lon, refreshTick]);
 
   // Search lines & train numbers
   useEffect(() => {
@@ -249,6 +282,7 @@ export const OrariScreen = React.memo(function OrariScreen({
     if (q.length < 1) {
       setLineResults([]);
       setTrainResults([]);
+      setSearching(false);
       return;
     }
     const ctrl = new AbortController();
@@ -268,8 +302,9 @@ export const OrariScreen = React.memo(function OrariScreen({
               }).catch(() => null)
             : Promise.resolve(null),
         ]);
+        if (ctrl.signal.aborted) return;
         const ql = q.toLowerCase();
-        const localMatches = areaLines.filter(
+        const localMatches = areaLinesRef.current.filter(
           (l) =>
             l.line.toLowerCase() === ql ||
             l.line.toLowerCase().startsWith(ql) ||
@@ -279,6 +314,7 @@ export const OrariScreen = React.memo(function OrariScreen({
           routeRes && routeRes.ok
             ? (((await routeRes.json()) as { routes?: LineSearchResult[] }).routes ?? [])
             : [];
+        if (ctrl.signal.aborted) return;
         const merged: LineSearchResult[] = [];
         const seen = new Set<string>();
         for (const r of [...localMatches, ...remoteRoutes]) {
@@ -290,6 +326,7 @@ export const OrariScreen = React.memo(function OrariScreen({
         setLineResults(merged);
         if (trainRes && trainRes.ok) {
           const json = (await trainRes.json()) as { trains?: MobileTrainSearchResult[] };
+          if (ctrl.signal.aborted) return;
           setTrainResults(Array.isArray(json.trains) ? json.trains : []);
         } else {
           setTrainResults([]);
@@ -297,27 +334,35 @@ export const OrariScreen = React.memo(function OrariScreen({
       } catch {
         // ignore abort
       } finally {
-        setSearching(false);
+        if (!ctrl.signal.aborted) setSearching(false);
       }
     }, 200);
     return () => {
       ctrl.abort();
       clearTimeout(t);
     };
-  }, [visible, target, lineQuery, areaLines, viewportCenter.lat, viewportCenter.lon]);
+  }, [visible, target, lineQuery, viewportCenter.lat, viewportCenter.lon]);
 
   // Fetch line timetable when target selected
   useEffect(() => {
     if (!visible || !target) {
       setTimetable(null);
+      setTimetableError(false);
       setStopPickerOpen(false);
       onLineMapFocusChange(null);
       return;
     }
+    const lineKey = `${target.feedId}|${target.line}`;
+    const lineChanged = prevTargetLineKeyRef.current !== lineKey;
+    prevTargetLineKeyRef.current = lineKey;
     const ctrl = new AbortController();
     setLoading(true);
-    setDirIdx(-1);
-    setShowAllDay(false);
+    setTimetableError(false);
+    if (lineChanged) {
+      setDirIdx(-1);
+      setShowAllDay(false);
+      setTripLimit(80);
+    }
     setStopPickerOpen(false);
     apiClient
       .getLineTimetable(
@@ -332,6 +377,7 @@ export const OrariScreen = React.memo(function OrariScreen({
         ctrl.signal,
       )
       .then((res) => {
+        if (ctrl.signal.aborted) return;
         setTimetable(res);
         const vehicleIds = res.directions.flatMap((d) =>
           d.trips.map((tr) => tr.vehicleId).filter((v): v is string => Boolean(v)),
@@ -355,10 +401,42 @@ export const OrariScreen = React.memo(function OrariScreen({
           activeDirectionFilter: res.directions[0]?.headsign ?? '',
         });
       })
-      .catch(() => {})
-      .finally(() => setLoading(false));
+      .catch(() => {
+        if (!ctrl.signal.aborted) setTimetableError(true);
+      })
+      .finally(() => {
+        if (!ctrl.signal.aborted) setLoading(false);
+      });
     return () => ctrl.abort();
-  }, [visible, target, onLineMapFocusChange]);
+  }, [visible, target, onLineMapFocusChange, refreshTick]);
+
+  // Keep map direction filter synced with selected direction
+  useEffect(() => {
+    if (!timetable) return;
+    const chosenHeadsign =
+      dirIdx >= 0 ? (timetable.directions[dirIdx]?.headsign ?? '') : '';
+    const vehicleIds = timetable.directions.flatMap((d) =>
+      d.trips.map((tr) => tr.vehicleId).filter((v): v is string => Boolean(v)),
+    );
+    onLineMapFocusChange({
+      feedId: timetable.feedId,
+      line: timetable.line,
+      vehicleType: timetable.vehicleType,
+      shapes: timetable.directions
+        .filter((d) => d.shape.length > 1)
+        .map((d) => ({
+          line: timetable.line,
+          headsign: d.headsign,
+          feedId: timetable.feedId,
+          operator: timetable.operator,
+          vehicleType: timetable.vehicleType,
+          shape: d.shape,
+          vehicleIds,
+        })),
+      vehicleIds,
+      activeDirectionFilter: chosenHeadsign,
+    });
+  }, [dirIdx, timetable, onLineMapFocusChange]);
 
   const activeDirection =
     dirIdx >= 0 ? (timetable?.directions[dirIdx] ?? timetable?.directions[0] ?? null) : null;
@@ -802,6 +880,14 @@ export const OrariScreen = React.memo(function OrariScreen({
         contentContainerStyle={[styles.bodyContent, { paddingBottom: bottomPad }]}
         keyboardShouldPersistTaps="handled"
         showsVerticalScrollIndicator={false}
+        refreshControl={
+          <RefreshControl
+            refreshing={target ? loading : areaLoading}
+            onRefresh={() => setRefreshTick((v) => v + 1)}
+            tintColor={T.accent}
+            colors={[T.accent]}
+          />
+        }
       >
         {!target ? (
           lineQuery.trim().length === 0 ? (
@@ -1114,7 +1200,7 @@ export const OrariScreen = React.memo(function OrariScreen({
                 </View>
               ) : (
                 <View style={IS_ANDROID ? styles.m3ListGap : styles.iosGroupedCard}>
-                  {visibleTrips.slice(0, 80).map((tr, trIdx, arr) => {
+                  {visibleTrips.slice(0, tripLimit).map((tr, trIdx, arr) => {
                     const isFirst = trIdx === 0;
                     const isLast = trIdx === arr.length - 1;
                     const effMs = tr.targetStopMs ?? tr.realTimeDepartureMs;
@@ -1123,11 +1209,11 @@ export const OrariScreen = React.memo(function OrariScreen({
                         ? Math.round(tr.delaySec / 60)
                         : 0;
                     const remId = `tt:${timetable?.feedId}:${tr.tripId}`;
-                    const isRemSaved = reminders.some((r) => r.id === remId);
+                    const isRemSaved = reminderIdSet.has(remId);
 
                     return (
                       <View
-                        key={`${tr.tripId}-${tr.targetStopMs ?? tr.realTimeDepartureMs}`}
+                        key={`${tr.tripId}-${tr.targetStopMs ?? tr.realTimeDepartureMs ?? trIdx}`}
                         style={[
                           IS_ANDROID ? styles.m3RowCard : styles.iosRowWrap,
                           IS_ANDROID && isFirst && styles.m3First,
@@ -1244,6 +1330,24 @@ export const OrariScreen = React.memo(function OrariScreen({
                       </View>
                     );
                   })}
+                  {visibleTrips.length > tripLimit && (
+                    <Pressable
+                      onPress={() => setTripLimit((v) => v + 80)}
+                      style={({ pressed }) => [
+                        {
+                          paddingVertical: 13,
+                          alignItems: 'center',
+                          borderTopWidth: StyleSheet.hairlineWidth,
+                          borderTopColor: palette.sep,
+                        },
+                        pressed && { opacity: 0.7 },
+                      ]}
+                    >
+                      <Text style={{ fontSize: 13.5, fontWeight: '700', color: T.accent }}>
+                        Mostra altre corse ({visibleTrips.length - tripLimit} rimanenti)
+                      </Text>
+                    </Pressable>
+                  )}
                 </View>
               )}
             </View>
@@ -1300,6 +1404,21 @@ export const OrariScreen = React.memo(function OrariScreen({
                 })}
               </View>
             )}
+          </View>
+        ) : timetableError ? (
+          <View style={styles.emptyCard}>
+            <Text style={styles.emptyText}>
+              Impossibile caricare gli orari in questo momento.
+            </Text>
+            <Pressable
+              onPress={() => setRefreshTick((v) => v + 1)}
+              style={({ pressed }) => [
+                { marginTop: 10, paddingVertical: 8, paddingHorizontal: 14, borderRadius: 999, backgroundColor: T.accent, alignSelf: 'center' },
+                pressed && { opacity: 0.78 },
+              ]}
+            >
+              <Text style={{ fontSize: 13, fontWeight: '700', color: '#FFFFFF' }}>Riprova</Text>
+            </Pressable>
           </View>
         ) : (
           <View style={styles.emptyCard}>

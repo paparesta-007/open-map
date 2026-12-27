@@ -2,8 +2,10 @@ import React, { type ComponentRef, useCallback, useEffect, useMemo, useRef, useS
 import {
   ActivityIndicator,
   Animated,
+  BackHandler,
   Image,
   Keyboard,
+  Platform,
   Pressable,
   ScrollView,
   Share,
@@ -349,6 +351,7 @@ export const ItineraryScreen = React.memo(function ItineraryScreen({
   onSelectedOptionChange,
   onRequestCurrentLocation,
   onSelectVehicleById,
+  onClose,
 }: ItineraryScreenProps) {
   const { isAndroid: IS_ANDROID, palette } = usePlatformTheme();
   const T = useMemo(() => buildItineraryTheme(IS_ANDROID, palette), [IS_ANDROID, palette]);
@@ -361,6 +364,7 @@ export const ItineraryScreen = React.memo(function ItineraryScreen({
 
   const [dayOffset, setDayOffset] = useState(0);
   const [timeInput, setTimeInput] = useState(() => formatHm(new Date()));
+  const [hasCustomTime, setHasCustomTime] = useState(false);
   const [showTimeEditor, setShowTimeEditor] = useState(false);
   const [mode, setMode] = useState<TripModeFilter>('all');
 
@@ -375,18 +379,55 @@ export const ItineraryScreen = React.memo(function ItineraryScreen({
 
   const searchAbortRef = useRef<AbortController | null>(null);
   const planAbortRef = useRef<AbortController | null>(null);
+  const moreAbortRef = useRef<AbortController | null>(null);
+  const activeRouteKeyRef = useRef<string>('');
+  const mountedRef = useRef(true);
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+      searchAbortRef.current?.abort();
+      planAbortRef.current?.abort();
+      moreAbortRef.current?.abort();
+    };
+  }, []);
   const planScrollRef = useRef<ComponentRef<typeof ScrollView> | null>(null);
   const detailScrollRef = useRef<ComponentRef<typeof ScrollView> | null>(null);
   const fromInputRef = useRef<ComponentRef<typeof TextInput> | null>(null);
   const toInputRef = useRef<ComponentRef<typeof TextInput> | null>(null);
 
   useEffect(() => {
-    setFromText(from?.name || '');
+    if (from?.name) setFromText(from.name);
   }, [from?.name]);
 
   useEffect(() => {
-    setToText(to?.name || '');
+    if (to?.name) setToText(to.name);
   }, [to?.name]);
+
+  useEffect(() => {
+    if (!visible || Platform.OS !== 'android') return;
+    const sub = BackHandler.addEventListener('hardwareBackPress', () => {
+      if (detailOpen) {
+        setDetailOpen(false);
+        return true;
+      }
+      if (activeField) {
+        setActiveField(null);
+        Keyboard.dismiss();
+        return true;
+      }
+      if (showTimeEditor) {
+        setShowTimeEditor(false);
+        return true;
+      }
+      if (onClose) {
+        onClose();
+        return true;
+      }
+      return false;
+    });
+    return () => sub.remove();
+  }, [visible, detailOpen, activeField, showTimeEditor, onClose]);
 
   useEffect(() => {
     setDetailOpen(false);
@@ -484,7 +525,10 @@ export const ItineraryScreen = React.memo(function ItineraryScreen({
         });
     }, 220);
 
-    return () => clearTimeout(timer);
+    return () => {
+      clearTimeout(timer);
+      searchAbortRef.current?.abort();
+    };
   }, [activeField, fromText, toText, viewportCenter.lat, viewportCenter.lon]);
 
   const runPlan = useCallback(
@@ -556,36 +600,56 @@ export const ItineraryScreen = React.memo(function ItineraryScreen({
   // Auto-plan when both endpoints exist & screen becomes visible
   useEffect(() => {
     if (!visible) return;
+    moreAbortRef.current?.abort();
     if (!from || !to) {
+      activeRouteKeyRef.current = '';
       setPlanData(null);
       onSelectedOptionChange(null);
       return;
     }
-    const targetMs = dayOffset === 0 && !timeInput ? undefined : buildTargetMs(dayOffset, timeInput);
+    activeRouteKeyRef.current = `${from.lat.toFixed(4)},${from.lon.toFixed(4)}->${to.lat.toFixed(4)},${to.lon.toFixed(4)}:${mode}`;
+    const targetMs =
+      dayOffset === 0 && !hasCustomTime ? undefined : buildTargetMs(dayOffset, timeInput);
     void runPlan(from, to, mode, targetMs);
-  }, [visible, from, to, mode, dayOffset, runPlan]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [visible, from, to, mode, dayOffset, hasCustomTime, runPlan]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const loadAdjacentWindow = useCallback(
     async (dir: 'earlier' | 'later') => {
       if (!from || !to || !planData) return;
+      const routeKey = `${from.lat.toFixed(4)},${from.lon.toFixed(4)}->${to.lat.toFixed(4)},${to.lon.toFixed(4)}:${mode}`;
+      const transitOptions = planData.options.filter((o) => o.modeBucket !== 'instant');
+      const pool = transitOptions.length > 0 ? transitOptions : planData.options;
+      const fallbackMs =
+        dayOffset === 0 && !hasCustomTime ? Date.now() : buildTargetMs(dayOffset, timeInput);
+      const times = pool
+        .map((o) => o.departureMs)
+        .filter((ms): ms is number => typeof ms === 'number' && Number.isFinite(ms));
       const baseMs =
         dir === 'earlier'
-          ? (planData.options[0]?.departureMs ?? buildTargetMs(dayOffset, timeInput)) - 45 * 60_000
-          : (planData.options[planData.options.length - 1]?.departureMs ??
-              buildTargetMs(dayOffset, timeInput)) +
-            20 * 60_000;
+          ? (times.length > 0 ? Math.min(...times) : fallbackMs) - 45 * 60_000
+          : (times.length > 0 ? Math.max(...times) : fallbackMs) + 20 * 60_000;
+
+      moreAbortRef.current?.abort();
+      const ac = new AbortController();
+      moreAbortRef.current = ac;
       setLoadingMore(dir);
       try {
-        const res = await apiClient.planTrip({
-          fromLat: from.lat,
-          fromLon: from.lon,
-          fromName: from.name,
-          toLat: to.lat,
-          toLon: to.lon,
-          toName: to.name,
-          departureMs: baseMs,
-          mode,
-        });
+        const res = await apiClient.planTrip(
+          {
+            fromLat: from.lat,
+            fromLon: from.lon,
+            fromName: from.name,
+            toLat: to.lat,
+            toLon: to.lon,
+            toName: to.name,
+            departureMs: baseMs,
+            mode,
+          },
+          ac.signal,
+        );
+        if (ac.signal.aborted || activeRouteKeyRef.current !== routeKey || !mountedRef.current) {
+          return;
+        }
         setPlanData((prev) =>
           prev
             ? { ...prev, options: mergeTripOptions(prev.options, res.options) }
@@ -594,10 +658,10 @@ export const ItineraryScreen = React.memo(function ItineraryScreen({
       } catch {
         // silent fail
       } finally {
-        setLoadingMore(null);
+        if (!ac.signal.aborted && mountedRef.current) setLoadingMore(null);
       }
     },
-    [dayOffset, from, mode, planData, timeInput, to],
+    [dayOffset, from, hasCustomTime, mode, planData, timeInput, to],
   );
 
   const pickSuggestion = useCallback(
@@ -643,7 +707,7 @@ export const ItineraryScreen = React.memo(function ItineraryScreen({
 
   const handleGeolocate = useCallback(async () => {
     const pt = await onRequestCurrentLocation();
-    if (pt) {
+    if (pt && mountedRef.current) {
       setFromText(pt.name || 'Posizione attuale');
       onChangeFrom(pt);
       setActiveField(null);
@@ -986,7 +1050,7 @@ export const ItineraryScreen = React.memo(function ItineraryScreen({
                         <Text
                           style={[
                             styles.waitPillText,
-                            { color: waitMin < 5 ? T.softRed : '#8A5A14' },
+                            { color: waitMin < 5 ? T.softRed : T.softAmber },
                           ]}
                         >
                           Cambio · {waitMin} min di attesa
@@ -1257,14 +1321,20 @@ export const ItineraryScreen = React.memo(function ItineraryScreen({
           {showTimeEditor && (
             <View style={styles.timeEditorRow}>
               <Pressable
-                onPress={() => setDayOffset((d) => (d + 1) % 3)}
+                onPress={() => {
+                  setDayOffset((d) => (d + 1) % 3);
+                  setHasCustomTime(true);
+                }}
                 style={styles.timeEditorDayPill}
               >
                 <Text style={styles.timeEditorDayText}>{dayLabel}</Text>
               </Pressable>
               <TextInput
                 value={timeInput}
-                onChangeText={setTimeInput}
+                onChangeText={(txt) => {
+                  setTimeInput(txt);
+                  setHasCustomTime(true);
+                }}
                 placeholder="HH:MM"
                 placeholderTextColor={T.textMuted}
                 keyboardType="numbers-and-punctuation"
@@ -1273,9 +1343,30 @@ export const ItineraryScreen = React.memo(function ItineraryScreen({
               />
               <Pressable
                 onPress={() => {
+                  setDayOffset(0);
+                  setHasCustomTime(false);
+                  setTimeInput(formatHm(new Date()));
                   setShowTimeEditor(false);
                   if (from && to) {
-                    void runPlan(from, to, mode, buildTargetMs(dayOffset, timeInput));
+                    void runPlan(from, to, mode, undefined);
+                  }
+                }}
+                style={styles.timeEditorDayPill}
+              >
+                <Text style={styles.timeEditorDayText}>Adesso</Text>
+              </Pressable>
+              <Pressable
+                onPress={() => {
+                  setShowTimeEditor(false);
+                  if (from && to) {
+                    void runPlan(
+                      from,
+                      to,
+                      mode,
+                      dayOffset === 0 && !hasCustomTime
+                        ? undefined
+                        : buildTargetMs(dayOffset, timeInput),
+                    );
                   }
                 }}
                 style={styles.timeEditorDone}

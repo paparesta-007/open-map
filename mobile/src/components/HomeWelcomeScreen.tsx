@@ -2,6 +2,7 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import {
   Animated,
   Pressable,
+  RefreshControl,
   ScrollView,
   StyleSheet,
   Text,
@@ -31,6 +32,7 @@ import type {
 } from '@livetracking/shared';
 import type { MobileOverlaysState } from '../hooks/useLiveStream';
 import { LIQUID_FONT } from '../theme/liquidGlass';
+import { useAppActive } from '../hooks/useAppActive';
 import {
   PALETTE_PRESETS,
   usePlatformTheme,
@@ -171,6 +173,7 @@ function buildHomeTheme(palette: AppPalette) {
 type HomeTheme = ReturnType<typeof buildHomeTheme>;
 
 interface HomeWelcomeScreenProps {
+  visible?: boolean;
   topInset: number;
   bottomInset: number;
   homePlace?: PlaceSearchResult | null;
@@ -186,6 +189,7 @@ interface HomeWelcomeScreenProps {
 }
 
 export const HomeWelcomeScreen = React.memo(function HomeWelcomeScreen({
+  visible = true,
   topInset,
   bottomInset,
   homePlace,
@@ -199,6 +203,7 @@ export const HomeWelcomeScreen = React.memo(function HomeWelcomeScreen({
   onOpenOverlay,
   onOpenFuelPage,
 }: HomeWelcomeScreenProps) {
+  const appActive = useAppActive();
   const {
     theme,
     isAndroid,
@@ -233,22 +238,36 @@ export const HomeWelcomeScreen = React.memo(function HomeWelcomeScreen({
   };
   const [query, setQuery] = useState('');
   const [nearbyItems, setNearbyItems] = useState<NearbyLiveItem[]>(INITIAL_NEARBY);
+  const [recentsEdited, setRecentsEdited] = useState(false);
   const [recents, setRecents] = useState<RecentEntry[]>(() => {
     if (favorites.length > 0) {
-      const fromFavs: RecentEntry[] = favorites.slice(0, 3).map((fav) => ({
+      return favorites.slice(0, 3).map((fav) => ({
         id: `fav-${fav.id}`,
         title: fav.title,
         sub: fav.subtitle || 'Preferito salvato',
         kind: 'fav',
         fav,
       }));
-      return fromFavs;
     }
     return DEFAULT_RECENTS;
   });
 
-  // Live countdown ticker every 10s
   useEffect(() => {
+    if (recentsEdited || favorites.length === 0) return;
+    setRecents(
+      favorites.slice(0, 3).map((fav) => ({
+        id: `fav-${fav.id}`,
+        title: fav.title,
+        sub: fav.subtitle || 'Preferito salvato',
+        kind: 'fav',
+        fav,
+      })),
+    );
+  }, [favorites, recentsEdited]);
+
+  // Live countdown ticker every 10s (paused when hidden or backgrounded)
+  useEffect(() => {
+    if (!visible || !appActive) return;
     const id = setInterval(() => {
       setNearbyItems((prev) =>
         prev.map((item) => {
@@ -261,7 +280,7 @@ export const HomeWelcomeScreen = React.memo(function HomeWelcomeScreen({
       );
     }, 10_000);
     return () => clearInterval(id);
-  }, []);
+  }, [visible, appActive]);
 
   // Toast with optional Undo
   const [toast, setToast] = useState<{ msg: string; undo?: () => void } | null>(null);
@@ -270,6 +289,17 @@ export const HomeWelcomeScreen = React.memo(function HomeWelcomeScreen({
   const [pulseAnim] = useState(() => new Animated.Value(1));
 
   useEffect(() => {
+    return () => {
+      if (toastTimerRef.current) clearTimeout(toastTimerRef.current);
+      toastAnim.stopAnimation();
+    };
+  }, [toastAnim]);
+
+  useEffect(() => {
+    if (!visible || !appActive) {
+      pulseAnim.stopAnimation();
+      return;
+    }
     const loop = Animated.loop(
       Animated.sequence([
         Animated.timing(pulseAnim, { toValue: 0.35, duration: 750, useNativeDriver: true }),
@@ -278,7 +308,7 @@ export const HomeWelcomeScreen = React.memo(function HomeWelcomeScreen({
     );
     loop.start();
     return () => loop.stop();
-  }, [pulseAnim]);
+  }, [visible, appActive, pulseAnim]);
 
   const showToast = useCallback(
     (msg: string, undo?: () => void) => {
@@ -311,26 +341,26 @@ export const HomeWelcomeScreen = React.memo(function HomeWelcomeScreen({
 
   const handleRemoveRecent = useCallback(
     (id: string) => {
-      setRecents((prev) => {
-        const idx = prev.findIndex((r) => r.id === id);
-        if (idx === -1) return prev;
-        const removed = prev[idx];
-        showToast('Rimosso dai recenti', () => {
-          setRecents((cur) => {
-            const copy = [...cur];
-            copy.splice(Math.min(idx, copy.length), 0, removed);
-            return copy;
-          });
+      const idx = recents.findIndex((r) => r.id === id);
+      if (idx === -1) return;
+      const removed = recents[idx];
+      setRecentsEdited(true);
+      setRecents((prev) => prev.filter((r) => r.id !== id));
+      showToast('Rimosso dai recenti', () => {
+        setRecents((cur) => {
+          const copy = [...cur];
+          copy.splice(Math.min(idx, copy.length), 0, removed);
+          return copy;
         });
-        return prev.filter((r) => r.id !== id);
       });
     },
-    [showToast],
+    [recents, showToast],
   );
 
   const handleClearRecents = useCallback(() => {
     if (recents.length === 0) return;
     const backup = [...recents];
+    setRecentsEdited(true);
     setRecents([]);
     showToast('Cronologia svuotata', () => setRecents(backup));
   }, [recents, showToast]);
@@ -450,6 +480,14 @@ export const HomeWelcomeScreen = React.memo(function HomeWelcomeScreen({
         contentContainerStyle={[styles.scrollContent, { paddingBottom: bottomPad }]}
         keyboardShouldPersistTaps="handled"
         showsVerticalScrollIndicator={false}
+        refreshControl={
+          <RefreshControl
+            refreshing={false}
+            onRefresh={handleRefreshLive}
+            tintColor={palette.accent}
+            colors={[palette.accent]}
+          />
+        }
       >
         {/* Header */}
         <View style={styles.header}>
@@ -610,7 +648,7 @@ export const HomeWelcomeScreen = React.memo(function HomeWelcomeScreen({
                       }
                       style={({ pressed }) => [
                         styles.listRow,
-                        pressed && { backgroundColor: 'rgba(0, 0, 0, 0.04)' },
+                        pressed && { backgroundColor: palette.well },
                       ]}
                     >
                       <View

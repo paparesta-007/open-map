@@ -8,6 +8,7 @@ import {
   Image,
   PanResponder,
   Pressable,
+  RefreshControl,
   ScrollView,
   StyleSheet,
   Text,
@@ -30,6 +31,7 @@ import { resolveOperatorLogo } from '@livetracking/shared';
 import { API_HTTP_BASE } from '../api';
 import { getBundledOperatorIcon } from '../assets/operatorIcons';
 import { LIQUID_FONT } from '../theme/liquidGlass';
+import { useAppActive } from '../hooks/useAppActive';
 import { usePlatformTheme, type AppPalette } from '../theme/PlatformThemeContext';
 import { AnimatedSegmentedControl } from './AnimatedSegmentedControl';
 import type { RfiStationShortcut } from './HomeWelcomeScreen';
@@ -375,6 +377,7 @@ function getDelayDisplay(
 }
 
 interface StationMonitorScreenProps {
+  visible?: boolean;
   topInset: number;
   bottomInset: number;
   initialStation?: RfiStationShortcut | null;
@@ -383,12 +386,14 @@ interface StationMonitorScreenProps {
 }
 
 export const StationMonitorScreen = React.memo(function StationMonitorScreen({
+  visible = true,
   topInset,
   bottomInset,
   initialStation,
   onClearInitialStation,
   onTrackTrainOnMap,
 }: StationMonitorScreenProps) {
+  const appActive = useAppActive();
   const { isAndroid: IS_ANDROID, palette } = usePlatformTheme();
   const THEME = useMemo(() => buildTheme(IS_ANDROID, palette), [IS_ANDROID, palette]);
   const styles = useMemo(() => createStyles(THEME, IS_ANDROID), [THEME, IS_ANDROID]);
@@ -423,6 +428,10 @@ export const StationMonitorScreen = React.memo(function StationMonitorScreen({
   const arrAbortRef = useRef<AbortController | null>(null);
   const searchAbortRef = useRef<AbortController | null>(null);
   const trackAbortRef = useRef<AbortController | null>(null);
+  const stationLookupAbortRef = useRef<AbortController | null>(null);
+  const boardFetchedAtLocalRef = useRef<Map<string, number>>(new Map());
+  const trackStateRef = useRef<Record<string, RfiTrainTrackResponse>>({});
+  trackStateRef.current = trackState;
   const arrivalsRef = useRef(arrivals);
   arrivalsRef.current = arrivals;
   const boardWidthRef = useRef(boardWidth);
@@ -433,18 +442,14 @@ export const StationMonitorScreen = React.memo(function StationMonitorScreen({
     (nextArrivals: boolean) => {
       const w = Math.max(240, boardWidthRef.current);
       arrivalsRef.current = nextArrivals;
-      // Run spring on native driver BEFORE React re-renders so swipe release never micro-stutters
+      setArrivals(nextArrivals);
+      setSelectedTrain((cur) => (cur ? null : cur));
       Animated.spring(swipeX, {
         toValue: nextArrivals ? -w : 0,
         useNativeDriver: true,
         tension: 210,
         friction: 26,
-      }).start(({ finished }) => {
-        if (finished) {
-          setArrivals(nextArrivals);
-          setSelectedTrain((cur) => (cur ? null : cur));
-        }
-      });
+      }).start();
     },
     [swipeX],
   );
@@ -538,9 +543,9 @@ export const StationMonitorScreen = React.memo(function StationMonitorScreen({
     onClearInitialStation?.();
   }, [onClearInitialStation]);
 
-  // System back swipe / hardware back button:
-  // train detail -> station board -> station list -> default (exit app)
+  // System back swipe / hardware back button (only when visible)
   useEffect(() => {
+    if (!visible) return;
     const sub = BackHandler.addEventListener('hardwareBackPress', () => {
       if (selectedTrain) {
         setSelectedTrain(null);
@@ -553,7 +558,7 @@ export const StationMonitorScreen = React.memo(function StationMonitorScreen({
       return false;
     });
     return () => sub.remove();
-  }, [handleChangeStation, selectedStation, selectedTrain]);
+  }, [visible, handleChangeStation, selectedStation, selectedTrain]);
 
   const handleOpenStationByName = useCallback(
     (rawName: string) => {
@@ -569,9 +574,15 @@ export const StationMonitorScreen = React.memo(function StationMonitorScreen({
         return;
       }
 
-      fetch(`${API_HTTP_BASE}/api/rfi/stations?q=${encodeURIComponent(clean)}&limit=6`)
+      stationLookupAbortRef.current?.abort();
+      const ac = new AbortController();
+      stationLookupAbortRef.current = ac;
+      fetch(`${API_HTTP_BASE}/api/rfi/stations?q=${encodeURIComponent(clean)}&limit=6`, {
+        signal: ac.signal,
+      })
         .then((r) => (r.ok ? r.json() : { stations: [] }))
         .then((data: { stations?: RfiStationEntry[] }) => {
+          if (ac.signal.aborted) return;
           const list = Array.isArray(data.stations) ? data.stations : [];
           if (list.length === 0) return;
           const exact = list.find((st) => st.name.trim().toLowerCase() === targetNorm);
@@ -582,6 +593,12 @@ export const StationMonitorScreen = React.memo(function StationMonitorScreen({
     },
     [featuredStations, selectStation, suggestions],
   );
+
+  useEffect(() => {
+    return () => {
+      stationLookupAbortRef.current?.abort();
+    };
+  }, []);
 
   useEffect(() => {
     if (initialStation) {
@@ -634,18 +651,22 @@ export const StationMonitorScreen = React.memo(function StationMonitorScreen({
         });
     }, SEARCH_DEBOUNCE_MS);
 
-    return () => clearTimeout(timer);
+    return () => {
+      clearTimeout(timer);
+      searchAbortRef.current?.abort();
+    };
   }, [query, featuredStations]);
 
-  const fetchBoard = useCallback(async (placeId: number, isArrivals: boolean, force = false) => {
+  const fetchBoard = useCallback(async (placeId: number, isArrivals: boolean, force = false, silent = false) => {
     const key = `${placeId}:${isArrivals ? '1' : '0'}`;
     const cached = boardCache.get(key);
+    const localCachedAt = boardFetchedAtLocalRef.current.get(key) ?? 0;
     const setTargetBoard = isArrivals ? setArrBoard : setDepBoard;
     const setTargetLoading = isArrivals ? setArrLoading : setDepLoading;
     const setTargetError = isArrivals ? setArrError : setDepError;
     const abortRef = isArrivals ? arrAbortRef : depAbortRef;
 
-    if (!force && cached && Date.now() - cached.fetchedAt < CLIENT_BOARD_TTL_MS) {
+    if (!force && cached && Date.now() - localCachedAt < CLIENT_BOARD_TTL_MS) {
       setTargetBoard(cached);
       setTargetError(null);
       setTargetLoading(false);
@@ -655,8 +676,10 @@ export const StationMonitorScreen = React.memo(function StationMonitorScreen({
     abortRef.current?.abort();
     const ac = new AbortController();
     abortRef.current = ac;
-    setTargetLoading(true);
-    setTargetError(null);
+    if (!silent) {
+      setTargetLoading(true);
+      setTargetError(null);
+    }
 
     try {
       const refreshParam = force ? '&refresh=1' : '';
@@ -676,14 +699,21 @@ export const StationMonitorScreen = React.memo(function StationMonitorScreen({
         fetchedAt: typeof data.fetchedAt === 'number' ? data.fetchedAt : Date.now(),
       };
       boardCache.set(key, normalized);
+      boardFetchedAtLocalRef.current.set(key, Date.now());
       if (boardCache.size > 16) {
         const firstKey = boardCache.keys().next().value;
-        if (firstKey) boardCache.delete(firstKey);
+        if (firstKey) {
+          boardCache.delete(firstKey);
+          boardFetchedAtLocalRef.current.delete(firstKey);
+        }
       }
       setTargetBoard(normalized);
+      setTargetError(null);
     } catch (err: unknown) {
       if ((err as { name?: string })?.name === 'AbortError' || ac.signal.aborted) return;
-      setTargetError(err instanceof Error ? err.message : 'Impossibile caricare il tabellone');
+      if (!silent) {
+        setTargetError(err instanceof Error ? err.message : 'Impossibile caricare il tabellone');
+      }
     } finally {
       if (!ac.signal.aborted) {
         setTargetLoading(false);
@@ -692,13 +722,13 @@ export const StationMonitorScreen = React.memo(function StationMonitorScreen({
   }, []);
 
   const fetchBothBoards = useCallback(
-    async (placeId: number, force = false) => {
-      if (force) setForceRefreshing(true);
+    async (placeId: number, force = false, silent = false) => {
+      if (force && !silent) setForceRefreshing(true);
       await Promise.all([
-        fetchBoard(placeId, false, force),
-        fetchBoard(placeId, true, force),
+        fetchBoard(placeId, false, force, silent),
+        fetchBoard(placeId, true, force, silent),
       ]);
-      setForceRefreshing(false);
+      if (force && !silent) setForceRefreshing(false);
     },
     [fetchBoard],
   );
@@ -706,11 +736,12 @@ export const StationMonitorScreen = React.memo(function StationMonitorScreen({
   const selectedStationId = selectedStation?.id ?? null;
 
   useEffect(() => {
-    if (selectedStationId === null) return;
+    if (selectedStationId === null || !visible || !appActive) return;
     // Fetch both Partenze and Arrivi asynchronously in parallel for instant 2-page carousel swipe!
-    void fetchBothBoards(selectedStationId, false);
+    void fetchBothBoards(selectedStationId, false, false);
     const id = setInterval(() => {
-      void fetchBothBoards(selectedStationId, true);
+      // Silent refresh in background so the list never flashes into skeleton or resets scroll
+      void fetchBothBoards(selectedStationId, true, true);
     }, AUTO_REFRESH_MS);
     const tickId = setInterval(() => {
       setNowMs(Date.now());
@@ -721,12 +752,12 @@ export const StationMonitorScreen = React.memo(function StationMonitorScreen({
       depAbortRef.current?.abort();
       arrAbortRef.current?.abort();
     };
-  }, [selectedStationId, fetchBothBoards]);
+  }, [selectedStationId, visible, appActive, fetchBothBoards]);
 
   const fetchTrainTrack = useCallback((num: string, force = false) => {
     const cleanNum = num.trim();
     if (!cleanNum) return;
-    if (!force && trackState[cleanNum]) return;
+    if (!force && trackStateRef.current[cleanNum]) return;
 
     trackAbortRef.current?.abort();
     const ac = new AbortController();
@@ -739,7 +770,16 @@ export const StationMonitorScreen = React.memo(function StationMonitorScreen({
       .then((r) => (r.ok ? r.json() : { found: false }))
       .then((data: RfiTrainTrackResponse) => {
         if (!ac.signal.aborted) {
-          setTrackState((prev) => ({ ...prev, [cleanNum]: data }));
+          setTrackState((prev) => {
+            const keys = Object.keys(prev);
+            if (keys.length >= 40) {
+              const next = { ...prev };
+              delete next[keys[0]];
+              next[cleanNum] = data;
+              return next;
+            }
+            return { ...prev, [cleanNum]: data };
+          });
         }
       })
       .catch((err: unknown) => {
@@ -750,7 +790,7 @@ export const StationMonitorScreen = React.memo(function StationMonitorScreen({
       .finally(() => {
         if (!ac.signal.aborted) setTrackLoadingNum(null);
       });
-  }, [trackState]);
+  }, []);
 
   const selectedTrainNum = selectedTrain?.numero ?? null;
   useEffect(() => {
@@ -915,7 +955,7 @@ export const StationMonitorScreen = React.memo(function StationMonitorScreen({
                       <Text style={styles.metaDot}>·</Text>
                       <View style={styles.statusDot} />
                       <Text style={styles.statusLiveText}>
-                        {arrivals ? 'In arrivo' : 'In partenza'}
+                        {isArrPage ? 'In arrivo' : 'In partenza'}
                       </Text>
                     </View>
                   )}
@@ -1303,6 +1343,14 @@ export const StationMonitorScreen = React.memo(function StationMonitorScreen({
                     initialNumToRender={16}
                     maxToRenderPerBatch={16}
                     windowSize={6}
+                    refreshControl={
+                      <RefreshControl
+                        refreshing={forceRefreshing}
+                        onRefresh={() => void fetchBothBoards(selectedStation.id, true, false)}
+                        tintColor={THEME.primary}
+                        colors={[THEME.primary]}
+                      />
+                    }
                     ListEmptyComponent={
                       <View style={styles.emptyCard}>
                         <Text style={styles.emptyText}>

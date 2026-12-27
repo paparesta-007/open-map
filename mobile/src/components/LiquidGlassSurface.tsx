@@ -42,14 +42,18 @@ export function LiquidGlassBackdrop({
     : LIQUID_GLASS_CONFIG.overlay[variant];
   const showRim = variant === 'floating' || variant === 'sheet';
 
+  const useNativeBlur = Platform.OS === 'ios' || variant === 'floating';
+
   return (
     <View pointerEvents="none" style={[StyleSheet.absoluteFill, styles.clipFill, radiusStyle]}>
-      <BlurView
-        intensity={intensity}
-        tint={palette.isDark ? 'dark' : 'light'}
-        blurMethod={Platform.OS === 'android' ? 'dimezisBlurView' : undefined}
-        style={StyleSheet.absoluteFill}
-      />
+      {useNativeBlur && (
+        <BlurView
+          intensity={intensity}
+          tint={palette.isDark ? 'dark' : 'light'}
+          blurMethod={Platform.OS === 'android' ? 'dimezisBlurView' : undefined}
+          style={StyleSheet.absoluteFill}
+        />
+      )}
       <View
         style={[
           StyleSheet.absoluteFill,

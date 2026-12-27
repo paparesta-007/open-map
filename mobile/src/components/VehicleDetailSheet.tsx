@@ -16,6 +16,7 @@ import {
   type NativeScrollEvent,
   type NativeSyntheticEvent,
 } from 'react-native';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import {
   ArrowRight,
   Bell,
@@ -31,9 +32,11 @@ import {
   Plane,
   Share2,
   Ship,
+  Star,
   TrainFront,
   X,
 } from 'lucide-react-native';
+import { useAppActive } from '../hooks/useAppActive';
 import {
   CATEGORY_THEMES,
   formatClockTime,
@@ -98,7 +101,7 @@ function computeStopTiming(
         ? routeDelaySec
         : undefined);
   const delayMin =
-    rawDelaySec !== undefined && Math.abs(rawDelaySec) >= 45
+    rawDelaySec !== undefined && Math.abs(rawDelaySec) >= 60
       ? Math.round(rawDelaySec / 60)
       : 0;
   const isDelayed = Boolean(isCancelled) || delayMin > 0;
@@ -109,7 +112,7 @@ function computeStopTiming(
   return { scheduledStr, actualStr, delayMin, isDelayed, isEarly, showStruckScheduled };
 }
 
-function StopLeftClock({
+const StopLeftClock = React.memo(function StopLeftClock({
   stop,
   mode,
   isCancelled,
@@ -187,7 +190,7 @@ function StopLeftClock({
       )}
     </View>
   );
-}
+});
 
 function VehicleMarkerIcon({ type, color }: { type: VehicleRecord['type']; color: string }) {
   if (type === 'aircraft') return <Plane size={14} color={color} />;
@@ -200,8 +203,10 @@ export const VehicleDetailSheet = React.memo(function VehicleDetailSheet({
   vehicle,
   route,
   routeLoading,
+  isFavorite = false,
   sourceStopName,
   onBackToStop,
+  onToggleFavorite,
   onFitRoute,
   onCenterVehicle,
   onSelectStop,
@@ -209,6 +214,19 @@ export const VehicleDetailSheet = React.memo(function VehicleDetailSheet({
   onClose,
 }: VehicleDetailSheetProps) {
   const { isAndroid, palette } = usePlatformTheme();
+  const insets = useSafeAreaInsets();
+  const appActive = useAppActive();
+  const mountedRef = useRef(true);
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
+
+  const validRoute =
+    vehicle && route && (!route.vehicleId || route.vehicleId === vehicle.id) ? route : null;
+
   const [showAllPrevious, setShowAllPrevious] = useState(false);
   const [infoPopoverOpen, setInfoPopoverOpen] = useState(false);
   const [pendingExternalUrl, setPendingExternalUrl] = useState<string | null>(null);
@@ -232,7 +250,9 @@ export const VehicleDetailSheet = React.memo(function VehicleDetailSheet({
       duration: 200,
       easing: Easing.in(Easing.cubic),
       useNativeDriver: true,
-    }).start(() => setInfoPopoverOpen(false));
+    }).start(({ finished }) => {
+      if (finished && mountedRef.current) setInfoPopoverOpen(false);
+    });
   };
   const [trailingCollapsed, setTrailingCollapsed] = useState(false);
   const [actionsExpanded, setActionsExpanded] = useState(false);
@@ -241,35 +261,41 @@ export const VehicleDetailSheet = React.memo(function VehicleDetailSheet({
   const compactRef = useRef(false);
   const actionsExpandedRef = useRef(false);
   const hasSecondTrailingRef = useRef(false);
-  const compactAnim = useRef(new Animated.Value(0)).current;
   const trailingCompactAnim = useRef(new Animated.Value(0)).current;
+
+  useEffect(() => {
+    return () => {
+      infoSlideX.stopAnimation();
+      trailingCompactAnim.stopAnimation();
+    };
+  }, [infoSlideX, trailingCompactAnim]);
 
   useEffect(() => {
     setShowAllPrevious(false);
     setInfoPopoverOpen(false);
+    setPendingExternalUrl(null);
     setTrailingCollapsed(false);
     setActionsExpanded(false);
     compactRef.current = false;
     actionsExpandedRef.current = false;
-    compactAnim.setValue(0);
     trailingCompactAnim.setValue(0);
-  }, [vehicle?.id, compactAnim, trailingCompactAnim]);
+  }, [vehicle?.id, trailingCompactAnim]);
 
   const vehiclePresent = Boolean(vehicle);
   useEffect(() => {
-    if (!vehiclePresent) return;
+    if (!vehiclePresent || !appActive) return;
     const id = setInterval(() => setNowMs(Date.now()), 5_000);
     return () => clearInterval(id);
-  }, [vehiclePresent]);
+  }, [vehiclePresent, appActive]);
 
   const runTrailingAnim = (toCollapsed: boolean, syncStateAfter = true) => {
     Animated.timing(trailingCompactAnim, {
       toValue: hasSecondTrailingRef.current && toCollapsed ? 1 : 0,
-      duration: 280,
+      duration: 240,
       easing: Easing.out(Easing.cubic),
-      useNativeDriver: false,
+      useNativeDriver: true,
     }).start(({ finished }) => {
-      if (finished && syncStateAfter && hasSecondTrailingRef.current) {
+      if (finished && mountedRef.current && syncStateAfter && hasSecondTrailingRef.current) {
         setTrailingCollapsed(toCollapsed);
       }
     });
@@ -284,12 +310,6 @@ export const VehicleDetailSheet = React.memo(function VehicleDetailSheet({
         actionsExpandedRef.current = false;
         setActionsExpanded(false);
       }
-      Animated.timing(compactAnim, {
-        toValue: nextCompact ? 1 : 0,
-        duration: 280,
-        easing: Easing.out(Easing.cubic),
-        useNativeDriver: false,
-      }).start();
       runTrailingAnim(nextCompact, true);
     }
   };
@@ -299,17 +319,17 @@ export const VehicleDetailSheet = React.memo(function VehicleDetailSheet({
     : CATEGORY_THEMES.bus;
 
   const { previousStops, upcomingPreview } = useMemo(() => {
-    const prev = route?.previousStops ?? [];
-    const up = route?.upcomingStops ?? [];
+    const prev = validRoute?.previousStops ?? [];
+    const up = validRoute?.upcomingStops ?? [];
     if (prev.length > 0 || up.length > 0) {
       return { previousStops: prev, upcomingPreview: up };
     }
-    const all = route?.allStops ?? [];
+    const all = validRoute?.allStops ?? [];
     return {
       previousStops: all.filter((s) => s.isPassed),
       upcomingPreview: all.filter((s) => !s.isPassed),
     };
-  }, [route?.allStops, route?.previousStops, route?.upcomingStops]);
+  }, [validRoute?.allStops, validRoute?.previousStops, validRoute?.upcomingStops]);
 
   const unifiedNotices = useMemo(() => {
     const list: Array<{
@@ -321,7 +341,7 @@ export const VehicleDetailSheet = React.memo(function VehicleDetailSheet({
       priority?: 'high' | 'normal';
     }> = [];
     const seen = new Set<string>();
-    for (const sc of route?.smartCaringNotices ?? vehicle?.meta?.smartCaringNotices ?? []) {
+    for (const sc of validRoute?.smartCaringNotices ?? vehicle?.meta?.smartCaringNotices ?? []) {
       const k = sc.text.trim().toLowerCase();
       if (!k || seen.has(k)) continue;
       seen.add(k);
@@ -332,7 +352,7 @@ export const VehicleDetailSheet = React.memo(function VehicleDetailSheet({
         priority: 'high',
       });
     }
-    for (const al of route?.serviceAlerts ?? []) {
+    for (const al of validRoute?.serviceAlerts ?? []) {
       const k = `${al.title}|${al.text}`.trim().toLowerCase();
       if (!k || seen.has(k)) continue;
       seen.add(k);
@@ -346,10 +366,10 @@ export const VehicleDetailSheet = React.memo(function VehicleDetailSheet({
       });
     }
     return list;
-  }, [route?.serviceAlerts, route?.smartCaringNotices, vehicle?.meta?.smartCaringNotices]);
+  }, [validRoute?.serviceAlerts, validRoute?.smartCaringNotices, vehicle?.meta?.smartCaringNotices]);
 
   const lineLabel = vehicle
-    ? vehicle.meta?.routeId || route?.routeShortName || vehicle.callsign
+    ? vehicle.meta?.routeId || validRoute?.routeShortName || vehicle.callsign
     : '';
   const isSurfaceTransit = Boolean(
     vehicle &&
@@ -358,67 +378,75 @@ export const VehicleDetailSheet = React.memo(function VehicleDetailSheet({
         vehicle.type === 'metro' ||
         vehicle.type === 'train'),
   );
-  const viaggiatrenoUrl = route?.viaggiatrenoUrl ?? vehicle?.meta?.viaggiatrenoUrl;
+  const viaggiatrenoUrl = validRoute?.viaggiatrenoUrl ?? vehicle?.meta?.viaggiatrenoUrl;
   const hasInfoBtn = unifiedNotices.length > 0 || Boolean(viaggiatrenoUrl);
   const canOpenTimetable = Boolean(
     isSurfaceTransit && vehicle?.meta?.source && lineLabel,
   );
-  const hasSecondTrailingBtn = hasInfoBtn || canOpenTimetable;
-  hasSecondTrailingRef.current = hasSecondTrailingBtn;
+  const hasSecondTrailingBtn = hasInfoBtn || canOpenTimetable || Boolean(onToggleFavorite);
+  useEffect(() => {
+    hasSecondTrailingRef.current = hasSecondTrailingBtn;
+  }, [hasSecondTrailingBtn]);
 
-  const highPriorityNotices = useMemo(
-    () => unifiedNotices.filter((n) => n.priority === 'high'),
-    [unifiedNotices],
-  );
-  const normalNotices = useMemo(
-    () => unifiedNotices.filter((n) => n.priority !== 'high'),
-    [unifiedNotices],
-  );
+  const roadmapColor = useMemo(() => {
+    if (!vehicle) return { hex: '#007AFF', fgHex: '#FFFFFF' };
+    return resolveRoadmapColor({
+      line: lineLabel,
+      callsign: vehicle.callsign,
+      vehicleType: vehicle.type,
+      operator: vehicle.meta?.operator,
+      source: vehicle.meta?.source,
+      city: vehicle.meta?.city,
+      lat: vehicle.lat,
+      lon: vehicle.lon,
+    });
+  }, [
+    lineLabel,
+    vehicle?.callsign,
+    vehicle?.lat,
+    vehicle?.lon,
+    vehicle?.meta?.city,
+    vehicle?.meta?.operator,
+    vehicle?.meta?.source,
+    vehicle?.type,
+  ]);
 
-  if (!vehicle) return null;
+  const opLogo = useMemo(() => {
+    if (!vehicle) return null;
+    return resolveOperatorLogo({
+      operator: vehicle.meta?.operator,
+      callsign: vehicle.callsign,
+      line: lineLabel,
+      source: vehicle.meta?.source,
+      vehicleType: vehicle.type,
+    });
+  }, [
+    lineLabel,
+    vehicle?.callsign,
+    vehicle?.meta?.operator,
+    vehicle?.meta?.source,
+    vehicle?.type,
+  ]);
 
-  const roadmapColor = resolveRoadmapColor({
-    line: lineLabel,
-    callsign: vehicle.callsign,
-    vehicleType: vehicle.type,
-    operator: vehicle.meta?.operator,
-    source: vehicle.meta?.source,
-    city: vehicle.meta?.city,
-    lat: vehicle.lat,
-    lon: vehicle.lon,
-  });
-
-  const opLogo = resolveOperatorLogo({
-    operator: vehicle.meta?.operator,
-    callsign: vehicle.callsign,
-    line: lineLabel,
-    source: vehicle.meta?.source,
-    vehicleType: vehicle.type,
-  });
-
-  const railServiceLabel = resolveRailServiceLabel({
-    vehicleType: vehicle.type,
-    operator: vehicle.meta?.operator,
-    callsign: vehicle.callsign,
-    line: route?.routeShortName || vehicle.meta?.routeId,
-    routeId: vehicle.meta?.rawRouteId,
-    source: vehicle.meta?.source,
-  });
-
-  const remotePhotoUrl =
-    route?.flightInfo?.photoThumbUrl ||
-    route?.flightInfo?.photoUrl ||
-    route?.shipInfo?.photoThumbUrl ||
-    route?.shipInfo?.photoUrl ||
-    null;
-  const bundledOpIcon = getBundledOperatorIcon(opLogo?.key);
-
-  const headerTitle =
-    route?.destination ||
-    vehicle.meta?.destination ||
-    route?.routeLongName ||
-    vehicle.callsign ||
-    'Corsa live';
+  const railServiceLabel = useMemo(() => {
+    if (!vehicle) return null;
+    return resolveRailServiceLabel({
+      vehicleType: vehicle.type,
+      operator: vehicle.meta?.operator,
+      callsign: vehicle.callsign,
+      line: validRoute?.routeShortName || vehicle.meta?.routeId,
+      routeId: vehicle.meta?.rawRouteId,
+      source: vehicle.meta?.source,
+    });
+  }, [
+    validRoute?.routeShortName,
+    vehicle?.callsign,
+    vehicle?.meta?.operator,
+    vehicle?.meta?.rawRouteId,
+    vehicle?.meta?.routeId,
+    vehicle?.meta?.source,
+    vehicle?.type,
+  ]);
 
   // GTT often sends top-level tripUpdate.delay = 0 even when upcoming stopTimeUpdates
   // are -2/-3 min early or late. Prefer the next upcoming stop's real deviation when top-level is 0/missing.
@@ -434,21 +462,38 @@ export const VehicleDetailSheet = React.memo(function VehicleDetailSheet({
     return undefined;
   }, [upcomingPreview]);
 
+  if (!vehicle) return null;
+
+  const remotePhotoUrl =
+    validRoute?.flightInfo?.photoThumbUrl ||
+    validRoute?.flightInfo?.photoUrl ||
+    validRoute?.shipInfo?.photoThumbUrl ||
+    validRoute?.shipInfo?.photoUrl ||
+    null;
+  const bundledOpIcon = getBundledOperatorIcon(opLogo?.key);
+
+  const headerTitle =
+    validRoute?.destination ||
+    vehicle.meta?.destination ||
+    validRoute?.routeLongName ||
+    vehicle.callsign ||
+    'Corsa live';
+
   const effectiveDelaySec =
-    typeof route?.delaySec === 'number' && Math.abs(route.delaySec) >= 60
-      ? route.delaySec
+    typeof validRoute?.delaySec === 'number' && Math.abs(validRoute.delaySec) >= 60
+      ? validRoute.delaySec
       : typeof nextStopDerivedDelaySec === 'number' && Math.abs(nextStopDerivedDelaySec) >= 60
         ? nextStopDerivedDelaySec
-        : route?.delaySec;
+        : validRoute?.delaySec;
 
   const hasRealTime = isSurfaceTransit
     ? (!vehicle.meta?.isScheduled && vehicle.meta?.tripStatus !== 'scheduled') ||
       typeof effectiveDelaySec === 'number' ||
-      Boolean(route?.isCancelled)
+      Boolean(validRoute?.isCancelled)
     : true;
 
   const delayStatus = isSurfaceTransit
-    ? formatDelayStatus(effectiveDelaySec, route?.isCancelled, {
+    ? formatDelayStatus(effectiveDelaySec, validRoute?.isCancelled, {
         isScheduled: !hasRealTime,
         hasLivePosition: hasRealTime,
       })
@@ -477,8 +522,8 @@ export const VehicleDetailSheet = React.memo(function VehicleDetailSheet({
       upcomingPreview.length === 0 &&
       previousStops.length > 0);
 
-  const anomalyType = route?.anomalyType ?? vehicle.meta?.anomalyType;
-  const rawOfficialNotice = route?.officialNotice ?? vehicle.meta?.officialNotice;
+  const anomalyType = validRoute?.anomalyType ?? vehicle.meta?.anomalyType;
+  const rawOfficialNotice = validRoute?.officialNotice ?? vehicle.meta?.officialNotice;
   const isRedundantDelayNotice = Boolean(
     rawOfficialNotice &&
       /^(?:in orario|ritardo|anticipo|in ritardo|in anticipo)\b/i.test(
@@ -495,11 +540,11 @@ export const VehicleDetailSheet = React.memo(function VehicleDetailSheet({
   const visibleOfficialNotice =
     officialNotice && !/non\s+partito/i.test(officialNotice) ? officialNotice : undefined;
   const lastDetectedStopName =
-    route?.lastDetectedStopName ?? vehicle.meta?.lastDetectedStopName;
+    validRoute?.lastDetectedStopName ?? vehicle.meta?.lastDetectedStopName;
   const lastDetectedTimeMs =
-    route?.lastDetectedTimeMs ?? vehicle.meta?.lastDetectedTimeMs;
+    validRoute?.lastDetectedTimeMs ?? vehicle.meta?.lastDetectedTimeMs;
   const isProblem = Boolean(
-    unifiedNotices.length > 0 || route?.isCancelled || anomalyType,
+    unifiedNotices.length > 0 || validRoute?.isCancelled || anomalyType,
   );
 
   const totalStopsCount = previousStops.length + upcomingPreview.length;
@@ -516,18 +561,21 @@ export const VehicleDetailSheet = React.memo(function VehicleDetailSheet({
   };
 
   const handleShare = () => {
-    const mapsUrl = `https://www.google.com/maps/search/?api=1&query=${vehicle.lat.toFixed(6)},${vehicle.lon.toFixed(6)}`;
+    const hasCoords = Number.isFinite(vehicle.lat) && Number.isFinite(vehicle.lon);
+    const mapsUrl = hasCoords
+      ? `\nhttps://www.google.com/maps/search/?api=1&query=${vehicle.lat.toFixed(6)},${vehicle.lon.toFixed(6)}`
+      : '';
     void Share.share({
-      message: `${vehicle.callsign} — ${headerTitle}\n${mapsUrl}`,
+      message: `${vehicle.callsign} — ${headerTitle}${mapsUrl}`,
     }).catch(() => {});
   };
 
   const canFitRoute = Boolean(
-    onFitRoute || (route && (route.shape.length >= 2 || route.allStops.length >= 2)),
+    onFitRoute || (validRoute && (validRoute.shape.length >= 2 || validRoute.allStops.length >= 2)),
   );
 
   const isDelayedStatus = Boolean(
-    delayStatus && /ritard|\+/i.test(delayStatus.label),
+    delayStatus && (delayStatus.tone === 'late' || delayStatus.tone === 'cancelled'),
   );
   const logoBoxBg = palette.isDark ? '#FFFFFF' : isAndroid ? '#EFF1EC' : '#FFFFFF';
   const closeCircleBg = palette.well;
@@ -605,9 +653,9 @@ export const VehicleDetailSheet = React.memo(function VehicleDetailSheet({
                 {vehicle.callsign}
               </Text>
               {isDelayedStatus && delayStatus ? (
-                <View style={styles.delayPillSoft}>
-                  <View style={styles.delayDotRed} />
-                  <Text numberOfLines={1} style={styles.delayPillSoftText}>
+                <View style={[styles.delayPillSoft, { backgroundColor: palette.dangerBg }]}>
+                  <View style={[styles.delayDotRed, { backgroundColor: palette.danger }]} />
+                  <Text numberOfLines={1} style={[styles.delayPillSoftText, { color: palette.danger }]}>
                     {delayStatus.label}
                   </Text>
                 </View>
@@ -708,7 +756,7 @@ export const VehicleDetailSheet = React.memo(function VehicleDetailSheet({
               </Text>
             )}
             {visibleOfficialNotice && !visibleAnomalyType && (
-              <Text numberOfLines={1} style={styles.officialNoticeText}>
+              <Text numberOfLines={1} style={[styles.officialNoticeText, { color: amberPillFg }]}>
                 {visibleOfficialNotice}
               </Text>
             )}
@@ -718,19 +766,14 @@ export const VehicleDetailSheet = React.memo(function VehicleDetailSheet({
     </View>
   );
 
-  const inquadraWidth = compactAnim.interpolate({
-    inputRange: [0, 1],
-    outputRange: [108, 44],
-  });
-  const trailingCount = (canFitRoute ? 1 : 0) + (hasInfoBtn || canOpenTimetable ? 1 : 0) + 1;
-  const expandedTrailingW = trailingCount * 38 + Math.max(0, trailingCount - 1) * 4 + 8;
-  const trailingWidth = trailingCompactAnim.interpolate({
-    inputRange: [0, 1],
-    outputRange: [expandedTrailingW, 44],
-  });
   const trailingExpandedOpacity = trailingCompactAnim.interpolate({
-    inputRange: [0, 0.45],
+    inputRange: [0, 0.55],
     outputRange: [1, 0],
+    extrapolate: 'clamp',
+  });
+  const trailingExpandedScale = trailingCompactAnim.interpolate({
+    inputRange: [0, 1],
+    outputRange: [1, 0.92],
     extrapolate: 'clamp',
   });
   const trailingCollapsedOpacity = trailingCompactAnim.interpolate({
@@ -738,133 +781,126 @@ export const VehicleDetailSheet = React.memo(function VehicleDetailSheet({
     outputRange: [0, 1],
     extrapolate: 'clamp',
   });
-  const trailingBadgeRight = trailingCompactAnim.interpolate({
-    inputRange: [0, 1],
-    outputRange: [(trailingCount - 1) * 42 + 4, -2],
-  });
 
   const floatingFooterNode = (
     <>
-      {/* Single Right-Aligned Icon Action Group (no "Inquadra" text; collapses on scroll) */}
-      <View style={styles.floatingBar} pointerEvents="box-none">
+      {/* Single Right-Aligned Icon Action Group (collapses smoothly on UI thread) */}
+      <View
+        style={[styles.floatingBar, { bottom: Math.max(12, insets.bottom + 8) }]}
+        pointerEvents="box-none"
+      >
         <Animated.View
           style={[
             styles.trailingOuter,
             {
-              width: hasSecondTrailingBtn || canFitRoute ? trailingWidth : 44,
               backgroundColor: footerCircleBg,
               shadowOpacity: isAndroid ? 0.08 : 0.14,
+              opacity: hasSecondTrailingBtn || canFitRoute ? trailingExpandedOpacity : 1,
+              transform: hasSecondTrailingBtn || canFitRoute ? [{ scale: trailingExpandedScale }] : undefined,
             },
           ]}
+          pointerEvents={
+            (hasSecondTrailingBtn || canFitRoute) && trailingCollapsed && !actionsExpanded
+              ? 'none'
+              : 'auto'
+          }
         >
-          <View style={styles.pillClip}>
-            <Animated.View
-              pointerEvents={
-                (hasSecondTrailingBtn || canFitRoute) && trailingCollapsed && !actionsExpanded
-                  ? 'none'
-                  : 'auto'
-              }
-              style={[
-                styles.trailingExpandedRow,
-                (hasSecondTrailingBtn || canFitRoute) && { opacity: trailingExpandedOpacity },
-              ]}
-            >
-              {hasInfoBtn ? (
-                unifiedNotices.length === 0 && viaggiatrenoUrl ? (
-                  <Pressable
-                    onPress={() => setPendingExternalUrl(viaggiatrenoUrl)}
-                    style={({ pressed }) => [styles.trailingBtn, pressed && { opacity: 0.72 }]}
-                    accessibilityLabel="Apri info treno su ViaggiaTreno"
-                  >
-                    <Info
-                      size={17}
-                      color={isProblem ? LIQUID_COLORS.danger : footerCircleFg}
-                    />
-                  </Pressable>
-                ) : (
-                  <Pressable
-                    onPress={() => setInfoPopoverOpen((o) => !o)}
-                    style={({ pressed }) => [
-                      styles.trailingBtn,
-                      infoPopoverOpen && styles.trailingBtnActiveDanger,
-                      pressed && { opacity: 0.72 },
-                    ]}
-                    accessibilityLabel={`Avvisi e infomobilità (${unifiedNotices.length})`}
-                  >
-                    <Info
-                      size={17}
-                      color={infoPopoverOpen ? '#FFFFFF' : LIQUID_COLORS.danger}
-                    />
-                  </Pressable>
-                )
-              ) : canOpenTimetable ? (
+          <View style={styles.trailingExpandedRow}>
+            {hasInfoBtn && (
+              unifiedNotices.length === 0 && viaggiatrenoUrl ? (
                 <Pressable
-                  onPress={() =>
-                    onOpenTimetable({
-                      feedId: vehicle.meta!.source!,
-                      line: lineLabel,
-                      lat: vehicle.lat,
-                      lon: vehicle.lon,
-                    })
-                  }
+                  onPress={() => setPendingExternalUrl(viaggiatrenoUrl)}
                   style={({ pressed }) => [styles.trailingBtn, pressed && { opacity: 0.72 }]}
-                  accessibilityLabel="Apri orari linea"
+                  accessibilityLabel="Apri info treno su ViaggiaTreno"
                 >
-                  <CalendarClock size={17} color={footerCircleFg} />
+                  <Info
+                    size={17}
+                    color={isProblem ? palette.danger : footerCircleFg}
+                  />
                 </Pressable>
-              ) : null}
-
-              {canFitRoute && (
+              ) : (
                 <Pressable
-                  onPress={() => {
-                    if (onFitRoute) onFitRoute();
-                    else onCenterVehicle?.(vehicle);
-                  }}
-                  style={({ pressed }) => [styles.trailingBtn, pressed && { opacity: 0.72 }]}
-                  accessibilityLabel="Inquadra linea"
-                >
-                  <Maximize2 size={17} color={footerCircleFg} />
-                </Pressable>
-              )}
-
-              <Pressable
-                onPress={handleShare}
-                style={({ pressed }) => [styles.trailingBtn, pressed && { opacity: 0.72 }]}
-                accessibilityLabel="Condividi posizione"
-              >
-                <Share2 size={16} color={footerCircleFg} />
-              </Pressable>
-            </Animated.View>
-
-            {hasSecondTrailingBtn && (
-              <Animated.View
-                pointerEvents={trailingCollapsed && !actionsExpanded ? 'auto' : 'none'}
-                style={[styles.trailingCompactFill, { opacity: trailingCollapsedOpacity }]}
-              >
-                <Pressable
-                  onPress={() => {
-                    actionsExpandedRef.current = true;
-                    setActionsExpanded(true);
-                    runTrailingAnim(false);
-                  }}
+                  onPress={() => setInfoPopoverOpen((o) => !o)}
                   style={({ pressed }) => [
-                    styles.trailingCompactBtn,
+                    styles.trailingBtn,
+                    infoPopoverOpen && styles.trailingBtnActiveDanger,
                     pressed && { opacity: 0.72 },
                   ]}
-                  accessibilityLabel="Espandi azioni"
+                  accessibilityLabel={`Avvisi e infomobilità (${unifiedNotices.length})`}
                 >
-                  <MoreHorizontal size={18} color={inkMain} />
+                  <Info
+                    size={17}
+                    color={infoPopoverOpen ? '#FFFFFF' : palette.danger}
+                  />
                 </Pressable>
-              </Animated.View>
+              )
             )}
+
+            {canOpenTimetable && (
+              <Pressable
+                onPress={() =>
+                  onOpenTimetable({
+                    feedId: vehicle.meta!.source!,
+                    line: lineLabel,
+                    lat: vehicle.lat,
+                    lon: vehicle.lon,
+                  })
+                }
+                style={({ pressed }) => [styles.trailingBtn, pressed && { opacity: 0.72 }]}
+                accessibilityLabel="Apri orari linea"
+              >
+                <CalendarClock size={17} color={footerCircleFg} />
+              </Pressable>
+            )}
+
+            {onToggleFavorite && (
+              <Pressable
+                onPress={onToggleFavorite}
+                style={({ pressed }) => [
+                  styles.trailingBtn,
+                  isFavorite && {
+                    backgroundColor: palette.isDark ? 'rgba(234, 179, 8, 0.22)' : '#FEF9C3',
+                  },
+                  pressed && { opacity: 0.72 },
+                ]}
+                accessibilityLabel={isFavorite ? 'Rimuovi dai preferiti' : 'Aggiungi ai preferiti'}
+              >
+                <Star
+                  size={16}
+                  color={isFavorite ? '#EAB308' : footerCircleFg}
+                  fill={isFavorite ? '#EAB308' : 'transparent'}
+                />
+              </Pressable>
+            )}
+
+            {canFitRoute && (
+              <Pressable
+                onPress={() => {
+                  if (onFitRoute) onFitRoute();
+                  else onCenterVehicle?.(vehicle);
+                }}
+                style={({ pressed }) => [styles.trailingBtn, pressed && { opacity: 0.72 }]}
+                accessibilityLabel="Inquadra linea"
+              >
+                <Maximize2 size={17} color={footerCircleFg} />
+              </Pressable>
+            )}
+
+            <Pressable
+              onPress={handleShare}
+              style={({ pressed }) => [styles.trailingBtn, pressed && { opacity: 0.72 }]}
+              accessibilityLabel="Condividi posizione"
+            >
+              <Share2 size={16} color={footerCircleFg} />
+            </Pressable>
           </View>
 
           {unifiedNotices.length > 0 && (
-            <Animated.View
+            <View
               pointerEvents="none"
               style={[
                 styles.infoBadge,
-                { right: trailingBadgeRight },
+                { left: 0 },
                 infoPopoverOpen && { backgroundColor: '#FFFFFF' },
               ]}
             >
@@ -876,9 +912,44 @@ export const VehicleDetailSheet = React.memo(function VehicleDetailSheet({
               >
                 {unifiedNotices.length > 9 ? '9+' : unifiedNotices.length}
               </Text>
-            </Animated.View>
+            </View>
           )}
         </Animated.View>
+
+        {hasSecondTrailingBtn && (
+          <Animated.View
+            pointerEvents={trailingCollapsed && !actionsExpanded ? 'auto' : 'none'}
+            style={[
+              styles.trailingCompactBtn,
+              {
+                position: 'absolute',
+                right: 0,
+                backgroundColor: footerCircleBg,
+                shadowColor: '#000000',
+                shadowOpacity: isAndroid ? 0.08 : 0.14,
+                shadowRadius: 12,
+                shadowOffset: { width: 0, height: 3 },
+                elevation: 4,
+                opacity: trailingCollapsedOpacity,
+              },
+            ]}
+          >
+            <Pressable
+              onPress={() => {
+                actionsExpandedRef.current = true;
+                setActionsExpanded(true);
+                runTrailingAnim(false);
+              }}
+              style={({ pressed }) => [
+                styles.trailingCompactBtn,
+                pressed && { opacity: 0.72 },
+              ]}
+              accessibilityLabel="Espandi azioni"
+            >
+              <MoreHorizontal size={18} color={inkMain} />
+            </Pressable>
+          </Animated.View>
+        )}
       </View>
       {/* Dedicated full-screen Infomobilità & Avvisi page with right-to-left slide animation */}
       <Modal
@@ -900,7 +971,7 @@ export const VehicleDetailSheet = React.memo(function VehicleDetailSheet({
               flexDirection: 'row',
               alignItems: 'center',
               justifyContent: 'space-between',
-              paddingTop: 52,
+              paddingTop: Math.max(16, insets.top + 8),
               paddingBottom: 14,
               paddingHorizontal: 16,
               backgroundColor: palette.surface,
@@ -950,7 +1021,7 @@ export const VehicleDetailSheet = React.memo(function VehicleDetailSheet({
 
           <ScrollView
             style={{ flex: 1 }}
-            contentContainerStyle={{ padding: 16, gap: 12, paddingBottom: 40 }}
+            contentContainerStyle={{ padding: 16, gap: 12, paddingBottom: Math.max(32, insets.bottom + 24) }}
             showsVerticalScrollIndicator
           >
             {unifiedNotices.map((n, idx) => (
@@ -1083,25 +1154,25 @@ export const VehicleDetailSheet = React.memo(function VehicleDetailSheet({
             )}
           </View>
 
-          {routeLoading && (!route || route.vehicleId !== vehicle.id || totalStopsCount === 0) ? (
+          {routeLoading && (!validRoute || totalStopsCount === 0) ? (
             <View style={styles.skeletonWrap}>
               {[0, 1, 2, 3].map((i) => (
                 <View key={i} style={styles.skeletonRow}>
-                  <View style={styles.skeletonTime} />
-                  <View style={styles.skeletonDot} />
+                  <View style={[styles.skeletonTime, { backgroundColor: palette.well }]} />
+                  <View style={[styles.skeletonDot, { backgroundColor: palette.well }]} />
                   <View
                     style={[
                       styles.skeletonBar,
-                      { width: i % 2 === 0 ? '68%' : '52%' },
+                      { width: i % 2 === 0 ? '68%' : '52%', backgroundColor: palette.well },
                     ]}
                   />
                 </View>
               ))}
             </View>
           ) : totalStopsCount === 0 ? (
-            <View style={[styles.emptyBox, liquidStyles.glassCard]}>
+            <View style={[styles.emptyBox, { backgroundColor: palette.surface, borderRadius: 16, borderColor: palette.border, borderWidth: 1 }]}>
               <Text style={[styles.emptyText, { color: inkMuted }]}>
-                {route?.routeLongName || 'Telemetria live attiva · Nessuna lista fermate disponibile.'}
+                {validRoute?.routeLongName || 'Telemetria live attiva · Nessuna lista fermate disponibile.'}
               </Text>
             </View>
           ) : (
@@ -1112,14 +1183,14 @@ export const VehicleDetailSheet = React.memo(function VehicleDetailSheet({
                   <View style={styles.timelineColSpacer} />
                   <Pressable
                     onPress={() => setShowAllPrevious((v) => !v)}
-                    style={styles.prevToggleBtn}
+                    style={({ pressed }) => [styles.prevToggleBtn, pressed && { opacity: 0.7 }]}
                   >
                     {showAllPrevious ? (
-                      <ChevronUp size={13} color={LIQUID_COLORS.accent} />
+                      <ChevronUp size={13} color={palette.accent} />
                     ) : (
-                      <ChevronDown size={13} color={LIQUID_COLORS.accent} />
+                      <ChevronDown size={13} color={palette.accent} />
                     )}
-                    <Text style={styles.prevToggleText}>
+                    <Text style={[styles.prevToggleText, { color: palette.accent }]}>
                       {showAllPrevious
                         ? `Nascondi ${hiddenPreviousCount} ${
                             hiddenPreviousCount === 1
@@ -1141,8 +1212,8 @@ export const VehicleDetailSheet = React.memo(function VehicleDetailSheet({
                   <StopLeftClock
                     stop={st}
                     mode="passed"
-                    isCancelled={route?.isCancelled}
-                    routeDelaySec={route?.delaySec}
+                    isCancelled={validRoute?.isCancelled}
+                    routeDelaySec={validRoute?.delaySec}
                   />
                   <View style={styles.railCol}>
                     <View
@@ -1154,13 +1225,16 @@ export const VehicleDetailSheet = React.memo(function VehicleDetailSheet({
                     <View
                       style={[
                         styles.railDotPassed,
-                        { borderColor: `${roadmapColor.hex}75` },
+                        {
+                          borderColor: `${roadmapColor.hex}75`,
+                          backgroundColor: palette.bg,
+                        },
                       ]}
                     />
                   </View>
                   <Pressable
                     onPress={() => handleStopPress(st)}
-                    style={styles.stopCardPassed}
+                    style={({ pressed }) => [styles.stopCardPassed, pressed && { opacity: 0.45 }]}
                   >
                     <View style={styles.stopInfo}>
                       <Text
@@ -1220,7 +1294,7 @@ export const VehicleDetailSheet = React.memo(function VehicleDetailSheet({
                       ]}
                     />
                   )}
-                  {route?.isCancelled ? (
+                  {validRoute?.isCancelled ? (
                     <View style={styles.cancelledDot} />
                   ) : isCompletedTrip ? (
                     <View style={styles.completedDot} />
@@ -1242,10 +1316,10 @@ export const VehicleDetailSheet = React.memo(function VehicleDetailSheet({
                   )}
                 </View>
                 <View style={styles.markerTextWrap}>
-                  {route?.isCancelled && (
+                  {validRoute?.isCancelled && (
                     <Text style={styles.cancelledBadgeText}>Corsa annullata</Text>
                   )}
-                  {!route?.isCancelled && isCompletedTrip && (
+                  {!validRoute?.isCancelled && isCompletedTrip && (
                     <Text style={styles.completedBadgeText}>Arrivato al capolinea</Text>
                   )}
                 </View>
@@ -1258,8 +1332,8 @@ export const VehicleDetailSheet = React.memo(function VehicleDetailSheet({
                     <StopLeftClock
                       stop={st}
                       mode="upcoming"
-                      isCancelled={route?.isCancelled}
-                      routeDelaySec={route?.delaySec}
+                      isCancelled={validRoute?.isCancelled}
+                      routeDelaySec={validRoute?.delaySec}
                     />
                     <View style={styles.railCol}>
                       <View
@@ -1275,14 +1349,14 @@ export const VehicleDetailSheet = React.memo(function VehicleDetailSheet({
                           styles.railDotUpcoming,
                           {
                             borderColor: roadmapColor.hex,
-                            backgroundColor: isNext ? roadmapColor.hex : '#FFFFFF',
+                            backgroundColor: isNext ? roadmapColor.hex : palette.bg,
                           },
                         ]}
                       />
                     </View>
                     <Pressable
                       onPress={() => handleStopPress(st)}
-                      style={styles.stopCardUpcoming}
+                      style={({ pressed }) => [styles.stopCardUpcoming, pressed && { opacity: 0.65 }]}
                     >
                       <View style={styles.stopInfo}>
                         <Text

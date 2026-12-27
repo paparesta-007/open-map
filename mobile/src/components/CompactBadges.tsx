@@ -8,7 +8,7 @@ import {
   resolveRoadmapColor,
   type VehicleType,
 } from '@livetracking/shared';
-import { LIQUID_COLORS } from '../theme/liquidGlass';
+import { usePlatformTheme } from '../theme/PlatformThemeContext';
 
 interface LineBadgeProps {
   line: string;
@@ -23,7 +23,7 @@ interface LineBadgeProps {
   compact?: boolean;
 }
 
-export function CompactLineBadge({
+export const CompactLineBadge = React.memo(function CompactLineBadge({
   line,
   callsign,
   vehicleType = 'bus',
@@ -45,24 +45,28 @@ export function CompactLineBadge({
     lat,
     lon,
   });
-  const colorInfo = resolveRoadmapColor({
-    line,
-    callsign: callsign ?? line,
-    vehicleType,
-    operator,
-    source,
-    feedId,
-    city,
-    lat,
-    lon,
-  });
+  const colorInfo = metro
+    ? null
+    : resolveRoadmapColor({
+        line,
+        callsign: callsign ?? line,
+        vehicleType,
+        operator,
+        source,
+        feedId,
+        city,
+        lat,
+        lon,
+      });
 
+  const label = metro?.code ?? (line || callsign || '—');
   return (
     <View
+      accessibilityLabel={`Linea ${label}`}
       style={[
         styles.lineBadge,
         compact && styles.lineBadgeCompact,
-        { backgroundColor: metro?.hex ?? colorInfo.hex },
+        { backgroundColor: metro?.hex ?? colorInfo!.hex },
       ]}
     >
       <Text
@@ -70,16 +74,16 @@ export function CompactLineBadge({
         style={[
           styles.lineBadgeText,
           compact && styles.lineBadgeTextCompact,
-          { color: metro?.fgHex ?? colorInfo.fgHex },
+          { color: metro?.fgHex ?? colorInfo!.fgHex },
         ]}
       >
-        {metro?.code ?? (line || callsign || 'LIVE')}
+        {label}
       </Text>
     </View>
   );
-}
+});
 
-export function CompactOperatorBadge({
+export const CompactOperatorBadge = React.memo(function CompactOperatorBadge({
   operator,
   callsign,
   line,
@@ -94,8 +98,10 @@ export function CompactOperatorBadge({
   feedId?: string;
   vehicleType?: VehicleType;
 }) {
+  const { palette } = usePlatformTheme();
+  const trimmedOperator = operator?.trim();
   const logo = resolveOperatorLogo({
-    operator,
+    operator: trimmedOperator,
     callsign,
     line,
     source,
@@ -103,16 +109,16 @@ export function CompactOperatorBadge({
     vehicleType,
   });
 
-  if (!logo && !operator) return null;
+  if (!logo && !trimmedOperator) return null;
 
   return (
-    <Text numberOfLines={1} style={styles.operatorLabel}>
-      {logo?.label ?? operator}
+    <Text numberOfLines={1} style={[styles.operatorLabel, { color: palette.textMuted }]}>
+      {logo?.label ?? trimmedOperator}
     </Text>
   );
-}
+});
 
-export function CompactDelayBadge({
+export const CompactDelayBadge = React.memo(function CompactDelayBadge({
   delaySec,
   isCancelled,
   isScheduled,
@@ -123,31 +129,42 @@ export function CompactDelayBadge({
   isScheduled?: boolean;
   compact?: boolean;
 }) {
+  const { palette } = usePlatformTheme();
   const info = compact
     ? formatDelayBadge(delaySec, isCancelled)
-    : formatDelayStatus(delaySec, isCancelled, { isScheduled });
+    : formatDelayStatus(delaySec, isCancelled, {
+        isScheduled,
+        hasLivePosition: !isScheduled,
+      });
 
   if (!info) return null;
 
   const textColor =
     info.tone === 'late' || info.tone === 'cancelled'
-      ? LIQUID_COLORS.danger
+      ? palette.danger
       : info.tone === 'early'
-        ? LIQUID_COLORS.accent
+        ? palette.isDark
+          ? '#60A5FA'
+          : '#0284C7'
         : info.tone === 'ontime'
-          ? LIQUID_COLORS.success
-          : LIQUID_COLORS.inkMuted;
+          ? palette.success
+          : palette.textMuted;
 
   return (
-    <Text numberOfLines={1} style={[styles.delayText, { color: textColor }]}>
+    <Text
+      numberOfLines={1}
+      accessibilityLabel={info.label}
+      style={[styles.delayText, { color: textColor }]}
+    >
       {info.label}
     </Text>
   );
-}
+});
 
 const styles = StyleSheet.create({
   lineBadge: {
     minWidth: 32,
+    maxWidth: 110,
     paddingHorizontal: 8,
     paddingVertical: 4,
     borderRadius: 7,
@@ -156,6 +173,7 @@ const styles = StyleSheet.create({
   },
   lineBadgeCompact: {
     minWidth: 26,
+    maxWidth: 96,
     paddingHorizontal: 6,
     paddingVertical: 2.5,
     borderRadius: 6,
@@ -173,7 +191,6 @@ const styles = StyleSheet.create({
   operatorLabel: {
     fontSize: 12,
     fontWeight: '600',
-    color: LIQUID_COLORS.inkMuted,
     maxWidth: 120,
   },
   delayText: {

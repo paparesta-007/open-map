@@ -3,6 +3,7 @@ import {
   ActivityIndicator,
   FlatList,
   Image,
+  Keyboard,
   Linking,
   Platform,
   Pressable,
@@ -423,6 +424,23 @@ export const TripPlannerSheet = React.memo(function TripPlannerSheet({
   const [legRoutesLoading, setLegRoutesLoading] = useState<Record<string, boolean>>({});
   const [toastMsg, setToastMsg] = useState<string | null>(null);
   const plannerScrollRef = useRef<React.ComponentRef<typeof ScrollView> | null>(null);
+  const legStopsAbortRef = useRef<AbortController | null>(null);
+  const loadMoreAbortRef = useRef<AbortController | null>(null);
+  const plannerRouteKeyRef = useRef<string>('');
+  const reminderIdSet = useMemo(() => new Set(reminders.map((r) => r.id)), [reminders]);
+
+  useEffect(() => {
+    setLegRoutesCache({});
+    legStopsAbortRef.current?.abort();
+    loadMoreAbortRef.current?.abort();
+  }, [from?.lat, from?.lon, to?.lat, to?.lon]);
+
+  useEffect(() => {
+    return () => {
+      legStopsAbortRef.current?.abort();
+      loadMoreAbortRef.current?.abort();
+    };
+  }, []);
 
   useEffect(() => {
     setExpandedLegs({});
@@ -436,31 +454,38 @@ export const TripPlannerSheet = React.memo(function TripPlannerSheet({
       if (!nextOpen || legRoutesCache[legKey] || legRoutesLoading[legKey]) return;
       if (!leg.vehicleId && !(leg.source && leg.tripId)) return;
 
+      const ac = new AbortController();
+      legStopsAbortRef.current = ac;
       setLegRoutesLoading((prev) => ({ ...prev, [legKey]: true }));
       try {
         let details: VehicleRouteDetails | null = null;
         if (leg.vehicleId) {
-          details = await apiClient.getVehicleRoute(leg.vehicleId);
+          details = await apiClient.getVehicleRoute(leg.vehicleId, ac.signal);
         } else if (leg.source && leg.tripId) {
-          const st = await apiClient.getTripStatus({
-            feedId: leg.source,
-            tripId: leg.tripId,
-            line: leg.line || '',
-            destination: leg.headsign || leg.toName,
-            scheduledTimeMs: leg.scheduledDepartureMs ?? leg.departureMs,
-            realTimeMs: leg.departureMs,
-            delaySec: leg.delaySec,
-            platformLabel: leg.platformLabel,
-          });
+          const st = await apiClient.getTripStatus(
+            {
+              feedId: leg.source,
+              tripId: leg.tripId,
+              line: leg.line || '',
+              destination: leg.headsign || leg.toName,
+              scheduledTimeMs: leg.scheduledDepartureMs ?? leg.departureMs,
+              realTimeMs: leg.departureMs,
+              delaySec: leg.delaySec,
+              platformLabel: leg.platformLabel,
+            },
+            ac.signal,
+          );
           details = st.route ?? null;
         }
-        if (details) {
+        if (details && !ac.signal.aborted) {
           setLegRoutesCache((prev) => ({ ...prev, [legKey]: details! }));
         }
       } catch {
         // Keep intermediateStops fallback
       } finally {
-        setLegRoutesLoading((prev) => ({ ...prev, [legKey]: false }));
+        if (!ac.signal.aborted) {
+          setLegRoutesLoading((prev) => ({ ...prev, [legKey]: false }));
+        }
       }
     },
     [expandedLegs, legRoutesCache, legRoutesLoading],
@@ -503,11 +528,12 @@ export const TripPlannerSheet = React.memo(function TripPlannerSheet({
             vehicleType: s.vehicleType,
           })),
         ];
+        if (ctrl.signal.aborted) return;
         setSuggestions(list.slice(0, 8));
       } catch {
         // ignore abort
       } finally {
-        setSearching(false);
+        if (!ctrl.signal.aborted) setSearching(false);
       }
     }, 220);
     return () => {
@@ -532,6 +558,7 @@ export const TripPlannerSheet = React.memo(function TripPlannerSheet({
     if (!visible) {
       return;
     }
+    plannerRouteKeyRef.current = `${from.lat.toFixed(4)},${from.lon.toFixed(4)}->${to.lat.toFixed(4)},${to.lon.toFixed(4)}:${mode}`;
     const ctrl = new AbortController();
     setLoading(true);
     setErrorMsg(null);
@@ -603,25 +630,35 @@ export const TripPlannerSheet = React.memo(function TripPlannerSheet({
   const handleLoadMore = useCallback(
     async (direction: 'earlier' | 'later') => {
       if (!from || !to || !planData?.options?.length || pagingLoading) return;
-      const times = planData.options
+      const routeKey = `${from.lat.toFixed(4)},${from.lon.toFixed(4)}->${to.lat.toFixed(4)},${to.lon.toFixed(4)}:${mode}`;
+      const transitOpts = planData.options.filter((o) => o.modeBucket !== 'instant');
+      const pool = transitOpts.length > 0 ? transitOpts : planData.options;
+      const times = pool
         .map((o) => o.departureMs)
         .filter((ms) => Number.isFinite(ms));
       if (times.length === 0) return;
       const anchor = direction === 'earlier' ? Math.min(...times) - 45 * 60_000 : Math.max(...times) + 45 * 60_000;
+      loadMoreAbortRef.current?.abort();
+      const ac = new AbortController();
+      loadMoreAbortRef.current = ac;
       setPagingLoading(direction);
       try {
-        const res = await apiClient.planTrip({
-          fromLat: from.lat,
-          fromLon: from.lon,
-          fromName: from.name,
-          toLat: to.lat,
-          toLon: to.lon,
-          toName: to.name,
-          departureMs: direction === 'later' ? anchor : undefined,
-          arriveByMs: direction === 'earlier' ? Math.max(Date.now() + 60_000, anchor + 30 * 60_000) : undefined,
-          sort,
-          mode,
-        });
+        const res = await apiClient.planTrip(
+          {
+            fromLat: from.lat,
+            fromLon: from.lon,
+            fromName: from.name,
+            toLat: to.lat,
+            toLon: to.lon,
+            toName: to.name,
+            departureMs: direction === 'later' ? anchor : undefined,
+            arriveByMs: direction === 'earlier' ? Math.max(Date.now() + 60_000, anchor + 30 * 60_000) : undefined,
+            sort,
+            mode,
+          },
+          ac.signal,
+        );
+        if (ac.signal.aborted || plannerRouteKeyRef.current !== routeKey) return;
         setPlanData((prev) =>
           prev
             ? {
@@ -631,12 +668,12 @@ export const TripPlannerSheet = React.memo(function TripPlannerSheet({
             : res,
         );
       } catch {
-        setToastMsg('Nessuna corsa aggiuntiva trovata');
+        if (!ac.signal.aborted) setToastMsg('Nessuna corsa aggiuntiva trovata');
       } finally {
-        setPagingLoading(null);
+        if (!ac.signal.aborted) setPagingLoading(null);
       }
     },
-    [from, mode, pagingLoading, planData?.options, sort, to],
+    [from, mode, pagingLoading, planData, sort, to],
   );
 
   const handleShareTrip = useCallback(
@@ -1016,7 +1053,7 @@ export const TripPlannerSheet = React.memo(function TripPlannerSheet({
   const renderDetailedTimeline = (opt: TripOption) => {
     const firstTransit = opt.legs.find((l) => l.mode === 'transit');
     const remId = `trip:${opt.id}:${opt.departureMs}`;
-    const isRemSaved = reminders.some((r) => r.id === remId);
+    const isRemSaved = reminderIdSet.has(remId);
     const safety = safetyBadgeMeta(opt.safetyLevel, opt.safetyBadge);
     return (
       <View style={{ gap: 8 }}>
@@ -1112,7 +1149,7 @@ export const TripPlannerSheet = React.memo(function TripPlannerSheet({
                 ? Math.round(leg.delaySec / 60)
                 : 0;
             const legRemId = `leg:${opt.id}:${idx}:${leg.departureMs ?? 0}`;
-            const legRemSaved = reminders.some((r) => r.id === legRemId);
+            const legRemSaved = reminderIdSet.has(legRemId);
             const legKey = `${opt.id}-leg-${idx}`;
             const isStopsOpen = Boolean(expandedLegs[legKey]);
             const cachedRoute = legRoutesCache[legKey];
@@ -1469,6 +1506,7 @@ export const TripPlannerSheet = React.memo(function TripPlannerSheet({
                       else onChangeTo(pt);
                       setEditingField(null);
                       setSearchQuery('');
+                      Keyboard.dismiss();
                     }}
                   >
                     <MapPin size={14} color={LIQUID_COLORS.inkSubtle} />
@@ -1977,6 +2015,8 @@ export const LineTimetableSheet = React.memo(function LineTimetableSheet({
   const [stopsExpanded, setStopsExpanded] = useState(false);
   const [wizardDismissed, setWizardDismissed] = useState(false);
   const [wizardStopQuery, setWizardStopQuery] = useState('');
+  const prevTimetableLineKeyRef = useRef('');
+  const reminderIdSet = useMemo(() => new Set(reminders.map((r) => r.id)), [reminders]);
 
   useEffect(() => {
     setWizardDismissed(false);
@@ -2036,6 +2076,7 @@ export const LineTimetableSheet = React.memo(function LineTimetableSheet({
               }).catch(() => null)
             : Promise.resolve(null),
         ]);
+        if (ctrl.signal.aborted) return;
         const ql = q.toLowerCase();
         const localMatches = areaLines.filter(
           (l) =>
@@ -2047,6 +2088,7 @@ export const LineTimetableSheet = React.memo(function LineTimetableSheet({
           routeRes && routeRes.ok
             ? (((await routeRes.json()) as { routes?: LineSearchResult[] }).routes ?? [])
             : [];
+        if (ctrl.signal.aborted) return;
         const merged: LineSearchResult[] = [];
         const seen = new Set<string>();
         for (const r of [...localMatches, ...remoteRoutes]) {
@@ -2058,6 +2100,7 @@ export const LineTimetableSheet = React.memo(function LineTimetableSheet({
         setLineResults(merged);
         if (trainRes && trainRes.ok) {
           const json = (await trainRes.json()) as { trains?: MobileTrainSearchResult[] };
+          if (ctrl.signal.aborted) return;
           setTrainResults(Array.isArray(json.trains) ? json.trains : []);
         } else {
           setTrainResults([]);
@@ -2065,7 +2108,7 @@ export const LineTimetableSheet = React.memo(function LineTimetableSheet({
       } catch {
         // ignore abort
       } finally {
-        setSearching(false);
+        if (!ctrl.signal.aborted) setSearching(false);
       }
     }, 200);
     return () => {
@@ -2082,9 +2125,14 @@ export const LineTimetableSheet = React.memo(function LineTimetableSheet({
       return;
     }
     const ctrl = new AbortController();
+    const nextLineKey = `${target.feedId}|${target.line}`;
+    const lineChanged = prevTimetableLineKeyRef.current !== nextLineKey;
+    prevTimetableLineKeyRef.current = nextLineKey;
     setLoading(true);
-    setDirIdx(-1);
-    setShowAllDay(false);
+    if (lineChanged) {
+      setDirIdx(-1);
+      setShowAllDay(false);
+    }
     setStopPickerOpen(false);
     apiClient
       .getLineTimetable(
@@ -2099,6 +2147,7 @@ export const LineTimetableSheet = React.memo(function LineTimetableSheet({
         ctrl.signal,
       )
       .then((res) => {
+        if (ctrl.signal.aborted) return;
         setTimetable(res);
         const vehicleIds = res.directions.flatMap((d) =>
           d.trips.map((tr) => tr.vehicleId).filter((v): v is string => Boolean(v)),
@@ -2119,13 +2168,42 @@ export const LineTimetableSheet = React.memo(function LineTimetableSheet({
               vehicleIds,
             })),
           vehicleIds,
-          activeDirectionFilter: res.directions[0]?.headsign ?? '',
+          activeDirectionFilter: '',
         });
       })
       .catch(() => {})
-      .finally(() => setLoading(false));
+      .finally(() => {
+        if (!ctrl.signal.aborted) setLoading(false);
+      });
     return () => ctrl.abort();
   }, [visible, target, onLineMapFocusChange]);
+
+  useEffect(() => {
+    if (!timetable) return;
+    const chosenHeadsign =
+      dirIdx >= 0 ? (timetable.directions[dirIdx]?.headsign ?? '') : '';
+    const vehicleIds = timetable.directions.flatMap((d) =>
+      d.trips.map((tr) => tr.vehicleId).filter((v): v is string => Boolean(v)),
+    );
+    onLineMapFocusChange({
+      feedId: timetable.feedId,
+      line: timetable.line,
+      vehicleType: timetable.vehicleType,
+      shapes: timetable.directions
+        .filter((d) => d.shape.length > 1)
+        .map((d) => ({
+          line: timetable.line,
+          headsign: d.headsign,
+          feedId: timetable.feedId,
+          operator: timetable.operator,
+          vehicleType: timetable.vehicleType,
+          shape: d.shape,
+          vehicleIds,
+        })),
+      vehicleIds,
+      activeDirectionFilter: chosenHeadsign,
+    });
+  }, [dirIdx, timetable, onLineMapFocusChange]);
 
   const activeDirection =
     dirIdx >= 0 ? (timetable?.directions[dirIdx] ?? timetable?.directions[0] ?? null) : null;
@@ -2425,6 +2503,7 @@ export const LineTimetableSheet = React.memo(function LineTimetableSheet({
   const timetableBody = (
       <ScrollView
         style={styles.scroll}
+        keyboardShouldPersistTaps="handled"
         contentContainerStyle={[
           styles.bodyContent,
           fullPage && { paddingBottom: Math.max(96, bottomInset + 86) },
@@ -2707,7 +2786,7 @@ export const LineTimetableSheet = React.memo(function LineTimetableSheet({
                       ? Math.round(tr.delaySec / 60)
                       : 0;
                   const remId = `tt:${timetable?.feedId}:${tr.tripId}`;
-                  const isRemSaved = reminders.some((r) => r.id === remId);
+                  const isRemSaved = reminderIdSet.has(remId);
                   return (
                     <Pressable
                       key={`${tr.tripId}-${tr.targetStopMs ?? tr.realTimeDepartureMs}`}
@@ -2912,28 +2991,39 @@ export const NearbyHubSheet = React.memo(function NearbyHubSheet({
 
   const activeCoords = sourceMode === 'gps' && gpsCoords ? gpsCoords : { lat, lon };
 
+  const nearbyAbortRef = useRef<AbortController | null>(null);
   const load = useCallback(async () => {
     if (!visible) return;
+    nearbyAbortRef.current?.abort();
+    const ctrl = new AbortController();
+    nearbyAbortRef.current = ctrl;
     setLoading(true);
     try {
       const res = await apiClient.getNearbyHub(
         activeCoords.lat,
         activeCoords.lon,
         radiusMeters,
-        undefined,
+        ctrl.signal,
         fuelType,
       );
-      setData(res);
+      if (!ctrl.signal.aborted) setData(res);
     } catch {
       // ignore
     } finally {
-      setLoading(false);
+      if (!ctrl.signal.aborted) setLoading(false);
     }
   }, [visible, activeCoords.lat, activeCoords.lon, radiusMeters, fuelType]);
 
   useEffect(() => {
-    void load();
-  }, [load]);
+    if (!visible) return;
+    const t = setTimeout(() => {
+      void load();
+    }, 250);
+    return () => {
+      clearTimeout(t);
+      nearbyAbortRef.current?.abort();
+    };
+  }, [visible, load]);
 
   const handleUseGps = useCallback(async () => {
     if (!onRecenterGps) {
@@ -2945,7 +3035,7 @@ export const NearbyHubSheet = React.memo(function NearbyHubSheet({
       setGpsCoords({ lat: res.lat, lon: res.lon });
       setSourceMode('gps');
     } else {
-      setSourceMode('gps');
+      setSourceMode('map');
     }
   }, [onRecenterGps]);
 
@@ -3049,6 +3139,7 @@ export const NearbyHubSheet = React.memo(function NearbyHubSheet({
   const nearbyBody = (
       <ScrollView
         style={styles.scroll}
+        keyboardShouldPersistTaps="handled"
         contentContainerStyle={[
           styles.bodyContent,
           fullPage && { paddingBottom: Math.max(96, bottomInset + 86) },
@@ -3498,23 +3589,28 @@ export const PoiDetailSheet = React.memo(function PoiDetailSheet({
   const airportCode = poi?.kind === 'airport' ? poi.item.iata || poi.item.icao : '';
 
   useEffect(() => {
-    if (!poi) {
-      setAirportBoard(null);
-      setEnv(null);
-      return;
-    }
+    setAirportBoard(null);
+    setEnv(null);
+    setLoading(false);
+    if (!poi) return;
     const ctrl = new AbortController();
     if (poi.kind === 'airport' && airportCode) {
       setLoading(true);
       apiClient
         .getAirportBoard(airportCode, ctrl.signal)
-        .then((res) => setAirportBoard(res))
+        .then((res) => {
+          if (!ctrl.signal.aborted) setAirportBoard(res);
+        })
         .catch(() => {})
-        .finally(() => setLoading(false));
+        .finally(() => {
+          if (!ctrl.signal.aborted) setLoading(false);
+        });
     } else if (poiLat !== undefined && poiLon !== undefined) {
       apiClient
         .getEnvironmentPoint(poiLat, poiLon, ctrl.signal)
-        .then((res) => setEnv(res))
+        .then((res) => {
+          if (!ctrl.signal.aborted) setEnv(res);
+        })
         .catch(() => {});
     }
     return () => ctrl.abort();
@@ -3698,7 +3794,7 @@ export const PoiDetailSheet = React.memo(function PoiDetailSheet({
               <Pressable
                 style={styles.openExternalBtn}
                 onPress={() =>
-                  void Linking.openURL(poi.item.externalUrl || poi.item.playerUrl!)
+                  void Linking.openURL(poi.item.externalUrl || poi.item.playerUrl!).catch(() => {})
                 }
               >
                 <Text style={styles.openExternalText}>Apri webcam live</Text>

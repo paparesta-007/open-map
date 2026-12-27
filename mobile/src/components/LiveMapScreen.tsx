@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Platform, Pressable, StyleSheet, Text, View } from 'react-native';
+import { BackHandler, Platform, Pressable, StyleSheet, Text, View } from 'react-native';
 import * as Location from 'expo-location';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { X } from 'lucide-react-native';
@@ -26,6 +26,7 @@ import {
   type VehicleType,
 } from '@livetracking/shared';
 import { apiClient } from '../api';
+import { useAppActive } from '../hooks/useAppActive';
 import { useLiveStream, type MobileOverlaysState } from '../hooks/useLiveStream';
 import { useUserPreferences } from '../hooks/useUserPreferences';
 import {
@@ -80,10 +81,36 @@ function zoomAndLatToAltitudeM(zoom: number, lat: number): number {
 
 const EMPTY_STOPS: MapStopPin[] = [];
 
+function blendHex(fg: string, bg: string, alpha: number): string {
+  const parse = (s: string): [number, number, number] => {
+    const clean = s.trim();
+    if (clean.startsWith('#')) {
+      const h = clean.length === 4
+        ? `${clean[1]}${clean[1]}${clean[2]}${clean[2]}${clean[3]}${clean[3]}`
+        : clean.slice(1, 7);
+      const n = parseInt(h, 16);
+      if (!Number.isNaN(n)) return [(n >> 16) & 255, (n >> 8) & 255, n & 255];
+    }
+    const m = clean.match(/rgba?\(\s*([\d.]+)\s*,\s*([\d.]+)\s*,\s*([\d.]+)/i);
+    if (m) return [Number(m[1]), Number(m[2]), Number(m[3])];
+    return [242, 242, 247];
+  };
+  const [fr, fgG, fb] = parse(fg);
+  const [br, bgG, bb] = parse(bg);
+  const a = Math.max(0, Math.min(1, alpha));
+  const r = Math.round(fr * a + br * (1 - a));
+  const g = Math.round(fgG * a + bgG * (1 - a));
+  const b = Math.round(fb * a + bb * (1 - a));
+  return `#${r.toString(16).padStart(2, '0')}${g.toString(16).padStart(2, '0')}${b.toString(16).padStart(2, '0')}`;
+}
+
 export function LiveMapScreen() {
   const insets = useSafeAreaInsets();
   const { mapThemed, palette } = usePlatformTheme();
+  const appActive = useAppActive();
   const mapRef = useRef<MapLibreHandle | null>(null);
+  const lastUserLocRef = useRef<{ lat: number; lon: number } | null>(null);
+  const [gpsActive, setGpsActive] = useState(false);
 
   const {
     favorites,
@@ -191,6 +218,7 @@ export function LiveMapScreen() {
     isolateSelectedVehicle: false,
     overlays,
     paused: activeTab !== 'map',
+    appActive,
   });
 
   const viewportCenterRef = useRef(viewport.center);
@@ -267,27 +295,137 @@ export function LiveMapScreen() {
     return () => clearTimeout(timer);
   }, [hasOpenedMap]);
 
+  // Auto-enable continuous GPS watch if foreground permission is already granted
+  useEffect(() => {
+    let cancelled = false;
+    void Location.getForegroundPermissionsAsync()
+      .then(({ status }) => {
+        if (!cancelled && status === 'granted') {
+          setGpsActive(true);
+        }
+      })
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
+  // Continuously update user blue dot while map is active and app is in foreground
+  useEffect(() => {
+    if (!hasOpenedMap || !appActive || !gpsActive) return;
+    let cancelled = false;
+    let subscription: Location.LocationSubscription | null = null;
+
+    void Location.watchPositionAsync(
+      {
+        accuracy: Location.Accuracy.Balanced,
+        timeInterval: 3000,
+        distanceInterval: 5,
+      },
+      (pos) => {
+        if (cancelled) return;
+        const { latitude, longitude } = pos.coords;
+        if (!Number.isFinite(latitude) || !Number.isFinite(longitude)) return;
+        lastUserLocRef.current = { lat: latitude, lon: longitude };
+        mapRef.current?.setUserLocation(latitude, longitude);
+      },
+    )
+      .then((sub) => {
+        if (cancelled) {
+          sub.remove();
+        } else {
+          subscription = sub;
+        }
+      })
+      .catch(() => {});
+
+    return () => {
+      cancelled = true;
+      subscription?.remove();
+      subscription = null;
+    };
+  }, [hasOpenedMap, appActive, gpsActive]);
+
+  const handleMapReady = useCallback(() => {
+    const loc = lastUserLocRef.current;
+    if (loc) {
+      mapRef.current?.setUserLocation(loc.lat, loc.lon);
+    }
+  }, []);
+
   const handleLocateMe = useCallback(async (): Promise<TripPlannerPoint | null> => {
     setLocatingUser(true);
     try {
       const { status } = await Location.requestForegroundPermissionsAsync();
       if (status !== 'granted') return null;
+      setGpsActive(true);
+
+      const cached = lastUserLocRef.current;
+      if (cached) {
+        mapRef.current?.setUserLocation(cached.lat, cached.lon);
+        animateTo(cached.lat, cached.lon, 0.025);
+      }
+
       const pos = await Location.getCurrentPositionAsync({
         accuracy: Location.Accuracy.Balanced,
       });
-      mapRef.current?.setUserLocation(pos.coords.latitude, pos.coords.longitude);
-      animateTo(pos.coords.latitude, pos.coords.longitude, 0.025);
+      const { latitude, longitude } = pos.coords;
+      lastUserLocRef.current = { lat: latitude, lon: longitude };
+      mapRef.current?.setUserLocation(latitude, longitude);
+      animateTo(latitude, longitude, 0.025);
       return {
-        lat: pos.coords.latitude,
-        lon: pos.coords.longitude,
+        lat: latitude,
+        lon: longitude,
         name: 'La mia posizione GPS',
       };
     } catch {
-      return null;
+      return lastUserLocRef.current
+        ? {
+            lat: lastUserLocRef.current.lat,
+            lon: lastUserLocRef.current.lon,
+            name: 'La mia posizione GPS',
+          }
+        : null;
     } finally {
       setLocatingUser(false);
     }
   }, [animateTo]);
+
+  // Android hardware Back button handling
+  useEffect(() => {
+    if (Platform.OS !== 'android' || fuelPageOpen) return;
+    const sub = BackHandler.addEventListener('hardwareBackPress', () => {
+      if (mapOptionsOpen) {
+        setMapOptionsOpen(false);
+        return true;
+      }
+      if (mapPickTarget) {
+        setMapPickTarget(null);
+        setActiveTab('routes');
+        return true;
+      }
+      if (selectedVehicleId || selectedTripFallback || selectedStop || selectedPoi) {
+        clearSheets();
+        return true;
+      }
+      if (activeTab !== 'home') {
+        setActiveTab('home');
+        return true;
+      }
+      return false;
+    });
+    return () => sub.remove();
+  }, [
+    activeTab,
+    clearSheets,
+    fuelPageOpen,
+    mapOptionsOpen,
+    mapPickTarget,
+    selectedPoi,
+    selectedStop,
+    selectedTripFallback,
+    selectedVehicleId,
+  ]);
 
   const splitActiveShape = useMemo(() => {
     if (
@@ -1007,6 +1145,25 @@ export function LiveMapScreen() {
 
   const handleClosePoiSheet = useCallback(() => setSelectedPoi(null), []);
 
+  const mapThemeObj = useMemo(
+    () =>
+      mapThemed
+        ? {
+            bg: palette.bg,
+            surface: palette.surface,
+            accent: palette.accent,
+            accentSoft: palette.accentSoft,
+            well: palette.well,
+            water: blendHex(palette.accent, palette.bg, palette.isDark ? 0.24 : 0.22),
+            park: palette.isDark ? '#151E19' : blendHex(palette.accent, palette.bg, 0.1),
+            building: palette.isDark ? '#20242C' : blendHex('#8E95A2', palette.bg, 0.22),
+            building3d: palette.isDark ? '#2E3440' : blendHex('#7C8494', palette.bg, 0.3),
+            buildingOutline: palette.isDark ? '#2E3440' : blendHex('#7C8494', palette.bg, 0.32),
+          }
+        : null,
+    [mapThemed, palette.accent, palette.accentSoft, palette.bg, palette.isDark, palette.surface, palette.well],
+  );
+
   const anyDetailSheetOpen = Boolean(selectedVehicle || selectedStop || selectedPoi);
   const showBottomTabBar =
     !fuelPageOpen && (activeTab !== 'map' || (!anyDetailSheetOpen && !mapPickTarget));
@@ -1020,17 +1177,7 @@ export function LiveMapScreen() {
           initialZoom={INITIAL_ZOOM}
           mapStyle={mapStyle}
           darkMode={palette.isDark}
-          mapTheme={
-            mapThemed
-              ? {
-                  bg: palette.bg,
-                  surface: palette.surface,
-                  accent: palette.accent,
-                  accentSoft: palette.accentSoft,
-                  well: palette.well,
-                }
-              : null
-          }
+          mapTheme={mapThemeObj}
           vehicles={vehiclePins}
           stops={visibleStops}
           airports={airports}
@@ -1046,11 +1193,13 @@ export function LiveMapScreen() {
           onSelectStop={handleSelectStopFromMap}
           onSelectPoi={handleSelectPoiFromMap}
           onTapEmpty={handleTapEmptyFromMap}
+          onMapReady={handleMapReady}
         />
       )}
 
       {activeTab === 'home' && (
         <HomeWelcomeScreen
+          visible={activeTab === 'home'}
           topInset={insets.top}
           bottomInset={insets.bottom}
           homePlace={homePlace}
@@ -1093,6 +1242,7 @@ export function LiveMapScreen() {
 
       {activeTab === 'stations' && (
         <StationMonitorScreen
+          visible={activeTab === 'stations'}
           topInset={insets.top}
           bottomInset={insets.bottom}
           initialStation={initialStation}

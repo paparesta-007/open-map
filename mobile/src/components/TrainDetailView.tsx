@@ -1,7 +1,9 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState, type ComponentRef } from 'react';
 import {
   ActivityIndicator,
   Animated,
+  BackHandler,
+  Platform,
   Pressable,
   ScrollView,
   StyleSheet,
@@ -270,18 +272,26 @@ function buildStopsFromBoard(
   train: RfiTrainEntry,
   stationName: string,
   arrivals: boolean,
+  overallDelayMin?: number | null,
 ): NormalizedStop[] {
   const boardPlat = formatPlatformLabel(train.binario);
+  const formattedCur = formatStationName(stationName) || stationName;
+  const norm = (v: string) =>
+    v.toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[^a-z0-9]/g, '');
+  const curNorm = norm(formattedCur);
+  const delayMin = typeof overallDelayMin === 'number' && Number.isFinite(overallDelayMin) ? overallDelayMin : 0;
   const stops: NormalizedStop[] = [];
-  if (!arrivals) {
+  const hasCurInFermate = train.fermate.some((f) => norm(formatStationName(f.stazione) || f.stazione) === curNorm);
+
+  if (!arrivals && !hasCurInFermate) {
     stops.push({
       key: 'cur-station',
-      name: formatStationName(stationName) || stationName,
+      name: formattedCur,
       arrSched: null,
       depSched: train.orario,
       mainSched: train.orario,
       mainReal: train.orario,
-      delayMin: 0,
+      delayMin,
       platform: boardPlat,
       confirmed: Boolean(boardPlat),
       role: 'current',
@@ -290,6 +300,7 @@ function buildStopsFromBoard(
   train.fermate.forEach((f, idx) => {
     const isLast = idx === train.fermate.length - 1;
     const name = formatStationName(f.stazione) || f.stazione;
+    const isCur = norm(name) === curNorm;
     stops.push({
       key: `${f.stazione}-${idx}`,
       name,
@@ -297,23 +308,37 @@ function buildStopsFromBoard(
       depSched: isLast ? null : f.orario,
       mainSched: f.orario,
       mainReal: f.orario,
-      delayMin: 0,
-      platform: null,
-      confirmed: false,
-      role: isLast && !arrivals ? 'destination' : idx === 0 && arrivals ? 'current' : 'intermediate',
+      delayMin,
+      platform: isCur ? boardPlat : null,
+      confirmed: isCur ? Boolean(boardPlat) : false,
+      role: isLast && !arrivals ? 'destination' : isCur ? 'current' : idx === 0 && arrivals ? 'current' : 'intermediate',
     });
   });
-  if (arrivals) {
+  if (arrivals && !hasCurInFermate) {
     stops.push({
       key: 'cur-station-arr',
-      name: formatStationName(stationName) || stationName,
+      name: formattedCur,
       arrSched: train.orario,
       depSched: null,
       mainSched: train.orario,
       mainReal: train.orario,
-      delayMin: 0,
+      delayMin,
       platform: boardPlat,
       confirmed: Boolean(boardPlat),
+      role: 'destination',
+    });
+  }
+  if (stops.length === 1 && train.destinazione && norm(train.destinazione) !== curNorm) {
+    stops.push({
+      key: 'fallback-dest',
+      name: formatStationName(train.destinazione) || train.destinazione,
+      arrSched: null,
+      depSched: null,
+      mainSched: null,
+      mainReal: null,
+      delayMin,
+      platform: null,
+      confirmed: false,
       role: 'destination',
     });
   }
@@ -354,8 +379,22 @@ export const TrainDetailView = React.memo(function TrainDetailView({
   const styles = useMemo(() => createStyles(T, IS_ANDROID), [T, IS_ANDROID]);
   const catCode = shortCatCode(train.categoria);
   const titleLabel = `${catCode} ${train.numero}`;
-  const showStopsSkeleton = loadingTrack || !trackInfo;
+  const showStopsSkeleton = loadingTrack && !trackInfo;
+  const scrollRef = useRef<ComponentRef<typeof ScrollView> | null>(null);
   const [skeletonOpacity] = useState(() => new Animated.Value(0.5));
+
+  useEffect(() => {
+    scrollRef.current?.scrollTo({ y: 0, animated: false });
+  }, [train.numero]);
+
+  useEffect(() => {
+    if (Platform.OS !== 'android') return;
+    const sub = BackHandler.addEventListener('hardwareBackPress', () => {
+      onBack();
+      return true;
+    });
+    return () => sub.remove();
+  }, [onBack]);
 
   useEffect(() => {
     if (!showStopsSkeleton) {
@@ -390,7 +429,9 @@ export const TrainDetailView = React.memo(function TrainDetailView({
           return Number.isFinite(parsed) ? parsed : null;
         })();
 
-  const isCancelled = /cancell|soppr/i.test(train.ritardo || '');
+  const isCancelled = Boolean(
+    trackInfo?.route?.isCancelled || /cancell|soppr/i.test(train.ritardo || ''),
+  );
 
   const hasVtStops = Boolean(
     trackInfo?.found && trackInfo.route?.allStops && trackInfo.route.allStops.length > 0,
@@ -402,7 +443,7 @@ export const TrainDetailView = React.memo(function TrainDetailView({
       // Keep ViaggiaTreno 100% pure: never mix iechub's boardPlatform into VT stops.
       return buildStopsFromRoute(vtStops, overallDelayMin, stationName, undefined);
     }
-    return buildStopsFromBoard(train, stationName, arrivals);
+    return buildStopsFromBoard(train, stationName, arrivals, overallDelayMin);
   }, [arrivals, overallDelayMin, stationName, trackInfo, train]);
 
   const originName = stops[0]?.name || formatStationName(stationName);
@@ -432,7 +473,7 @@ export const TrainDetailView = React.memo(function TrainDetailView({
     }
     if (overallDelayMin !== null && overallDelayMin > 0) {
       const isMinor = overallDelayMin <= 3;
-      const prefix = train.inPartenza ? 'In partenza · ' : '';
+      const prefix = train.inPartenza ? (arrivals ? 'In arrivo · ' : 'In partenza · ') : '';
       return {
         bg: isMinor ? T.warnBg : T.lateBg,
         fg: isMinor ? T.warnFg : T.lateFg,
@@ -477,6 +518,7 @@ export const TrainDetailView = React.memo(function TrainDetailView({
         <View style={styles.navLeft}>
           <Pressable
             onPress={onBack}
+            hitSlop={10}
             style={({ pressed }) => [styles.btnBack, pressed && { opacity: 0.7 }]}
             accessibilityRole="button"
             accessibilityLabel="Indietro"
@@ -486,21 +528,48 @@ export const TrainDetailView = React.memo(function TrainDetailView({
           <Text style={styles.navTitle}>{titleLabel}</Text>
         </View>
 
-        <Pressable
-          onPress={onRefresh}
-          style={({ pressed }) => [styles.btnRefresh, pressed && { opacity: 0.75 }]}
-          accessibilityRole="button"
-          accessibilityLabel="Aggiorna"
-        >
-          {loadingTrack ? (
-            <ActivityIndicator size="small" color={T.refreshFg} />
-          ) : (
-            <RefreshCw size={17} color={T.refreshFg} />
-          )}
-        </Pressable>
+        <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
+          {trackInfo?.found && trackInfo.vehicle && onTrackOnMap ? (
+            <Pressable
+              onPress={() =>
+                onTrackOnMap(
+                  trackInfo.vehicle!.id,
+                  trackInfo.vehicle!.lat,
+                  trackInfo.vehicle!.lon,
+                )
+              }
+              hitSlop={8}
+              style={({ pressed }) => [
+                styles.btnRefresh,
+                { width: 'auto', paddingHorizontal: 11, flexDirection: 'row', gap: 5 },
+                pressed && { opacity: 0.75 },
+              ]}
+              accessibilityRole="button"
+              accessibilityLabel="Segui treno su mappa"
+            >
+              <MapPin size={14} color={T.refreshFg} />
+              <Text style={{ fontSize: 12.5, fontWeight: '700', color: T.refreshFg }}>Mappa</Text>
+            </Pressable>
+          ) : null}
+          <Pressable
+            onPress={onRefresh}
+            disabled={loadingTrack}
+            hitSlop={10}
+            style={({ pressed }) => [styles.btnRefresh, pressed && { opacity: 0.75 }]}
+            accessibilityRole="button"
+            accessibilityLabel="Aggiorna"
+          >
+            {loadingTrack ? (
+              <ActivityIndicator size="small" color={T.refreshFg} />
+            ) : (
+              <RefreshCw size={17} color={T.refreshFg} />
+            )}
+          </Pressable>
+        </View>
       </View>
 
       <ScrollView
+        ref={scrollRef}
         style={styles.scroll}
         contentContainerStyle={[styles.content, { paddingBottom: bottomPad }]}
         showsVerticalScrollIndicator={false}

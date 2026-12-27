@@ -1,8 +1,9 @@
-import React, { useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState, type ComponentRef } from 'react';
 import {
   ActivityIndicator,
   Animated,
   Image,
+  Keyboard,
   Modal,
   Platform,
   Pressable,
@@ -12,6 +13,7 @@ import {
   TextInput,
   View,
 } from 'react-native';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import {
   Activity,
   AlertTriangle,
@@ -199,6 +201,8 @@ export const TopSearchHud = React.memo(function TopSearchHud({
   onSelectPlaceResult,
 }: TopSearchHudProps) {
   const { isAndroid, palette } = usePlatformTheme();
+  const insets = useSafeAreaInsets();
+  const inputRef = useRef<ComponentRef<typeof TextInput> | null>(null);
   const [query, setQuery] = useState('');
   const [focused, setFocused] = useState(false);
   const [loading, setLoading] = useState(false);
@@ -208,7 +212,20 @@ export const TopSearchHud = React.memo(function TopSearchHud({
   const [showAllLayers, setShowAllLayers] = useState(false);
   const [layersSheetAnim] = useState(() => new Animated.Value(0));
 
+  useEffect(() => {
+    return () => {
+      layersSheetAnim.stopAnimation();
+    };
+  }, [layersSheetAnim]);
+
+  const dismissSearch = useCallback(() => {
+    setFocused(false);
+    inputRef.current?.blur();
+    Keyboard.dismiss();
+  }, []);
+
   const openFilters = () => {
+    dismissSearch();
     setFiltersOpen(true);
     layersSheetAnim.setValue(0);
     Animated.timing(layersSheetAnim, {
@@ -229,6 +246,7 @@ export const TopSearchHud = React.memo(function TopSearchHud({
   };
 
   useEffect(() => {
+    if (!focused) return;
     const trimmed = query.trim();
     if (trimmed.length < 1) {
       setResults(null);
@@ -262,10 +280,12 @@ export const TopSearchHud = React.memo(function TopSearchHud({
               }).catch(() => null)
             : Promise.resolve(null),
         ]);
+        if (ctrl.signal.aborted) return;
         if (res) {
           setResults(res);
         } else if (routeRes && routeRes.ok) {
           const rJson = (await routeRes.json()) as { routes?: LineSearchResult[] };
+          if (ctrl.signal.aborted) return;
           setResults({
             query: trimmed,
             stops: [],
@@ -283,6 +303,7 @@ export const TopSearchHud = React.memo(function TopSearchHud({
         }
         if (trainRes && trainRes.ok) {
           const json = (await trainRes.json()) as { trains?: TopTrainSearchResult[] };
+          if (ctrl.signal.aborted) return;
           setTrainResults(Array.isArray(json.trains) ? json.trains : []);
         } else {
           setTrainResults([]);
@@ -290,7 +311,7 @@ export const TopSearchHud = React.memo(function TopSearchHud({
       } catch {
         // Ignore aborted search
       } finally {
-        setLoading(false);
+        if (!ctrl.signal.aborted) setLoading(false);
       }
     }, 220);
 
@@ -298,7 +319,7 @@ export const TopSearchHud = React.memo(function TopSearchHud({
       ctrl.abort();
       clearTimeout(timer);
     };
-  }, [query, viewportCenter.lat, viewportCenter.lon]);
+  }, [focused, query, viewportCenter.lat, viewportCenter.lon]);
 
   const hasSavedItems =
     Boolean(homePlace) ||
@@ -306,8 +327,16 @@ export const TopSearchHud = React.memo(function TopSearchHud({
     favorites.length > 0 ||
     reminders.length > 0 ||
     recentSearches.length > 0;
+  const hasSearchResults = Boolean(
+    trainResults.length > 0 ||
+      (results &&
+        (results.routes.length > 0 ||
+          results.stops.length > 0 ||
+          results.vehicles.length > 0 ||
+          results.places.length > 0)),
+  );
   const showDropdown =
-    focused && (query.trim().length >= 2 || trainResults.length > 0 || hasSavedItems);
+    focused && (query.trim().length >= 2 || hasSearchResults || hasSavedItems);
   const activeCount = totalActiveLayers ?? enabledTypes.size;
   const primaryOverlays = OVERLAY_CHIPS.slice(0, 5);
   const secondaryOverlays = OVERLAY_CHIPS.slice(5);
@@ -351,9 +380,35 @@ export const TopSearchHud = React.memo(function TopSearchHud({
           <View style={[styles.searchCard, { height: isAndroid ? 48 : 46 }]}>
             <Search size={17} color={inkMuted} />
             <TextInput
+              ref={inputRef}
               value={query}
               onChangeText={setQuery}
               onFocus={() => setFocused(true)}
+              onSubmitEditing={() => {
+                if (trainResults[0]) {
+                  const tr = trainResults[0];
+                  dismissSearch();
+                  onSelectTrainResult?.({
+                    feedId: tr.feedId,
+                    tripId: tr.tripId,
+                    line: tr.line,
+                    destination: tr.destination,
+                    vehicleType: 'train',
+                    delaySec: tr.delaySec,
+                  });
+                } else if (results?.routes?.[0]) {
+                  dismissSearch();
+                  onSelectLineResult(results.routes[0]);
+                } else if (results?.stops?.[0]) {
+                  dismissSearch();
+                  onSelectStopResult(results.stops[0]);
+                } else if (results?.places?.[0]) {
+                  dismissSearch();
+                  onSelectPlaceResult(results.places[0]);
+                } else {
+                  Keyboard.dismiss();
+                }
+              }}
               placeholder="Cerca fermate, linee..."
               placeholderTextColor={inkMuted}
               returnKeyType="search"
@@ -366,6 +421,7 @@ export const TopSearchHud = React.memo(function TopSearchHud({
                 onPress={() => {
                   setQuery('');
                   setResults(null);
+                  setTrainResults([]);
                 }}
                 hitSlop={10}
                 accessibilityRole="button"
@@ -416,39 +472,39 @@ export const TopSearchHud = React.memo(function TopSearchHud({
                 ? 'Risultati'
                 : 'Preferiti e Recenti'}
             </Text>
-            <Pressable onPress={() => setFocused(false)}>
+            <Pressable onPress={dismissSearch} hitSlop={8}>
               <Text style={[styles.closeLink, { color: accentColor }]}>Chiudi</Text>
             </Pressable>
           </View>
           <ScrollView style={styles.dropdownScroll} keyboardShouldPersistTaps="handled">
-            {query.trim().length < 2 && trainResults.length === 0 && (
+            {query.trim().length < 2 && !hasSearchResults && (
               <>
                 {(homePlace || workPlace) && (
                   <View style={styles.shortcutRowWrap}>
                     {homePlace && (
                       <Pressable
-                        style={styles.savedChip}
+                        style={[styles.savedChip, { backgroundColor: palette.well }]}
                         onPress={() => {
-                          setFocused(false);
+                          dismissSearch();
                           onSelectPlaceResult(homePlace);
                         }}
                       >
-                        <Home size={13} color={LIQUID_COLORS.accent} />
-                        <Text numberOfLines={1} style={styles.savedChipText}>
+                        <Home size={13} color={accentColor} />
+                        <Text numberOfLines={1} style={[styles.savedChipText, { color: inkMain }]}>
                           Casa
                         </Text>
                       </Pressable>
                     )}
                     {workPlace && (
                       <Pressable
-                        style={styles.savedChip}
+                        style={[styles.savedChip, { backgroundColor: palette.well }]}
                         onPress={() => {
-                          setFocused(false);
+                          dismissSearch();
                           onSelectPlaceResult(workPlace);
                         }}
                       >
-                        <Briefcase size={13} color={LIQUID_COLORS.accent} />
-                        <Text numberOfLines={1} style={styles.savedChipText}>
+                        <Briefcase size={13} color={accentColor} />
+                        <Text numberOfLines={1} style={[styles.savedChipText, { color: inkMain }]}>
                           Lavoro
                         </Text>
                       </Pressable>
@@ -458,23 +514,23 @@ export const TopSearchHud = React.memo(function TopSearchHud({
 
                 {favorites.length > 0 && (
                   <>
-                    <Text style={styles.dropSubLabel}>Preferiti</Text>
+                    <Text style={[styles.dropSubLabel, { color: inkMuted }]}>Preferiti</Text>
                     {favorites.slice(0, 6).map((fav) => (
                       <Pressable
                         key={fav.id}
-                        style={styles.resultRow}
+                        style={[styles.resultRow, { borderBottomColor: sepColor }]}
                         onPress={() => {
-                          setFocused(false);
+                          dismissSearch();
                           onSelectFavorite?.(fav);
                         }}
                       >
                         <Star size={14} color="#EAB308" fill="#EAB308" />
                         <View style={styles.resultMain}>
-                          <Text numberOfLines={1} style={styles.resultTitle}>
+                          <Text numberOfLines={1} style={[styles.resultTitle, { color: inkMain }]}>
                             {fav.title}
                           </Text>
                           {fav.subtitle ? (
-                            <Text numberOfLines={1} style={styles.resultSub}>
+                            <Text numberOfLines={1} style={[styles.resultSub, { color: inkMuted }]}>
                               {fav.subtitle}
                             </Text>
                           ) : null}
@@ -487,7 +543,7 @@ export const TopSearchHud = React.memo(function TopSearchHud({
                               onRemoveFavorite(fav);
                             }}
                           >
-                            <X size={13} color={LIQUID_COLORS.inkSubtle} />
+                            <X size={13} color={palette.textTertiary} />
                           </Pressable>
                         )}
                       </Pressable>
@@ -497,21 +553,21 @@ export const TopSearchHud = React.memo(function TopSearchHud({
 
                 {reminders.length > 0 && (
                   <>
-                    <Text style={styles.dropSubLabel}>Promemoria attivi</Text>
+                    <Text style={[styles.dropSubLabel, { color: inkMuted }]}>Promemoria attivi</Text>
                     {reminders.slice(0, 5).map((rem) => (
-                      <View key={rem.id} style={styles.resultRow}>
-                        <Bell size={14} color={LIQUID_COLORS.accent} />
+                      <View key={rem.id} style={[styles.resultRow, { borderBottomColor: sepColor }]}>
+                        <Bell size={14} color={accentColor} />
                         <View style={styles.resultMain}>
-                          <Text numberOfLines={1} style={styles.resultTitle}>
+                          <Text numberOfLines={1} style={[styles.resultTitle, { color: inkMain }]}>
                             {rem.line} · {rem.stopName}
                           </Text>
-                          <Text numberOfLines={1} style={styles.resultSub}>
+                          <Text numberOfLines={1} style={[styles.resultSub, { color: inkMuted }]}>
                             {formatClockTime(rem.targetMs) ?? ''} {rem.destination}
                           </Text>
                         </View>
                         {onRemoveReminder && (
                           <Pressable hitSlop={8} onPress={() => onRemoveReminder(rem)}>
-                            <X size={13} color={LIQUID_COLORS.inkSubtle} />
+                            <X size={13} color={palette.textTertiary} />
                           </Pressable>
                         )}
                       </View>
@@ -521,23 +577,23 @@ export const TopSearchHud = React.memo(function TopSearchHud({
 
                 {recentSearches.length > 0 && (
                   <>
-                    <Text style={styles.dropSubLabel}>Ricerche recenti</Text>
+                    <Text style={[styles.dropSubLabel, { color: inkMuted }]}>Ricerche recenti</Text>
                     {recentSearches.map((rec, i) => (
                       <Pressable
                         key={`${rec.id}-${i}`}
-                        style={styles.resultRow}
+                        style={[styles.resultRow, { borderBottomColor: sepColor }]}
                         onPress={() => {
-                          setFocused(false);
+                          dismissSearch();
                           onSelectPlaceResult(rec);
                         }}
                       >
-                        <Navigation2 size={15} color={LIQUID_COLORS.inkMuted} />
+                        <Navigation2 size={15} color={inkMuted} />
                         <View style={styles.resultMain}>
-                          <Text numberOfLines={1} style={styles.resultTitle}>
+                          <Text numberOfLines={1} style={[styles.resultTitle, { color: inkMain }]}>
                             {rec.name}
                           </Text>
                           {rec.subtitle ? (
-                            <Text numberOfLines={1} style={styles.resultSub}>
+                            <Text numberOfLines={1} style={[styles.resultSub, { color: inkMuted }]}>
                               {rec.subtitle}
                             </Text>
                           ) : null}
@@ -551,7 +607,7 @@ export const TopSearchHud = React.memo(function TopSearchHud({
 
             {trainResults.length > 0 && (
               <>
-                <Text style={styles.dropSubLabel}>Treni</Text>
+                <Text style={[styles.dropSubLabel, { color: inkMuted }]}>Treni</Text>
                 {trainResults.map((tr) => {
                   const opLogo = resolveOperatorLogo({
                     vehicleType: 'train',
@@ -561,10 +617,10 @@ export const TopSearchHud = React.memo(function TopSearchHud({
                   const opIcon = getBundledOperatorIcon(opLogo?.key);
                   return (
                     <Pressable
-                      key={`tr-${tr.feedId}-${tr.trainNumber}`}
-                      style={styles.resultRow}
+                      key={`tr-${tr.feedId}-${tr.tripId || tr.trainNumber}`}
+                      style={[styles.resultRow, { borderBottomColor: sepColor }]}
                       onPress={() => {
-                        setFocused(false);
+                        dismissSearch();
                         onSelectTrainResult?.({
                           feedId: tr.feedId,
                           tripId: tr.tripId,
@@ -606,7 +662,7 @@ export const TopSearchHud = React.memo(function TopSearchHud({
                                 : 'In tempo reale'}
                           </Text>
                         </View>
-                        <Text numberOfLines={1} style={styles.resultTitle}>
+                        <Text numberOfLines={1} style={[styles.resultTitle, { color: inkMain }]}>
                           {[tr.origin, tr.destination].filter(Boolean).join(' → ') ||
                             'Treno Trenitalia'}
                         </Text>
@@ -620,9 +676,9 @@ export const TopSearchHud = React.memo(function TopSearchHud({
             {results?.routes?.map((l) => (
               <Pressable
                 key={`line-${l.feedId}-${l.routeId}-${l.line}`}
-                style={styles.resultRow}
+                style={[styles.resultRow, { borderBottomColor: sepColor }]}
                 onPress={() => {
-                  setFocused(false);
+                  dismissSearch();
                   onSelectLineResult(l);
                 }}
               >
@@ -635,10 +691,10 @@ export const TopSearchHud = React.memo(function TopSearchHud({
                   compact
                 />
                 <View style={styles.resultMain}>
-                  <Text numberOfLines={1} style={styles.resultTitle}>
+                  <Text numberOfLines={1} style={[styles.resultTitle, { color: inkMain }]}>
                     Linea {l.line} · {l.longName || l.city}
                   </Text>
-                  <Text numberOfLines={1} style={styles.resultSub}>
+                  <Text numberOfLines={1} style={[styles.resultSub, { color: inkMuted }]}>
                     {[l.operator, l.city, l.liveCount > 0 ? `${l.liveCount} live` : '']
                       .filter(Boolean)
                       .join(' · ')}
@@ -650,18 +706,18 @@ export const TopSearchHud = React.memo(function TopSearchHud({
             {results?.stops?.map((s) => (
               <Pressable
                 key={`stop-${s.feedId}-${s.stopId}`}
-                style={styles.resultRow}
+                style={[styles.resultRow, { borderBottomColor: sepColor }]}
                 onPress={() => {
-                  setFocused(false);
+                  dismissSearch();
                   onSelectStopResult(s);
                 }}
               >
                 <Compass size={15} color="#0F766E" />
                 <View style={styles.resultMain}>
-                  <Text numberOfLines={1} style={styles.resultTitle}>
+                  <Text numberOfLines={1} style={[styles.resultTitle, { color: inkMain }]}>
                     {s.stopName}
                   </Text>
-                  <Text numberOfLines={1} style={styles.resultSub}>
+                  <Text numberOfLines={1} style={[styles.resultSub, { color: inkMuted }]}>
                     {[s.stopCode ? `#${s.stopCode}` : '', s.desc || s.feedId]
                       .filter(Boolean)
                       .join(' · ')}
@@ -673,9 +729,9 @@ export const TopSearchHud = React.memo(function TopSearchHud({
             {results?.vehicles?.map((v) => (
               <Pressable
                 key={`veh-${v.id}`}
-                style={styles.resultRow}
+                style={[styles.resultRow, { borderBottomColor: sepColor }]}
                 onPress={() => {
-                  setFocused(false);
+                  dismissSearch();
                   onSelectVehicleResult(v);
                 }}
               >
@@ -687,10 +743,10 @@ export const TopSearchHud = React.memo(function TopSearchHud({
                   vehicleType={v.type}
                 />
                 <View style={styles.resultMain}>
-                  <Text numberOfLines={1} style={styles.resultTitle}>
+                  <Text numberOfLines={1} style={[styles.resultTitle, { color: inkMain }]}>
                     {v.callsign}
                   </Text>
-                  <Text numberOfLines={1} style={styles.resultSub}>
+                  <Text numberOfLines={1} style={[styles.resultSub, { color: inkMuted }]}>
                     {[v.meta?.operator, v.meta?.destination || v.meta?.city]
                       .filter(Boolean)
                       .join(' · ')}
@@ -702,25 +758,33 @@ export const TopSearchHud = React.memo(function TopSearchHud({
             {results?.places?.map((p) => (
               <Pressable
                 key={`place-${p.id}`}
-                style={styles.resultRow}
+                style={[styles.resultRow, { borderBottomColor: sepColor }]}
                 onPress={() => {
-                  setFocused(false);
+                  dismissSearch();
                   onSelectPlaceResult(p);
                 }}
               >
-                <Navigation2 size={15} color={LIQUID_COLORS.accent} />
+                <Navigation2 size={15} color={accentColor} />
                 <View style={styles.resultMain}>
-                  <Text numberOfLines={1} style={styles.resultTitle}>
+                  <Text numberOfLines={1} style={[styles.resultTitle, { color: inkMain }]}>
                     {p.name}
                   </Text>
                   {p.subtitle ? (
-                    <Text numberOfLines={1} style={styles.resultSub}>
+                    <Text numberOfLines={1} style={[styles.resultSub, { color: inkMuted }]}>
                       {p.subtitle}
                     </Text>
                   ) : null}
                 </View>
               </Pressable>
             ))}
+
+            {!loading && query.trim().length >= 2 && !hasSearchResults && (
+              <View style={{ paddingVertical: 18, alignItems: 'center' }}>
+                <Text style={[styles.resultSub, { color: inkMuted }]}>
+                  Nessun risultato trovato
+                </Text>
+              </View>
+            )}
           </ScrollView>
         </View>
       )}
@@ -729,13 +793,14 @@ export const TopSearchHud = React.memo(function TopSearchHud({
       <Modal
         visible={filtersOpen}
         transparent
+        statusBarTranslucent
         animationType="none"
         onRequestClose={closeFilters}
       >
         <Animated.View
           style={[
             styles.modalBackdrop,
-            { opacity: layersSheetAnim },
+            { opacity: layersSheetAnim, paddingBottom: Math.max(14, insets.bottom + 8) },
           ]}
         >
           <Pressable style={StyleSheet.absoluteFill} onPress={closeFilters} />
@@ -754,7 +819,7 @@ export const TopSearchHud = React.memo(function TopSearchHud({
               },
             ]}
           >
-            <Pressable style={[styles.modalCard, { backgroundColor: surfaceBg }]} onPress={() => {}}>
+            <View style={[styles.modalCard, { backgroundColor: surfaceBg }]}>
               <View style={styles.modalHeader}>
                 <View>
                   <Text style={[styles.modalTitle, { color: inkMain }]}>Mezzi e livelli</Text>
@@ -936,52 +1001,65 @@ export const TopSearchHud = React.memo(function TopSearchHud({
                   onChange={(id) => onChangeTrackingMode(id as VehicleTrackingMode)}
                   isAndroid={isAndroid}
                   trackBg={wellBg}
-                  activeBg={isAndroid ? '#C6D8C9' : '#FFFFFF'}
-                  activeTextColor={isAndroid ? '#183022' : '#111827'}
+                  activeBg={
+                    isAndroid
+                      ? palette.accentSoft
+                      : palette.isDark
+                        ? 'rgba(255,255,255,0.16)'
+                        : '#FFFFFF'
+                  }
+                  activeTextColor={isAndroid ? palette.accentSoftFg : palette.text}
                   inactiveTextColor={inkMuted}
                   height={40}
                   radius={999}
                 />
               </View>
 
-              <View style={styles.sectionDivider}>
-                <Text style={styles.sectionLabel}>Città rapide</Text>
+              <View style={[styles.sectionDivider, { borderTopColor: palette.sep }]}>
+                <Text style={[styles.sectionLabel, { color: inkMuted }]}>Città rapide</Text>
                 <View style={styles.wrapRow}>
                   {REGION_PRESETS.map((r) => (
                     <Pressable
                       key={r.label}
-                      style={({ pressed }) => [styles.cityChip, pressed && { opacity: 0.72 }]}
+                      style={({ pressed }) => [
+                        styles.cityChip,
+                        { backgroundColor: palette.well, borderColor: palette.border },
+                        pressed && { opacity: 0.72 },
+                      ]}
                       onPress={() => {
-                        setFiltersOpen(false);
+                        closeFilters();
                         onSelectRegion(r);
                       }}
                     >
-                      <Text style={styles.cityChipLabel}>{r.label}</Text>
+                      <Text style={[styles.cityChipLabel, { color: inkMain }]}>{r.label}</Text>
                     </Pressable>
                   ))}
                 </View>
               </View>
 
               {favorites.length > 0 && (
-                <View style={styles.sectionDivider}>
-                  <Text style={styles.sectionLabel}>Preferiti ({favorites.length})</Text>
+                <View style={[styles.sectionDivider, { borderTopColor: palette.sep }]}>
+                  <Text style={[styles.sectionLabel, { color: inkMuted }]}>Preferiti ({favorites.length})</Text>
                   <View style={{ gap: 6 }}>
                     {favorites.map((fav) => (
                       <Pressable
                         key={`modal-${fav.id}`}
-                        style={styles.modalFavRow}
+                        style={[
+                          styles.modalFavRow,
+                          { backgroundColor: palette.surfaceAlt, borderColor: palette.border },
+                        ]}
                         onPress={() => {
-                          setFiltersOpen(false);
+                          closeFilters();
                           onSelectFavorite?.(fav);
                         }}
                       >
                         <Star size={14} color="#EAB308" fill="#EAB308" />
                         <View style={{ flex: 1, minWidth: 0 }}>
-                          <Text numberOfLines={1} style={styles.resultTitle}>
+                          <Text numberOfLines={1} style={[styles.resultTitle, { color: inkMain }]}>
                             {fav.title}
                           </Text>
                           {fav.subtitle ? (
-                            <Text numberOfLines={1} style={styles.resultSub}>
+                            <Text numberOfLines={1} style={[styles.resultSub, { color: inkMuted }]}>
                               {fav.subtitle}
                             </Text>
                           ) : null}
@@ -994,7 +1072,7 @@ export const TopSearchHud = React.memo(function TopSearchHud({
                               onRemoveFavorite(fav);
                             }}
                           >
-                            <X size={13} color={LIQUID_COLORS.inkSubtle} />
+                            <X size={13} color={palette.textTertiary} />
                           </Pressable>
                         )}
                       </Pressable>
@@ -1003,7 +1081,7 @@ export const TopSearchHud = React.memo(function TopSearchHud({
                 </View>
               )}
             </ScrollView>
-          </Pressable>
+          </View>
           </Animated.View>
         </Animated.View>
       </Modal>

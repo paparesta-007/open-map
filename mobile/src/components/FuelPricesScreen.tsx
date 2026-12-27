@@ -3,14 +3,17 @@ import {
   ActivityIndicator,
   Animated,
   BackHandler,
-  Dimensions,
   Image,
   Keyboard,
+  KeyboardAvoidingView,
+  Platform,
   Pressable,
+  RefreshControl,
   ScrollView,
   StyleSheet,
   Text,
   TextInput,
+  useWindowDimensions,
   View,
 } from 'react-native';
 import {
@@ -159,7 +162,9 @@ function parseStation(st: FuelStationRecord, centerLat: number, centerLon: numbe
     metano: { self: null, servito: null },
   };
   let latestUpdate: string | undefined;
-  for (const p of st.prices as FuelPriceEntry[]) {
+  const rawPrices = Array.isArray(st.prices) ? st.prices : [];
+  for (const p of rawPrices as FuelPriceEntry[]) {
+    if (!p || typeof p.fuel !== 'string') continue;
     const key = normalizeFuelKey(p.fuel);
     if (!key || !Number.isFinite(p.price) || p.price <= 0) continue;
     const slot = p.isSelf ? 'self' : 'servito';
@@ -222,12 +227,28 @@ export const FuelPricesScreen = React.memo(function FuelPricesScreen({
   onBack,
 }: FuelPricesScreenProps) {
   const { isAndroid, palette } = usePlatformTheme();
+  const { width: windowWidth } = useWindowDimensions();
+  const mountedRef = useRef(true);
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
 
   const [center, setCenter] = useState<{ lat: number; lon: number; label: string }>({
     lat: initialCenter.lat,
     lon: initialCenter.lon,
     label: 'Area mappa',
   });
+  const prevVisibleRef = useRef(visible);
+  useEffect(() => {
+    if (visible && !prevVisibleRef.current) {
+      setCenter({ lat: initialCenter.lat, lon: initialCenter.lon, label: 'Area mappa' });
+    }
+    prevVisibleRef.current = visible;
+  }, [visible, initialCenter.lat, initialCenter.lon]);
+  const [visibleLimit, setVisibleLimit] = useState(25);
   const [searchedPlace, setSearchedPlace] = useState<MapSelectedPlaceData | null>(null);
   const [fuel, setFuel] = useState<FuelKey>('benzina');
   const [service, setService] = useState<ServiceMode>('self');
@@ -253,7 +274,7 @@ export const FuelPricesScreen = React.memo(function FuelPricesScreen({
   const [skeletonOpacity] = useState(() => new Animated.Value(0.5));
   const [detailSheetAnim] = useState(() => new Animated.Value(0));
   const [filterSheetAnim] = useState(() => new Animated.Value(0));
-  const [pageSlideX] = useState(() => new Animated.Value(Dimensions.get('window').width));
+  const [pageSlideX] = useState(() => new Animated.Value(windowWidth));
   const fetchAbortRef = useRef<AbortController | null>(null);
   const mapRef = useRef<MapLibreHandle | null>(null);
   const stationsRef = useRef<ParsedStation[]>([]);
@@ -261,19 +282,18 @@ export const FuelPricesScreen = React.memo(function FuelPricesScreen({
 
   useEffect(() => {
     if (!visible) return;
-    pageSlideX.setValue(Dimensions.get('window').width);
+    pageSlideX.setValue(windowWidth);
     Animated.timing(pageSlideX, {
       toValue: 0,
       duration: 200,
       useNativeDriver: true,
     }).start();
-  }, [visible, pageSlideX]);
+  }, [visible, pageSlideX, windowWidth]);
 
   const handleBack = useCallback(() => {
     Keyboard.dismiss();
-    const w = Dimensions.get('window').width;
     Animated.timing(pageSlideX, {
-      toValue: w,
+      toValue: windowWidth,
       duration: 180,
       useNativeDriver: true,
     }).start(({ finished }) => {
@@ -415,13 +435,12 @@ export const FuelPricesScreen = React.memo(function FuelPricesScreen({
 
   // Recenter & auto-zoom real MapLibre map to exact radius in km when center or radius changes
   useEffect(() => {
-    if (!visible) return;
-    fitRadiusOnMap(center.lat, center.lon, maxDist);
+    if (!visible || fullMapOpen) return;
     const t = setTimeout(() => {
       fitRadiusOnMap(center.lat, center.lon, maxDist);
-    }, 320);
+    }, 240);
     return () => clearTimeout(t);
-  }, [visible, center.lat, center.lon, maxDist, fitRadiusOnMap]);
+  }, [visible, fullMapOpen, center.lat, center.lon, maxDist, fitRadiusOnMap]);
 
   // Locality search suggestions matching ItineraryScreen (places + stops)
   useEffect(() => {
@@ -471,17 +490,18 @@ export const FuelPricesScreen = React.memo(function FuelPricesScreen({
     setLocating(true);
     try {
       const pt = await onRequestCurrentLocation();
-      if (pt) {
+      if (pt && mountedRef.current) {
         setCenter({ lat: pt.lat, lon: pt.lon, label: pt.name || 'Posizione attuale' });
         setSearchedPlace(null);
         setSelectedId(null);
         mapRef.current?.setUserLocation(pt.lat, pt.lon);
-        fitRadiusOnMap(pt.lat, pt.lon, maxDist);
       }
+    } catch {
+      // Ignore location errors gracefully
     } finally {
-      setLocating(false);
+      if (mountedRef.current) setLocating(false);
     }
-  }, [fitRadiusOnMap, maxDist, onRequestCurrentLocation]);
+  }, [onRequestCurrentLocation]);
 
   const handleMapSelectPoi = useCallback(
     (kind: string, id: string) => {
@@ -501,10 +521,10 @@ export const FuelPricesScreen = React.memo(function FuelPricesScreen({
       .filter(
         (x) =>
           !q ||
-          x.station.raw.name.toLowerCase().includes(q) ||
-          x.station.raw.brand.toLowerCase().includes(q) ||
-          x.station.raw.address.toLowerCase().includes(q) ||
-          x.station.raw.city.toLowerCase().includes(q),
+          (x.station.raw.name ?? '').toLowerCase().includes(q) ||
+          (x.station.raw.brand ?? '').toLowerCase().includes(q) ||
+          (x.station.raw.address ?? '').toLowerCase().includes(q) ||
+          (x.station.raw.city ?? '').toLowerCase().includes(q),
       );
     mapped.sort((a, b) =>
       sort === 'price' ? a.entry.price - b.entry.price : a.station.distKm - b.station.distKm,
@@ -522,21 +542,30 @@ export const FuelPricesScreen = React.memo(function FuelPricesScreen({
   );
   const saving = minPrice !== null && maxPrice !== null ? (maxPrice - minPrice) * liters : 0;
 
-  const displayResults = useMemo(() => results.slice(0, 15), [results]);
+  const displayResults = useMemo(() => results.slice(0, visibleLimit), [results, visibleLimit]);
 
   const visibleFuelRecords = useMemo<FuelStationRecord[]>(() => {
     return displayResults.map((r) => {
+      const targetIsSelf = r.entry.mode === 'Self';
+      const targetFuelLabel = FUEL_LABELS[fuel];
       const targetEntry: FuelPriceEntry = {
-        fuel: FUEL_LABELS[fuel],
+        fuel: targetFuelLabel,
         price: r.entry.price,
-        isSelf: r.entry.mode === 'Self',
+        isSelf: targetIsSelf,
         updatedAt: r.station.updatedAt,
       };
+      const rawPrices = Array.isArray(r.station.raw.prices) ? r.station.raw.prices : [];
       return {
         ...r.station.raw,
         prices: [
           targetEntry,
-          ...r.station.raw.prices.filter((p) => p.price !== r.entry.price),
+          ...rawPrices.filter(
+            (p) =>
+              !(
+                normalizeFuelKey(p.fuel ?? '') === fuel &&
+                Boolean(p.isSelf) === targetIsSelf
+              ),
+          ),
         ],
       };
     });
@@ -704,6 +733,14 @@ export const FuelPricesScreen = React.memo(function FuelPricesScreen({
       {/* Main Scroll */}
       <ScrollView
         style={styles.scroll}
+        refreshControl={
+          <RefreshControl
+            refreshing={loading}
+            onRefresh={() => void loadStations(center.lat, center.lon, maxDist)}
+            tintColor={palette.accent}
+            colors={[palette.accent]}
+          />
+        }
         contentContainerStyle={[styles.content, { paddingBottom: bottomSearchPad + 72 }]}
         keyboardShouldPersistTaps="handled"
         showsVerticalScrollIndicator={false}
@@ -720,28 +757,30 @@ export const FuelPricesScreen = React.memo(function FuelPricesScreen({
             },
           ]}
         >
-          <MapLibreWebView
-            ref={mapRef}
-            initialCenter={center}
-            initialZoom={radiusToZoom(maxDist)}
-            mapStyle="normal"
-            darkMode={palette.isDark}
-            vehicles={EMPTY_VEHICLES}
-            stops={EMPTY_STOPS}
-            airports={EMPTY_AIRPORTS}
-            parkings={EMPTY_PARKINGS}
-            fuelStations={visibleFuelRecords}
-            micromobility={EMPTY_MICRO}
-            webcams={EMPTY_WEBCAMS}
-            everyday={null}
-            polylines={EMPTY_POLYLINES}
-            selectedPlace={searchedPlace}
-            onRegionChange={NOOP}
-            onSelectVehicle={NOOP}
-            onSelectStop={NOOP}
-            onSelectPoi={handleMapSelectPoi}
-            onTapEmpty={NOOP}
-          />
+          {!fullMapOpen && (
+            <MapLibreWebView
+              ref={mapRef}
+              initialCenter={center}
+              initialZoom={radiusToZoom(maxDist)}
+              mapStyle="normal"
+              darkMode={palette.isDark}
+              vehicles={EMPTY_VEHICLES}
+              stops={EMPTY_STOPS}
+              airports={EMPTY_AIRPORTS}
+              parkings={EMPTY_PARKINGS}
+              fuelStations={visibleFuelRecords}
+              micromobility={EMPTY_MICRO}
+              webcams={EMPTY_WEBCAMS}
+              everyday={null}
+              polylines={EMPTY_POLYLINES}
+              selectedPlace={searchedPlace}
+              onRegionChange={NOOP}
+              onSelectVehicle={NOOP}
+              onSelectStop={NOOP}
+              onSelectPoi={handleMapSelectPoi}
+              onTapEmpty={NOOP}
+            />
+          )}
           <View
             pointerEvents="none"
             style={[styles.mapBadge, { backgroundColor: palette.surface, borderColor: palette.border }]}
@@ -918,8 +957,8 @@ export const FuelPricesScreen = React.memo(function FuelPricesScreen({
         <View style={styles.listSection}>
           <View style={styles.listHeadRow}>
             <Text style={[styles.listCountText, { color: palette.textMuted }]}>
-              {results.length > 15
-                ? `15 di ${results.length} distributori`
+              {results.length > displayResults.length
+                ? `${displayResults.length} di ${results.length} distributori`
                 : `${results.length} distributori`}
             </Text>
             <Text style={[styles.listUnitText, { color: palette.textMuted }]}>
@@ -1073,13 +1112,32 @@ export const FuelPricesScreen = React.memo(function FuelPricesScreen({
                   </React.Fragment>
                 );
               })}
+              {results.length > displayResults.length && (
+                <Pressable
+                  onPress={() => setVisibleLimit((v) => v + 25)}
+                  style={({ pressed }) => [
+                    {
+                      paddingVertical: 13,
+                      alignItems: 'center',
+                      borderTopWidth: StyleSheet.hairlineWidth,
+                      borderTopColor: palette.sep,
+                    },
+                    pressed && { opacity: 0.7 },
+                  ]}
+                >
+                  <Text style={{ fontSize: 13.5, fontWeight: '700', color: palette.accent }}>
+                    Mostra altri ({results.length - displayResults.length} rimanenti)
+                  </Text>
+                </Pressable>
+              )}
             </View>
           )}
         </View>
       </ScrollView>
 
       {/* Bottom Floating Search Bar + Locality Picker */}
-      <View
+      <KeyboardAvoidingView
+        behavior={Platform.OS === 'ios' ? 'padding' : undefined}
         style={[
           styles.bottomSearchWrap,
           { paddingBottom: bottomSearchPad, backgroundColor: palette.bg },
@@ -1109,7 +1167,6 @@ export const FuelPricesScreen = React.memo(function FuelPricesScreen({
                     Keyboard.dismiss();
                     setCenter({ lat: p.lat, lon: p.lon, label: p.name });
                     setSearchedPlace({ lat: p.lat, lon: p.lon, name: p.name });
-                    fitRadiusOnMap(p.lat, p.lon, maxDist);
                     setSearch('');
                     setLocSuggestions([]);
                   }}
@@ -1163,7 +1220,7 @@ export const FuelPricesScreen = React.memo(function FuelPricesScreen({
             </Pressable>
           ) : null}
         </View>
-      </View>
+      </KeyboardAvoidingView>
 
       {/* Fast In-Tree Station Detail Overlay */}
       {renderedDetailStation && (
@@ -1289,6 +1346,7 @@ export const FuelPricesScreen = React.memo(function FuelPricesScreen({
             <Pressable
               onPress={() => {
                 const raw = renderedDetailStation.raw;
+                setFullMapOpen(false);
                 setDetailStation(null);
                 setRenderedDetailStation(null);
                 detailSheetAnim.setValue(0);

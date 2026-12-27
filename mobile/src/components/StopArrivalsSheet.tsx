@@ -13,6 +13,7 @@ import {
   type NativeScrollEvent,
   type NativeSyntheticEvent,
 } from 'react-native';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { RefreshCw, Send, Star, X } from 'lucide-react-native';
 import {
   formatClockTime,
@@ -27,6 +28,7 @@ import {
 import { apiClient } from '../api';
 import { getBundledOperatorIcon } from '../assets/operatorIcons';
 import { LIQUID_COLORS } from '../theme/liquidGlass';
+import { useAppActive } from '../hooks/useAppActive';
 import { usePlatformTheme } from '../theme/PlatformThemeContext';
 import { CompactLineBadge } from './CompactBadges';
 import { DraggableBottomSheet } from './DraggableBottomSheet';
@@ -66,69 +68,76 @@ export const StopArrivalsSheet = React.memo(function StopArrivalsSheet({
   onClose,
 }: StopArrivalsSheetProps) {
   const { palette } = usePlatformTheme();
+  const insets = useSafeAreaInsets();
+  const appActive = useAppActive();
   const [data, setData] = useState<StopArrivalsResponse | null>(null);
   const [loading, setLoading] = useState(false);
   const [lineFilter, setLineFilter] = useState<string | null>(null);
   const [includeSiblings, setIncludeSiblings] = useState(false);
-  const compactRef = useRef(false);
-  const compactAnim = useRef(new Animated.Value(0)).current;
+  const reqIdRef = useRef(0);
+  const abortRef = useRef<AbortController | null>(null);
+  const includeSiblingsRef = useRef(includeSiblings);
+  includeSiblingsRef.current = includeSiblings;
 
-  const selectionKey = selection ? `${selection.feedId ?? ''}:${selection.stopId}` : '';
+  const stopId = selection?.stopId ?? '';
+  const feedIdProp = selection?.feedId;
+  const latProp = selection?.lat;
+  const lonProp = selection?.lon;
+  const stopNameProp = selection?.stopName ?? '';
+  const selectionKey = stopId ? `${feedIdProp ?? ''}:${stopId}` : '';
 
-  const load = useCallback(async (): Promise<number> => {
-    if (!selection) return -1;
+  const load = useCallback(async (overrideSiblings?: boolean): Promise<number> => {
+    if (!stopId) return -1;
+    abortRef.current?.abort();
+    const ctrl = new AbortController();
+    abortRef.current = ctrl;
+    const reqId = ++reqIdRef.current;
+    const siblings = overrideSiblings !== undefined ? overrideSiblings : includeSiblingsRef.current;
     setLoading(true);
     try {
-      const res = await apiClient.getStopArrivals(selection.stopId, {
-        feedId: selection.feedId,
-        lat: selection.lat,
-        lon: selection.lon,
-        name: selection.stopName,
-        includeSiblings,
-      });
+      const res = await apiClient.getStopArrivals(
+        stopId,
+        {
+          feedId: feedIdProp,
+          lat: latProp,
+          lon: lonProp,
+          name: stopNameProp,
+          includeSiblings: siblings,
+        },
+        ctrl.signal,
+      );
+      if (ctrl.signal.aborted || reqId !== reqIdRef.current) return -1;
       setData(res);
       return res.arrivals?.length ?? 0;
     } catch {
-      // Keep last data on transient errors
       return -1;
     } finally {
-      setLoading(false);
+      if (!ctrl.signal.aborted && reqId === reqIdRef.current) {
+        setLoading(false);
+      }
     }
-  }, [selection, includeSiblings]);
+  }, [stopId, feedIdProp, latProp, lonProp, stopNameProp]);
 
+  const prevSelectionKeyRef = useRef(selectionKey);
   useEffect(() => {
-    setLineFilter(null);
-    setIncludeSiblings(false);
-    setData(null);
-    compactRef.current = false;
-    compactAnim.setValue(0);
-  }, [selectionKey, compactAnim]);
-
-  const [hideActions, setHideActions] = useState(false);
-
-  const handleScroll = useCallback((e: NativeSyntheticEvent<NativeScrollEvent>) => {
-    const nextTop = e.nativeEvent.contentOffset.y;
-    const nextCompact = nextTop > 24;
-    if (nextCompact !== compactRef.current) {
-      compactRef.current = nextCompact;
-      setHideActions(nextCompact);
-      Animated.timing(compactAnim, {
-        toValue: nextCompact ? 1 : 0,
-        duration: 220,
-        easing: Easing.out(Easing.cubic),
-        useNativeDriver: true,
-      }).start();
+    const changedStop = prevSelectionKeyRef.current !== selectionKey;
+    prevSelectionKeyRef.current = selectionKey;
+    if (changedStop) {
+      setLineFilter(null);
+      setIncludeSiblings(false);
+      includeSiblingsRef.current = false;
+      setData(null);
     }
-  }, [compactAnim]);
-
-  useEffect(() => {
-    if (!selectionKey) return;
+    if (!selectionKey || !appActive) {
+      abortRef.current?.abort();
+      return;
+    }
     let cancelled = false;
     let retryTimer: ReturnType<typeof setTimeout> | null = null;
     let retries = 0;
 
     const runWithFastRetry = async () => {
-      const count = await load();
+      const count = await load(changedStop ? false : undefined);
       if (!cancelled && count === 0 && retries < 3) {
         retries += 1;
         retryTimer = setTimeout(() => {
@@ -141,10 +150,20 @@ export const StopArrivalsSheet = React.memo(function StopArrivalsSheet({
     const id = setInterval(() => void load(), 20_000);
     return () => {
       cancelled = true;
+      abortRef.current?.abort();
       if (retryTimer) clearTimeout(retryTimer);
       clearInterval(id);
     };
-  }, [selectionKey, load]);
+  }, [selectionKey, appActive, load]);
+
+  const handleToggleSiblings = useCallback(() => {
+    setIncludeSiblings((prev) => {
+      const next = !prev;
+      includeSiblingsRef.current = next;
+      void load(next);
+      return next;
+    });
+  }, [load]);
 
   const allArrivals = useMemo(
     () => (data?.arrivals ?? []).filter((a) => !a.isPassed),
@@ -224,10 +243,11 @@ export const StopArrivalsSheet = React.memo(function StopArrivalsSheet({
       const isCancelled = Boolean(arr.isCancelled);
       return (
         <Pressable
-          style={[
+          style={({ pressed }) => [
             styles.arrivalRow,
             { borderBottomColor: palette.sep },
             isCancelled && styles.arrivalRowCancelled,
+            pressed && { opacity: 0.7 },
           ]}
           onPress={() => {
             const tripFallback: ScheduledTripSelection | undefined =
@@ -290,8 +310,7 @@ export const StopArrivalsSheet = React.memo(function StopArrivalsSheet({
                   .toLowerCase()
                   .replace(/[^a-z0-9]/g, '');
                 const destNorm = (arr.destination || '').toLowerCase().replace(/[^a-z0-9]/g, '');
-                const isTerminatingHere =
-                  Boolean(curNorm && destNorm && (destNorm === curNorm || destNorm.includes(curNorm) || curNorm.includes(destNorm)));
+                const isTerminatingHere = Boolean(curNorm && destNorm && destNorm === curNorm);
                 if (isTerminatingHere && arr.origin) {
                   return `da ${arr.origin}`;
                 }
@@ -417,7 +436,7 @@ export const StopArrivalsSheet = React.memo(function StopArrivalsSheet({
         </Pressable>
       );
     },
-    [data?.feedId, onOpenTimetable, onSelectVehicleById, palette, selection],
+    [data?.feedId, data?.stopName, onOpenTimetable, onSelectVehicleById, palette, resolveDisplayLine, selection],
   );
 
   if (!selection) return null;
@@ -446,6 +465,7 @@ export const StopArrivalsSheet = React.memo(function StopArrivalsSheet({
         <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
           <Pressable
             onPress={() => void load()}
+            disabled={loading}
             style={({ pressed }) => [
               styles.closeBtn,
               { backgroundColor: softChipBg },
@@ -455,7 +475,11 @@ export const StopArrivalsSheet = React.memo(function StopArrivalsSheet({
             accessibilityRole="button"
             accessibilityLabel="Aggiorna arrivi"
           >
-            <RefreshCw size={15} color={inkMain} />
+            {loading ? (
+              <ActivityIndicator size="small" color={inkMain} />
+            ) : (
+              <RefreshCw size={15} color={inkMain} />
+            )}
           </Pressable>
           <Pressable
             onPress={onClose}
@@ -472,96 +496,87 @@ export const StopArrivalsSheet = React.memo(function StopArrivalsSheet({
           </Pressable>
         </View>
       </View>
+    </View>
+  );
 
-      {/* Line Filter Pills + Entrambi i sensi toggle */}
-      <ScrollView
-        horizontal
-        showsHorizontalScrollIndicator={false}
-        contentContainerStyle={styles.filterRow}
+  const filterBarNode = (
+    <ScrollView
+      horizontal
+      showsHorizontalScrollIndicator={false}
+      contentContainerStyle={styles.filterRow}
+    >
+      <Pressable
+        onPress={handleToggleSiblings}
+        accessibilityRole="button"
+        accessibilityState={{ selected: includeSiblings }}
+        style={({ pressed }) => [
+          styles.filterPill,
+          { backgroundColor: includeSiblings ? activeChipBg : softChipBg },
+          pressed && { opacity: 0.78 },
+        ]}
       >
+        <Text
+          style={[
+            styles.filterText,
+            { color: includeSiblings ? activeChipFg : inkMain },
+          ]}
+        >
+          Entrambi i sensi
+        </Text>
+      </Pressable>
+      {distinctLines.length > 0 && (
         <Pressable
-          onPress={() => setIncludeSiblings((v) => !v)}
+          onPress={() => setLineFilter(null)}
           accessibilityRole="button"
-          accessibilityState={{ selected: includeSiblings }}
+          accessibilityState={{ selected: !lineFilter }}
           style={({ pressed }) => [
             styles.filterPill,
-            { backgroundColor: includeSiblings ? activeChipBg : softChipBg },
+            { backgroundColor: !lineFilter ? activeChipBg : softChipBg },
             pressed && { opacity: 0.78 },
           ]}
         >
           <Text
             style={[
               styles.filterText,
-              { color: includeSiblings ? activeChipFg : inkMain },
+              { color: !lineFilter ? activeChipFg : inkMain },
             ]}
           >
-            Entrambi i sensi
+            Tutte
           </Text>
         </Pressable>
-        {distinctLines.length > 0 && (
+      )}
+      {distinctLines.map((item) => {
+        const active = lineFilter === item.line;
+        return (
           <Pressable
-            onPress={() => setLineFilter(null)}
-            style={[
+            key={item.line}
+            onPress={() => setLineFilter(active ? null : item.line)}
+            accessibilityRole="button"
+            accessibilityState={{ selected: active }}
+            style={({ pressed }) => [
               styles.filterPill,
-              { backgroundColor: !lineFilter ? activeChipBg : softChipBg },
+              { backgroundColor: active ? activeChipBg : softChipBg },
+              pressed && { opacity: 0.78 },
             ]}
           >
             <Text
               style={[
                 styles.filterText,
-                { color: !lineFilter ? activeChipFg : inkMain },
+                { color: active ? activeChipFg : inkMain },
               ]}
             >
-              Tutte
+              {item.line}
             </Text>
           </Pressable>
-        )}
-        {distinctLines.map((item) => {
-          const active = lineFilter === item.line;
-          return (
-            <Pressable
-              key={item.line}
-              onPress={() => setLineFilter(active ? null : item.line)}
-              style={[
-                styles.filterPill,
-                { backgroundColor: active ? activeChipBg : softChipBg },
-              ]}
-            >
-              <Text
-                style={[
-                  styles.filterText,
-                  { color: active ? activeChipFg : inkMain },
-                ]}
-              >
-                {item.line}
-              </Text>
-            </Pressable>
-          );
-        })}
-      </ScrollView>
-    </View>
+        );
+      })}
+    </ScrollView>
   );
 
   const floatingFooterNode = (
-    <Animated.View
-      style={[
-        styles.floatingBar,
-        {
-          opacity: compactAnim.interpolate({
-            inputRange: [0, 1],
-            outputRange: [1, 0],
-          }),
-          transform: [
-            {
-              translateY: compactAnim.interpolate({
-                inputRange: [0, 1],
-                outputRange: [0, 28],
-              }),
-            },
-          ],
-        },
-      ]}
-      pointerEvents={hideActions ? 'none' : 'box-none'}
+    <View
+      style={[styles.floatingBar, { bottom: Math.max(12, insets.bottom + 8) }]}
+      pointerEvents="box-none"
     >
       <View
         style={[
@@ -604,7 +619,7 @@ export const StopArrivalsSheet = React.memo(function StopArrivalsSheet({
           />
         </Pressable>
       </View>
-    </Animated.View>
+    </View>
   );
 
   return (
@@ -617,6 +632,9 @@ export const StopArrivalsSheet = React.memo(function StopArrivalsSheet({
     >
       {({ bottomPadding, onContentScroll }) => (
       <View style={{ flex: 1, position: 'relative' }}>
+        <View style={{ paddingHorizontal: 16, paddingVertical: 8, borderBottomWidth: StyleSheet.hairlineWidth, borderBottomColor: palette.sep }}>
+          {filterBarNode}
+        </View>
         {loading && !data ? (
           <View style={styles.loadingWrap}>
             <ActivityIndicator size="small" color={palette.accent} />
@@ -627,25 +645,41 @@ export const StopArrivalsSheet = React.memo(function StopArrivalsSheet({
         ) : filtered.length === 0 ? (
           <View style={styles.emptyWrap}>
             <Text style={[styles.emptyText, { color: palette.textMuted }]}>
-              Nessun passaggio live o programmato trovato per questa fermata.
+              {lineFilter
+                ? `Nessun passaggio trovato per la linea ${lineFilter}.`
+                : 'Nessun passaggio live o programmato trovato per questa fermata.'}
             </Text>
+            {lineFilter && (
+              <Pressable
+                onPress={() => setLineFilter(null)}
+                style={({ pressed }) => [
+                  styles.filterPill,
+                  { backgroundColor: activeChipBg, marginTop: 10 },
+                  pressed && { opacity: 0.78 },
+                ]}
+              >
+                <Text style={[styles.filterText, { color: activeChipFg }]}>
+                  Mostra tutte le linee
+                </Text>
+              </Pressable>
+            )}
           </View>
         ) : (
           <FlatList
             data={filtered}
             renderItem={renderArrivalItem}
-            keyExtractor={(item, idx) => `${item.tripId || item.line}-${idx}`}
+            keyExtractor={(item, idx) =>
+              item.tripId || `${item.line}-${item.scheduledTimeMs ?? idx}`
+            }
             style={styles.scroll}
             contentContainerStyle={[styles.listContent, { paddingBottom: bottomPadding }]}
             onScroll={(e) => {
               onContentScroll(e.nativeEvent.contentOffset.y);
-              handleScroll(e);
             }}
             scrollEventThrottle={16}
             initialNumToRender={14}
             maxToRenderPerBatch={14}
             windowSize={5}
-            removeClippedSubviews
           />
         )}
       </View>

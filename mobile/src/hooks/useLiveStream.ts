@@ -25,6 +25,7 @@ import {
 } from '@livetracking/shared';
 import { API_WS_URL, apiClient } from '../api';
 import type { ScheduledTripSelection } from '../components/StopArrivalsSheet';
+import { useAppActive } from './useAppActive';
 
 export interface MobileOverlaysState {
   airports: boolean;
@@ -52,6 +53,7 @@ interface LiveStreamOptions {
   isolateSelectedVehicle: boolean;
   overlays: MobileOverlaysState;
   paused?: boolean;
+  appActive?: boolean;
 }
 
 const DEFAULT_STATS: StoreStats = {
@@ -166,12 +168,16 @@ export function useLiveStream({
   isolateSelectedVehicle,
   overlays,
   paused = false,
+  appActive: appActiveProp,
 }: LiveStreamOptions) {
+  const systemAppActive = useAppActive();
+  const appActive = appActiveProp ?? systemAppActive;
+  const effectivelyPaused = paused || !appActive;
   const wsRef = useRef<WebSocket | null>(null);
   const rawMapRef = useRef<Map<string, VehicleRecord>>(new Map());
   const latestStatsRef = useRef<StoreStats>(DEFAULT_STATS);
-  const pausedRef = useRef(paused);
-  pausedRef.current = paused;
+  const pausedRef = useRef(effectivelyPaused);
+  pausedRef.current = effectivelyPaused;
   const lastPrewarmKeyRef = useRef<string>('');
   const initialStopsFetchedRef = useRef(false);
   const initialPrewarmDoneRef = useRef(false);
@@ -273,6 +279,18 @@ export function useLiveStream({
   scheduleDeltaFlushRef.current = scheduleDeltaFlush;
 
   useEffect(() => {
+    if (!appActive) {
+      if (pendingDeltaTimerRef.current) {
+        clearTimeout(pendingDeltaTimerRef.current);
+        pendingDeltaTimerRef.current = null;
+      }
+      wsRef.current?.close();
+      wsRef.current = null;
+      setConnected(false);
+      setReconnecting(false);
+      return;
+    }
+
     let closed = false;
     let reconnectTimer: ReturnType<typeof setTimeout> | null = null;
     let attempt = 0;
@@ -363,26 +381,27 @@ export function useLiveStream({
       wsRef.current?.close();
       wsRef.current = null;
     };
-  }, []);
+  }, [appActive]);
 
   // Send WS subscribe only when viewport/filter subscription actually changes (instant on first change, 45ms debounce on pan)
   useEffect(() => {
+    if (!appActive) return;
     const timer = setTimeout(() => {
       sendSubscribe();
     }, 45);
     return () => clearTimeout(timer);
-  }, [sendSubscribe, bounds, altitudeM, subscribeFilters, trackingMode]);
+  }, [appActive, sendSubscribe, bounds, altitudeM, subscribeFilters, trackingMode]);
 
   // Re-filter visible markers locally without triggering a WS re-subscribe
   useEffect(() => {
-    if (!paused) {
+    if (!effectivelyPaused) {
       flushVisibleVehicles();
     }
-  }, [paused, flushVisibleVehicles]);
+  }, [effectivelyPaused, flushVisibleVehicles]);
 
   // Prewarm GTFS feeds when zooming into an area
   useEffect(() => {
-    if (zoom < 10.5) return;
+    if (!appActive || zoom < 10.5) return;
     const centerLat = (bounds.minLat + bounds.maxLat) / 2;
     const centerLon = (bounds.minLon + bounds.maxLon) / 2;
     const key = `${Math.round(centerLat * 4)}:${Math.round(centerLon * 4)}`;
@@ -394,10 +413,11 @@ export function useLiveStream({
       void apiClient.prewarmViewport(centerLat, centerLon).catch(() => {});
     }, delay);
     return () => clearTimeout(timer);
-  }, [bounds, zoom]);
+  }, [appActive, bounds, zoom]);
 
   // Fetch stops with web-parity zoom hierarchy & deterministic grid thinning so mobile maps never flood.
   useEffect(() => {
+    if (!appActive) return;
     if (zoom < 11.2) {
       setStops([]);
       return;
@@ -418,10 +438,11 @@ export function useLiveStream({
       ctrl.abort();
       clearTimeout(timer);
     };
-  }, [bounds, zoom]);
+  }, [appActive, bounds, zoom]);
 
   // Fetch active overlays
   useEffect(() => {
+    if (!appActive) return;
     const ctrl = new AbortController();
     const timer = setTimeout(() => {
       if (overlays.airports && zoom >= 5.5) {
@@ -506,7 +527,7 @@ export function useLiveStream({
       ctrl.abort();
       clearTimeout(timer);
     };
-  }, [bounds, zoom, overlays]);
+  }, [appActive, bounds, zoom, overlays]);
 
   const [selectedVehicle, setSelectedVehicle] = useState<VehicleRecord | null>(null);
 
@@ -519,6 +540,7 @@ export function useLiveStream({
       setRouteLoading(false);
       return;
     }
+    if (!appActive) return;
 
     setSelectedRoute(null);
     setRouteLoading(true);
@@ -679,7 +701,7 @@ export function useLiveStream({
       if (fastRetryTimer) clearTimeout(fastRetryTimer);
       clearInterval(interval);
     };
-  }, [selectedVehicleId, selectedTripFallback]);
+  }, [appActive, selectedVehicleId, selectedTripFallback]);
 
   useEffect(() => {
     if (!selectedVehicleId || selectedVehicleId.startsWith('trip:')) {
