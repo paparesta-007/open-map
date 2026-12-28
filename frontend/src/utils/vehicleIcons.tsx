@@ -2045,9 +2045,11 @@ export function ensureMetroIconSprite(map: MapLibreMap): string {
           // Ignore map unmount
         }
       }
+      metroImgListeners.clear();
     };
     img.onerror = () => {
       loadingMetroImg = false;
+      metroImgListeners.clear();
     };
     img.src = '/icons/operators/metro_it.png';
   }
@@ -2057,6 +2059,18 @@ export function ensureMetroIconSprite(map: MapLibreMap): string {
 const loadedOperatorImages = new Map<OperatorLogoKey, HTMLImageElement>();
 const loadingOperatorImages = new Set<OperatorLogoKey>();
 const listenersByOperatorKey = new Map<OperatorLogoKey, Set<MapLibreMap>>();
+
+/**
+ * Detaches a disposed MapLibre instance from pending sprite load listeners so
+ * unmounted maps and their WebGL contexts can be garbage-collected immediately.
+ */
+export function cleanupMapSpriteListeners(map: MapLibreMap): void {
+  metroImgListeners.delete(map);
+  for (const [key, set] of listenersByOperatorKey) {
+    set.delete(map);
+    if (set.size === 0) listenersByOperatorKey.delete(key);
+  }
+}
 
 function drawOperatorMedallionCanvas(
   key: OperatorLogoKey,
@@ -2169,9 +2183,11 @@ export function ensureOperatorSprite(map: MapLibreMap, key: OperatorLogoKey): st
           // Ignore unmounted/reloading map instances
         }
       }
+      listenersByOperatorKey.delete(key);
     };
     img.onerror = () => {
       loadingOperatorImages.delete(key);
+      listenersByOperatorKey.delete(key);
     };
     img.src = info.iconUrl;
   }

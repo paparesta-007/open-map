@@ -369,7 +369,7 @@ function StopLayerImpl({ map, bbox, altitude, selectedStopId, visible = true }: 
       index: number;
       isSelected: boolean;
       score: number;
-      cellKey: string;
+      cellKey: number;
       rank: number;
     };
 
@@ -386,12 +386,12 @@ function StopLayerImpl({ map, bbox, altitude, selectedStopId, visible = true }: 
         index: idx,
         isSelected,
         score: getStopHierarchyScore(s, isSelected),
-        cellKey: `${cx},${cy}`,
+        cellKey: ((cx + 32768) << 16) | ((cy + 32768) & 0xffff),
         rank: 0,
       };
     });
 
-    const cells = new Map<string, IndexedStop[]>();
+    const cells = new Map<number, IndexedStop[]>();
     if (crowdWeight > 0) {
       for (const item of indexed) {
         let arr = cells.get(item.cellKey);

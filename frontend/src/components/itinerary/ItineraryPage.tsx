@@ -10,6 +10,7 @@ import {
   Check,
   ChevronDown,
   ChevronRight,
+  ChevronUp,
   CircleDot,
   Clock3,
   Copy,
@@ -195,6 +196,10 @@ export default function ItineraryPage({ onNavigate }: ItineraryPageProps) {
 
   const [plan, setPlan] = useState<TripPlanResponse | null>(null);
   const [loading, setLoading] = useState(false);
+  const [loadingMore, setLoadingMore] = useState<'earlier' | 'later' | null>(null);
+  const [windowStartMs, setWindowStartMs] = useState<number | null>(null);
+  const [windowEndMs, setWindowEndMs] = useState<number | null>(null);
+  const [planResetKey, setPlanResetKey] = useState(0);
   const [error, setError] = useState<string | null>(null);
   const [choice, setChoice] = useState(initial.via);
 
@@ -354,6 +359,11 @@ export default function ItineraryPage({ onNavigate }: ItineraryPageProps) {
         }
         const data = (await res.json()) as TripPlanResponse;
         setPlan(data);
+        if (Number.isFinite(targetMs)) {
+          setWindowStartMs(targetMs);
+          setWindowEndMs(targetMs);
+        }
+        setPlanResetKey((k) => k + 1);
         const nextIdx =
           typeof keepChoiceIdx === 'number' && keepChoiceIdx < data.options.length
             ? keepChoiceIdx
@@ -404,7 +414,7 @@ export default function ItineraryPage({ onNavigate }: ItineraryPageProps) {
     });
   }, [selected, currentLeg, nextLeg, waiting, done, elapsed]);
 
-  // Animate proportional segment bars with GSAP when options load
+  // Animate proportional segment bars with GSAP only on fresh searches (not incremental load-more)
   useLayoutEffect(() => {
     if (!areaRef.current || options.length === 0) return;
     const media = gsap.matchMedia();
@@ -418,7 +428,8 @@ export default function ItineraryPage({ onNavigate }: ItineraryPageProps) {
       });
     });
     return () => media.revert();
-  }, [options]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [planResetKey]);
 
   // Poll live positions for transit legs:
   // - Uses /api/vehicles/:id when vehicleId is present
@@ -695,6 +706,99 @@ export default function ItineraryPage({ onNavigate }: ItineraryPageProps) {
     setFromText(qr.from.name || '');
     setToText(qr.to.name || '');
     void runPlan(qr.from, qr.to, dateStr, timeStr, 'all');
+  };
+
+  const getBaseDepartureMs = (): number => {
+    const [yy, mm, dd] = dateStr.split('-').map(Number);
+    const [hh, min] = timeStr.split(':').map(Number);
+    return new Date(yy, mm - 1, dd, hh, min, 0, 0).getTime();
+  };
+
+  const optionDedupSig = (opt: TripPlanResponse['options'][number]): string => {
+    if (opt.modeSummary === 'car' || opt.modeSummary === 'bike' || opt.modeSummary === 'walk') {
+      return `direct|${opt.modeSummary}`;
+    }
+    const depBucket = Math.round((opt.departureMs ?? 0) / 120_000);
+    const arrBucket = Math.round((opt.arrivalMs ?? 0) / 120_000);
+    const legSig = (opt.legs || [])
+      .filter((l) => l.mode === 'transit')
+      .map((l) => `${(l.line || l.operator || l.mode).trim().toUpperCase()}`)
+      .join('>');
+    return `${depBucket}|${arrBucket}|${legSig}`;
+  };
+
+  const loadAdjacentWindow = async (direction: 'earlier' | 'later') => {
+    if (!fromPoint || !toPoint || loading || loadingMore) return;
+    const baseMs = getBaseDepartureMs();
+    const targetMs =
+      direction === 'earlier'
+        ? (windowStartMs ?? baseMs) - 60 * 60_000
+        : (windowEndMs ?? baseMs) + 60 * 60_000;
+
+    setLoadingMore(direction);
+    setError(null);
+
+    const sp = new URLSearchParams({
+      fromLat: String(fromPoint.lat),
+      fromLon: String(fromPoint.lon),
+      toLat: String(toPoint.lat),
+      toLon: String(toPoint.lon),
+      mode: modeFilter,
+      departureMs: String(targetMs),
+    });
+    if (fromPoint.name) sp.set('fromName', fromPoint.name);
+    if (toPoint.name) sp.set('toName', toPoint.name);
+
+    try {
+      const res = await fetch(`${API_HTTP_BASE}/api/plan?${sp.toString()}`);
+      if (!res.ok) throw new Error(`Errore caricamento corse (${res.status})`);
+      const data = (await res.json()) as TripPlanResponse;
+
+      if (direction === 'earlier') {
+        setWindowStartMs(targetMs);
+      } else {
+        setWindowEndMs(targetMs);
+      }
+
+      setPlan((prev) => {
+        if (!prev) return data;
+        const existingSigs = new Set(prev.options.map(optionDedupSig));
+        const existingIds = new Set(prev.options.map((o) => o.id));
+        const fresh = data.options
+          .filter((o) => {
+            const sig = optionDedupSig(o);
+            if (existingSigs.has(sig)) return false;
+            existingSigs.add(sig);
+            return true;
+          })
+          .map((o, idx) => {
+            const id = existingIds.has(o.id) ? `${o.id}-${direction}-${targetMs}-${idx}` : o.id;
+            existingIds.add(id);
+            return { ...o, id };
+          });
+
+        if (fresh.length === 0) return prev;
+        if (direction === 'earlier') {
+          setChoice((c) => c + fresh.length);
+          return { ...prev, options: [...fresh, ...prev.options] };
+        }
+        return { ...prev, options: [...prev.options, ...fresh] };
+      });
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Impossibile caricare altre corse.');
+    } finally {
+      setLoadingMore(null);
+    }
+  };
+
+  const formatAdjacentClock = (direction: 'earlier' | 'later'): string => {
+    const baseMs = getBaseDepartureMs();
+    const targetMs =
+      direction === 'earlier'
+        ? (windowStartMs ?? baseMs) - 60 * 60_000
+        : (windowEndMs ?? baseMs) + 60 * 60_000;
+    if (!Number.isFinite(targetMs)) return '';
+    return toLocalTimeStr(new Date(targetMs));
   };
 
   const availableModes = plan?.availableModes;
@@ -1174,7 +1278,27 @@ export default function ItineraryPage({ onNavigate }: ItineraryPageProps) {
         {!loading && plan && options.length === 0 && (
           <section className="itin-empty">
             <h2>Nessuna opzione trovata per questo filtro</h2>
-            <p>Prova a selezionare “Tutti” oppure cambia l’orario di partenza.</p>
+            <p>Prova a selezionare “Tutti” oppure sposta l’orario di partenza.</p>
+            <div className="time-shift-inline">
+              <button
+                type="button"
+                className="time-shift-btn"
+                onClick={() => void loadAdjacentWindow('earlier')}
+                disabled={Boolean(loadingMore)}
+              >
+                {loadingMore === 'earlier' ? <RefreshCw size={14} className="animate-spin" /> : <ChevronUp size={15} />}
+                <span>Mostra prima ({formatAdjacentClock('earlier')})</span>
+              </button>
+              <button
+                type="button"
+                className="time-shift-btn"
+                onClick={() => void loadAdjacentWindow('later')}
+                disabled={Boolean(loadingMore)}
+              >
+                {loadingMore === 'later' ? <RefreshCw size={14} className="animate-spin" /> : <ChevronDown size={15} />}
+                <span>Mostra dopo ({formatAdjacentClock('later')})</span>
+              </button>
+            </div>
           </section>
         )}
 
@@ -1186,6 +1310,20 @@ export default function ItineraryPage({ onNavigate }: ItineraryPageProps) {
                 {options.length} {options.length === 1 ? 'percorso' : 'percorsi'}
               </h2>
               <small>Orari, ritardi live e costi indicativi</small>
+
+              <button
+                type="button"
+                className="time-shift-btn is-top"
+                onClick={() => void loadAdjacentWindow('earlier')}
+                disabled={loading || Boolean(loadingMore)}
+              >
+                {loadingMore === 'earlier' ? <RefreshCw size={14} className="animate-spin" /> : <ChevronUp size={15} />}
+                <span>
+                  {loadingMore === 'earlier'
+                    ? 'Carico corse precedenti…'
+                    : `Mostra prima (${formatAdjacentClock('earlier')})`}
+                </span>
+              </button>
 
               <div className="trip-options" ref={choicesRef}>
                 {options.map((opt, i) => (
@@ -1212,20 +1350,51 @@ export default function ItineraryPage({ onNavigate }: ItineraryPageProps) {
                       {opt.legs.map((leg, j) => {
                         const Icon = getModeIcon(leg.visualMode);
                         const isWalk = leg.visualMode === 'walk';
+                        const brandCol = leg.brandColor || MODE_META[leg.visualMode].color;
+                        const textCol = leg.brandTextColor || '#ffffff';
+                        const title = isWalk
+                          ? `A piedi · ${leg.minutes} min`
+                          : `${leg.operatorLabel || leg.operator} · ${leg.code} · ${leg.minutes} min`;
+                        if (isWalk) {
+                          return (
+                            <div
+                              className="segment is-walk"
+                              key={j}
+                              style={{ flexGrow: 0, flexShrink: 0 }}
+                              title={title}
+                            >
+                              <Icon size={13} />
+                            </div>
+                          );
+                        }
                         return (
                           <div
-                            className={`segment ${isWalk ? 'is-walk' : 'is-transit'}`}
+                            className="segment-item"
                             key={j}
                             style={{
-                              background: leg.brandColor || MODE_META[leg.visualMode].color,
-                              color: leg.brandTextColor || '#ffffff',
-                              flexGrow: isWalk ? 0 : Math.max(1, leg.minutes),
-                              flexShrink: isWalk ? 0 : 1,
+                              flexGrow: Math.max(1, leg.minutes),
+                              flexShrink: 1,
                             }}
-                            title={isWalk ? `A piedi · ${leg.minutes} min` : `${leg.code} · ${leg.minutes} min`}
+                            title={title}
                           >
-                            <Icon size={isWalk ? 13 : 14} />
-                            {!isWalk && <span>{leg.code || MODE_META[leg.visualMode].name}</span>}
+                            {leg.operatorLogoUrl && (
+                              <img
+                                src={leg.operatorLogoUrl}
+                                alt={leg.operatorLabel || leg.operator || ''}
+                                className="segment-op-logo"
+                                loading="lazy"
+                              />
+                            )}
+                            <div
+                              className="segment is-transit"
+                              style={{
+                                background: brandCol,
+                                color: textCol,
+                              }}
+                            >
+                              {!leg.operatorLogoUrl && <Icon size={14} />}
+                              <span>{leg.code || MODE_META[leg.visualMode].name}</span>
+                            </div>
                           </div>
                         );
                       })}
@@ -1249,6 +1418,20 @@ export default function ItineraryPage({ onNavigate }: ItineraryPageProps) {
                   </button>
                 ))}
               </div>
+
+              <button
+                type="button"
+                className="time-shift-btn is-bottom"
+                onClick={() => void loadAdjacentWindow('later')}
+                disabled={loading || Boolean(loadingMore)}
+              >
+                {loadingMore === 'later' ? <RefreshCw size={14} className="animate-spin" /> : <ChevronDown size={15} />}
+                <span>
+                  {loadingMore === 'later'
+                    ? 'Carico corse successive…'
+                    : `Mostra dopo (${formatAdjacentClock('later')})`}
+                </span>
+              </button>
             </aside>
 
             {/* Right column: Detail, Map, Scrub, Tips & Timeline */}
@@ -1548,27 +1731,47 @@ export default function ItineraryPage({ onNavigate }: ItineraryPageProps) {
 
                         <p>{leg.tip}</p>
 
-                        {leg.via.length > 0 && (
-                          <details className="leg-via-details">
-                            <summary>
-                              {leg.via.length}{' '}
-                              {leg.via.length === 1 ? 'fermata intermedia' : 'fermate intermedie'}
-                              <ChevronDown size={14} />
-                            </summary>
-                            <ul>
-                              {leg.via.map((v, vIdx) => (
-                                <li key={`${v.name}-${vIdx}`} className="flex items-center gap-2.5">
-                                  {v.timeMs && (
-                                    <span className="font-mono text-[12px] font-semibold tabular-nums text-[#1959ee] shrink-0">
-                                      {formatClockFromMs(v.timeMs)}
-                                    </span>
-                                  )}
-                                  <span>{v.name}</span>
-                                </li>
-                              ))}
-                            </ul>
-                          </details>
-                        )}
+                        {leg.via.length > 0 && (() => {
+                          const stopsList = leg.fullStops.length > 0 ? leg.fullStops : leg.via.map((v, idx) => ({
+                            ...v,
+                            role: (idx === 0 ? 'board' : idx === leg.via.length - 1 ? 'alight' : 'ride') as
+                              | 'before'
+                              | 'board'
+                              | 'ride'
+                              | 'alight'
+                              | 'after',
+                          }));
+                          return (
+                            <details className="leg-via-details">
+                              <summary>
+                                {leg.via.length}{' '}
+                                {leg.via.length === 1 ? 'fermata intermedia' : 'fermate intermedie'}
+                                <ChevronDown size={14} />
+                              </summary>
+                              <ul>
+                                {stopsList.map((v, vIdx) => (
+                                  <li
+                                    key={`${v.name}-${vIdx}`}
+                                    className={`stop-row is-${v.role}`}
+                                  >
+                                    {v.timeMs ? (
+                                      <span className="stop-time">
+                                        {formatClockFromMs(v.timeMs)}
+                                      </span>
+                                    ) : null}
+                                    <span className="stop-name">{v.name}</span>
+                                    {v.role === 'board' && (
+                                      <span className="stop-role-badge is-board">Sali</span>
+                                    )}
+                                    {v.role === 'alight' && (
+                                      <span className="stop-role-badge is-alight">Scendi</span>
+                                    )}
+                                  </li>
+                                ))}
+                              </ul>
+                            </details>
+                          );
+                        })()}
 
                         {leg.via.length === 0 && leg.steps.length > 0 && (
                           <details className="leg-via-details">

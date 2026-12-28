@@ -18,7 +18,7 @@ import {
   suppressBaseTransitPoisOnMap,
   syncProjectionForZoom,
 } from '../utils/mapStyles';
-import { ensureStaticMapSprites } from '../utils/vehicleIcons';
+import { cleanupMapSpriteListeners, ensureStaticMapSprites } from '../utils/vehicleIcons';
 
 export interface CameraTarget {
   lat: number;
@@ -223,7 +223,7 @@ function GlobeViewerImpl({
       pitch: appliedMapStyleRef.current === '3d' ? 48 : 0,
       bearing: 0,
       maxPitch: isInitialSatellite ? 0 : maxPitchCap,
-      pixelRatio: Math.min(dpr, 2),
+      pixelRatio: Math.min(dpr, isTouchDevice ? 1.5 : 2),
       canvasContextAttributes: {
         antialias: !isTouchDevice && dpr <= 1.5,
         powerPreference: 'high-performance',
@@ -237,8 +237,13 @@ function GlobeViewerImpl({
       attributionControl: { compact: true },
     });
 
+    let resizeRafId: number | null = null;
     const handleViewportResize = () => {
-      if (!destroyed) map.resize();
+      if (destroyed || resizeRafId !== null) return;
+      resizeRafId = window.requestAnimationFrame(() => {
+        resizeRafId = null;
+        if (!destroyed) map.resize();
+      });
     };
     const resizeObserver =
       typeof ResizeObserver !== 'undefined' ? new ResizeObserver(handleViewportResize) : null;
@@ -612,9 +617,14 @@ function GlobeViewerImpl({
       destroyed = true;
       resizeObserver?.disconnect();
       window.visualViewport?.removeEventListener('resize', handleViewportResize);
+      if (resizeRafId !== null) {
+        window.cancelAnimationFrame(resizeRafId);
+        resizeRafId = null;
+      }
       if (debounceTimer !== null) window.clearTimeout(debounceTimer);
       if (mapMovingTimer !== null) window.clearTimeout(mapMovingTimer);
       document.documentElement.classList.remove('map-moving');
+      cleanupMapSpriteListeners(map);
       setMapInstance(null);
       map.remove();
     };

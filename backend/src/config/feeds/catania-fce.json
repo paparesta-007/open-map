@@ -1,0 +1,22 @@
+{
+  "id": "catania-fce",
+  "enabled": true,
+  "operator": "FCE Metropolitana di Catania",
+  "city": "Catania",
+  "country": "IT",
+  "providerType": "gtfs-schedule",
+  "staticGtfsUrl": "https://www.circumetnea.it/download/general-transit-feed-specification-fce-01-02-2025-28-02-2028/?wpdmdl=17798",
+  "defaultType": "bus",
+  "coverageBbox": { "minLat": 37.44, "maxLat": 37.86, "minLon": 14.80, "maxLon": 15.24 },
+  "classification": {
+    "rules": [
+      { "routes": ["53"], "type": "metro", "fixedCleanRoute": "METRO", "callsignPrefix": "Metro CT" },
+      { "routes": ["52"], "type": "train", "fixedCleanRoute": "FCE", "callsignPrefix": "FCE" }
+    ]
+  },
+  "schedule": {
+    "mode": "full",
+    "maxSurfaceVehicles": 40,
+    "loadPriority": 3
+  }
+}

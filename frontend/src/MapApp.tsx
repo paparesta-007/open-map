@@ -278,9 +278,10 @@ function IsolatedTelemetryCard({
 
 export interface MapAppProps {
   onNavigateHome?: () => void;
+  onNavigate?: (to: string) => void;
 }
 
-export default function MapApp({ onNavigateHome }: MapAppProps = {}) {
+export default function MapApp({ onNavigateHome, onNavigate }: MapAppProps = {}) {
   const initialUrlParamsRef = useRef(
     typeof window !== 'undefined' ? parseMapSearchParams(window.location.search) : null,
   );
@@ -2446,6 +2447,7 @@ export default function MapApp({ onNavigateHome }: MapAppProps = {}) {
         onLocateMe={handleLocateMe}
         locatingUser={locatingUser}
         onNavigateHome={onNavigateHome}
+        onNavigate={onNavigate}
       />
 
       <IsolatedHoverTooltip

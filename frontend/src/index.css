@@ -348,6 +348,11 @@ input:focus-visible {
 }
 
 @media (max-width: 767px) {
+  /* Bottom dock clearance for non-map pages on mobile */
+  .mobile-bottom-pad {
+    padding-bottom: calc(5.25rem + env(safe-area-inset-bottom)) !important;
+  }
+
   /* Pinch/drag replaces desktop +/- controls on mobile and avoids overlapping the bottom dock */
   .maplibregl-ctrl-bottom-left {
     display: none !important;

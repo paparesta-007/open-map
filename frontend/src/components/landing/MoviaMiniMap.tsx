@@ -68,18 +68,25 @@ export function MoviaMiniMap() {
     const container = containerRef.current;
     if (!container) return;
 
+    const isTouchDevice =
+      typeof window !== 'undefined' && Boolean(window.matchMedia?.('(pointer: coarse)').matches);
+    const dpr = typeof window !== 'undefined' ? window.devicePixelRatio || 1 : 1;
+
     const map = new maplibregl.Map({
       container,
       style: 'https://tiles.openfreemap.org/styles/positron',
       center: [7.6869, 45.0703],
       zoom: 12.6,
       interactive: false,
+      pixelRatio: Math.min(dpr, isTouchDevice ? 1.5 : 2),
       attributionControl: false,
       fadeDuration: 0,
       renderWorldCopies: false,
     });
 
     let alive = true;
+    let inViewport = true;
+    let activeAbort: AbortController | null = null;
     const SRC_ID = 'movia-mini-vehicles';
     const LAYER_ID = 'movia-mini-vehicles-layer';
 
@@ -111,6 +118,10 @@ export function MoviaMiniMap() {
     });
 
     const loadVehicles = async () => {
+      if (!alive || !inViewport || (typeof document !== 'undefined' && document.hidden)) return;
+      activeAbort?.abort();
+      const ac = new AbortController();
+      activeAbort = ac;
       try {
         const params = new URLSearchParams({
           minLat: String(TORINO_BBOX.minLat),
@@ -119,7 +130,9 @@ export function MoviaMiniMap() {
           maxLon: String(TORINO_BBOX.maxLon),
           limit: '180',
         });
-        const res = await fetch(`${API_HTTP_BASE}/api/vehicles/bbox?${params.toString()}`);
+        const res = await fetch(`${API_HTTP_BASE}/api/vehicles/bbox?${params.toString()}`, {
+          signal: ac.signal,
+        });
         if (!res.ok || !alive) return;
         const json = (await res.json()) as { vehicles?: VehicleRecord[] };
         const list = (json.vehicles ?? []).filter((v) => v.type !== 'aircraft');
@@ -128,7 +141,7 @@ export function MoviaMiniMap() {
         const src = map.getSource(SRC_ID) as GeoJSONSource | undefined;
         if (src) src.setData(toGeoJson(list));
       } catch {
-        // Silent fallback when backend is offline
+        // Silent fallback when backend is offline or aborted
       }
     };
 
@@ -159,11 +172,28 @@ export function MoviaMiniMap() {
       void loadVehicles();
     });
 
+    const observer =
+      typeof IntersectionObserver !== 'undefined'
+        ? new IntersectionObserver(
+            (entries) => {
+              inViewport = entries.some((e) => e.isIntersecting);
+              if (inViewport) void loadVehicles();
+            },
+            { threshold: 0.05 },
+          )
+        : null;
+    observer?.observe(container);
+
     const interval = window.setInterval(() => {
       void loadVehicles();
     }, 8_000);
 
+    let lastHoverMs = 0;
     const onMouseMove = (e: MouseEvent) => {
+      if (isTouchDevice) return;
+      const now = performance.now();
+      if (now - lastHoverMs < 80) return;
+      lastHoverMs = now;
       const rect = container.getBoundingClientRect();
       const px = e.clientX - rect.left;
       const py = e.clientY - rect.top;
@@ -189,14 +219,20 @@ export function MoviaMiniMap() {
     };
 
     const onMouseLeave = () => setHover(null);
-    container.addEventListener('mousemove', onMouseMove);
-    container.addEventListener('mouseleave', onMouseLeave);
+    if (!isTouchDevice) {
+      container.addEventListener('mousemove', onMouseMove);
+      container.addEventListener('mouseleave', onMouseLeave);
+    }
 
     return () => {
       alive = false;
+      activeAbort?.abort();
+      observer?.disconnect();
       window.clearInterval(interval);
-      container.removeEventListener('mousemove', onMouseMove);
-      container.removeEventListener('mouseleave', onMouseLeave);
+      if (!isTouchDevice) {
+        container.removeEventListener('mousemove', onMouseMove);
+        container.removeEventListener('mouseleave', onMouseLeave);
+      }
       map.remove();
     };
   }, []);

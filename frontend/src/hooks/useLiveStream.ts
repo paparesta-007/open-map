@@ -72,6 +72,9 @@ export function useLiveStream(initialSub: SubscriptionState) {
   const reconnectAttemptRef = useRef(0);
   const reconnectTimerRef = useRef<number | null>(null);
   const disposedRef = useRef(false);
+  const hiddenFlushPendingRef = useRef(false);
+  const latestHiddenStatsRef = useRef<StoreStats | null>(null);
+  const latestHiddenTsRef = useRef<number | null>(null);
 
   const sendSubscription = useCallback((sub: SubscriptionState) => {
     subRef.current = sub;
@@ -151,9 +154,15 @@ export function useLiveStream(initialSub: SubscriptionState) {
             const nextMap = new Map<string, VehicleRecord>();
             for (const v of sliced) nextMap.set(v.id, v);
             vehiclesMapRef.current = nextMap;
-            setVehicles(sliced);
-            setStats(payload.stats);
-            setLastUpdateAt(payload.timestamp);
+            if (typeof document !== 'undefined' && document.hidden) {
+              hiddenFlushPendingRef.current = true;
+              latestHiddenStatsRef.current = payload.stats;
+              latestHiddenTsRef.current = payload.timestamp;
+            } else {
+              setVehicles(sliced);
+              setStats(payload.stats);
+              setLastUpdateAt(payload.timestamp);
+            }
           } else if (payload.type === 'delta') {
             const map = vehiclesMapRef.current;
             for (let i = 0; i < payload.removed.length; i++) {
@@ -165,13 +174,22 @@ export function useLiveStream(initialSub: SubscriptionState) {
               map.delete(v.id);
               map.set(v.id, v);
             }
-            const nextList = Array.from(map.values()).slice(-MAX_CLIENT_VEHICLES);
-            if (map.size > MAX_CLIENT_VEHICLES) {
-              vehiclesMapRef.current = new Map(nextList.map((v) => [v.id, v]));
+            if (typeof document !== 'undefined' && document.hidden) {
+              hiddenFlushPendingRef.current = true;
+              latestHiddenStatsRef.current = payload.stats;
+              latestHiddenTsRef.current = payload.timestamp;
+              if (map.size > MAX_CLIENT_VEHICLES) {
+                vehiclesMapRef.current = new Map(Array.from(map.entries()).slice(-MAX_CLIENT_VEHICLES));
+              }
+            } else {
+              const nextList = Array.from(map.values()).slice(-MAX_CLIENT_VEHICLES);
+              if (map.size > MAX_CLIENT_VEHICLES) {
+                vehiclesMapRef.current = new Map(nextList.map((v) => [v.id, v]));
+              }
+              setVehicles(nextList);
+              setStats(payload.stats);
+              setLastUpdateAt(payload.timestamp);
             }
-            setVehicles(nextList);
-            setStats(payload.stats);
-            setLastUpdateAt(payload.timestamp);
           }
         } catch {
           // Ignore malformed payloads
@@ -193,10 +211,31 @@ export function useLiveStream(initialSub: SubscriptionState) {
       };
     };
 
+    const handleVisibilityChange = () => {
+      if (typeof document === 'undefined' || document.hidden) return;
+      if (!hiddenFlushPendingRef.current || disposedRef.current) return;
+      hiddenFlushPendingRef.current = false;
+      setVehicles(Array.from(vehiclesMapRef.current.values()).slice(-MAX_CLIENT_VEHICLES));
+      if (latestHiddenStatsRef.current) {
+        setStats(latestHiddenStatsRef.current);
+        latestHiddenStatsRef.current = null;
+      }
+      if (latestHiddenTsRef.current !== null) {
+        setLastUpdateAt(latestHiddenTsRef.current);
+        latestHiddenTsRef.current = null;
+      }
+    };
+    if (typeof document !== 'undefined') {
+      document.addEventListener('visibilitychange', handleVisibilityChange);
+    }
+
     connect();
 
     return () => {
       disposedRef.current = true;
+      if (typeof document !== 'undefined') {
+        document.removeEventListener('visibilitychange', handleVisibilityChange);
+      }
       if (reconnectTimerRef.current !== null) {
         window.clearTimeout(reconnectTimerRef.current);
         reconnectTimerRef.current = null;

@@ -20,6 +20,16 @@ export function useVehicleRoute(selectedId: string | null) {
     let fastRetryTimer: number | null = null;
     let fastRetries = 0;
 
+    const scheduleFastRetry = () => {
+      if (disposed || fastRetries >= 4) return;
+      fastRetries += 1;
+      const delayMs = fastRetries === 1 ? 1_200 : fastRetries === 2 ? 2_500 : 4_000;
+      if (fastRetryTimer !== null) window.clearTimeout(fastRetryTimer);
+      fastRetryTimer = window.setTimeout(() => {
+        if (!disposed) void fetchRoute(false);
+      }, delayMs);
+    };
+
     const fetchRoute = async (isInitial: boolean) => {
       activeController?.abort();
       const ctrl = new AbortController();
@@ -33,27 +43,31 @@ export function useVehicleRoute(selectedId: string | null) {
           { signal: ctrl.signal },
         );
         if (!res.ok) {
-          if (!disposed && isInitial) setRoute(null);
+          if (!disposed) {
+            if (isInitial) setRoute(null);
+            scheduleFastRetry();
+          }
           return;
         }
         const data = (await res.json()) as VehicleRouteDetails;
         if (!disposed) {
-          setRoute(data);
-          // If backend was still warming GTFS stop_times on first click, retry quickly instead of waiting 18s
-          const missingStops =
+          const isEmptySurface =
             data.allStops.length === 0 &&
             !data.flightInfo &&
             !data.shipInfo;
-          if (missingStops && fastRetries < 3) {
-            fastRetries += 1;
-            if (fastRetryTimer !== null) window.clearTimeout(fastRetryTimer);
-            fastRetryTimer = window.setTimeout(() => {
-              if (!disposed) void fetchRoute(false);
-            }, 2_500);
+          setRoute((prev) => {
+            // Never overwrite an already-loaded complete route with a transient empty payload
+            if (isEmptySurface && prev && prev.allStops.length > 0) return prev;
+            return data;
+          });
+          if (isEmptySurface || (!data.flightInfo && !data.shipInfo && data.shape.length < 2)) {
+            scheduleFastRetry();
           }
         }
-      } catch {
-        // Aborted or transient network failure
+      } catch (err) {
+        if (!disposed && !(err instanceof DOMException && err.name === 'AbortError')) {
+          scheduleFastRetry();
+        }
       } finally {
         if (!disposed && isInitial) {
           setLoading(false);

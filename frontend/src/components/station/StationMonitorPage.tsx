@@ -727,11 +727,9 @@ function MiniDemoBoard({
             const isGreyRow = idx % 2 === 1;
             const isLongPlatform = Boolean(t.binario && t.binario.length > 3);
 
-            const rowBg = isCancelled
-              ? 'bg-[#fee2e2] text-[#7f1d1d]'
-              : isGreyRow
-                ? 'bg-[#4a4d52] text-[#fce87b]'
-                : 'bg-[#fce87b] text-[#141414]';
+            const rowBg = isGreyRow
+              ? 'bg-[#4a4d52] text-[#fce87b]'
+              : 'bg-[#fce87b] text-[#141414]';
 
             return (
               <li
@@ -1971,7 +1969,7 @@ export function StationMonitorPage({ onNavigate }: StationMonitorPageProps) {
                   const tickerText = tickerParts.join(' · ');
                   const tickerDurationSec = Math.max(12, Math.round(tickerText.length * 0.24));
 
-                  const rowBg = isCancelled
+                  const rowBg = isCancelled && isLightMode
                     ? 'bg-[#fee2e2] text-[#7f1d1d]'
                     : isLightMode
                       ? isGreyRow
@@ -1981,7 +1979,7 @@ export function StationMonitorPage({ onNavigate }: StationMonitorPageProps) {
                         ? 'bg-[#4a4d52] text-[#fce87b] hover:bg-[#565a60]'
                         : 'bg-[#fce87b] text-[#141414] hover:bg-[#fae05c]';
 
-                  const mutedText = isCancelled
+                  const mutedText = isCancelled && isLightMode
                     ? 'text-[#7f1d1d]/85'
                     : isLightMode
                       ? 'text-[#475569]'
@@ -2362,17 +2360,23 @@ export function StationMonitorPage({ onNavigate }: StationMonitorPageProps) {
                                                       : 'Partenza stimata';
 
                                                   return (
-                                                    <div className="my-1 ml-1 border-l-2 border-dashed border-[#cbd5e1] pl-3 py-0.5 text-[12px]">
+                                                    <div className="my-0.5 ml-0.5 flex flex-col gap-0.5 border-l-2 border-dashed border-[#cbd5e1] pl-3 py-0.5 text-[12px]">
                                                       <div className="flex items-center justify-between gap-4 text-[#64748b]">
-                                                        <span>{schedLabel}</span>
-                                                        <span className="font-mono font-semibold tabular-nums">
+                                                        <span className="font-normal">{schedLabel}</span>
+                                                        <span
+                                                          className={`font-mono tabular-nums ${
+                                                            diff ? 'text-[#94a3b8] line-through' : 'font-medium text-[#475569]'
+                                                          }`}
+                                                        >
                                                           {sched ?? real}
                                                         </span>
                                                       </div>
                                                       {real && (diff || s.isPassed) && (
-                                                        <div className={`mt-0.5 flex items-center justify-between gap-4 font-bold ${diff ? realColor : 'text-[#0f766e]'}`}>
-                                                          <span>{liveLabel}</span>
-                                                          <span className="font-mono tabular-nums">{real}</span>
+                                                        <div className="flex items-center justify-between gap-4 text-[#334155]">
+                                                          <span className="font-medium text-[#475569]">{liveLabel}</span>
+                                                          <span className="font-mono font-semibold tabular-nums text-[#0f172a]">
+                                                            {real}
+                                                          </span>
                                                         </div>
                                                       )}
                                                     </div>
@@ -2416,8 +2420,8 @@ export function StationMonitorPage({ onNavigate }: StationMonitorPageProps) {
                                                       />
                                                     </div>
 
-                                                    {/* Contenuto fermata: Arrivo sopra, Stazione+Binario al centro, Partenza sotto */}
-                                                    <div className="min-w-0 flex-1 py-1.5">
+                                                    {/* Contenuto fermata: gerarchia netta Stazione > Orari */}
+                                                    <div className="min-w-0 flex-1 py-1">
                                                       {!isFirst && renderDetailBlock('arr', arrSchedStr, arrRealStr, arrDiff)}
 
                                                       <div
@@ -2425,13 +2429,13 @@ export function StationMonitorPage({ onNavigate }: StationMonitorPageProps) {
                                                           s.isNext ? 'bg-[#eff5ff]' : ''
                                                         }`}
                                                       >
-                                                        <span className="truncate text-[14px] font-bold text-[#0f172a]">
+                                                        <span className="truncate text-[15px] font-bold tracking-[-0.01em] text-[#0f172a]">
                                                           {formatStationName(s.name)}
                                                         </span>
-                                                        <div className="flex shrink-0 items-center gap-2">
+                                                        <div className="flex shrink-0 items-center gap-2.5">
                                                           {effectiveDelayMin !== null && effectiveDelayMin !== 0 && (arrDiff || depDiff) && (
                                                             <span
-                                                              className={`text-[12px] font-extrabold tabular-nums ${
+                                                              className={`text-[12.5px] font-extrabold tabular-nums ${
                                                                 effectiveDelayMin > 0
                                                                   ? 'text-[#dc2626]'
                                                                   : 'text-[#1959ee]'
@@ -2442,7 +2446,7 @@ export function StationMonitorPage({ onNavigate }: StationMonitorPageProps) {
                                                           )}
                                                           {s.platformLabel && (
                                                             <span
-                                                              className={`rounded-[7px] border px-2 py-0.5 text-[11px] font-extrabold uppercase tracking-[0.03em] ${
+                                                              className={`rounded-[7px] border px-2 py-0.5 text-[11px] font-bold uppercase tracking-[0.03em] ${
                                                                 s.isPassed
                                                                   ? 'border-[#e2e8f0] bg-[#f1f5f9] text-[#475569]'
                                                                   : 'border-[#cbd5e1] bg-white text-[#1e293b]'

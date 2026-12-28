@@ -1,0 +1,16 @@
+{
+  "id": "napoli-eav",
+  "enabled": false,
+  "operator": "EAV Campania",
+  "city": "Napoli / Campania",
+  "country": "IT",
+  "providerType": "gtfs-schedule",
+  "staticGtfsUrl": "https://www.wimob.it/cfile/download.php?file=google-transit.zip",
+  "defaultType": "train",
+  "coverageBbox": { "minLat": 40.55, "maxLat": 41.25, "minLon": 13.85, "maxLon": 14.85 },
+  "schedule": {
+    "mode": "full",
+    "maxSurfaceVehicles": 120,
+    "loadPriority": 3
+  }
+}

@@ -667,23 +667,37 @@ export function TripPlannerPanel({
     onChangeTo(prevFrom);
   };
 
-  // Backend provides sorted & filtered options; keep lightweight client fallback only for load-more chunks
+  // Backend provides sorted & filtered options; enforce chronological departure order
+  // for 'recommended' and 'departure' (and keep client fallback consistent for load-more chunks).
   const filteredAndSortedOptions = useMemo(() => {
     const raw = planData?.options ?? [];
-    if (planData?.appliedMode === modeFilter && planData?.appliedSort === sortBy) {
-      return raw;
+    const filtered =
+      planData?.appliedMode === modeFilter && planData?.appliedSort === sortBy
+        ? raw
+        : raw.filter((opt) => {
+            if (modeFilter === 'all') return true;
+            if (modeFilter === 'transit') {
+              return opt.modeSummary === 'transit' || opt.modeSummary === 'train' || opt.modeSummary === 'multimodal';
+            }
+            if (modeFilter === 'train') return opt.modeSummary === 'train';
+            if (modeFilter === 'car') return opt.modeSummary === 'car' || opt.modeSummary === 'car_park';
+            if (modeFilter === 'bike') return opt.modeSummary === 'bike' || opt.modeSummary === 'micromobility';
+            if (modeFilter === 'walk') return opt.modeSummary === 'walk';
+            return true;
+          });
+
+    if (sortBy === 'recommended' || sortBy === 'departure') {
+      return [...filtered].sort((a, b) => {
+        const aInstant = a.modeBucket === 'instant' ? 1 : 0;
+        const bInstant = b.modeBucket === 'instant' ? 1 : 0;
+        if (aInstant !== bInstant) return aInstant - bInstant;
+        return (
+          (a.departureMs ?? Number.MAX_SAFE_INTEGER) - (b.departureMs ?? Number.MAX_SAFE_INTEGER) ||
+          (a.arrivalMs ?? Number.MAX_SAFE_INTEGER) - (b.arrivalMs ?? Number.MAX_SAFE_INTEGER)
+        );
+      });
     }
-    return raw.filter((opt) => {
-      if (modeFilter === 'all') return true;
-      if (modeFilter === 'transit') {
-        return opt.modeSummary === 'transit' || opt.modeSummary === 'train' || opt.modeSummary === 'multimodal';
-      }
-      if (modeFilter === 'train') return opt.modeSummary === 'train';
-      if (modeFilter === 'car') return opt.modeSummary === 'car' || opt.modeSummary === 'car_park';
-      if (modeFilter === 'bike') return opt.modeSummary === 'bike' || opt.modeSummary === 'micromobility';
-      if (modeFilter === 'walk') return opt.modeSummary === 'walk';
-      return true;
-    });
+    return filtered;
   }, [planData?.options, planData?.appliedMode, planData?.appliedSort, modeFilter, sortBy]);
 
   const scheduledOptions = useMemo(
