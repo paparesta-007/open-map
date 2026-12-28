@@ -153,13 +153,18 @@ export class TransitWorker {
 
       const dueFeeds = this.feeds.filter((feed) => {
         const fails = this.consecutiveFailures.get(feed.id) ?? 0;
+        if (fails >= 6) {
+          // Repeatedly failing/503 feed -> ~5 min circuit-breaker backoff
+          return this.pollCycle % 20 === 0;
+        }
         if (fails >= 3) {
-          return this.pollCycle % 4 === 0;
+          // Degraded feed -> ~2 min backoff
+          return this.pollCycle % 8 === 0;
         }
         if (activeViewports !== null && this.pollCycle > 1) {
           if (activeViewports.length === 0) {
-            // Nobody connected to VM -> idle backoff (~60s)
-            return this.pollCycle % 4 === 0;
+            // Nobody connected to VM -> idle backoff (~120s)
+            return this.pollCycle % 8 === 0;
           }
           if (!this.feedIntersectsAnyViewport(feed, activeViewports)) {
             // Feed outside every active client viewport -> slow background refresh (~90s)

@@ -406,6 +406,13 @@ export class ParkingService {
   private refreshTimer?: NodeJS.Timeout;
   private inFlight?: Promise<void>;
   private stopped = false;
+  private refreshCycle = 0;
+  private sourceFailures = new Map<ParkingSourceId, number>();
+  private shouldPollProvider?: () => boolean;
+
+  setShouldPollProvider(provider: () => boolean): void {
+    this.shouldPollProvider = provider;
+  }
 
   start(): void {
     this.stopped = false;
@@ -474,14 +481,35 @@ export class ParkingService {
 
   private async doRefresh(): Promise<void> {
     if (this.stopped) return;
+    this.refreshCycle++;
 
-    const tasks: Array<[ParkingSourceId, Promise<ParkingRecord[]>]> = [
-      ['torino-5t', this.fetchTorino()],
-      ['firenze-opendata', this.fetchFirenze()],
-      ['bologna-ods', this.fetchBologna()],
-      ['verona-amt3', this.fetchVerona()],
-      ['altoadige-odh', this.fetchAltoAdige()],
+    // Idle backoff when no WS clients are connected and we already have cached parkings (2 min -> 10 min)
+    if (
+      this.parkings.length > 0 &&
+      this.shouldPollProvider &&
+      !this.shouldPollProvider() &&
+      this.refreshCycle % 5 !== 0
+    ) {
+      return;
+    }
+
+    const allTasks: Array<[ParkingSourceId, () => Promise<ParkingRecord[]>]> = [
+      ['torino-5t', () => this.fetchTorino()],
+      ['firenze-opendata', () => this.fetchFirenze()],
+      ['bologna-ods', () => this.fetchBologna()],
+      ['verona-amt3', () => this.fetchVerona()],
+      ['altoadige-odh', () => this.fetchAltoAdige()],
     ];
+
+    const tasks: Array<[ParkingSourceId, Promise<ParkingRecord[]>]> = [];
+    for (const [source, fn] of allTasks) {
+      const fails = this.sourceFailures.get(source) ?? 0;
+      if (fails >= 2 && this.refreshCycle % Math.min(6, fails + 1) !== 0) {
+        continue;
+      }
+      tasks.push([source, fn()]);
+    }
+    if (tasks.length === 0) return;
 
     const settled = await Promise.allSettled(tasks.map(([, p]) => p));
     if (this.stopped) return;
@@ -493,6 +521,11 @@ export class ParkingService {
       prevBySource.set(p.source, list);
     }
 
+    const fetchedBySource = new Map<ParkingSourceId, PromiseSettledResult<ParkingRecord[]>>();
+    for (let i = 0; i < tasks.length; i++) {
+      fetchedBySource.set(tasks[i][0], settled[i]);
+    }
+
     const combined: ParkingRecord[] = [];
     const counts: Record<ParkingSourceId, number> = {
       'torino-5t': 0,
@@ -502,18 +535,25 @@ export class ParkingService {
       'altoadige-odh': 0,
     };
 
-    for (let i = 0; i < tasks.length; i++) {
-      const source = tasks[i][0];
-      const result = settled[i];
-      if (result.status === 'fulfilled' && result.value.length > 0) {
+    for (const [source] of allTasks) {
+      const result = fetchedBySource.get(source);
+      if (result && result.status === 'fulfilled' && result.value.length > 0) {
+        this.sourceFailures.delete(source);
         counts[source] = result.value.length;
         combined.push(...result.value);
       } else {
         const cached = prevBySource.get(source) ?? [];
         counts[source] = cached.length;
         combined.push(...cached);
-        if (result.status === 'rejected') {
-          console.warn(`[ParkingService] Errore feed ${source}:`, result.reason?.message ?? result.reason);
+        if (result && result.status === 'rejected') {
+          const fails = (this.sourceFailures.get(source) ?? 0) + 1;
+          this.sourceFailures.set(source, fails);
+          if (fails <= 2 || fails % 6 === 0) {
+            console.warn(
+              `[ParkingService] Errore feed ${source} (tentativo #${fails}):`,
+              result.reason?.message ?? result.reason,
+            );
+          }
         }
       }
     }

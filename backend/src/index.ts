@@ -76,6 +76,7 @@ async function bootstrap(): Promise<void> {
   if (process.env.LAZY_FUEL_SERVICE !== 'true') {
     fuelPriceService.start();
   }
+  parkingService.setShouldPollProvider(() => gateway.getClientCount() > 0);
   parkingService.start();
   routeService.startBackgroundCacheRefresh();
   void routeService.prewarmFeeds(undefined, 1);

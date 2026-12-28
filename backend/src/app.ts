@@ -164,6 +164,56 @@ export async function createServerApp(options?: {
 
   const store = new InMemorySpatialStore(options?.ttlMs ?? 120_000);
   const gateway = new ClientGateway(fastify.server, store, options?.broadcastIntervalMs ?? 2_000);
+
+  // Reusable bounded LRU + TTL + in-flight request coalescing helper to prevent cold-miss stampedes
+  function createCoalescedTtlCache<T>(ttlMs: number, maxEntries: number) {
+    const cache = new Map<string, { value: T; expiresAt: number }>();
+    const inFlight = new Map<string, Promise<T>>();
+    return async (key: string, loader: () => Promise<T>): Promise<T> => {
+      if (ttlMs > 0) {
+        const hit = cache.get(key);
+        if (hit && hit.expiresAt > Date.now()) {
+          cache.delete(key);
+          cache.set(key, hit);
+          return hit.value;
+        }
+        if (hit) cache.delete(key);
+      }
+      const pending = inFlight.get(key);
+      if (pending) return pending;
+      const promise = loader()
+        .then((value) => {
+          if (ttlMs > 0) {
+            while (cache.size >= maxEntries) {
+              const oldest = cache.keys().next().value;
+              if (oldest === undefined) break;
+              cache.delete(oldest);
+            }
+            cache.set(key, { value, expiresAt: Date.now() + ttlMs });
+          }
+          return value;
+        })
+        .finally(() => {
+          inFlight.delete(key);
+        });
+      inFlight.set(key, promise);
+      return promise;
+    };
+  }
+  const linesAreaCache = createCoalescedTtlCache<Awaited<ReturnType<RouteService['getLinesInBounds']>>>(300_000, 64);
+  const searchCache = createCoalescedTtlCache<{
+    query: string;
+    stops: Awaited<ReturnType<RouteService['searchStops']>>;
+    routes: Awaited<ReturnType<RouteService['searchRoutes']>>;
+    vehicles: ReturnType<GeocodingService['searchLiveVehicles']>;
+    airports: ReturnType<AirportService['searchAirports']>;
+    parkings: ReturnType<ParkingService['searchParkings']>;
+    fuelStations: ReturnType<FuelPriceService['searchStations']>;
+    micromobility: ReturnType<GbfsService['searchItems']>;
+    webcams: ReturnType<WebcamService['searchWebcams']>;
+    places: Awaited<ReturnType<GeocodingService['searchPlaces']>>;
+  }>(60_000, 128);
+  const planInFlight = createCoalescedTtlCache<Awaited<ReturnType<TripPlannerService['planTrip']>>>(0, 1);
   const { FlightEnrichmentService: FlightEnrichCls } = await import(
     './services/flightEnrichmentService.js'
   );
@@ -416,9 +466,11 @@ export async function createServerApp(options?: {
     if (![minLat, maxLat, minLon, maxLon].every(Number.isFinite)) {
       return { lines: [] };
     }
-    const lines = await routeService.getLinesInBounds(
-      { minLat, maxLat, minLon, maxLon },
-      Number.isFinite(limit) ? Math.min(180, Math.max(10, limit)) : 90,
+    const safeLimit = Number.isFinite(limit) ? Math.min(180, Math.max(10, limit)) : 90;
+    const snap = (v: number) => (Math.round(v / 0.02) * 0.02).toFixed(2);
+    const cacheKey = `${snap(minLat)},${snap(maxLat)},${snap(minLon)},${snap(maxLon)}:${safeLimit}`;
+    const lines = await linesAreaCache(cacheKey, () =>
+      routeService.getLinesInBounds({ minLat, maxLat, minLon, maxLon }, safeLimit),
     );
     return { lines };
   });
@@ -875,29 +927,34 @@ export async function createServerApp(options?: {
       };
     }
 
-    const [stops, routes, places] = await Promise.all([
-      routeService.searchStops(q, refLat, refLon, 8),
-      routeService.searchRoutes(q, refLat, refLon, 6),
-      Promise.race([
-        geocodingService.searchPlaces(q, refLat, refLon, placeLimit, { allowRemote }),
-        new Promise<Awaited<ReturnType<typeof geocodingService.searchPlaces>>>((resolve) =>
-          setTimeout(() => resolve([]), 900),
-        ),
-      ]),
-    ]);
+    const snapLat = refLat !== undefined ? (Math.round(refLat / 0.05) * 0.05).toFixed(2) : '';
+    const snapLon = refLon !== undefined ? (Math.round(refLon / 0.05) * 0.05).toFixed(2) : '';
+    const searchKey = `${q.toLowerCase()}|${snapLat},${snapLon}|${placeLimit}|${allowRemote ? 1 : 0}`;
+    return searchCache(searchKey, async () => {
+      const [stops, routes, places] = await Promise.all([
+        routeService.searchStops(q, refLat, refLon, 8),
+        routeService.searchRoutes(q, refLat, refLon, 6),
+        Promise.race([
+          geocodingService.searchPlaces(q, refLat, refLon, placeLimit, { allowRemote }),
+          new Promise<Awaited<ReturnType<typeof geocodingService.searchPlaces>>>((resolve) =>
+            setTimeout(() => resolve([]), 900),
+          ),
+        ]),
+      ]);
 
-    return {
-      query: q,
-      stops,
-      routes,
-      vehicles: geocodingService.searchLiveVehicles(store, q, refLat, refLon, 8),
-      airports: airportService.searchAirports(q, 5),
-      parkings: parkingService.searchParkings(q, refLat, refLon, 6),
-      fuelStations: fuelPriceService.searchStations(q, refLat, refLon, 6),
-      micromobility: gbfsService.searchItems(q, refLat, refLon, 5),
-      webcams: webcamService.searchWebcams(q, 4),
-      places,
-    };
+      return {
+        query: q,
+        stops,
+        routes,
+        vehicles: geocodingService.searchLiveVehicles(store, q, refLat, refLon, 8),
+        airports: airportService.searchAirports(q, 5),
+        parkings: parkingService.searchParkings(q, refLat, refLon, 6),
+        fuelStations: fuelPriceService.searchStations(q, refLat, refLon, 6),
+        micromobility: gbfsService.searchItems(q, refLat, refLon, 5),
+        webcams: webcamService.searchWebcams(q, 4),
+        places,
+      };
+    });
   });
 
   fastify.get<{
@@ -935,15 +992,22 @@ export async function createServerApp(options?: {
     }
     const departureMs = req.query.departureMs !== undefined ? Number(req.query.departureMs) : undefined;
     const arriveByMs = req.query.arriveByMs !== undefined ? Number(req.query.arriveByMs) : undefined;
-    return tripPlannerService.planTrip(
-      { lat: fromLat, lon: fromLon, name: req.query.fromName?.trim() || undefined },
-      { lat: toLat, lon: toLon, name: req.query.toName?.trim() || undefined },
-      {
-        departureMs: Number.isFinite(departureMs) ? departureMs : undefined,
-        arriveByMs: Number.isFinite(arriveByMs) ? arriveByMs : undefined,
-        sort: req.query.sort as any,
-        mode: req.query.mode as any,
-      },
+    const safeDep = Number.isFinite(departureMs) ? departureMs : undefined;
+    const safeArr = Number.isFinite(arriveByMs) ? arriveByMs : undefined;
+    const bucket = (ms: number | undefined) => (ms !== undefined ? Math.floor(ms / 300_000) : 'now');
+    const coordKey = (n: number) => (Math.round(n / 0.0005) * 0.0005).toFixed(4);
+    const planKey = `${coordKey(fromLat)},${coordKey(fromLon)}>${coordKey(toLat)},${coordKey(toLon)}|${req.query.mode ?? 'all'}|${req.query.sort ?? 'recommended'}|d:${bucket(safeDep)}|a:${bucket(safeArr)}`;
+    return planInFlight(planKey, () =>
+      tripPlannerService.planTrip(
+        { lat: fromLat, lon: fromLon, name: req.query.fromName?.trim() || undefined },
+        { lat: toLat, lon: toLon, name: req.query.toName?.trim() || undefined },
+        {
+          departureMs: safeDep,
+          arriveByMs: safeArr,
+          sort: req.query.sort as any,
+          mode: req.query.mode as any,
+        },
+      ),
     );
   });
 

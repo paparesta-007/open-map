@@ -18,7 +18,7 @@ module.exports = {
       env: {
         NODE_ENV: 'production',
         BROADCAST_INTERVAL_MS: '3000',
-        GTFS_MAX_STATIC_FEEDS: '2',
+        GTFS_MAX_STATIC_FEEDS: '1',
         GTFS_SQLITE_ENABLED: 'true',
         GTFS_BATCH_HOUR: '2',
         GTFS_EXTERNAL_CRON: 'true',
