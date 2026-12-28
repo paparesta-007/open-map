@@ -23,6 +23,7 @@ import {
   SlidersHorizontal,
   SquareParking,
   Star,
+  TrainFront,
   Trash2,
   Wind,
   X,
@@ -180,6 +181,7 @@ interface FilterHUDProps {
   onLocateMe?: () => void;
   locatingUser?: boolean;
   onNavigateHome?: () => void;
+  onNavigate?: (to: string) => void;
 }
 
 const MAP_STYLE_OPTIONS: Array<{ id: MapStyle; label: string }> = [
@@ -287,6 +289,7 @@ function FilterHUDImpl({
   onLocateMe,
   locatingUser = false,
   onNavigateHome,
+  onNavigate,
 }: FilterHUDProps) {
   const [searchResults, setSearchResults] = useState<UnifiedSearchResponse | null>(null);
   const [searchLoading, setSearchLoading] = useState(false);
@@ -554,28 +557,95 @@ function FilterHUDImpl({
     MAP_STYLE_OPTIONS.findIndex((o) => o.id === mapStyle),
   );
 
-  const mobileDockTabs = useMemo(
-    () =>
-      [
-        ...primaryTabs.map((t) => ({
-          ...t,
-          active: !optionsOpen && t.active,
-          onClick: () => {
-            setOptionsOpen(false);
-            t.onClick();
-          },
-        })),
-        {
-          id: 'map-options',
-          label: 'Mappa',
-          icon: SlidersHorizontal,
-          active: optionsOpen,
-          onClick: () => setOptionsOpen((prev) => !prev),
-          title: 'Opzioni mappa',
-        },
-      ],
-    [primaryTabs, optionsOpen],
-  );
+  const mobileDockTabs = useMemo(() => {
+    const mapOptionActive = optionsOpen;
+    const anyPanelActive = Boolean(plannerOpen || nearbyOpen || timetableOpen);
+    const tabs = [
+      onNavigateHome
+        ? {
+            id: 'home',
+            label: 'Home',
+            icon: Home,
+            active: false,
+            onClick: () => {
+              setOptionsOpen(false);
+              onNavigateHome();
+            },
+            title: 'Torna alla home',
+          }
+        : null,
+      {
+        id: 'map-options',
+        label: 'Mappa',
+        icon: SlidersHorizontal,
+        active: mapOptionActive || !anyPanelActive,
+        onClick: () => setOptionsOpen((prev) => !prev),
+        title: 'Opzioni mappa',
+      },
+      onOpenPlanner
+        ? {
+            id: 'planner',
+            label: 'Percorsi',
+            icon: Route,
+            active: !mapOptionActive && Boolean(plannerOpen),
+            onClick: () => {
+              setOptionsOpen(false);
+              onOpenPlanner();
+            },
+            title: 'Pianifica percorso (Tasto P)',
+          }
+        : null,
+      onNavigate
+        ? {
+            id: 'stations',
+            label: 'Stazioni',
+            icon: TrainFront,
+            active: false,
+            onClick: () => {
+              setOptionsOpen(false);
+              onNavigate('/stazione');
+            },
+            title: 'Tabellone Stazioni RFI',
+          }
+        : onOpenNearby
+          ? {
+              id: 'nearby',
+              label: 'Vicino',
+              icon: Compass,
+              active: !mapOptionActive && Boolean(nearbyOpen),
+              onClick: () => {
+                setOptionsOpen(false);
+                onOpenNearby();
+              },
+              title: 'Vicino a te (Tasto N)',
+            }
+          : null,
+      onOpenTimetable
+        ? {
+            id: 'timetable',
+            label: 'Orari',
+            icon: CalendarClock,
+            active: !mapOptionActive && Boolean(timetableOpen),
+            onClick: () => {
+              setOptionsOpen(false);
+              onOpenTimetable();
+            },
+            title: 'Orari completi linee (Tasto O)',
+          }
+        : null,
+    ].filter((x): x is NonNullable<typeof x> => x !== null);
+    return tabs;
+  }, [
+    onNavigateHome,
+    onNavigate,
+    onOpenPlanner,
+    onOpenNearby,
+    onOpenTimetable,
+    plannerOpen,
+    nearbyOpen,
+    timetableOpen,
+    optionsOpen,
+  ]);
   const activeMobileDockIndex = mobileDockTabs.findIndex((t) => t.active);
 
   useEffect(() => {

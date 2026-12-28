@@ -1,11 +1,16 @@
 import { lazy, Suspense, useCallback, useEffect, useState } from 'react';
 import { MoviaLanding } from './components/landing/MoviaLanding';
-import { StationMonitorPage } from './components/station/StationMonitorPage';
-import MapApp from './MapApp';
+import { MobileBottomBar } from './components/MobileBottomBar';
 import { resolveRouteView } from './utils/urlRouting';
 
+const MapApp = lazy(() => import('./MapApp'));
 const ItineraryPage = lazy(() => import('./components/itinerary/ItineraryPage'));
 const SchedulesPage = lazy(() => import('./components/schedules/SchedulesPage'));
+const StationMonitorPage = lazy(() =>
+  import('./components/station/StationMonitorPage').then((m) => ({
+    default: m.StationMonitorPage,
+  })),
+);
 
 export type { TripSelectionFallback } from './MapApp';
 
@@ -43,7 +48,7 @@ export default function App() {
       document.title = 'Itinerario · Movia';
     } else if (resolved.view === 'schedules') {
       document.title = 'Orari & Fermate · Movia';
-    } else if (resolved.view === 'station') {
+    } else if (resolved.view === 'station' || resolved.view === 'station-v2') {
       document.title = 'Tabellone Stazioni RFI · Movia';
     } else if (!window.location.search.includes('inizio=') && !window.location.search.includes('fromLat=')) {
       document.title = 'Mappa Live · LiveTracking';
@@ -62,28 +67,58 @@ export default function App() {
   }, []);
 
   if (resolved.view === 'landing') {
-    return <MoviaLanding onNavigate={(to) => navigate(to)} />;
+    return (
+      <>
+        <div className="h-dvh w-full overflow-y-auto overflow-x-hidden mobile-bottom-pad md:pb-0">
+          <MoviaLanding onNavigate={(to) => navigate(to)} />
+        </div>
+        <MobileBottomBar activeView={resolved.view} onNavigate={(to) => navigate(to)} />
+      </>
+    );
   }
 
   if (resolved.view === 'itinerary') {
     return (
-      <Suspense fallback={<div className="min-h-dvh w-full bg-white" />}>
-        <ItineraryPage onNavigate={(to, opts) => navigate(to, opts)} />
-      </Suspense>
+      <>
+        <Suspense fallback={<div className="min-h-dvh w-full bg-white" />}>
+          <div className="h-dvh w-full overflow-y-auto overflow-x-hidden mobile-bottom-pad md:pb-0">
+            <ItineraryPage onNavigate={(to, opts) => navigate(to, opts)} />
+          </div>
+        </Suspense>
+        <MobileBottomBar activeView={resolved.view} onNavigate={(to) => navigate(to)} />
+      </>
     );
   }
 
   if (resolved.view === 'schedules') {
     return (
-      <Suspense fallback={<div className="min-h-dvh w-full bg-white" />}>
-        <SchedulesPage onNavigate={(to, opts) => navigate(to, opts)} />
-      </Suspense>
+      <>
+        <Suspense fallback={<div className="min-h-dvh w-full bg-white" />}>
+          <div className="h-dvh w-full overflow-y-auto overflow-x-hidden mobile-bottom-pad md:pb-0">
+            <SchedulesPage onNavigate={(to, opts) => navigate(to, opts)} />
+          </div>
+        </Suspense>
+        <MobileBottomBar activeView={resolved.view} onNavigate={(to) => navigate(to)} />
+      </>
     );
   }
 
   if (resolved.view === 'station' || resolved.view === 'station-v2') {
-    return <StationMonitorPage onNavigate={(to, opts) => navigate(to, opts)} />;
+    return (
+      <>
+        <Suspense fallback={<div className="min-h-dvh w-full bg-white" />}>
+          <div className="h-dvh w-full overflow-y-auto overflow-x-hidden mobile-bottom-pad md:pb-0">
+            <StationMonitorPage onNavigate={(to, opts) => navigate(to, opts)} />
+          </div>
+        </Suspense>
+        <MobileBottomBar activeView={resolved.view} onNavigate={(to) => navigate(to)} />
+      </>
+    );
   }
 
-  return <MapApp onNavigateHome={() => navigate('/')} />;
+  return (
+    <Suspense fallback={<div className="min-h-dvh w-full bg-white" />}>
+      <MapApp onNavigateHome={() => navigate('/')} onNavigate={(to) => navigate(to)} />
+    </Suspense>
+  );
 }

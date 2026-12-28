@@ -104,4 +104,23 @@ describe('InfomobilityService unified parser', () => {
     expect(second).toHaveLength(1);
     expect(calls).toBe(1);
   });
+
+  it('matches generic metro alerts against M1 when vehicleType is metro', () => {
+    const sampleXml = `<?xml version="1.0" encoding="UTF-8"?>
+      <rss version="2.0"><channel>
+        <item>
+          <title>Servizio Metropolitana: modifica orari serali</title>
+          <description>La metropolitana chiude anticipatamente per lavori.</description>
+          <link>https://www.gtt.to.it/cms/avvisi/metro-1</link>
+        </item>
+      </channel></rss>`;
+
+    const parsed = parseRssFeedXml(sampleXml, { id: 'gtt-torino-avvisi', name: 'GTT Avvisi' });
+    const metroAlerts = matchAlertsToQuery(parsed, { line: 'M1', vehicleType: 'metro' });
+    expect(metroAlerts).toHaveLength(1);
+    expect(metroAlerts[0].title).toContain('Metropolitana');
+
+    const busAlerts = matchAlertsToQuery(parsed, { line: '4', vehicleType: 'bus' });
+    expect(busAlerts).toHaveLength(0);
+  });
 });

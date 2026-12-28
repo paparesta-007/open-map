@@ -1,0 +1,16 @@
+{
+  "id": "palermo-amat",
+  "enabled": true,
+  "operator": "AMAT Palermo",
+  "city": "Palermo",
+  "country": "IT",
+  "providerType": "gtfs-schedule",
+  "staticGtfsUrl": "https://opendata.comune.palermo.it/js/server/uploads/dataset/gtfs/amat_gtfs.zip",
+  "defaultType": "bus",
+  "coverageBbox": { "minLat": 38.02, "maxLat": 38.24, "minLon": 13.24, "maxLon": 13.48 },
+  "schedule": {
+    "mode": "full",
+    "maxSurfaceVehicles": 120,
+    "loadPriority": 4
+  }
+}

@@ -396,8 +396,85 @@
 .movia-itin-root .trip-options {
   display: grid;
   gap: 10px;
-  margin-top: 14px;
-  padding-bottom: 12px;
+  margin-top: 10px;
+  padding-bottom: 10px;
+}
+
+.movia-itin-root .time-shift-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 7px;
+  width: 100%;
+  min-height: 38px;
+  padding: 8px 12px;
+  border-radius: 11px;
+  border: 1px dashed #cfd6e3;
+  background: #f8fafd;
+  color: #1e293b;
+  font-size: 13px;
+  font-weight: 600;
+  cursor: pointer;
+  transition: background 0.16s, border-color 0.16s, color 0.16s;
+}
+
+.movia-itin-root .time-shift-btn.is-top {
+  margin-top: 12px;
+}
+
+.movia-itin-root .time-shift-btn.is-bottom {
+  margin-bottom: 12px;
+}
+
+.movia-itin-root .time-shift-btn:hover:not(:disabled) {
+  border-style: solid;
+  border-color: var(--blue);
+  background: #eff5ff;
+  color: var(--blue);
+}
+
+.movia-itin-root .time-shift-btn:disabled {
+  opacity: 0.55;
+  cursor: wait;
+}
+
+.movia-itin-root .time-shift-inline {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+}
+
+.movia-itin-root .time-shift-inline .time-shift-btn {
+  width: auto;
+  padding: 8px 16px;
+}
+
+.movia-itin-root .segment-item {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  min-width: fit-content;
+  flex: 1 0 auto;
+}
+
+.movia-itin-root .segment-op-logo {
+  width: 24px;
+  height: 24px;
+  border-radius: 6px;
+  background: #ffffff;
+ 
+  object-fit: contain;
+  flex-shrink: 0;
+  box-shadow: 0 1px 2px rgba(15, 23, 42, 0.06);
+}
+
+.movia-itin-root .segment.is-walk {
+  min-height: 27px;
+  padding: 0 5px;
+  border-radius: 7px;
+  background: #f1f5f9;
+  color: #64748b;
+  border: 1px solid #e2e8f0;
 }
 
 .movia-itin-root .trip-options button {
@@ -1075,10 +1152,103 @@
   list-style: none;
 }
 
-.movia-itin-root .leg-via-details li {
+.movia-itin-root .leg-via-details li.stop-row {
+  display: flex;
+  align-items: center;
+  gap: 9px;
   font-size: 13px;
   color: #3a404d;
   position: relative;
+  padding: 2px 6px;
+  border-radius: 7px;
+  margin-left: -6px;
+}
+
+.movia-itin-root .leg-via-details li.stop-row::before {
+  left: -14px;
+}
+
+.movia-itin-root .leg-via-details li.stop-row .stop-time {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  font-size: 12px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  color: #1959ee;
+  flex-shrink: 0;
+  min-width: 38px;
+}
+
+.movia-itin-root .leg-via-details li.stop-row.is-before,
+.movia-itin-root .leg-via-details li.stop-row.is-after {
+  opacity: 0.48;
+  color: #64748b;
+}
+
+.movia-itin-root .leg-via-details li.stop-row.is-before .stop-time,
+.movia-itin-root .leg-via-details li.stop-row.is-after .stop-time {
+  color: #64748b;
+  font-weight: 500;
+}
+
+.movia-itin-root .leg-via-details li.stop-row.is-before::before,
+.movia-itin-root .leg-via-details li.stop-row.is-after::before {
+  border-color: #cbd5e1;
+  background: #f8fafc;
+}
+
+.movia-itin-root .leg-via-details li.stop-row.is-board {
+  background: #eff5ff;
+  color: #0f172a;
+  font-weight: 700;
+}
+
+.movia-itin-root .leg-via-details li.stop-row.is-board::before {
+  width: 9px;
+  height: 9px;
+  left: -15.5px;
+  background: #1959ee;
+  border-color: #ffffff;
+  box-shadow: 0 0 0 2px #1959ee;
+}
+
+.movia-itin-root .leg-via-details li.stop-row.is-alight {
+  background: #f0fdf4;
+  color: #0f172a;
+  font-weight: 700;
+}
+
+.movia-itin-root .leg-via-details li.stop-row.is-alight .stop-time {
+  color: #15803d;
+}
+
+.movia-itin-root .leg-via-details li.stop-row.is-alight::before {
+  width: 9px;
+  height: 9px;
+  left: -15.5px;
+  background: #15803d;
+  border-color: #ffffff;
+  box-shadow: 0 0 0 2px #15803d;
+}
+
+.movia-itin-root .stop-role-badge {
+  margin-left: auto;
+  font-size: 10.5px;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.03em;
+  padding: 1px 6px;
+  border-radius: 999px;
+  flex-shrink: 0;
+}
+
+.movia-itin-root .stop-role-badge.is-board {
+  background: #1959ee;
+  color: #ffffff;
+}
+
+.movia-itin-root .stop-role-badge.is-alight {
+  background: #15803d;
+  color: #ffffff;
 }
 
 .movia-itin-root .leg-via-details li::before {

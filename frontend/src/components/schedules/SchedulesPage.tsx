@@ -544,7 +544,7 @@ export default function SchedulesPage({ onNavigate }: SchedulesPageProps) {
         lon: pin.lon,
       });
       setSelectedStopModes(modes);
-      setPlatformFilter('ALL');
+      setPlatformFilter(pin.stopId);
       setLineFilter('ALL');
       setMovementFilter('departure');
     };

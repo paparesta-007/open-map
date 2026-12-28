@@ -76,6 +76,13 @@ export interface NormalizedLeg {
   isLive: boolean;
   stopCount?: number;
   via: Array<{ name: string; lat?: number; lon?: number; timeMs?: number }>;
+  fullStops: Array<{
+    name: string;
+    lat?: number;
+    lon?: number;
+    timeMs?: number;
+    role: 'before' | 'board' | 'ride' | 'alight' | 'after';
+  }>;
   steps: Array<{ instruction: string; distanceMeters: number; durationSec: number }>;
   shape: Array<[number, number]>;
   tip: string;
@@ -295,9 +302,11 @@ export function normalizeTripOptions(options: TripOption[]): NormalizedOption[] 
       const via = rawVia.map((s, sIdx) => {
         const frac = rawVia.length > 1 ? sIdx / (rawVia.length - 1) : 0.5;
         const interpMs =
-          legDepMs > 0 && legArrMs > legDepMs
-            ? Math.round(legDepMs + frac * (legArrMs - legDepMs))
-            : undefined;
+          typeof s.timeMs === 'number' && Number.isFinite(s.timeMs)
+            ? s.timeMs
+            : legDepMs > 0 && legArrMs > legDepMs
+              ? Math.round(legDepMs + frac * (legArrMs - legDepMs))
+              : undefined;
         return {
           name: s.name,
           lat: s.lat,
@@ -305,6 +314,26 @@ export function normalizeTripOptions(options: TripOption[]): NormalizedOption[] 
           timeMs: interpMs,
         };
       });
+
+      const rawFullStops = leg.fullTripStops || [];
+      const fullStops =
+        rawFullStops.length >= 2
+          ? rawFullStops.map((s) => ({
+              name: s.name,
+              lat: s.lat,
+              lon: s.lon,
+              timeMs: typeof s.timeMs === 'number' && Number.isFinite(s.timeMs) ? s.timeMs : undefined,
+              role: s.role,
+            }))
+          : via.map((s, idx) => ({
+              ...s,
+              role: (idx === 0 ? 'board' : idx === via.length - 1 ? 'alight' : 'ride') as
+                | 'before'
+                | 'board'
+                | 'ride'
+                | 'alight'
+                | 'after',
+            }));
 
       const viaCoords: Array<[number, number]> = via
         .filter(
@@ -491,6 +520,7 @@ export function normalizeTripOptions(options: TripOption[]): NormalizedOption[] 
         isLive: Boolean(leg.isLive),
         stopCount: leg.stopCount,
         via,
+        fullStops,
         steps,
         shape,
         tip: buildLegTip(leg, visualMode, opt),
@@ -634,6 +664,14 @@ export function normalizeTripOptions(options: TripOption[]): NormalizedOption[] 
       item.comparisonHint = 'Dati live attivi';
     }
   }
+
+  // Strict chronological ordering by departure time (scheduled transit before instant private modes)
+  normalized.sort((a, b) => {
+    const aInstant = a.raw.modeBucket === 'instant' ? 1 : 0;
+    const bInstant = b.raw.modeBucket === 'instant' ? 1 : 0;
+    if (aInstant !== bInstant) return aInstant - bInstant;
+    return a.departureMs - b.departureMs || a.arrivalMs - b.arrivalMs || a.totalMinutes - b.totalMinutes;
+  });
 
   return normalized;
 }

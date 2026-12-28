@@ -42,6 +42,7 @@ const DEFAULT_CACHE_TTL_MS = 5 * 60_000;
 const ERROR_CACHE_TTL_MS = 2 * 60_000;
 const FETCH_TIMEOUT_MS = 3_500;
 const MAX_ALERTS_PER_SOURCE = 40;
+const MAX_GTFS_RT_ALERTS_PER_SOURCE = 500;
 
 const HTML_ENTITY_MAP: Record<string, string> = {
   '&amp;': '&',
@@ -102,6 +103,9 @@ function extractLinesFromText(text: string): string[] {
   const metroRe = /\b(M[1-5]|ME[ABC])\b/g;
   while ((m = metroRe.exec(text)) !== null) {
     found.add(m[1].toUpperCase());
+  }
+  if (/\b(?:metropolitana|metro)\b/i.test(text) && !/\b(?:M[1-5]|ME[ABC])\b/i.test(text)) {
+    found.add('METRO');
   }
   return Array.from(found);
 }
@@ -236,10 +240,20 @@ export function parseGtfsRtAlerts(
 
       const lines = new Set<string>();
       for (const ie of a.informedEntity || []) {
-        if (ie.routeId) lines.add(normalizeLineCode(ie.routeId));
+        if (ie.routeId) {
+          const norm = normalizeLineCode(ie.routeId);
+          if (norm) {
+            lines.add(norm);
+            // Strip GTT/Italian urban suffixes like "67U" -> "67", "67F" -> "67"
+            const stripped = norm.replace(/^(\d+[A-Z]?)[UF]$/, '$1');
+            if (stripped && stripped !== norm) lines.add(stripped);
+          }
+        }
       }
       for (const l of extractLinesFromText(`${title} ${body}`)) {
         lines.add(l);
+        const stripped = l.replace(/^(\d+)[UF]$/, '$1');
+        if (stripped && stripped !== l) lines.add(stripped);
       }
       const affectedLines = Array.from(lines);
       const tsSec = Number(a.activePeriod?.[0]?.start ?? feed.header?.timestamp ?? 0);
@@ -247,14 +261,14 @@ export function parseGtfsRtAlerts(
         sourceId: source.id,
         source: source.name,
         title: title || source.name,
-        text: (body || title).slice(0, 320),
+        text: (body || title).slice(0, 800),
         url: /^https?:\/\//i.test(url) ? url : undefined,
         timestampMs: tsSec > 1_000_000_000 ? tsSec * 1000 : undefined,
         priority: affectedLines.length > 0 ? 'high' : 'normal',
         affectedLines,
         isNetworkWide: affectedLines.length === 0,
       });
-      if (alerts.length >= MAX_ALERTS_PER_SOURCE) break;
+      if (alerts.length >= MAX_GTFS_RT_ALERTS_PER_SOURCE) break;
     }
     return alerts;
   } catch {
@@ -275,10 +289,13 @@ export function matchAlertsToQuery(
     let score = 0;
     if (normLine) {
       const exactLine = alert.affectedLines.some(
-        (l) => l === normLine || (lineDigits.length >= 2 && l === lineDigits),
+        (l) =>
+          l === normLine ||
+          (lineDigits.length >= 2 && l === lineDigits) ||
+          (query.vehicleType === 'metro' && l === 'METRO'),
       );
       if (exactLine) {
-        score = 100;
+        score = alert.sourceId.includes('gtfsrt') || alert.sourceId.includes('alerts') ? 115 : 100;
       } else if (
         lineDigits.length >= 3 &&
         new RegExp(`\\b${lineDigits}\\b`).test(`${alert.title} ${alert.text}`)

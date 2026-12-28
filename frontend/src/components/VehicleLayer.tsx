@@ -922,9 +922,10 @@ function VehicleLayerImpl({
 
       const forceNow = forceImmediateRef.current;
 
-      // Pause background GeoJSON rebuilds while actively panning/zooming, but never drop user selection/whitelist changes
+      // Pause background GeoJSON rebuilds while actively panning/zooming, without spinning a 60Hz no-op rAF loop.
+      // `endInteraction` calls `markDirty()` as soon as the gesture finishes.
       if (!forceNow && (isCameraInteracting || (!followRef.current && map.isMoving()))) {
-        if (dirtyRef.current) scheduleTick();
+        if (!isCameraInteracting && dirtyRef.current) scheduleTick();
         return;
       }
       if (!dirtyRef.current && !forceNow) return;
@@ -1556,7 +1557,8 @@ function VehicleLayerImpl({
         isDot: boolean;
         pinned: boolean;
       };
-      const ptBuckets = new Map<string, SpatialPt[]>();
+      const packGridKey = (gx: number, gy: number) => ((gx + 32768) << 16) | ((gy + 32768) & 0xffff);
+      const ptBuckets = new Map<number, SpatialPt[]>();
       const dotEntries: SpatialPt[] = [];
       for (let i = 0; i < vehicleFeatures.length; i++) {
         const feat = vehicleFeatures[i];
@@ -1578,7 +1580,7 @@ function VehicleLayerImpl({
           pinned: props.isSelected === 1 || props.pickId === activeHoveredId,
         };
         if (isDot) dotEntries.push(entry);
-        const key = `${gx}:${gy}`;
+        const key = packGridKey(gx, gy);
         let bucket = ptBuckets.get(key);
         if (!bucket) {
           bucket = [];
@@ -1593,7 +1595,7 @@ function VehicleLayerImpl({
         let minDistSq = maxSearchSq;
         for (let dx = -1; dx <= 1; dx++) {
           for (let dy = -1; dy <= 1; dy++) {
-            const bucket = ptBuckets.get(`${a.gx + dx}:${a.gy + dy}`);
+            const bucket = ptBuckets.get(packGridKey(a.gx + dx, a.gy + dy));
             if (!bucket) continue;
             for (let j = 0; j < bucket.length; j++) {
               const b = bucket[j];

@@ -315,6 +315,20 @@ export default function SchedulesMap({
 
     map.on('load', () => {
       ensureStaticMapSprites(map);
+      // Hide non-essential shop/POI/business icons so stops & vehicles stand out cleanly
+      try {
+        for (const layer of map.getStyle()?.layers ?? []) {
+          if (
+            layer.type === 'symbol' &&
+            /poi|shop|store|food|restaurant|cafe|retail|business|amenity|leisure|tourism/i.test(layer.id) &&
+            !/transit|rail|station|bus|tram|metro|stop|subway/i.test(layer.id)
+          ) {
+            map.setLayoutProperty(layer.id, 'visibility', 'none');
+          }
+        }
+      } catch {
+        // ignore style mutation errors
+      }
       emitViewport();
       loadViewportStops();
     });
