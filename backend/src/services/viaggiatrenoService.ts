@@ -591,10 +591,14 @@ export class ViaggiatrenoService {
       const isAnomalous = Boolean(
         cancelled || (rawTipoCheck && rawTipoCheck !== 'PG') || (ritardo !== undefined && ritardo >= 120),
       );
+      let scTimedOut = false;
       const smartCaringNotices = await Promise.race<SmartCaringNotice[]>([
         scPromise,
         new Promise<SmartCaringNotice[]>((resolve) =>
-          setTimeout(() => resolve([]), isAnomalous ? 1800 : 120),
+          setTimeout(() => {
+            scTimedOut = true;
+            resolve([]);
+          }, isAnomalous ? 1800 : 800),
         ),
       ]);
       const arrived = Boolean(data.arrivato);
@@ -708,6 +712,18 @@ export class ViaggiatrenoService {
         status,
         expiresAt: Date.now() + BOARD_CACHE_TTL_MS,
       });
+      if (scTimedOut) {
+        void scPromise.then((lateNotices) => {
+          if (lateNotices.length === 0) return;
+          const entry = this.trainStatusCache.get(cacheKey);
+          if (entry && entry.status === status) {
+            entry.status = {
+              ...entry.status,
+              smartCaringNotices: lateNotices,
+            };
+          }
+        });
+      }
       return status;
     } catch {
       return null;
