@@ -317,14 +317,20 @@ function buildMapLibreHtml(
     style: '${initStyleUrl}',
     center: [${initLon}, ${initLat}],
     zoom: ${initZoom},
+    maxPitch: 62,
     attributionControl: false,
     pitchWithRotate: true,
     dragRotate: false,
     fadeDuration: 0,
     maxTileCacheSize: 40,
+    maxTileCacheZoomLevels: 3,
     cancelPendingTileRequestsWhileZooming: true,
     refreshExpiredTiles: false,
-    pixelRatio: Math.min(window.devicePixelRatio || 2, 3)
+    canvasContextAttributes: {
+      antialias: false,
+      powerPreference: 'high-performance'
+    },
+    pixelRatio: Math.min(window.devicePixelRatio || 1.5, 2)
   });
 
   var mapReady = false;
@@ -1077,41 +1083,73 @@ function buildMapLibreHtml(
       });
     }
 
-    if (!map.getLayer('building-3d')) {
-      try {
-        var styleObj = map.getStyle();
-        var sources = (styleObj && styleObj.sources) || {};
-        var bSource = sources.openmaptiles ? 'openmaptiles' : null;
-        if (!bSource) {
-          for (var sName in sources) {
-            if (Object.prototype.hasOwnProperty.call(sources, sName) && sources[sName].type === 'vector') {
-              bSource = sName;
-              break;
-            }
+    var b3dColor = currentDark ? '#2E3440' : '#D5DAE3';
+    var b3dVis = lastState.mapStyle === '3d' ? 'visible' : 'none';
+    try {
+      var styleObj = map.getStyle();
+      var sources = (styleObj && styleObj.sources) || {};
+      var bLayers = (styleObj && styleObj.layers) || [];
+      var firstSymId = null;
+      for (var bi = 0; bi < bLayers.length; bi++) {
+        if (bLayers[bi].type === 'symbol') { firstSymId = bLayers[bi].id; break; }
+      }
+      var bSource = sources.openmaptiles ? 'openmaptiles' : null;
+      if (!bSource) {
+        for (var sName in sources) {
+          if (Object.prototype.hasOwnProperty.call(sources, sName) && sources[sName].type === 'vector') {
+            bSource = sName;
+            break;
           }
         }
-        if (bSource) {
+      }
+      if (bSource) {
+        if (!map.getLayer('building-3d-skyline')) {
+          map.addLayer({
+            id: 'building-3d-skyline',
+            source: bSource,
+            'source-layer': 'building',
+            type: 'fill-extrusion',
+            minzoom: 11.5,
+            maxzoom: 13.4,
+            filter: ['all', ['!=', ['get', 'hide_3d'], true], ['>=', ['coalesce', ['get', 'render_height'], ['get', 'height'], 0], 18]],
+            layout: { visibility: b3dVis },
+            paint: {
+              'fill-extrusion-color': b3dColor,
+              'fill-extrusion-height': ['interpolate', ['linear'], ['zoom'], 11.5, 0, 12.3, ['coalesce', ['get', 'render_height'], ['get', 'height'], 18]],
+              'fill-extrusion-base': ['interpolate', ['linear'], ['zoom'], 11.5, 0, 12.3, ['coalesce', ['get', 'render_min_height'], ['get', 'min_height'], 0]],
+              'fill-extrusion-opacity': currentDark ? 0.82 : 0.78,
+              'fill-extrusion-vertical-gradient': true
+            }
+          }, firstSymId || undefined);
+        } else {
+          map.setPaintProperty('building-3d-skyline', 'fill-extrusion-color', b3dColor);
+        }
+        if (!map.getLayer('building-3d')) {
           map.addLayer({
             id: 'building-3d',
             source: bSource,
             'source-layer': 'building',
             type: 'fill-extrusion',
-            minzoom: 14,
-            layout: { visibility: lastState.mapStyle === '3d' ? 'visible' : 'none' },
+            minzoom: 13.2,
+            filter: ['!=', ['get', 'hide_3d'], true],
+            layout: { visibility: b3dVis },
             paint: {
-              'fill-extrusion-color': currentDark ? '#2E3440' : '#D5DAE3',
-              'fill-extrusion-height': ['coalesce', ['get', 'render_height'], ['get', 'height'], 12],
-              'fill-extrusion-base': ['coalesce', ['get', 'render_min_height'], ['get', 'min_height'], 0],
-              'fill-extrusion-opacity': currentDark ? 0.86 : 0.82
+              'fill-extrusion-color': b3dColor,
+              'fill-extrusion-height': ['interpolate', ['linear'], ['zoom'], 13.2, 0, 13.9, ['coalesce', ['get', 'render_height'], ['get', 'height'], 12]],
+              'fill-extrusion-base': ['interpolate', ['linear'], ['zoom'], 13.2, 0, 13.9, ['coalesce', ['get', 'render_min_height'], ['get', 'min_height'], 0]],
+              'fill-extrusion-opacity': currentDark ? 0.86 : 0.82,
+              'fill-extrusion-vertical-gradient': true
             }
-          });
+          }, firstSymId || undefined);
+        } else {
+          map.setLayerZoomRange('building-3d', 13.2, 24);
+          map.setFilter('building-3d', ['!=', ['get', 'hide_3d'], true]);
+          map.setPaintProperty('building-3d', 'fill-extrusion-color', b3dColor);
+          map.setPaintProperty('building-3d', 'fill-extrusion-height', ['interpolate', ['linear'], ['zoom'], 13.2, 0, 13.9, ['coalesce', ['get', 'render_height'], ['get', 'height'], 12]]);
+          map.setPaintProperty('building-3d', 'fill-extrusion-base', ['interpolate', ['linear'], ['zoom'], 13.2, 0, 13.9, ['coalesce', ['get', 'render_min_height'], ['get', 'min_height'], 0]]);
         }
-      } catch (e) {}
-    } else {
-      try {
-        map.setPaintProperty('building-3d', 'fill-extrusion-color', currentDark ? '#2E3440' : '#D5DAE3');
-      } catch (e) {}
-    }
+      }
+    } catch (e) {}
 
     if (!map.getSource('routes-src')) {
       map.addSource('routes-src', { type: 'geojson', data: { type: 'FeatureCollection', features: [] } });
@@ -1381,17 +1419,21 @@ function buildMapLibreHtml(
     }
   }
 
+  function setBuildings3dVisibility(visible) {
+    var vis = visible ? 'visible' : 'none';
+    try { if (map.getLayer('building-3d-skyline')) map.setLayoutProperty('building-3d-skyline', 'visibility', vis); } catch (e) {}
+    try { if (map.getLayer('building-3d')) map.setLayoutProperty('building-3d', 'visibility', vis); } catch (e) {}
+  }
+
   function setMapStyle(mapStyle) {
     if (!mapReady) { pendingQueue.mapStyle = mapStyle; return; }
     ensureSourcesAndLayers();
     if (map.getLayer('satellite-layer')) {
       map.setLayoutProperty('satellite-layer', 'visibility', mapStyle === 'satellite' ? 'visible' : 'none');
     }
-    if (map.getLayer('building-3d')) {
-      map.setLayoutProperty('building-3d', 'visibility', mapStyle === '3d' ? 'visible' : 'none');
-      if (mapStyle === '3d') {
-        try { map.setLayerZoomRange('building-3d', 15.2, 24); } catch (e) {}
-      }
+    setBuildings3dVisibility(mapStyle === '3d');
+    if (mapStyle === '3d') {
+      try { if (map.getLayer('building-3d')) map.setLayerZoomRange('building-3d', 13.2, 24); } catch (e) {}
     }
     if (mapStyle === '3d') {
       map.dragRotate.enable();
@@ -1928,7 +1970,7 @@ function buildMapLibreHtml(
     try { suppressBaseTransitPois(); } catch (e) {}
     try { ensureSourcesAndLayers(); } catch (e) {}
     try { tuneDarkBaseLayers(); } catch (e) {}
-    try { if (map.getLayer('building-3d')) map.setLayoutProperty('building-3d', 'visibility', 'none'); } catch (e) {}
+    try { setBuildings3dVisibility(false); } catch (e) {}
     try { if (pendingQueue.darkMode !== null) { var dm = pendingQueue.darkMode; pendingQueue.darkMode = null; setDarkMode(dm); } } catch (e) {}
     try { if (pendingQueue.mapStyle !== null) { setMapStyle(pendingQueue.mapStyle); pendingQueue.mapStyle = null; } } catch (e) {}
     try { if (pendingQueue.polylines !== null) { setPolylines(pendingQueue.polylines); pendingQueue.polylines = null; } } catch (e) {}
@@ -1953,15 +1995,15 @@ function buildMapLibreHtml(
 
   var auto3dActive = false;
   function syncAuto3dBuildings() {
-    if (!map.getLayer('building-3d')) return;
+    if (!map.getLayer('building-3d') && !map.getLayer('building-3d-skyline')) return;
     var pitch = map.getPitch ? map.getPitch() : 0;
     var wants3d = lastState.mapStyle === '3d' || pitch > 15;
     if (wants3d && !auto3dActive) {
       auto3dActive = true;
-      try { map.setLayoutProperty('building-3d', 'visibility', 'visible'); } catch (e) {}
+      setBuildings3dVisibility(true);
     } else if (!wants3d && auto3dActive && pitch <= 10) {
       auto3dActive = false;
-      try { map.setLayoutProperty('building-3d', 'visibility', 'none'); } catch (e) {}
+      setBuildings3dVisibility(false);
     }
   }
   map.on('pitch', syncAuto3dBuildings);
@@ -2139,7 +2181,7 @@ function buildMapLibreHtml(
       try { suppressBaseTransitPois(); } catch (e) {}
       try { ensureSourcesAndLayers(); } catch (e) {}
       try { tuneDarkBaseLayers(); } catch (e) {}
-      try { if (map.getLayer('building-3d')) map.setLayoutProperty('building-3d', 'visibility', lastState.mapStyle === '3d' ? 'visible' : 'none'); } catch (e) {}
+      try { setBuildings3dVisibility(lastState.mapStyle === '3d'); } catch (e) {}
       try { setMapStyle(lastState.mapStyle); } catch (e) {}
       try { if (lastState.polylines !== null) setPolylines(lastState.polylines); } catch (e) {}
       try { if (lastState.stops !== null) setStops(lastState.stops); } catch (e) {}

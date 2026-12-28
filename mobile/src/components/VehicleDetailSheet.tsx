@@ -365,8 +365,35 @@ export const VehicleDetailSheet = React.memo(function VehicleDetailSheet({
         priority: al.priority,
       });
     }
+    const officialNotice = (validRoute?.officialNotice ?? vehicle?.meta?.officialNotice)?.trim();
+    const anomalyType = (validRoute?.anomalyType ?? vehicle?.meta?.anomalyType)?.trim();
+    const isCancelled = Boolean(validRoute?.isCancelled);
+    if (officialNotice || anomalyType || isCancelled) {
+      const fallbackText =
+        officialNotice ||
+        (isCancelled ? 'Treno cancellato.' : anomalyType || '');
+      const k = fallbackText.trim().toLowerCase();
+      if (k && !seen.has(k)) {
+        seen.add(k);
+        list.push({
+          source: 'ViaggiaTreno',
+          title: anomalyType || (isCancelled ? 'Cancellazione' : undefined),
+          text: fallbackText,
+          priority: 'high',
+        });
+      }
+    }
     return list;
-  }, [validRoute?.serviceAlerts, validRoute?.smartCaringNotices, vehicle?.meta?.smartCaringNotices]);
+  }, [
+    validRoute?.anomalyType,
+    validRoute?.isCancelled,
+    validRoute?.officialNotice,
+    validRoute?.serviceAlerts,
+    validRoute?.smartCaringNotices,
+    vehicle?.meta?.anomalyType,
+    vehicle?.meta?.officialNotice,
+    vehicle?.meta?.smartCaringNotices,
+  ]);
 
   const lineLabel = vehicle
     ? vehicle.meta?.routeId || validRoute?.routeShortName || vehicle.callsign
@@ -807,33 +834,30 @@ export const VehicleDetailSheet = React.memo(function VehicleDetailSheet({
         >
           <View style={styles.trailingExpandedRow}>
             {hasInfoBtn && (
-              unifiedNotices.length === 0 && viaggiatrenoUrl ? (
-                <Pressable
-                  onPress={() => setPendingExternalUrl(viaggiatrenoUrl)}
-                  style={({ pressed }) => [styles.trailingBtn, pressed && { opacity: 0.72 }]}
-                  accessibilityLabel="Apri info treno su ViaggiaTreno"
-                >
-                  <Info
-                    size={17}
-                    color={isProblem ? palette.danger : footerCircleFg}
-                  />
-                </Pressable>
-              ) : (
-                <Pressable
-                  onPress={() => setInfoPopoverOpen((o) => !o)}
-                  style={({ pressed }) => [
-                    styles.trailingBtn,
-                    infoPopoverOpen && styles.trailingBtnActiveDanger,
-                    pressed && { opacity: 0.72 },
-                  ]}
-                  accessibilityLabel={`Avvisi e infomobilità (${unifiedNotices.length})`}
-                >
-                  <Info
-                    size={17}
-                    color={infoPopoverOpen ? '#FFFFFF' : palette.danger}
-                  />
-                </Pressable>
-              )
+              <Pressable
+                onPress={() => setInfoPopoverOpen((o) => !o)}
+                style={({ pressed }) => [
+                  styles.trailingBtn,
+                  infoPopoverOpen && styles.trailingBtnActiveDanger,
+                  pressed && { opacity: 0.72 },
+                ]}
+                accessibilityLabel={
+                  unifiedNotices.length > 0
+                    ? `Avvisi e infomobilità (${unifiedNotices.length})`
+                    : 'Infomobilità e avvisi'
+                }
+              >
+                <Info
+                  size={17}
+                  color={
+                    infoPopoverOpen
+                      ? '#FFFFFF'
+                      : unifiedNotices.length > 0 || isProblem
+                        ? palette.danger
+                        : footerCircleFg
+                  }
+                />
+              </Pressable>
             )}
 
             {canOpenTimetable && (
@@ -1024,68 +1048,82 @@ export const VehicleDetailSheet = React.memo(function VehicleDetailSheet({
             contentContainerStyle={{ padding: 16, gap: 12, paddingBottom: Math.max(32, insets.bottom + 24) }}
             showsVerticalScrollIndicator
           >
-            {unifiedNotices.map((n, idx) => (
-              <View
-                key={`${n.source}-${n.timestampMs ?? idx}-${idx}`}
-                style={[
-                  styles.noticeCard,
-                  n.priority === 'high'
-                    ? [
-                        {
-                          backgroundColor: palette.surface,
-                          borderColor: palette.isDark
-                            ? 'rgba(248, 113, 113, 0.28)'
-                            : palette.border,
-                        },
-                      ]
-                    : [
-                        styles.noticeCardNormal,
-                        { backgroundColor: palette.surface, borderColor: palette.border },
-                      ],
-                ]}
-              >
-                <View style={styles.noticeMetaRow}>
-                  <Text
-                    style={[
-                      styles.noticeSource,
-                      n.priority === 'high'
-                        ? { color: palette.danger }
-                        : { color: inkMuted },
-                    ]}
-                  >
-                    {n.source}
-                  </Text>
-                  {n.timestampMs ? (
-                    <Text style={[styles.noticeTime, { color: palette.textTertiary }]}>
-                      {formatClockTime(n.timestampMs)}
-                    </Text>
-                  ) : null}
-                </View>
-                {n.title && n.title !== n.text ? (
-                  <Text style={[styles.noticeTitle, { color: inkMain }]}>{n.title}</Text>
-                ) : null}
-                <Text style={[styles.noticeBody, { color: inkMuted }]}>{n.text}</Text>
-                {n.url ? (
-                  <Pressable
-                    onPress={() => setPendingExternalUrl(n.url!)}
-                    style={styles.noticeLinkRow}
-                  >
+            {unifiedNotices.length > 0 ? (
+              unifiedNotices.map((n, idx) => (
+                <View
+                  key={`${n.source}-${n.timestampMs ?? idx}-${idx}`}
+                  style={[
+                    styles.noticeCard,
+                    n.priority === 'high'
+                      ? [
+                          {
+                            backgroundColor: palette.surface,
+                            borderColor: palette.isDark
+                              ? 'rgba(248, 113, 113, 0.28)'
+                              : palette.border,
+                          },
+                        ]
+                      : [
+                          styles.noticeCardNormal,
+                          { backgroundColor: palette.surface, borderColor: palette.border },
+                        ],
+                  ]}
+                >
+                  <View style={styles.noticeMetaRow}>
                     <Text
                       style={[
-                        styles.noticeLinkText,
-                        { color: palette.isDark ? palette.accentSoftFg : palette.accent },
+                        styles.noticeSource,
+                        n.priority === 'high'
+                          ? { color: palette.danger }
+                          : { color: inkMuted },
                       ]}
                     >
-                      Dettagli
+                      {n.source}
                     </Text>
-                    <ExternalLink
-                      size={11}
-                      color={palette.isDark ? palette.accentSoftFg : palette.accent}
-                    />
-                  </Pressable>
-                ) : null}
+                    {n.timestampMs ? (
+                      <Text style={[styles.noticeTime, { color: palette.textTertiary }]}>
+                        {formatClockTime(n.timestampMs)}
+                      </Text>
+                    ) : null}
+                  </View>
+                  {n.title && n.title !== n.text ? (
+                    <Text style={[styles.noticeTitle, { color: inkMain }]}>{n.title}</Text>
+                  ) : null}
+                  <Text style={[styles.noticeBody, { color: inkMuted }]}>{n.text}</Text>
+                  {n.url ? (
+                    <Pressable
+                      onPress={() => setPendingExternalUrl(n.url!)}
+                      style={styles.noticeLinkRow}
+                    >
+                      <Text
+                        style={[
+                          styles.noticeLinkText,
+                          { color: palette.isDark ? palette.accentSoftFg : palette.accent },
+                        ]}
+                      >
+                        Dettagli
+                      </Text>
+                      <ExternalLink
+                        size={11}
+                        color={palette.isDark ? palette.accentSoftFg : palette.accent}
+                      />
+                    </Pressable>
+                  ) : null}
+                </View>
+              ))
+            ) : (
+              <View
+                style={[
+                  styles.noticeCard,
+                  styles.noticeCardNormal,
+                  { backgroundColor: palette.surface, borderColor: palette.border },
+                ]}
+              >
+                <Text style={[styles.noticeBody, { color: inkMuted }]}>
+                  Nessun avviso di infomobilità disponibile al momento per questo treno.
+                </Text>
               </View>
-            ))}
+            )}
 
             {viaggiatrenoUrl && (
               <Pressable

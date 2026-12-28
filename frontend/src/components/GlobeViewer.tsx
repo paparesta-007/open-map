@@ -13,6 +13,8 @@ import {
   applyLightGlobeAtmosphere,
   applySatelliteModeOnMap,
   ensureOverlayAnchors,
+  optimize3dBuildingLayersOnMap,
+  setBuilding3dVisibilityOnMap,
   suppressBaseTransitPoisOnMap,
   syncProjectionForZoom,
 } from '../utils/mapStyles';
@@ -212,6 +214,7 @@ function GlobeViewerImpl({
       typeof window !== 'undefined' &&
       Boolean(window.matchMedia?.('(pointer: coarse)').matches);
     const dpr = typeof window !== 'undefined' ? window.devicePixelRatio || 1 : 1;
+    const maxPitchCap = isTouchDevice ? 64 : 75;
     const map = new maplibregl.Map({
       container,
       style: 'https://tiles.openfreemap.org/styles/liberty',
@@ -219,7 +222,7 @@ function GlobeViewerImpl({
       zoom: initialZoom,
       pitch: appliedMapStyleRef.current === '3d' ? 48 : 0,
       bearing: 0,
-      maxPitch: isInitialSatellite ? 0 : 75,
+      maxPitch: isInitialSatellite ? 0 : maxPitchCap,
       pixelRatio: Math.min(dpr, 2),
       canvasContextAttributes: {
         antialias: !isTouchDevice && dpr <= 1.5,
@@ -254,15 +257,11 @@ function GlobeViewerImpl({
     let destroyed = false;
 
     const syncBuildingsWithPitch = () => {
-      if (destroyed || !map.getLayer('building-3d')) return;
+      if (destroyed) return;
       const isSatellite = appliedMapStyleRef.current === 'satellite';
       const showBuildings =
         !isSatellite && (appliedMapStyleRef.current === '3d' || map.getPitch() > 8);
-      try {
-        map.setLayoutProperty('building-3d', 'visibility', showBuildings ? 'visible' : 'none');
-      } catch {
-        // Ignore if layer is absent during style swaps
-      }
+      setBuilding3dVisibilityOnMap(map, showBuildings);
     };
 
     const handlePitch = (ev: { originalEvent?: unknown }) => {
@@ -286,8 +285,11 @@ function GlobeViewerImpl({
       if (destroyed) return;
       applyLightGlobeAtmosphere(map);
       suppressBaseTransitPoisOnMap(map);
-      map.setMaxPitch(appliedMapStyleRef.current === 'satellite' ? 0 : 75);
-      syncBuildingsWithPitch();
+      map.setMaxPitch(appliedMapStyleRef.current === 'satellite' ? 0 : maxPitchCap);
+      const showBuildings =
+        appliedMapStyleRef.current !== 'satellite' &&
+        (appliedMapStyleRef.current === '3d' || map.getPitch() > 8);
+      optimize3dBuildingLayersOnMap(map, showBuildings);
       ensureStaticMapSprites(map);
       ensureOverlayAnchors(map);
       if (appliedMapStyleRef.current === 'satellite') {
@@ -630,19 +632,14 @@ function GlobeViewerImpl({
     const want3d = mapStyle === '3d';
     const currentPitch = mapInstance.getPitch();
 
+    const isTouchDevice =
+      typeof window !== 'undefined' &&
+      Boolean(window.matchMedia?.('(pointer: coarse)').matches);
+    const maxPitchCap = isTouchDevice ? 64 : 75;
+
     if (!wasSatellite && !isSatellite) {
-      mapInstance.setMaxPitch(75);
-      try {
-        if (mapInstance.getLayer('building-3d')) {
-          mapInstance.setLayoutProperty(
-            'building-3d',
-            'visibility',
-            want3d || currentPitch > 8 ? 'visible' : 'none',
-          );
-        }
-      } catch {
-        // Ignore if layer is absent during style swaps
-      }
+      mapInstance.setMaxPitch(maxPitchCap);
+      setBuilding3dVisibilityOnMap(mapInstance, want3d || currentPitch > 8);
       if (want3d && currentPitch < 18) {
         programmaticPitchUntilRef.current = Date.now() + 850;
         mapInstance.easeTo({ pitch: 48, duration: 700 });
@@ -654,19 +651,9 @@ function GlobeViewerImpl({
     }
 
     // Zero-rebuild instant toggle between normal/3d and satellite
-    mapInstance.setMaxPitch(isSatellite ? 0 : 75);
+    mapInstance.setMaxPitch(isSatellite ? 0 : maxPitchCap);
     applySatelliteModeOnMap(mapInstance, isSatellite);
-    try {
-      if (mapInstance.getLayer('building-3d')) {
-        mapInstance.setLayoutProperty(
-          'building-3d',
-          'visibility',
-          !isSatellite && (want3d || currentPitch > 8) ? 'visible' : 'none',
-        );
-      }
-    } catch {
-      // Ignore if layer is absent during style swaps
-    }
+    setBuilding3dVisibilityOnMap(mapInstance, !isSatellite && (want3d || currentPitch > 8));
     if (want3d && currentPitch < 18) {
       programmaticPitchUntilRef.current = Date.now() + 850;
       mapInstance.easeTo({ pitch: 48, duration: 700 });

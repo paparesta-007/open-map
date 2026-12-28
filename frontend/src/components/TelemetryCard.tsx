@@ -378,6 +378,24 @@ export function TelemetryCard({
         priority: al.priority,
       });
     }
+    const officialNotice = (route?.officialNotice ?? vehicle.meta?.officialNotice)?.trim();
+    const anomalyType = (route?.anomalyType ?? vehicle.meta?.anomalyType)?.trim();
+    const isCancelled = Boolean(route?.isCancelled);
+    if (officialNotice || anomalyType || isCancelled) {
+      const fallbackText =
+        officialNotice ||
+        (isCancelled ? 'Treno cancellato.' : anomalyType || '');
+      const k = fallbackText.trim().toLowerCase();
+      if (k && !seen.has(k)) {
+        seen.add(k);
+        list.push({
+          source: 'ViaggiaTreno',
+          title: anomalyType || (isCancelled ? 'Cancellazione' : undefined),
+          text: fallbackText,
+          priority: 'high',
+        });
+      }
+    }
     return list;
   })();
 
@@ -1251,7 +1269,7 @@ export function TelemetryCard({
               </button>
             </div>
 
-            {unifiedNotices.length > 0 && (
+            {unifiedNotices.length > 0 ? (
               <div className="space-y-1.5">
                 {unifiedNotices.map((n, idx) => (
                   <div
@@ -1296,6 +1314,10 @@ export function TelemetryCard({
                   </div>
                 ))}
               </div>
+            ) : (
+              <div className="rounded-xl bg-black/[0.03] px-3 py-2.5 leading-snug text-[#636366] ring-1 ring-black/[0.05]">
+                Nessun avviso di infomobilità disponibile al momento per questo treno.
+              </div>
             )}
 
             {viaggiatrenoUrl && (
@@ -1337,49 +1359,46 @@ export function TelemetryCard({
           }
           trailing={
             <>
-              {(unifiedNotices.length > 0 || viaggiatrenoUrl) &&
-                (unifiedNotices.length === 0 && viaggiatrenoUrl ? (
-                  <a
-                    href={viaggiatrenoUrl}
-                    target="_blank"
-                    rel="noopener noreferrer"
-                    title="Apri info treno su ViaggiaTreno"
-                    aria-label="Apri info treno su ViaggiaTreno"
-                    className={`flex h-9 w-9 shrink-0 items-center justify-center rounded-full transition active:scale-95 cursor-pointer ${
-                      route?.isCancelled || route?.anomalyType || vehicle.meta?.anomalyType
+              {(unifiedNotices.length > 0 || viaggiatrenoUrl) && (
+                <button
+                  type="button"
+                  onClick={() => setInfoPopoverOpen((o) => !o)}
+                  aria-expanded={infoPopoverOpen}
+                  title={
+                    unifiedNotices.length > 0
+                      ? `Avvisi e infomobilità (${unifiedNotices.length})`
+                      : 'Infomobilità e avvisi'
+                  }
+                  aria-label={
+                    unifiedNotices.length > 0
+                      ? `Avvisi e infomobilità (${unifiedNotices.length})`
+                      : 'Infomobilità e avvisi'
+                  }
+                  className={`relative flex h-9 w-9 shrink-0 items-center justify-center rounded-full transition active:scale-95 cursor-pointer ${
+                    infoPopoverOpen
+                      ? 'bg-[#B91C1C] text-white shadow-xs'
+                      : unifiedNotices.length > 0 ||
+                          route?.isCancelled ||
+                          route?.anomalyType ||
+                          vehicle.meta?.anomalyType
                         ? 'text-[#B91C1C] hover:bg-rose-500/12'
                         : 'text-[#15803D] hover:bg-emerald-500/12'
-                    }`}
-                  >
-                    <Info className="h-4 w-4" />
-                  </a>
-                ) : (
-                  <button
-                    type="button"
-                    onClick={() => setInfoPopoverOpen((o) => !o)}
-                    aria-expanded={infoPopoverOpen}
-                    title={`Avvisi e infomobilità (${unifiedNotices.length})`}
-                    aria-label={`Avvisi e infomobilità (${unifiedNotices.length})`}
-                    className={`relative flex h-9 w-9 shrink-0 items-center justify-center rounded-full transition active:scale-95 cursor-pointer ${
-                      infoPopoverOpen
-                        ? 'bg-[#B91C1C] text-white shadow-xs'
-                        : 'text-[#B91C1C] hover:bg-rose-500/12'
-                    }`}
-                  >
-                    <Info className="h-4 w-4" />
-                    {unifiedNotices.length > 0 && (
-                      <span
-                        className={`absolute -right-0.5 -top-0.5 flex h-4 min-w-[16px] items-center justify-center rounded-full px-1 text-[10px] font-bold leading-none tnum shadow-xs ${
-                          infoPopoverOpen
-                            ? 'bg-white text-[#B91C1C]'
-                            : 'bg-[#DC2626] text-white'
-                        }`}
-                      >
-                        {unifiedNotices.length > 9 ? '9+' : unifiedNotices.length}
-                      </span>
-                    )}
-                  </button>
-                ))}
+                  }`}
+                >
+                  <Info className="h-4 w-4" />
+                  {unifiedNotices.length > 0 && (
+                    <span
+                      className={`absolute -right-0.5 -top-0.5 flex h-4 min-w-[16px] items-center justify-center rounded-full px-1 text-[10px] font-bold leading-none tnum shadow-xs ${
+                        infoPopoverOpen
+                          ? 'bg-white text-[#B91C1C]'
+                          : 'bg-[#DC2626] text-white'
+                      }`}
+                    >
+                      {unifiedNotices.length > 9 ? '9+' : unifiedNotices.length}
+                    </span>
+                  )}
+                </button>
+              )}
               <FloatingUtilityButtons
                 onShare={onShare}
                 coords={{ lat: vehicle.lat, lon: vehicle.lon }}

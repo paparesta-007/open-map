@@ -240,7 +240,9 @@ export async function resolveMapLibreStyle(mode: MapStyle): Promise<StyleSpecifi
   );
 
   for (const layer of base.layers) {
-    if (layer.id === 'building-3d' || layer.type === 'fill-extrusion') {
+    if (layer.type === 'fill-extrusion') {
+      layer.minzoom = 13.2;
+      layer.filter = ['!=', ['get', 'hide_3d'], true];
       layer.layout = {
         ...(layer.layout ?? {}),
         visibility: mode === '3d' ? 'visible' : 'none',
@@ -270,7 +272,8 @@ export async function resolveMapLibreStyle(mode: MapStyle): Promise<StyleSpecifi
       type: 'fill-extrusion',
       source: 'openmaptiles',
       'source-layer': 'building',
-      minzoom: 13.5,
+      minzoom: 13.2,
+      filter: ['!=', ['get', 'hide_3d'], true],
       layout: {
         visibility: mode === '3d' ? 'visible' : 'none',
       },
@@ -290,19 +293,19 @@ export async function resolveMapLibreStyle(mode: MapStyle): Promise<StyleSpecifi
           'interpolate',
           ['linear'],
           ['zoom'],
-          13.5,
+          13.2,
           0,
-          14.2,
-          ['coalesce', ['get', 'render_height'], 10],
+          13.9,
+          ['coalesce', ['get', 'render_height'], ['get', 'height'], 10],
         ],
         'fill-extrusion-base': [
           'interpolate',
           ['linear'],
           ['zoom'],
-          13.5,
+          13.2,
           0,
-          14.2,
-          ['coalesce', ['get', 'render_min_height'], 0],
+          13.9,
+          ['coalesce', ['get', 'render_min_height'], ['get', 'min_height'], 0],
         ],
         'fill-extrusion-opacity': 0.88,
       },
@@ -315,6 +318,178 @@ export async function resolveMapLibreStyle(mode: MapStyle): Promise<StyleSpecifi
   }
 
   return base;
+}
+
+export const BUILDING_3D_SKYLINE_LAYER_ID = 'building-3d-skyline';
+export const BUILDING_3D_LAYER_ID = 'building-3d';
+
+/**
+ * Two-tier LOD 3D buildings for MapLibre GL JS:
+ * - `building-3d-skyline` (z11.5–z13.4): extrudes only tall buildings/landmarks (>= 18m)
+ *   using a worker-side `filter`, so distant skylines appear early at <5% of the triangle cost.
+ * - `building-3d` (z13.2+): extrudes all visible buildings (excluding `hide_3d`) with a smooth
+ *   height ramp so geometry fades in cleanly without popping.
+ */
+export function optimize3dBuildingLayersOnMap(map: maplibregl.Map, visible: boolean): void {
+  const style = map.getStyle();
+  if (!style?.sources) return;
+  const sources = style.sources as Record<string, { type?: string }>;
+  const buildingSource = sources.openmaptiles
+    ? 'openmaptiles'
+    : Object.keys(sources).find((k) => sources[k]?.type === 'vector');
+  if (!buildingSource) return;
+
+  const layers = style.layers ?? [];
+  const firstSymbolId = layers.find((l) => l.type === 'symbol')?.id;
+  const vis = visible ? 'visible' : 'none';
+  const buildingColor = [
+    'interpolate',
+    ['linear'],
+    ['coalesce', ['get', 'render_height'], ['get', 'height'], 12],
+    0,
+    '#F5F5F4',
+    35,
+    '#E7E5E4',
+    120,
+    '#D6D3D1',
+  ] as unknown as maplibregl.ExpressionSpecification;
+
+  if (!map.getLayer(BUILDING_3D_SKYLINE_LAYER_ID)) {
+    try {
+      map.addLayer(
+        {
+          id: BUILDING_3D_SKYLINE_LAYER_ID,
+          type: 'fill-extrusion',
+          source: buildingSource,
+          'source-layer': 'building',
+          minzoom: 11.5,
+          maxzoom: 13.4,
+          filter: [
+            'all',
+            ['!=', ['get', 'hide_3d'], true],
+            ['>=', ['coalesce', ['get', 'render_height'], ['get', 'height'], 0], 18],
+          ],
+          layout: { visibility: vis },
+          paint: {
+            'fill-extrusion-color': buildingColor,
+            'fill-extrusion-height': [
+              'interpolate',
+              ['linear'],
+              ['zoom'],
+              11.5,
+              0,
+              12.3,
+              ['coalesce', ['get', 'render_height'], ['get', 'height'], 18],
+            ],
+            'fill-extrusion-base': [
+              'interpolate',
+              ['linear'],
+              ['zoom'],
+              11.5,
+              0,
+              12.3,
+              ['coalesce', ['get', 'render_min_height'], ['get', 'min_height'], 0],
+            ],
+            'fill-extrusion-opacity': 0.84,
+            'fill-extrusion-vertical-gradient': true,
+          },
+        },
+        firstSymbolId,
+      );
+    } catch {
+      // Ignore if style is transitioning
+    }
+  } else {
+    try {
+      map.setLayoutProperty(BUILDING_3D_SKYLINE_LAYER_ID, 'visibility', vis);
+    } catch {
+      // Ignore
+    }
+  }
+
+  if (map.getLayer(BUILDING_3D_LAYER_ID)) {
+    try {
+      map.setLayerZoomRange(BUILDING_3D_LAYER_ID, 13.2, 24);
+      map.setFilter(BUILDING_3D_LAYER_ID, ['!=', ['get', 'hide_3d'], true]);
+      map.setPaintProperty(BUILDING_3D_LAYER_ID, 'fill-extrusion-color', buildingColor);
+      map.setPaintProperty(BUILDING_3D_LAYER_ID, 'fill-extrusion-height', [
+        'interpolate',
+        ['linear'],
+        ['zoom'],
+        13.2,
+        0,
+        13.9,
+        ['coalesce', ['get', 'render_height'], ['get', 'height'], 10],
+      ]);
+      map.setPaintProperty(BUILDING_3D_LAYER_ID, 'fill-extrusion-base', [
+        'interpolate',
+        ['linear'],
+        ['zoom'],
+        13.2,
+        0,
+        13.9,
+        ['coalesce', ['get', 'render_min_height'], ['get', 'min_height'], 0],
+      ]);
+      map.setPaintProperty(BUILDING_3D_LAYER_ID, 'fill-extrusion-opacity', 0.88);
+      map.setPaintProperty(BUILDING_3D_LAYER_ID, 'fill-extrusion-vertical-gradient', true);
+      map.setLayoutProperty(BUILDING_3D_LAYER_ID, 'visibility', vis);
+    } catch {
+      // Ignore if layer is absent during style swaps
+    }
+  } else {
+    try {
+      map.addLayer(
+        {
+          id: BUILDING_3D_LAYER_ID,
+          type: 'fill-extrusion',
+          source: buildingSource,
+          'source-layer': 'building',
+          minzoom: 13.2,
+          filter: ['!=', ['get', 'hide_3d'], true],
+          layout: { visibility: vis },
+          paint: {
+            'fill-extrusion-color': buildingColor,
+            'fill-extrusion-height': [
+              'interpolate',
+              ['linear'],
+              ['zoom'],
+              13.2,
+              0,
+              13.9,
+              ['coalesce', ['get', 'render_height'], ['get', 'height'], 10],
+            ],
+            'fill-extrusion-base': [
+              'interpolate',
+              ['linear'],
+              ['zoom'],
+              13.2,
+              0,
+              13.9,
+              ['coalesce', ['get', 'render_min_height'], ['get', 'min_height'], 0],
+            ],
+            'fill-extrusion-opacity': 0.88,
+            'fill-extrusion-vertical-gradient': true,
+          },
+        },
+        firstSymbolId,
+      );
+    } catch {
+      // Ignore
+    }
+  }
+}
+
+export function setBuilding3dVisibilityOnMap(map: maplibregl.Map, visible: boolean): void {
+  const vis = visible ? 'visible' : 'none';
+  for (const id of [BUILDING_3D_SKYLINE_LAYER_ID, BUILDING_3D_LAYER_ID]) {
+    try {
+      if (map.getLayer(id)) {
+        map.setLayoutProperty(id, 'visibility', vis);
+      }
+    } catch {
+      // Ignore if layer is absent during style swaps
+    }
+  }
 }
 
 export const OVERLAY_ANCHORS = {
