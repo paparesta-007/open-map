@@ -29,9 +29,10 @@ export function runWhenMapReady(map: maplibregl.Map, key: string, fn: () => void
     const queue = pendingByMap.get(map);
     if (!queue || queue.size === 0) return;
     if (!map.isStyleLoaded()) {
-      map.once('idle', flush);
       return;
     }
+    map.off('styledata', flush);
+    map.off('idle', flush);
     const jobs = Array.from(queue.values());
     queue.clear();
     for (const job of jobs) {
@@ -42,5 +43,6 @@ export function runWhenMapReady(map: maplibregl.Map, key: string, fn: () => void
       }
     }
   };
-  map.once('idle', flush);
+  map.on('styledata', flush);
+  map.on('idle', flush);
 }

@@ -1,0 +1,18 @@
+{
+  "id": "piemonte-bip",
+  "enabled": false,
+  "operator": "Piemonte TPL (BIP)",
+  "city": "Piemonte",
+  "country": "IT",
+  "providerType": "gtfs-rt",
+  "url": "https://proxy.busone.app/piemonte/gtfs-rt/vehicle-positions.pb",
+  "staticGtfsUrl": "https://proxy.busone.app/piemonte/gtfs.zip",
+  "tripUpdatesUrl": "https://proxy.busone.app/piemonte/gtfs-rt/trip-updates.pb",
+  "headersPreset": "busone",
+  "defaultType": "bus",
+  "coverageBbox": { "minLat": 44.1, "maxLat": 46.45, "minLon": 6.65, "maxLon": 9.2 },
+  "classification": {
+    "stripPrefixRegex": "^[a-z]+:\\d+:",
+    "defaultCallsignPrefix": "Linea"
+  }
+}

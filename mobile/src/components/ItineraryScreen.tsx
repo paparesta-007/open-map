@@ -38,8 +38,10 @@ import {
 } from 'lucide-react-native';
 import {
   formatClockTime,
+  isDuplicateStationPlace,
   resolveOperatorLogo,
   resolveTripLegVisual,
+  scoreUnifiedSearchCandidate,
   type DepartureReminder,
   type ParkingRecord,
   type PlaceSearchResult,
@@ -491,21 +493,27 @@ export const ItineraryScreen = React.memo(function ItineraryScreen({
         .searchUnified(q, { lat: viewportCenter.lat, lon: viewportCenter.lon, limit: 7 }, ac.signal)
         .then((res) => {
           if (ac.signal.aborted) return;
-          const list: PlaceSearchResult[] = [
-            ...(res.stops ?? []).map((s) => {
-              const isMetro = s.vehicleType === 'metro' || METRO_NAME_RE.test(s.stopName);
-              const isTrain = !isMetro && (s.vehicleType === 'train' || STATION_NAME_RE.test(s.stopName));
-              return {
+          const rawStops = res.stops ?? [];
+          const scored: Array<{ item: PlaceSearchResult; score: number }> = [];
+          rawStops.forEach((s, idx) => {
+            const isMetro = s.vehicleType === 'metro';
+            const isTrain = s.vehicleType === 'train';
+            const modeLabel = isMetro
+              ? 'Stazione Metro'
+              : isTrain
+                ? 'Stazione ferroviaria'
+                : s.vehicleType === 'tram'
+                  ? 'Tram'
+                  : 'Fermata';
+            const subtitle =
+              [s.city, s.operator, s.stopCode ? `#${s.stopCode}` : undefined]
+                .filter(Boolean)
+                .join(' · ') || modeLabel;
+            scored.push({
+              item: {
                 id: `stop:${s.stopId}`,
                 name: s.stopName,
-                subtitle:
-                  s.stopCode
-                    ? `Fermata #${s.stopCode}`
-                    : isMetro
-                      ? 'Stazione Metro'
-                      : isTrain
-                        ? 'Stazione ferroviaria'
-                        : 'Fermata TPL',
+                subtitle,
                 kind: 'station' as const,
                 lat: s.lat,
                 lon: s.lon,
@@ -513,11 +521,31 @@ export const ItineraryScreen = React.memo(function ItineraryScreen({
                 stopId: s.stopId,
                 stopCode: s.stopCode,
                 vehicleType: isMetro ? ('metro' as const) : s.vehicleType,
-              };
-            }),
-            ...(res.places ?? []),
-          ];
-          setSuggestions(list.slice(0, 8));
+              },
+              score: scoreUnifiedSearchCandidate(q, {
+                kind: 'stop',
+                name: s.stopName,
+                subtitle,
+                vehicleType: s.vehicleType,
+                originalIndex: idx,
+              }),
+            });
+          });
+          (res.places ?? []).forEach((p, idx) => {
+            if (isDuplicateStationPlace(p, rawStops)) return;
+            scored.push({
+              item: p,
+              score: scoreUnifiedSearchCandidate(q, {
+                kind: 'place',
+                name: p.name,
+                subtitle: p.subtitle,
+                placeKind: p.kind,
+                originalIndex: idx,
+              }),
+            });
+          });
+          scored.sort((a, b) => b.score - a.score);
+          setSuggestions(scored.slice(0, 8).map((entry) => entry.item));
         })
         .catch(() => {})
         .finally(() => {

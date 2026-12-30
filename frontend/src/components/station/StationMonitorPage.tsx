@@ -201,7 +201,8 @@ interface DemoBoardState {
   trains: MiniDemoTrain[];
 }
 
-const CLIENT_BOARD_TTL_MS = 20_000;
+const CLIENT_BOARD_TTL_MS = 45_000;
+const CLIENT_BOARD_SWR_MAX_MS = 5 * 60_000;
 const AUTO_REFRESH_MS = 30_000;
 const CAROUSEL_INTERVAL_MS = 5_500;
 const DEMO_ROWS_COUNT = 6;
@@ -246,7 +247,6 @@ const CAROUSEL_SLIDES: ReadonlyArray<{ key: string; station: DemoStationConfig }
 ];
 
 const clientBoardCache = new Map<string, RfiBoardResult>();
-const demoControllers = new Map<number, AbortController>();
 
 function getCachedBoard(cacheKey: string): RfiBoardResult | undefined {
   return clientBoardCache.get(cacheKey);
@@ -889,6 +889,8 @@ export function StationMonitorPage({ onNavigate }: StationMonitorPageProps) {
   const searchAbortRef = useRef<AbortController | null>(null);
   const boardAbortRef = useRef<AbortController | null>(null);
   const searchBoxRef = useRef<HTMLDivElement>(null);
+  const demoControllersRef = useRef<Map<number, AbortController>>(new Map());
+  const demoBatchDoneRef = useRef(false);
 
   const listboxId = useId();
   const searchInputId = useId();
@@ -970,9 +972,11 @@ export function StationMonitorPage({ onNavigate }: StationMonitorPageProps) {
     return () => ac.abort();
   }, []);
 
-  // Auto-avanzamento carosello infinito (in pausa al passaggio del mouse o con reduced-motion)
+  // Auto-avanzamento carosello infinito (in pausa al passaggio del mouse, reduced-motion o se la slide attiva è ancora in loading)
+  const activeStationId = DEMO_STATIONS[activeCarouselIdx]?.id;
+  const isActiveSlideLoading = activeStationId ? demoBoards[activeStationId]?.status === 'loading' : false;
   useEffect(() => {
-    if (selectedPlaceId !== null || !isDesktop || carouselPaused) return;
+    if (selectedPlaceId !== null || !isDesktop || carouselPaused || isActiveSlideLoading) return;
     if (window.matchMedia('(prefers-reduced-motion: reduce)').matches) return;
 
     const timer = window.setInterval(() => {
@@ -980,57 +984,86 @@ export function StationMonitorPage({ onNavigate }: StationMonitorPageProps) {
     }, CAROUSEL_INTERVAL_MS);
 
     return () => window.clearInterval(timer);
-  }, [selectedPlaceId, isDesktop, carouselPaused, goNextSlide]);
+  }, [selectedPlaceId, isDesktop, carouselPaused, isActiveSlideLoading, goNextSlide]);
 
   // Pulizia chiamate demo all'uscita dalla schermata iniziale
   useEffect(() => {
     if (selectedPlaceId === null && isDesktop) return;
-    demoControllers.forEach((ac) => ac.abort());
-    demoControllers.clear();
+    const ctrls = demoControllersRef.current;
+    ctrls.forEach((ac) => ac.abort());
+    ctrls.clear();
   }, [selectedPlaceId, isDesktop]);
 
   useEffect(() => {
+    const ctrls = demoControllersRef.current;
     return () => {
-      demoControllers.forEach((ac) => ac.abort());
-      demoControllers.clear();
+      ctrls.forEach((ac) => ac.abort());
+      ctrls.clear();
     };
   }, []);
 
-  // Chiamate asincrone indipendenti per la stazione attiva + precedente e successiva (prefetch)
+  // Idratazione istantanea in un'unica chiamata batch dal backend prewarmato
+  useEffect(() => {
+    if (selectedPlaceId !== null || !isDesktop || demoBatchDoneRef.current) return;
+    demoBatchDoneRef.current = true;
+    const ac = new AbortController();
+    fetch(`${API_HTTP_BASE}/api/rfi/demo-boards`, { signal: ac.signal })
+      .then((r) => (r.ok ? (r.json() as Promise<{ boards?: Record<string, RfiBoardResult> }>) : null))
+      .then((payload) => {
+        if (ac.signal.aborted || !payload?.boards) return;
+        const updates: Record<number, DemoBoardState> = {};
+        for (const st of DEMO_STATIONS) {
+          const b = payload.boards[String(st.id)];
+          if (!b || !Array.isArray(b.trains)) continue;
+          setCachedBoard(`${st.id}:0`, b);
+          updates[st.id] = {
+            status: 'ready',
+            trains: toMiniDemoTrains(b.trains, [st.name, b.stationName], DEMO_ROWS_COUNT),
+          };
+        }
+        if (Object.keys(updates).length > 0) {
+          setDemoBoards((prev) => ({ ...prev, ...updates }));
+        }
+      })
+      .catch(() => {
+        // Fallback silenzioso ai fetch per singola stazione
+      });
+    return () => ac.abort();
+  }, [selectedPlaceId, isDesktop]);
+
+  // Fetch prioritario della slide attiva, seguito da prefetch lazy della sola slide successiva
   useEffect(() => {
     if (selectedPlaceId !== null || !isDesktop) return;
 
-    const targetIndices = [
-      activeCarouselIdx,
-      (activeCarouselIdx + 1) % stationCount,
-      (activeCarouselIdx - 1 + stationCount) % stationCount,
-    ];
-
-    targetIndices.forEach((idx) => {
+    const loadStationDemo = (idx: number) => {
       const st = DEMO_STATIONS[idx];
       if (!st) return;
 
       const cached = getCachedBoard(`${st.id}:0`);
-      if (cached && Date.now() - cached.fetchedAt < CLIENT_BOARD_TTL_MS) {
+      const cacheAge = cached ? Date.now() - cached.fetchedAt : Infinity;
+      if (cached && cacheAge < CLIENT_BOARD_SWR_MAX_MS) {
         const filtered = toMiniDemoTrains(cached.trains, [st.name, cached.stationName], DEMO_ROWS_COUNT);
         setDemoBoards((prev) =>
           prev[st.id]?.status === 'ready'
             ? prev
             : { ...prev, [st.id]: { status: 'ready', trains: filtered } },
         );
-        return;
+        if (cacheAge < CLIENT_BOARD_TTL_MS) return;
       }
 
-      if (demoControllers.has(st.id)) return;
+      const ctrls = demoControllersRef.current;
+      if (ctrls.has(st.id)) return;
 
       const ac = new AbortController();
-      demoControllers.set(st.id, ac);
+      ctrls.set(st.id, ac);
 
-      setDemoBoards((prev) =>
-        prev[st.id]?.status === 'ready'
-          ? prev
-          : { ...prev, [st.id]: { status: 'loading', trains: [] } },
-      );
+      if (!cached || cacheAge >= CLIENT_BOARD_SWR_MAX_MS) {
+        setDemoBoards((prev) =>
+          prev[st.id]?.status === 'ready'
+            ? prev
+            : { ...prev, [st.id]: { status: 'loading', trains: [] } },
+        );
+      }
 
       void (async () => {
         try {
@@ -1052,17 +1085,25 @@ export function StationMonitorPage({ onNavigate }: StationMonitorPageProps) {
           }));
         } catch (err) {
           if ((err as Error)?.name === 'AbortError' || ac.signal.aborted) return;
-          setDemoBoards((prev) => ({
-            ...prev,
-            [st.id]: { status: 'error', trains: [] },
-          }));
+          setDemoBoards((prev) =>
+            prev[st.id]?.status === 'ready'
+              ? prev
+              : { ...prev, [st.id]: { status: 'error', trains: [] } },
+          );
         } finally {
-          if (demoControllers.get(st.id) === ac) {
-            demoControllers.delete(st.id);
+          if (ctrls.get(st.id) === ac) {
+            ctrls.delete(st.id);
           }
         }
       })();
-    });
+    };
+
+    loadStationDemo(activeCarouselIdx);
+    const prefetchTimer = window.setTimeout(() => {
+      loadStationDemo((activeCarouselIdx + 1) % stationCount);
+    }, 600);
+
+    return () => window.clearTimeout(prefetchTimer);
   }, [selectedPlaceId, isDesktop, activeCarouselIdx, stationCount]);
 
   // Autocomplete stazioni con debounce (500ms)

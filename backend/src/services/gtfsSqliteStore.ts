@@ -70,6 +70,7 @@ interface OpenDbEntry {
   readonly: boolean;
   hasRtree: boolean;
   hasFts: boolean;
+  hasStopModes: boolean;
   stopTimesReady: boolean;
   needsStopTimesHeal: boolean;
   stopTimesVersion: 1 | 2;
@@ -94,6 +95,7 @@ export interface SqliteStopRow {
   meta: GtfsStopMeta;
   isMetro: boolean;
   routeTypes?: number[];
+  bm25Rank?: number;
 }
 
 export interface SqliteTripContext {
@@ -114,6 +116,20 @@ export interface SqliteStopTimeRow {
 export interface SqliteStopArrivalRow {
   sec: number;
   sequence?: number;
+}
+
+export interface SqliteWindowStopDeparture {
+  stopId: string;
+  tripId: string;
+  sec: number;
+  seq?: number;
+  routeId: string;
+  serviceId?: string;
+  headsign: string;
+  shapeId: string;
+  shortName: string;
+  longName: string;
+  routeType?: number;
 }
 
 export function toAlignedInt32Array(buf: Buffer | Uint8Array): Int32Array {
@@ -157,6 +173,8 @@ export class GtfsSqliteStore {
   private readonly maxOpenDbs: number;
   private readonly openDbs = new Map<string, OpenDbEntry>();
   private readonly feedToStorageKey = new Map<string, string>();
+  private readonly urlKeyCache = new Map<string, string>();
+  private readonly existingDbCache = new Map<string, boolean>();
   private readonly inFlightStopTimes = new Map<string, Promise<boolean>>();
 
   constructor(options?: { cacheDir?: string; enabled?: boolean; maxOpenDbs?: number }) {
@@ -167,12 +185,16 @@ export class GtfsSqliteStore {
         !process.env.VITEST);
     const defaultDir = DEFAULT_GTFS_CACHE_DIR;
     this.cacheDir = path.resolve(options?.cacheDir ?? (process.env.GTFS_CACHE_DIR || defaultDir));
-    this.maxOpenDbs = Math.max(2, options?.maxOpenDbs ?? 16);
+    this.maxOpenDbs = Math.max(2, options?.maxOpenDbs ?? 48);
   }
 
   private getStorageKey(feedId: string, url?: string): string {
     if (url) {
-      const k = hashUrlKey(url);
+      let k = this.urlKeyCache.get(url);
+      if (!k) {
+        k = hashUrlKey(url);
+        this.urlKeyCache.set(url, k);
+      }
       this.feedToStorageKey.set(feedId, k);
       return k;
     }
@@ -212,11 +234,20 @@ export class GtfsSqliteStore {
   hasDatabase(feedId: string, url?: string): boolean {
     if (!this.enabled) return false;
     const key = this.getStorageKey(feedId, url);
-    if (fs.existsSync(this.dbPath(key))) return true;
-    const fallbackKey = feedId.replace(/[^a-zA-Z0-9._-]+/g, '_');
-    if (fallbackKey !== key && fs.existsSync(this.dbPath(fallbackKey))) {
-      this.feedToStorageKey.set(feedId, fallbackKey);
+    const cached = this.existingDbCache.get(key);
+    if (cached === true) return true;
+    if (fs.existsSync(this.dbPath(key))) {
+      this.existingDbCache.set(key, true);
       return true;
+    }
+    const fallbackKey = feedId.replace(/[^a-zA-Z0-9._-]+/g, '_');
+    if (fallbackKey !== key) {
+      const fbCached = this.existingDbCache.get(fallbackKey);
+      if (fbCached === true || fs.existsSync(this.dbPath(fallbackKey))) {
+        this.existingDbCache.set(fallbackKey, true);
+        this.feedToStorageKey.set(feedId, fallbackKey);
+        return true;
+      }
     }
     return false;
   }
@@ -345,7 +376,7 @@ export class GtfsSqliteStore {
       if (!needWrite) {
         let roDb = openSqliteDatabase(filePath, true);
         roDb.exec(
-          'PRAGMA busy_timeout = 5000; PRAGMA cache_size = -2048; PRAGMA temp_store = MEMORY; PRAGMA mmap_size = 0; PRAGMA query_only = ON;',
+          'PRAGMA busy_timeout = 5000; PRAGMA cache_size = -8192; PRAGMA temp_store = MEMORY; PRAGMA mmap_size = 0; PRAGMA query_only = ON;',
         );
         let flags = inspectFlags(roDb);
         const needsSchemaUpgrade =
@@ -380,7 +411,7 @@ export class GtfsSqliteStore {
           }
           roDb = openSqliteDatabase(filePath, true);
           roDb.exec(
-            'PRAGMA busy_timeout = 5000; PRAGMA cache_size = -2048; PRAGMA temp_store = MEMORY; PRAGMA mmap_size = 0; PRAGMA query_only = ON;',
+            'PRAGMA busy_timeout = 5000; PRAGMA cache_size = -8192; PRAGMA temp_store = MEMORY; PRAGMA mmap_size = 0; PRAGMA query_only = ON;',
           );
           flags = inspectFlags(roDb);
         }
@@ -391,6 +422,7 @@ export class GtfsSqliteStore {
           readonly: true,
           hasRtree: flags.hasRtree,
           hasFts: flags.hasFts,
+          hasStopModes: flags.hasStopModesTbl,
           stopTimesReady: flags.stopTimesReady,
           needsStopTimesHeal: flags.needsStopTimesHeal,
           stopTimesVersion: flags.stopTimesVersion,
@@ -412,6 +444,7 @@ export class GtfsSqliteStore {
         readonly: false,
         hasRtree: flags.hasRtree,
         hasFts,
+        hasStopModes: flags.hasStopModesTbl,
         stopTimesReady: flags.stopTimesReady,
         needsStopTimesHeal: flags.needsStopTimesHeal,
         stopTimesVersion: flags.stopTimesVersion,
@@ -543,6 +576,7 @@ export class GtfsSqliteStore {
   }
 
   private closeDbByKey(storageKey: string): void {
+    this.existingDbCache.delete(storageKey);
     const entry = this.openDbs.get(storageKey);
     if (entry) {
       this.openDbs.delete(storageKey);
@@ -888,6 +922,7 @@ export class GtfsSqliteStore {
       await fsp.rm(`${finalPath}-wal`, { force: true }).catch(() => undefined);
       await fsp.rm(`${finalPath}-shm`, { force: true }).catch(() => undefined);
       await fsp.rename(tmpPath, finalPath);
+      this.existingDbCache.set(key, true);
     } catch (err) {
       try {
         db.close();
@@ -1794,25 +1829,26 @@ export class GtfsSqliteStore {
     const out = new Map<string, GtfsStopMeta>();
     if (stopIds.length === 0) return out;
     try {
-      const stmt = this.getStmt(
-        entry,
-        'stop_meta_by_id',
-        'SELECT stop_id, code, name, desc_text, lat, lon, location_type, parent_station FROM stops WHERE stop_id = ?',
-      );
-      for (const sid of stopIds) {
-        const r = stmt.get(sid) as
-          | {
-              stop_id: string;
-              code: string | null;
-              name: string;
-              desc_text: string | null;
-              lat: number;
-              lon: number;
-              location_type: number | null;
-              parent_station: string | null;
-            }
-          | undefined;
-        if (r) {
+      const CHUNK = 400;
+      for (let i = 0; i < stopIds.length; i += CHUNK) {
+        const chunk = stopIds.slice(i, i + CHUNK);
+        const placeholders = chunk.map(() => '?').join(',');
+        const stmt = entry.db.prepare(
+          `SELECT stop_id, code, name, desc_text, lat, lon, location_type, parent_station
+           FROM stops
+           WHERE stop_id IN (${placeholders})`,
+        );
+        const rows = stmt.all(...chunk) as Array<{
+          stop_id: string;
+          code: string | null;
+          name: string;
+          desc_text: string | null;
+          lat: number;
+          lon: number;
+          location_type: number | null;
+          parent_station: string | null;
+        }>;
+        for (const r of rows) {
           out.set(r.stop_id, {
             name: r.name,
             code: r.code ?? undefined,
@@ -2191,10 +2227,152 @@ export class GtfsSqliteStore {
   }
 
   /**
-   * Resolves a line/route polyline directly from SQLite (`routes` + `trips` + `shapes`),
-   * because lazy SQLite index views leave `routeFallbackTrips` empty.
+   * Batched, time-windowed stop departures query joined with trip & route metadata.
+   * Uses `idx_stp_pat_time(pattern_id, start_sec, end_sec)` on v2 databases so routing
+   * never scans the full 24h day or executes N+1 `trips`/`routes` lookups.
    */
-  getLineShape(feedId: string, line: string): Array<[number, number]> | null {
+  getWindowStopDepartures(
+    feedId: string,
+    stopIds: Set<string>,
+    minSec: number,
+    maxSec: number,
+  ): Map<string, SqliteWindowStopDeparture[]> | null {
+    const entry = this.getEntry(feedId);
+    if (!entry || stopIds.size === 0 || !entry.stopTimesReady) return null;
+    if (maxSec < minSec) {
+      const empty = new Map<string, SqliteWindowStopDeparture[]>();
+      for (const sid of stopIds) empty.set(sid, []);
+      return empty;
+    }
+
+    try {
+      const out = new Map<string, SqliteWindowStopDeparture[]>();
+      const seenPerStop = new Map<string, Set<string>>();
+      for (const sid of stopIds) {
+        out.set(sid, []);
+        seenPerStop.set(sid, new Set<string>());
+      }
+      const idsArr = Array.from(stopIds);
+      const CHUNK = 200;
+
+      if (entry.stopTimesVersion === 2) {
+        for (let i = 0; i < idsArr.length; i += CHUNK) {
+          const chunk = idsArr.slice(i, i + CHUNK);
+          const placeholders = chunk.map(() => '?').join(',');
+          const rows = entry.db
+            .prepare(
+              `SELECT s.stop_id, t.trip_id, ps.seq,
+                      tp.start_sec + ps.delta_sec AS arrival_sec,
+                      t.route_id, t.service_id, t.headsign, t.shape_id,
+                      r.short_name, r.long_name, r.route_type
+               FROM stops s
+               JOIN st_pattern_stops ps ON ps.stop_rid = s.rowid
+               JOIN st_trip_patterns tp
+                 ON tp.pattern_id = ps.pattern_id
+                AND tp.start_sec >= (? - ps.delta_sec)
+                AND tp.start_sec <= (? - ps.delta_sec)
+               JOIN trips t ON t.rowid = tp.trip_rid
+               LEFT JOIN routes r ON r.route_id = t.route_id
+               WHERE s.stop_id IN (${placeholders})
+                 AND ps.delta_sec IS NOT NULL`,
+            )
+            .all(minSec, maxSec, ...chunk) as Array<{
+            stop_id: string;
+            trip_id: string;
+            seq: number;
+            arrival_sec: number;
+            route_id: string;
+            service_id: string | null;
+            headsign: string;
+            shape_id: string;
+            short_name: string | null;
+            long_name: string | null;
+            route_type: number | null;
+          }>;
+          for (const r of rows) {
+            const seen = seenPerStop.get(r.stop_id);
+            const list = out.get(r.stop_id);
+            if (!seen || !list || seen.has(r.trip_id)) continue;
+            seen.add(r.trip_id);
+            list.push({
+              stopId: r.stop_id,
+              tripId: r.trip_id,
+              sec: r.arrival_sec,
+              seq: r.seq,
+              routeId: r.route_id,
+              serviceId: r.service_id ?? undefined,
+              headsign: r.headsign || '',
+              shapeId: r.shape_id || '',
+              shortName: r.short_name ?? r.route_id,
+              longName: r.long_name ?? '',
+              routeType: r.route_type ?? undefined,
+            });
+          }
+        }
+        return out;
+      }
+
+      for (let i = 0; i < idsArr.length; i += CHUNK) {
+        const chunk = idsArr.slice(i, i + CHUNK);
+        const placeholders = chunk.map(() => '?').join(',');
+        const rows = entry.db
+          .prepare(
+            `SELECT st.stop_id, st.trip_id, st.seq, st.arrival_sec,
+                    t.route_id, t.service_id, t.headsign, t.shape_id,
+                    r.short_name, r.long_name, r.route_type
+             FROM stop_times st
+             JOIN trips t ON t.trip_id = st.trip_id
+             LEFT JOIN routes r ON r.route_id = t.route_id
+             WHERE st.stop_id IN (${placeholders})
+               AND st.arrival_sec >= ?
+               AND st.arrival_sec <= ?`,
+          )
+          .all(...chunk, minSec, maxSec) as Array<{
+          stop_id: string;
+          trip_id: string;
+          seq: number;
+          arrival_sec: number;
+          route_id: string;
+          service_id: string | null;
+          headsign: string;
+          shape_id: string;
+          short_name: string | null;
+          long_name: string | null;
+          route_type: number | null;
+        }>;
+        for (const r of rows) {
+          const seen = seenPerStop.get(r.stop_id);
+          const list = out.get(r.stop_id);
+          if (!seen || !list || seen.has(r.trip_id)) continue;
+          seen.add(r.trip_id);
+          list.push({
+            stopId: r.stop_id,
+            tripId: r.trip_id,
+            sec: r.arrival_sec,
+            seq: r.seq,
+            routeId: r.route_id,
+            serviceId: r.service_id ?? undefined,
+            headsign: r.headsign || '',
+            shapeId: r.shape_id || '',
+            shortName: r.short_name ?? r.route_id,
+            longName: r.long_name ?? '',
+            routeType: r.route_type ?? undefined,
+          });
+        }
+      }
+      return out;
+    } catch {
+      return null;
+    }
+  }
+
+  /**
+   * Resolves all distinct direction polylines for a transit line directly from SQLite.
+   */
+  getLineShapes(
+    feedId: string,
+    line: string,
+  ): Array<{ directionId: number; headsign?: string; shape: Array<[number, number]> }> | null {
     const entry = this.getEntry(feedId);
     if (!entry) return null;
     const target = line.trim().toUpperCase();
@@ -2202,44 +2380,91 @@ export class GtfsSqliteStore {
     const stripped = target.endsWith('U') && target.length > 1 ? target.slice(0, -1) : target;
 
     try {
-      const routeRow = this.getStmt(
+      const routeRows = this.getStmt(
         entry,
-        'line_shape_route',
+        'line_shapes_routes',
         `SELECT route_id FROM routes
          WHERE short_upper = ? OR UPPER(route_id) = ?
             OR short_upper = ? OR UPPER(route_id) = ?
-         LIMIT 1`,
-      ).get(target, target, stripped, stripped) as { route_id: string } | undefined;
+         LIMIT 8`,
+      ).all(target, target, stripped, stripped) as Array<{ route_id: string }>;
 
-      const tripRow = routeRow
-        ? (this.getStmt(
-            entry,
-            'line_shape_trip_by_route',
-            `SELECT shape_id FROM trips
-             WHERE route_id = ? AND shape_id IS NOT NULL AND shape_id != ''
-             LIMIT 1`,
-          ).get(routeRow.route_id) as { shape_id: string } | undefined)
-        : undefined;
+      if (routeRows.length === 0) return null;
+      const routeIds = routeRows.map((r) => r.route_id);
+      const placeholders = routeIds.map(() => '?').join(',');
+      const tripRows = entry.db
+        .prepare(
+          `SELECT DISTINCT direction_id, headsign, shape_id
+           FROM trips
+           WHERE route_id IN (${placeholders})
+             AND shape_id IS NOT NULL AND shape_id != ''
+           LIMIT 40`,
+        )
+        .all(...routeIds) as Array<{
+        direction_id: number | null;
+        headsign: string | null;
+        shape_id: string;
+      }>;
 
-      if (!tripRow?.shape_id) return null;
+      if (tripRows.length === 0) return null;
 
-      const shapeRow = this.getStmt(
+      const shapeStmt = this.getStmt(
         entry,
         'line_shape_coords',
         'SELECT coords FROM shapes WHERE shape_id = ?',
-      ).get(tripRow.shape_id) as { coords: Buffer | Uint8Array } | undefined;
+      );
 
-      if (!shapeRow?.coords) return null;
-      const flat = toAlignedFloat32Array(shapeRow.coords);
-      if (flat.length < 4) return null;
-      const out: Array<[number, number]> = [];
-      for (let i = 0; i + 1 < flat.length; i += 2) {
-        out.push([flat[i], flat[i + 1]]);
+      const bestByDir = new Map<
+        number,
+        { directionId: number; headsign?: string; shape: Array<[number, number]> }
+      >();
+      const shapeCache = new Map<string, Array<[number, number]>>();
+
+      for (const tr of tripRows) {
+        const dir = typeof tr.direction_id === 'number' ? tr.direction_id : 0;
+        let coords = shapeCache.get(tr.shape_id);
+        if (!coords) {
+          const shapeRow = shapeStmt.get(tr.shape_id) as { coords: Buffer | Uint8Array } | undefined;
+          if (!shapeRow?.coords) continue;
+          const flat = toAlignedFloat32Array(shapeRow.coords);
+          if (flat.length < 4) continue;
+          coords = [];
+          for (let i = 0; i + 1 < flat.length; i += 2) {
+            coords.push([flat[i], flat[i + 1]]);
+          }
+          shapeCache.set(tr.shape_id, coords);
+        }
+        const prev = bestByDir.get(dir);
+        if (!prev || coords.length > prev.shape.length) {
+          bestByDir.set(dir, {
+            directionId: dir,
+            headsign: tr.headsign?.trim() || undefined,
+            shape: coords,
+          });
+        }
       }
-      return out;
+
+      const out = Array.from(bestByDir.values()).sort(
+        (a, b) => a.directionId - b.directionId,
+      );
+      return out.length > 0 ? out : null;
     } catch {
       return null;
     }
+  }
+
+  /**
+   * Resolves a line/route polyline directly from SQLite (`routes` + `trips` + `shapes`),
+   * because lazy SQLite index views leave `routeFallbackTrips` empty.
+   */
+  getLineShape(feedId: string, line: string): Array<[number, number]> | null {
+    const shapes = this.getLineShapes(feedId, line);
+    if (!shapes || shapes.length === 0) return null;
+    let best = shapes[0].shape;
+    for (let i = 1; i < shapes.length; i++) {
+      if (shapes[i].shape.length > best.length) best = shapes[i].shape;
+    }
+    return best;
   }
 
   /**
@@ -2688,7 +2913,7 @@ export class GtfsSqliteStore {
     }
   }
 
-  searchStops(feedId: string, token: string, rawLower: string, limit = 60): SqliteStopRow[] | null {
+  searchStops(feedId: string, tokenOrQuery: string, rawLower: string, limit = 60): SqliteStopRow[] | null {
     const entry = this.getEntry(feedId);
     if (!entry) return null;
     try {
@@ -2702,32 +2927,62 @@ export class GtfsSqliteStore {
         location_type: number | null;
         parent_station: string | null;
         is_metro: number;
+        route_types?: string | null;
+        bm25_rank?: number | null;
       };
+      const modesJoin = entry.hasStopModes ? 'LEFT JOIN stop_modes m ON m.stop_id = s.stop_id' : '';
+      const modesSelect = entry.hasStopModes ? ', m.route_types' : '';
       const rowMap = new Map<string, RawStop>();
-      const ftsClean = token
+      const ftsClean = tokenOrQuery
         .normalize('NFD')
         .replace(/[\u0300-\u036f]/g, '')
         .replace(/[^\p{L}\p{N}]+/gu, ' ')
         .trim();
+      const parts = ftsClean.split(/\s+/).filter(Boolean);
 
-      if (entry.hasFts && ftsClean.length > 0) {
+      if (entry.hasFts && parts.length > 0) {
         try {
-          const ftsExpr = ftsClean
-            .split(/\s+/)
-            .filter(Boolean)
+          // 1. Exact AND prefix query ordered by FTS5 BM25 IDF relevance
+          const ftsAndExpr = parts
             .map((part) => `"${part.replace(/"/g, '')}"*`)
             .join(' ');
-          if (ftsExpr) {
+          if (ftsAndExpr) {
             const ftsRows = this.getStmt(
               entry,
-              'stops_search_fts',
-              `SELECT s.stop_id, s.code, s.name, s.desc_text, s.lat, s.lon, s.location_type, s.parent_station, s.is_metro
+              entry.hasStopModes ? 'stops_search_fts_bm25_m' : 'stops_search_fts_bm25',
+              `SELECT s.stop_id, s.code, s.name, s.desc_text, s.lat, s.lon, s.location_type, s.parent_station, s.is_metro${modesSelect}, bm25(stops_fts) AS bm25_rank
                FROM stops_fts f
                JOIN stops s ON s.rowid = f.rowid
+               ${modesJoin}
                WHERE stops_fts MATCH ?
+               ORDER BY bm25_rank ASC
                LIMIT ?`,
-            ).all(ftsExpr, limit) as RawStop[];
+            ).all(ftsAndExpr, limit) as RawStop[];
             for (const r of ftsRows) rowMap.set(r.stop_id, r);
+          }
+
+          // 2. For multi-token queries with sparse exact hits, run an OR query ranked by FTS5 BM25
+          // so rare discriminative tokens naturally outweigh common words in any language (zero hardcoding).
+          const orParts = parts.filter((p) => p.length >= 3);
+          if (parts.length >= 2 && orParts.length >= 1 && rowMap.size < limit) {
+            const ftsOrExpr = orParts
+              .map((part) => `"${part.replace(/"/g, '')}"*`)
+              .join(' OR ');
+            const remaining = limit - rowMap.size;
+            const orRows = this.getStmt(
+              entry,
+              entry.hasStopModes ? 'stops_search_fts_bm25_m' : 'stops_search_fts_bm25',
+              `SELECT s.stop_id, s.code, s.name, s.desc_text, s.lat, s.lon, s.location_type, s.parent_station, s.is_metro${modesSelect}, bm25(stops_fts) AS bm25_rank
+               FROM stops_fts f
+               JOIN stops s ON s.rowid = f.rowid
+               ${modesJoin}
+               WHERE stops_fts MATCH ?
+               ORDER BY bm25_rank ASC
+               LIMIT ?`,
+            ).all(ftsOrExpr, remaining) as RawStop[];
+            for (const r of orRows) {
+              if (!rowMap.has(r.stop_id)) rowMap.set(r.stop_id, r);
+            }
           }
         } catch {
           // Fall back to standard B-Tree / LIKE query
@@ -2736,18 +2991,18 @@ export class GtfsSqliteStore {
 
       if (rowMap.size < limit) {
         const remaining = limit - rowMap.size;
-        const like = `%${token.toLowerCase()}%`;
+        const like = `%${tokenOrQuery.toLowerCase()}%`;
         const extraRows =
           rowMap.size > 0
             ? (this.getStmt(
                 entry,
-                'stops_search_exact',
-                'SELECT stop_id, code, name, desc_text, lat, lon, location_type, parent_station, is_metro FROM stops WHERE LOWER(code) = ? OR LOWER(stop_id) = ? LIMIT ?',
+                entry.hasStopModes ? 'stops_search_exact_m' : 'stops_search_exact',
+                `SELECT s.stop_id, s.code, s.name, s.desc_text, s.lat, s.lon, s.location_type, s.parent_station, s.is_metro${modesSelect} FROM stops s ${modesJoin} WHERE LOWER(s.code) = ? OR LOWER(s.stop_id) = ? LIMIT ?`,
               ).all(rawLower, rawLower, remaining) as RawStop[])
             : (this.getStmt(
                 entry,
-                'stops_search',
-                'SELECT stop_id, code, name, desc_text, lat, lon, location_type, parent_station, is_metro FROM stops WHERE LOWER(name) LIKE ? OR LOWER(code) = ? OR LOWER(stop_id) = ? LIMIT ?',
+                entry.hasStopModes ? 'stops_search_m' : 'stops_search',
+                `SELECT s.stop_id, s.code, s.name, s.desc_text, s.lat, s.lon, s.location_type, s.parent_station, s.is_metro${modesSelect} FROM stops s ${modesJoin} WHERE LOWER(s.name) LIKE ? OR LOWER(s.code) = ? OR LOWER(s.stop_id) = ? LIMIT ?`,
               ).all(like, rawLower, rawLower, limit) as RawStop[]);
         for (const r of extraRows) {
           if (!rowMap.has(r.stop_id)) rowMap.set(r.stop_id, r);
@@ -2759,8 +3014,8 @@ export class GtfsSqliteStore {
         const noSpace = ftsClean.toLowerCase().replace(/\s+/g, '');
         const fallbackRows = this.getStmt(
           entry,
-          'stops_search_compact',
-          "SELECT stop_id, code, name, desc_text, lat, lon, location_type, parent_station, is_metro FROM stops WHERE REPLACE(REPLACE(REPLACE(LOWER(name), '''', ''), '-', ''), ' ', '') LIKE ? LIMIT ?",
+          entry.hasStopModes ? 'stops_search_compact_m' : 'stops_search_compact',
+          `SELECT s.stop_id, s.code, s.name, s.desc_text, s.lat, s.lon, s.location_type, s.parent_station, s.is_metro${modesSelect} FROM stops s ${modesJoin} WHERE REPLACE(REPLACE(REPLACE(LOWER(s.name), '''', ''), '-', ''), ' ', '') LIKE ? LIMIT ?`,
         ).all(`%${noSpace}%`, limit) as RawStop[];
         for (const r of fallbackRows) {
           if (!rowMap.has(r.stop_id)) rowMap.set(r.stop_id, r);
@@ -2775,8 +3030,8 @@ export class GtfsSqliteStore {
             const wild = `%${mainTok.slice(0, 3)}%${mainTok.slice(-2)}%`;
             const fuzzyRows = this.getStmt(
               entry,
-              'stops_search_fuzzy',
-              'SELECT stop_id, code, name, desc_text, lat, lon, location_type, parent_station, is_metro FROM stops WHERE LOWER(name) LIKE ? LIMIT ?',
+              entry.hasStopModes ? 'stops_search_fuzzy_m' : 'stops_search_fuzzy',
+              `SELECT s.stop_id, s.code, s.name, s.desc_text, s.lat, s.lon, s.location_type, s.parent_station, s.is_metro${modesSelect} FROM stops s ${modesJoin} WHERE LOWER(s.name) LIKE ? LIMIT ?`,
             ).all(wild, limit) as RawStop[];
             for (const r of fuzzyRows) {
               if (!rowMap.has(r.stop_id)) rowMap.set(r.stop_id, r);
@@ -2787,19 +3042,31 @@ export class GtfsSqliteStore {
 
       return Array.from(rowMap.values())
         .slice(0, limit)
-        .map((r) => ({
-          stopId: r.stop_id,
-          isMetro: r.is_metro === 1,
-          meta: {
-            name: r.name,
-            code: r.code ?? undefined,
-            desc: r.desc_text ?? undefined,
-            lat: r.lat,
-            lon: r.lon,
-            locationType: r.location_type ?? undefined,
-            parentStation: r.parent_station ?? undefined,
-          },
-        }));
+        .map((r) => {
+          const routeTypes = r.route_types
+            ? r.route_types
+                .split(',')
+                .map((x) => Number(x))
+                .filter((n) => Number.isFinite(n))
+            : undefined;
+          return {
+            stopId: r.stop_id,
+            isMetro: r.is_metro === 1,
+            ...(routeTypes && routeTypes.length > 0 ? { routeTypes } : {}),
+            ...(typeof r.bm25_rank === 'number' && Number.isFinite(r.bm25_rank)
+              ? { bm25Rank: r.bm25_rank }
+              : {}),
+            meta: {
+              name: r.name,
+              code: r.code ?? undefined,
+              desc: r.desc_text ?? undefined,
+              lat: r.lat,
+              lon: r.lon,
+              locationType: r.location_type ?? undefined,
+              parentStation: r.parent_station ?? undefined,
+            },
+          };
+        });
     } catch {
       return null;
     }
@@ -3129,7 +3396,7 @@ export class GtfsSqliteStore {
       const tripCache = new Map<string, GtfsTripMeta | null>();
       const routeCache = new Map<string, GtfsRouteMeta | null>();
       const shapeCache = new Map<string, Float32Array | null>();
-      const MAX_LAZY_CACHE = 2500;
+      const MAX_LAZY_CACHE = 10_000;
       const setCapped = <T>(map: Map<string, T>, k: string, v: T): void => {
         if (map.has(k)) map.delete(k);
         else if (map.size >= MAX_LAZY_CACHE) {
@@ -3138,6 +3405,23 @@ export class GtfsSqliteStore {
         }
         map.set(k, v);
       };
+
+      // Preload small routes table once to eliminate N+1 route_by_id queries
+      const preloadRouteRows = entry.db
+        .prepare('SELECT route_id, short_name, long_name, route_type FROM routes')
+        .all() as Array<{
+        route_id: string;
+        short_name: string;
+        long_name: string;
+        route_type: number | null;
+      }>;
+      for (const r of preloadRouteRows) {
+        routeCache.set(r.route_id, {
+          shortName: r.short_name,
+          longName: r.long_name,
+          routeType: r.route_type ?? undefined,
+        });
+      }
 
       const getStopMeta = (id: string): GtfsStopMeta | undefined => {
         if (stopCache.has(id)) return stopCache.get(id) ?? undefined;

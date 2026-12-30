@@ -120,4 +120,129 @@ describe('tripPlannerService backend ranking & assurance', () => {
     expect(tabs.map((t) => t.id)).toEqual(['all', 'transit', 'train', 'car', 'walk']);
     expect(tabs[0].count).toBe(4);
   });
+
+  it('excludes Park & Ride and sharing+transit from transit/train, counts Park & Ride under car, and never lets them Pareto-prune pure transit', () => {
+    const now = 1_760_000_000_000;
+    const pureTransit = makeOption({
+      id: 'transit-0-4-FlixBus',
+      modeSummary: 'transit',
+      departureMs: now,
+      arrivalMs: now + 90 * 60_000,
+      totalDurationSec: 90 * 60,
+      walkingDistanceMeters: 800,
+      transfers: 1,
+      legs: [
+        {
+          mode: 'transit',
+          vehicleType: 'tram',
+          line: '4',
+          fromName: 'A',
+          toName: 'PN',
+          fromLat: 45.07,
+          fromLon: 7.68,
+          toLat: 45.06,
+          toLon: 7.67,
+          distanceMeters: 2000,
+          durationSec: 600,
+          departureMs: now,
+          arrivalMs: now + 600_000,
+          shape: [],
+        },
+        {
+          mode: 'transit',
+          vehicleType: 'bus',
+          line: 'FlixBus N424',
+          operator: 'FlixBus',
+          source: 'europa-flixbus',
+          tripId: 'fx-1',
+          fromName: 'PN',
+          toName: 'Lampugnano',
+          fromLat: 45.06,
+          fromLon: 7.67,
+          toLat: 45.48,
+          toLon: 9.12,
+          distanceMeters: 140_000,
+          durationSec: 4200,
+          departureMs: now + 900_000,
+          arrivalMs: now + 5100_000,
+          shape: [],
+        },
+      ],
+    });
+
+    const parkRide = makeOption({
+      id: 'park-ride-pk1-transit-0-4-FlixBus',
+      modeSummary: 'multimodal',
+      departureMs: now + 12 * 60_000, // departs 12 min LATER on same FlixBus
+      arrivalMs: now + 90 * 60_000,
+      totalDurationSec: 78 * 60,
+      walkingDistanceMeters: 200,
+      transfers: 1,
+      legs: [
+        {
+          mode: 'car',
+          fromName: 'A',
+          toName: 'BIXIO',
+          fromLat: 45.07,
+          fromLon: 7.68,
+          toLat: 45.06,
+          toLon: 7.67,
+          distanceMeters: 2000,
+          durationSec: 300,
+          departureMs: now + 720_000,
+          arrivalMs: now + 1020_000,
+          shape: [],
+        },
+        pureTransit.legs[1],
+      ],
+    });
+
+    const sharingTransit = makeOption({
+      id: 'sharing-transit-s1-transit-0-4-FlixBus',
+      modeSummary: 'multimodal',
+      departureMs: now + 10 * 60_000,
+      arrivalMs: now + 90 * 60_000,
+      totalDurationSec: 80 * 60,
+      walkingDistanceMeters: 150,
+      transfers: 1,
+      legs: [
+        {
+          mode: 'micromobility',
+          operator: 'Lime',
+          fromName: 'A',
+          toName: 'PN',
+          fromLat: 45.07,
+          fromLon: 7.68,
+          toLat: 45.06,
+          toLon: 7.67,
+          distanceMeters: 1500,
+          durationSec: 300,
+          departureMs: now + 600_000,
+          arrivalMs: now + 900_000,
+          shape: [],
+        },
+        pureTransit.legs[1],
+      ],
+    });
+
+    const { options, recommendedOptionId } = enrichTripOptions([parkRide, sharingTransit, pureTransit]);
+    expect(recommendedOptionId).toBe(pureTransit.id);
+
+    const tabs = computeAvailableModes(options);
+    expect(tabs.find((t) => t.id === 'transit')?.count).toBe(1);
+    expect(tabs.find((t) => t.id === 'car')?.count).toBe(1);
+    expect(tabs.find((t) => t.id === 'bike')?.count).toBe(1);
+
+    const transitOnly = rankAndFilterTripOptions(options, 'recommended', 'transit', recommendedOptionId);
+    expect(transitOnly.map((o) => o.id)).toEqual([pureTransit.id]);
+
+    const carOnly = rankAndFilterTripOptions(options, 'recommended', 'car', recommendedOptionId);
+    expect(carOnly.map((o) => o.id)).toEqual([parkRide.id]);
+
+    const allMode = rankAndFilterTripOptions(options, 'recommended', 'all', recommendedOptionId);
+    // Pure transit option must NOT be Pareto-pruned by Park & Ride or Sharing+Transit
+    expect(allMode.some((o) => o.id === pureTransit.id)).toBe(true);
+    expect(allMode.some((o) => o.id === parkRide.id)).toBe(true);
+    expect(allMode.some((o) => o.id === sharingTransit.id)).toBe(true);
+  });
 });

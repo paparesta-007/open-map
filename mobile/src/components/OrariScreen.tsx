@@ -32,6 +32,7 @@ import {
   type LineMapFocus,
   type LineSearchResult,
   type LineTimetableResponse,
+  type MapStopPin,
   type OperatorLogoKey,
   type StopSelection,
   type TimetableTarget,
@@ -192,6 +193,7 @@ export const OrariScreen = React.memo(function OrariScreen({
   const styles = useMemo(() => createStyles(T, IS_ANDROID), [T, IS_ANDROID]);
   const [lineQuery, setLineQuery] = useState('');
   const [lineResults, setLineResults] = useState<LineSearchResult[]>([]);
+  const [stopResults, setStopResults] = useState<MapStopPin[]>([]);
   const [trainResults, setTrainResults] = useState<MobileTrainSearchResult[]>([]);
   const [searching, setSearching] = useState(false);
 
@@ -275,27 +277,35 @@ export const OrariScreen = React.memo(function OrariScreen({
     };
   }, [visible, target, viewportCenter.lat, viewportCenter.lon, refreshTick]);
 
-  // Search lines & train numbers
+  // Search lines, stops & train numbers
   useEffect(() => {
     if (!visible || target) return;
     const q = lineQuery.trim();
     if (q.length < 1) {
       setLineResults([]);
+      setStopResults([]);
       setTrainResults([]);
       setSearching(false);
       return;
     }
+    const routeQ = q.replace(/^(?:linea|line)\s+/i, '').trim() || q;
     const ctrl = new AbortController();
     setSearching(true);
     const looksLikeTrainNumber =
       /^(?:REG|RV|SFM\d*|FR|FA|FB|ICN?|EC|EN|TGV|IT|ITALO|TRENO)?\s*\d{1,6}$/i.test(q);
     const t = setTimeout(async () => {
       try {
-        const [routeRes, trainRes] = await Promise.all([
+        const [routeRes, stopRes, trainRes] = await Promise.all([
           fetch(
-            `${API_HTTP_BASE}/api/routes/search?q=${encodeURIComponent(q)}&lat=${viewportCenter.lat}&lon=${viewportCenter.lon}`,
+            `${API_HTTP_BASE}/api/routes/search?q=${encodeURIComponent(routeQ)}&lat=${viewportCenter.lat}&lon=${viewportCenter.lon}`,
             { signal: ctrl.signal },
           ).catch(() => null),
+          q.length >= 2
+            ? fetch(
+                `${API_HTTP_BASE}/api/stops/search?q=${encodeURIComponent(q)}&lat=${viewportCenter.lat}&lon=${viewportCenter.lon}&limit=8`,
+                { signal: ctrl.signal },
+              ).catch(() => null)
+            : Promise.resolve(null),
           looksLikeTrainNumber
             ? fetch(`${API_HTTP_BASE}/api/trains/search?q=${encodeURIComponent(q)}`, {
                 signal: ctrl.signal,
@@ -303,7 +313,7 @@ export const OrariScreen = React.memo(function OrariScreen({
             : Promise.resolve(null),
         ]);
         if (ctrl.signal.aborted) return;
-        const ql = q.toLowerCase();
+        const ql = routeQ.toLowerCase();
         const localMatches = areaLinesRef.current.filter(
           (l) =>
             l.line.toLowerCase() === ql ||
@@ -324,6 +334,13 @@ export const OrariScreen = React.memo(function OrariScreen({
           merged.push(r);
         }
         setLineResults(merged);
+        if (stopRes && stopRes.ok) {
+          const sJson = (await stopRes.json()) as { stops?: MapStopPin[] };
+          if (ctrl.signal.aborted) return;
+          setStopResults(Array.isArray(sJson.stops) ? sJson.stops : []);
+        } else {
+          setStopResults([]);
+        }
         if (trainRes && trainRes.ok) {
           const json = (await trainRes.json()) as { trains?: MobileTrainSearchResult[] };
           if (ctrl.signal.aborted) return;
@@ -651,7 +668,7 @@ export const OrariScreen = React.memo(function OrariScreen({
           <>
             <View style={styles.titleBlock}>
               <Text style={styles.pageTitle}>Orari</Text>
-              <Text style={styles.pageSubtitle}>Linee vicine e ricerca numero treno</Text>
+              <Text style={styles.pageSubtitle}>Linee vicine, fermate e treni</Text>
             </View>
 
             <View style={styles.searchWrap}>
@@ -661,8 +678,8 @@ export const OrariScreen = React.memo(function OrariScreen({
                 onChangeText={setLineQuery}
                 placeholder={
                   IS_ANDROID
-                    ? 'Cerca linea, n. treno o stazione...'
-                    : 'Cerca linea, n. treno o stazione'
+                    ? 'Cerca fermata, linea o n. treno...'
+                    : 'Cerca fermata, linea o n. treno'
                 }
                 placeholderTextColor={T.textMuted}
                 style={styles.searchInput}
@@ -1028,18 +1045,90 @@ export const OrariScreen = React.memo(function OrariScreen({
 
               {lineResults.length > 0 && (
                 <View style={styles.sectionBlock}>
-                  {trainResults.length > 0 && <Text style={styles.sectionLabel}>Linee</Text>}
+                  {(trainResults.length > 0 || stopResults.length > 0) && (
+                    <Text style={styles.sectionLabel}>Linee</Text>
+                  )}
                   <View style={IS_ANDROID ? styles.m3ListGap : styles.iosGroupedCard}>
                     {lineResults.map((l, idx) => renderDirLineRow(l, idx, lineResults.length))}
                   </View>
                 </View>
               )}
 
-              {!searching && trainResults.length === 0 && lineResults.length === 0 && (
-                <View style={styles.emptyCard}>
-                  <Text style={styles.emptyText}>Nessuna linea o treno trovato</Text>
+              {stopResults.length > 0 && (
+                <View style={styles.sectionBlock}>
+                  <Text style={styles.sectionLabel}>Fermate</Text>
+                  <View style={IS_ANDROID ? styles.m3ListGap : styles.iosGroupedCard}>
+                    {stopResults.map((st, sIdx) => {
+                      const isFirst = sIdx === 0;
+                      const isLast = sIdx === stopResults.length - 1;
+                      return (
+                        <View
+                          key={`stop-${st.feedId}-${st.stopId}-${sIdx}`}
+                          style={[
+                            IS_ANDROID ? styles.m3RowCard : styles.iosRowWrap,
+                            IS_ANDROID && isFirst && styles.m3First,
+                            IS_ANDROID && isLast && styles.m3Last,
+                          ]}
+                        >
+                          <Pressable
+                            android_ripple={
+                              IS_ANDROID ? { color: palette.accentSoft } : undefined
+                            }
+                            style={({ pressed }) => [
+                              styles.lineRowPressable,
+                              !IS_ANDROID && pressed && styles.iosRowPressed,
+                            ]}
+                            onPress={() =>
+                              onSelectStop({
+                                stopId: st.stopId,
+                                stopName: st.stopName,
+                                stopCode: st.stopCode,
+                                feedId: st.feedId,
+                                lat: st.lat,
+                                lon: st.lon,
+                              })
+                            }
+                          >
+                            <View style={styles.stackedBadgeCol}>
+                              <MapPin size={18} color={T.accent} />
+                            </View>
+                            <View style={styles.rowTextCol}>
+                              <Text numberOfLines={1} style={styles.rowTitle}>
+                                {st.stopName}
+                              </Text>
+                              {(st.city || st.operator || st.stopCode || st.twinCount) ? (
+                                <Text numberOfLines={1} style={styles.rowSub}>
+                                  {[
+                                    st.city || '',
+                                    st.operator || '',
+                                    st.stopCode ? `Fermata ${st.stopCode}` : '',
+                                    st.twinCount && st.twinCount > 1
+                                      ? `${st.twinCount} banchine`
+                                      : '',
+                                  ]
+                                    .filter(Boolean)
+                                    .join(' · ')}
+                                </Text>
+                              ) : null}
+                            </View>
+                            <ChevronRight size={16} color={T.textTertiary} />
+                          </Pressable>
+                          {!IS_ANDROID && !isLast && <View style={styles.iosSeparator} />}
+                        </View>
+                      );
+                    })}
+                  </View>
                 </View>
               )}
+
+              {!searching &&
+                trainResults.length === 0 &&
+                lineResults.length === 0 &&
+                stopResults.length === 0 && (
+                  <View style={styles.emptyCard}>
+                    <Text style={styles.emptyText}>Nessuna fermata, linea o treno trovato</Text>
+                  </View>
+                )}
             </View>
           )
         ) : showTtSkeleton ? (

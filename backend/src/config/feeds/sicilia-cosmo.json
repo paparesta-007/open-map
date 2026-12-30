@@ -1,0 +1,17 @@
+{
+  "id": "sicilia-cosmo",
+  "enabled": false,
+  "operator": "Etna Trasporti / Interbus / Cosmo",
+  "city": "Catania / Sicilia",
+  "country": "IT",
+  "providerType": "gtfs-rt",
+  "url": "https://proxy.busone.app/cosmo/gtfs-rt/vehicle-positions.pb",
+  "staticGtfsUrl": "https://proxy.busone.app/cosmo/gtfs.zip",
+  "tripUpdatesUrl": "https://proxy.busone.app/cosmo/gtfs-rt/trip-updates.pb",
+  "headersPreset": "busone",
+  "defaultType": "bus",
+  "coverageBbox": { "minLat": 36.75, "maxLat": 38.3, "minLon": 13.0, "maxLon": 15.65 },
+  "classification": {
+    "defaultCallsignPrefix": "Cosmo"
+  }
+}

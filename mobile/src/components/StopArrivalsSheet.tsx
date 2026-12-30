@@ -21,11 +21,12 @@ import {
   resolveOperatorLogo,
   type StopArrivalInfo,
   type StopArrivalsResponse,
+  type StopLineShape,
   type StopSelection,
   type TimetableTarget,
   type VehicleType,
 } from '@livetracking/shared';
-import { apiClient } from '../api';
+import { API_HTTP_BASE, apiClient } from '../api';
 import { getBundledOperatorIcon } from '../assets/operatorIcons';
 import { LIQUID_COLORS } from '../theme/liquidGlass';
 import { useAppActive } from '../hooks/useAppActive';
@@ -55,6 +56,13 @@ interface StopArrivalsSheetProps {
   onNavigateToStop: (stop: StopSelection) => void;
   onOpenTimetable: (target: TimetableTarget) => void;
   onSelectVehicleById: (vehicleId: string | null, tripFallback?: ScheduledTripSelection) => void;
+  onStopMapStateChange?: (
+    state: {
+      lineShapes: StopLineShape[];
+      selectedLine: string | null;
+      servingVehicleIds: string[];
+    } | null,
+  ) => void;
   onClose: () => void;
 }
 
@@ -65,6 +73,7 @@ export const StopArrivalsSheet = React.memo(function StopArrivalsSheet({
   onNavigateToStop,
   onOpenTimetable,
   onSelectVehicleById,
+  onStopMapStateChange,
   onClose,
 }: StopArrivalsSheetProps) {
   const { palette } = usePlatformTheme();
@@ -155,6 +164,71 @@ export const StopArrivalsSheet = React.memo(function StopArrivalsSheet({
       clearInterval(id);
     };
   }, [selectionKey, appActive, load]);
+
+  useEffect(() => {
+    if (!onStopMapStateChange) return;
+    if (!selectionKey) {
+      onStopMapStateChange(null);
+      return;
+    }
+    const baseShapes = data?.lineShapes ?? [];
+    const servingVehicleIds = data?.servingVehicleIds ?? [];
+    const feedId = data?.feedId || feedIdProp || '';
+
+    const emit = (shapes: StopLineShape[]) => {
+      onStopMapStateChange({
+        lineShapes: shapes,
+        selectedLine: lineFilter,
+        servingVehicleIds,
+      });
+    };
+
+    if (!lineFilter) {
+      emit(baseShapes);
+      return;
+    }
+
+    const normLine = lineFilter.trim().replace(/U$/i, '').toLowerCase();
+    const hasMatching = baseShapes.some(
+      (ls) =>
+        Array.isArray(ls.shape) &&
+        ls.shape.length >= 2 &&
+        (ls.line.trim().toLowerCase() === lineFilter.trim().toLowerCase() ||
+          ls.line.trim().replace(/U$/i, '').toLowerCase() === normLine),
+    );
+    emit(baseShapes);
+
+    if (hasMatching || !feedId) return;
+    let cancelled = false;
+    fetch(
+      `${API_HTTP_BASE}/api/lines/shape?feedId=${encodeURIComponent(feedId)}&line=${encodeURIComponent(lineFilter)}`,
+    )
+      .then((r) => (r.ok ? (r.json() as Promise<{ shape?: Array<[number, number]> }>) : null))
+      .then((json) => {
+        if (cancelled || !json?.shape || json.shape.length < 2) return;
+        emit([
+          ...baseShapes,
+          {
+            line: lineFilter,
+            feedId,
+            vehicleType: 'bus',
+            shape: json.shape,
+            vehicleIds: [],
+          },
+        ]);
+      })
+      .catch(() => {});
+
+    return () => {
+      cancelled = true;
+    };
+  }, [data?.feedId, data?.lineShapes, data?.servingVehicleIds, feedIdProp, lineFilter, onStopMapStateChange, selectionKey]);
+
+  useEffect(() => {
+    return () => {
+      onStopMapStateChange?.(null);
+    };
+  }, [onStopMapStateChange]);
 
   const handleToggleSiblings = useCallback(() => {
     setIncludeSiblings((prev) => {

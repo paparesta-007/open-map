@@ -280,7 +280,7 @@ export class GeocodingService {
     localHits.sort((a, b) => b.score - a.score);
     const localPlaces = localHits.slice(0, limit).map((h) => h.place);
 
-    if (options?.allowRemote === false || (localPlaces.length >= 3 && clean.length <= 3)) {
+    if (options?.allowRemote === false) {
       return localPlaces;
     }
 
@@ -403,6 +403,11 @@ export class GeocodingService {
         params.set('lat', String(refLat));
         params.set('lon', String(refLon));
         params.set('location_bias_scale', '0.28');
+      } else {
+        // Gentle Italy bias when client did not pass coordinates, so Italian shops/streets surface first
+        params.set('lat', '43.5');
+        params.set('lon', '11.5');
+        params.set('location_bias_scale', '0.1');
       }
       const res = await fetch(`https://photon.komoot.io/api/?${params.toString()}`, {
         headers: {
@@ -537,15 +542,83 @@ export class GeocodingService {
     refLon?: number,
     limit = 12,
   ): PlaceSearchResult[] {
-    const qLower = clean.toLowerCase();
-    const scored = places.map((pl) => {
-      const nLower = pl.name.toLowerCase();
-      let score = nLower === qLower ? 100 : nLower.startsWith(qLower) ? 70 : nLower.includes(qLower) ? 45 : 20;
-      if (pl.kind === 'poi') score += 12;
+    const normStr = (raw: string) =>
+      raw
+        .normalize('NFD')
+        .replace(/[\u0300-\u036f]/g, '')
+        .toLowerCase()
+        .replace(/[^a-z0-9]+/g, ' ')
+        .trim();
+
+    const normQ = normStr(clean);
+    const qTokens = Array.from(new Set(normQ.split(' ').filter(Boolean)));
+
+    const scored = places.map((pl, idx) => {
+      const nNorm = normStr(pl.name);
+      const subNorm = pl.subtitle ? normStr(pl.subtitle) : '';
+      const nameWords = nNorm ? nNorm.split(' ') : [];
+      const subWords = subNorm ? subNorm.split(' ') : [];
+
+      let score = 0;
+      let nameHits = 0;
+      let totalHits = 0;
+      let matchedNameWords = 0;
+
+      for (const t of qTokens) {
+        if (nameWords.some((w) => w === t)) {
+          score += 40;
+          nameHits++;
+          totalHits++;
+          matchedNameWords++;
+        } else if (nameWords.some((w) => w.startsWith(t))) {
+          score += 30;
+          nameHits++;
+          totalHits++;
+          matchedNameWords++;
+        } else if (t.length >= 2 && nNorm.includes(t)) {
+          score += 16;
+          nameHits++;
+          totalHits++;
+        } else if (subWords.some((w) => w === t)) {
+          score += 22;
+          totalHits++;
+        } else if (subWords.some((w) => w.startsWith(t))) {
+          score += 14;
+          totalHits++;
+        } else if (t.length >= 2 && subNorm.includes(t)) {
+          score += 8;
+          totalHits++;
+        }
+      }
+
+      if (qTokens.length > 0 && totalHits === qTokens.length) {
+        score += 90;
+      } else if (qTokens.length > 0) {
+        score += Math.round((totalHits / qTokens.length) * 35) - 35 * (qTokens.length - totalHits);
+      }
+
+      if (nNorm === normQ) score += 60;
+      else if (nNorm.startsWith(normQ)) score += 28;
+      else if (normQ.length >= 3 && nNorm.includes(normQ)) score += 18;
+
+      if (nameWords.length > 0 && matchedNameWords > 0) {
+        score += Math.round(
+          (Math.min(nameWords.length, matchedNameWords) / nameWords.length) * 30,
+        );
+      }
+
+      // Only boost POI when the place's own name matched the query (never let a shop at an address beat the address itself)
+      if (pl.kind === 'poi' && nameHits >= 1) {
+        score += 10;
+      } else if (pl.kind === 'address' && nameHits >= 2) {
+        score += 12;
+      }
+
       if (refLat !== undefined && refLon !== undefined) {
         const distKm = haversineDistanceMeters(refLat, refLon, pl.lat, pl.lon) / 1000;
         score -= Math.min(50, distKm * 0.35);
       }
+      score -= idx * 0.25;
       return { pl, score };
     });
     scored.sort((a, b) => b.score - a.score);

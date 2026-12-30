@@ -33,6 +33,10 @@ import {
 import { API_HTTP_BASE } from '../../hooks/useStopArrivals';
 import { buildMapUrl } from '../../utils/urlRouting';
 import { resolveOperatorLogo } from '../../../../shared/utils/operatorLogos';
+import {
+  isDuplicateStationPlace,
+  scoreUnifiedSearchCandidate,
+} from '../../../../shared/utils/searchRanking';
 import type {
   TripModeFilter,
   TripPlanResponse,
@@ -69,9 +73,6 @@ interface SearchChoice {
   iconUrl?: string;
   vehicleType?: VehicleType;
 }
-
-const STATION_NAME_RE = /\b(stazione|porta nuova|porta susa|centrale|termini|garibaldi|lingotto|smn|bovisa|tiburtina|ostien[sz]e|cadorna|brignole|principe)\b/i;
-const METRO_NAME_RE = /\b(metro|metropolitana|m[1-5])\b/i;
 
 const MODE_FILTERS: Array<{ id: TripModeFilter; label: string }> = [
   { id: 'all', label: 'Tutti' },
@@ -210,6 +211,34 @@ export default function ItineraryPage({ onNavigate }: ItineraryPageProps) {
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [focusCoord, setFocusCoord] = useState<{ lat: number; lon: number; zoom?: number; ts: number } | null>(null);
   const [liveVehicles, setLiveVehicles] = useState<Record<string, LiveLegVehicle>>({});
+  const [userCoords, setUserCoords] = useState<{ lat: number; lon: number } | null>(null);
+
+  useEffect(() => {
+    if (typeof navigator === 'undefined' || !navigator.geolocation) return;
+    let cancelled = false;
+    const trySilentGeo = () => {
+      navigator.geolocation.getCurrentPosition(
+        (pos) => {
+          if (!cancelled) {
+            setUserCoords({ lat: pos.coords.latitude, lon: pos.coords.longitude });
+          }
+        },
+        () => {},
+        { enableHighAccuracy: false, timeout: 4000, maximumAge: 5 * 60_000 },
+      );
+    };
+    if (navigator.permissions?.query) {
+      navigator.permissions
+        .query({ name: 'geolocation' as PermissionName })
+        .then((status) => {
+          if (status.state === 'granted') trySilentGeo();
+        })
+        .catch(() => {});
+    }
+    return () => {
+      cancelled = true;
+    };
+  }, []);
 
   const areaRef = useRef<HTMLDivElement>(null);
   const detailRef = useRef<HTMLElement>(null);
@@ -244,65 +273,125 @@ export default function ItineraryPage({ onNavigate }: ItineraryPageProps) {
       searchAbortRef.current?.abort();
       const ac = new AbortController();
       searchAbortRef.current = ac;
-      fetch(`${API_HTTP_BASE}/api/search?q=${encodeURIComponent(raw)}&limit=8`, {
+      const refPt = activeField === 'from' ? (toPoint ?? userCoords) : (fromPoint ?? userCoords);
+      const sp = new URLSearchParams({ q: raw, limit: '10' });
+      if (refPt) {
+        sp.set('lat', String(refPt.lat));
+        sp.set('lon', String(refPt.lon));
+      }
+      fetch(`${API_HTTP_BASE}/api/search?${sp.toString()}`, {
         signal: ac.signal,
       })
         .then((r) => (r.ok ? (r.json() as Promise<UnifiedSearchResponse>) : Promise.reject()))
         .then((json) => {
-          const items: SearchChoice[] = [];
-          for (const st of (json.stops || []).slice(0, 4)) {
+          const dedupeSubtitle = (parts: Array<string | undefined>): string | undefined => {
+            const seen = new Set<string>();
+            const out: string[] = [];
+            for (const rawPart of parts) {
+              const p = rawPart?.trim();
+              if (!p) continue;
+              const k = p.toLowerCase();
+              if (seen.has(k)) continue;
+              seen.add(k);
+              out.push(p);
+            }
+            return out.length > 0 ? out.join(' · ') : undefined;
+          };
+          const rawStops = (json.stops || []).slice(0, 6);
+          const scored: Array<{ choice: SearchChoice; score: number }> = [];
+          rawStops.forEach((st, idx) => {
             const logo = resolveOperatorLogo({
               vehicleType: st.vehicleType,
               feedId: st.feedId,
-              operator: st.stopName,
+              operator: st.operator || st.stopName,
             });
-            const isMetro = st.vehicleType === 'metro' || METRO_NAME_RE.test(st.stopName);
-            const isTrain = st.vehicleType === 'train' || STATION_NAME_RE.test(st.stopName);
+            const isMetro = st.vehicleType === 'metro';
+            const isTrain = st.vehicleType === 'train';
             const iconUrl = isMetro
               ? '/icons/operators/metro_it.png'
               : logo?.iconUrl || (isTrain ? '/icons/operators/trenitalia.png' : undefined);
-            items.push({
-              id: `stop-${st.feedId}-${st.stopId}`,
-              name: st.stopName,
-              subtitle: st.desc || (isMetro ? 'Stazione Metro' : isTrain ? 'Stazione ferroviaria' : 'Fermata'),
-              lat: st.lat,
-              lon: st.lon,
-              kind: 'stop',
-              iconUrl,
-              vehicleType: st.vehicleType,
+            const modeLabel = isMetro
+              ? 'Metro'
+              : isTrain
+                ? 'Stazione ferroviaria'
+                : st.vehicleType === 'tram'
+                  ? 'Tram'
+                  : 'Fermata';
+            const subtitle =
+              dedupeSubtitle([st.city, st.operator, st.desc]) ||
+              dedupeSubtitle([st.city, modeLabel]) ||
+              modeLabel;
+            scored.push({
+              choice: {
+                id: `stop-${st.feedId}-${st.stopId}`,
+                name: st.stopName,
+                subtitle,
+                lat: st.lat,
+                lon: st.lon,
+                kind: 'stop',
+                iconUrl,
+                vehicleType: st.vehicleType,
+              },
+              score: scoreUnifiedSearchCandidate(raw, {
+                kind: 'stop',
+                name: st.stopName,
+                subtitle,
+                vehicleType: st.vehicleType,
+                originalIndex: idx,
+              }),
             });
-          }
-          for (const ap of (json.airports || []).slice(0, 2)) {
-            items.push({
-              id: `air-${ap.iata || ap.icao}`,
-              name: ap.name,
-              subtitle: `Aeroporto (${ap.iata || ap.icao})`,
-              lat: ap.lat,
-              lon: ap.lon,
-              kind: 'airport',
+          });
+          (json.airports || []).slice(0, 2).forEach((ap, idx) => {
+            const subtitle = `Aeroporto (${ap.iata || ap.icao})`;
+            scored.push({
+              choice: {
+                id: `air-${ap.iata || ap.icao}`,
+                name: ap.name,
+                subtitle,
+                lat: ap.lat,
+                lon: ap.lon,
+                kind: 'airport',
+              },
+              score: scoreUnifiedSearchCandidate(raw, {
+                kind: 'airport',
+                name: ap.name,
+                subtitle,
+                originalIndex: idx,
+              }),
             });
-          }
-          for (const pl of (json.places || []).slice(0, 6)) {
-            const isMetro = pl.vehicleType === 'metro' || METRO_NAME_RE.test(pl.name);
-            const isStation =
-              pl.kind === 'station' || pl.vehicleType === 'train' || STATION_NAME_RE.test(pl.name);
+          });
+          (json.places || []).slice(0, 8).forEach((pl, idx) => {
+            if (isDuplicateStationPlace(pl, rawStops)) return;
+            const isMetro = pl.vehicleType === 'metro';
+            const isStation = pl.kind === 'station' || pl.vehicleType === 'train';
             const iconUrl = isMetro
               ? '/icons/operators/metro_it.png'
               : isStation
                 ? '/icons/operators/trenitalia.png'
                 : undefined;
-            items.push({
-              id: `place-${pl.id}`,
-              name: pl.name,
-              subtitle: pl.subtitle,
-              lat: pl.lat,
-              lon: pl.lon,
-              kind: 'place',
-              iconUrl,
-              vehicleType: pl.vehicleType,
+            scored.push({
+              choice: {
+                id: `place-${pl.id}`,
+                name: pl.name,
+                subtitle: pl.subtitle,
+                lat: pl.lat,
+                lon: pl.lon,
+                kind: 'place',
+                iconUrl,
+                vehicleType: pl.vehicleType,
+              },
+              score: scoreUnifiedSearchCandidate(raw, {
+                kind: 'place',
+                name: pl.name,
+                subtitle: pl.subtitle,
+                placeKind: pl.kind,
+                vehicleType: pl.vehicleType,
+                originalIndex: idx,
+              }),
             });
-          }
-          setSuggestions(items);
+          });
+          scored.sort((a, b) => b.score - a.score);
+          setSuggestions(scored.slice(0, 10).map((s) => s.choice));
           setActiveIdx(-1);
         })
         .catch(() => {
@@ -311,10 +400,10 @@ export default function ItineraryPage({ onNavigate }: ItineraryPageProps) {
         .finally(() => {
           if (!ac.signal.aborted) setSearchBusy(false);
         });
-    }, 250);
+    }, 220);
 
     return () => window.clearTimeout(timer);
-  }, [activeField, fromText, toText]);
+  }, [activeField, fromText, toText, fromPoint, toPoint, userCoords]);
 
   const runPlan = useCallback(
     async (
@@ -634,6 +723,7 @@ export default function ItineraryPage({ onNavigate }: ItineraryPageProps) {
           lat: pos.coords.latitude,
           lon: pos.coords.longitude,
         };
+        setUserCoords({ lat: pos.coords.latitude, lon: pos.coords.longitude });
         setFromPoint(pt);
         setFromText('La mia posizione');
         setActiveField(null);
@@ -985,7 +1075,7 @@ export default function ItineraryPage({ onNavigate }: ItineraryPageProps) {
               id="itin-from"
               type="text"
               autoComplete="off"
-              placeholder="Cerca indirizzo, fermata o stazione"
+              placeholder="Cerca fermata, via, negozio o luogo"
               value={fromText}
               onFocus={() => setActiveField('from')}
               onChange={(e) => {

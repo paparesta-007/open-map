@@ -18,6 +18,7 @@ import {
   type MapStopPin,
   type PlaceSearchResult,
   type RegionPreset,
+  type StopLineShape,
   type StopSelection,
   type TimetableTarget,
   type TripOption,
@@ -164,6 +165,11 @@ export function LiveMapScreen() {
   const [selectedTripFallback, setSelectedTripFallback] =
     useState<ScheduledTripSelection | null>(null);
   const [selectedStop, setSelectedStop] = useState<StopSelection | null>(null);
+  const [stopMapState, setStopMapState] = useState<{
+    lineShapes: StopLineShape[];
+    selectedLine: string | null;
+    servingVehicleIds: string[];
+  } | null>(null);
   const [sourceStop, setSourceStop] = useState<StopSelection | null>(null);
   const [selectedPoi, setSelectedPoi] = useState<SelectedMobilePoi | null>(null);
 
@@ -236,6 +242,7 @@ export function LiveMapScreen() {
     setSelectedVehicleId(null);
     setSelectedTripFallback(null);
     setSelectedStop(null);
+    setStopMapState(null);
     setSourceStop(null);
     setSelectedPoi(null);
   }, []);
@@ -561,6 +568,32 @@ export function LiveMapScreen() {
         width: 4,
       });
     }
+    if (selectedStop && stopMapState?.lineShapes?.length) {
+      const selLine = stopMapState.selectedLine?.trim() || null;
+      const selNorm = selLine ? selLine.replace(/U$/i, '').toLowerCase() : null;
+      const stopShapes = selNorm
+        ? stopMapState.lineShapes.filter(
+            (sh) =>
+              Array.isArray(sh.shape) &&
+              sh.shape.length >= 2 &&
+              (sh.line.trim().toLowerCase() === selLine!.toLowerCase() ||
+                sh.line.trim().replace(/U$/i, '').toLowerCase() === selNorm),
+          )
+        : stopMapState.lineShapes
+            .filter((sh) => Array.isArray(sh.shape) && sh.shape.length >= 2)
+            .slice(0, 6);
+      for (const sh of stopShapes) {
+        out.push({
+          coordinates: sh.shape,
+          color: resolveRoadmapColor({
+            line: sh.line,
+            vehicleType: sh.vehicleType,
+            feedId: sh.feedId,
+          }).hex,
+          width: 4,
+        });
+      }
+    }
     for (const leg of activeTripOption?.legs ?? []) {
       const coords: Array<[number, number]> =
         leg.shape && leg.shape.length >= 2
@@ -584,7 +617,7 @@ export function LiveMapScreen() {
       });
     }
     return out;
-  }, [activeRouteColor, activeTripOption?.legs, lineFocus?.shapes, splitActiveShape]);
+  }, [activeRouteColor, activeTripOption?.legs, lineFocus?.shapes, selectedStop, splitActiveShape, stopMapState]);
 
   const handleSelectPoiFromMap = useCallback(
     (kind: string, id: string) => {
@@ -1490,6 +1523,7 @@ export function LiveMapScreen() {
           onNavigateToStop={handleNavigateToStop}
           onOpenTimetable={handleOpenTimetableFromSheet}
           onSelectVehicleById={handleStopSelectVehicle}
+          onStopMapStateChange={setStopMapState}
           onClose={handleCloseStopSheet}
         />
       )}

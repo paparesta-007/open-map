@@ -17,38 +17,115 @@ import { ScrollTrigger } from 'gsap/ScrollTrigger';
 import MoviaJourney, { Network } from './MoviaJourney';
 import { MoviaMiniMap } from './MoviaMiniMap';
 import MoviaOperators from './MoviaOperators';
-import { Arrivals, Doors } from './MoviaScrollScenes';
+import { Arrivals, Doors, type LiveArrivalRow } from './MoviaScrollScenes';
 import { API_HTTP_BASE } from '../../hooks/useStopArrivals';
 import './movia.css';
 
 gsap.registerPlugin(ScrollTrigger);
 
-const lines = [
-  {
-    name: 'Bus 61',
-    color: '#1756ec',
-    icon: BusFront,
-    dir: 'Largo Murani',
-    stop: 'San Babila',
-    time: 3,
-  },
-  {
-    name: 'Metro M2',
-    color: '#07804c',
-    icon: TrainFront,
-    dir: 'Abbiategrasso',
-    stop: 'Lanza',
-    time: 2,
-  },
-  {
-    name: 'Tram 9',
-    color: '#cc4b0b',
-    icon: TramFront,
-    dir: 'Porta Genova',
-    stop: 'Porta Romana',
-    time: 5,
-  },
+const GTT_SHOWCASE_LINES: ReadonlyArray<{ line: string; name: string; color: string }> = [
+  { line: '9', name: 'Tram 9', color: '#cc4b0b' },
+  { line: '67', name: 'Bus 67', color: '#1756ec' },
+  { line: '10', name: 'Tram 10', color: '#07804c' },
 ];
+
+const INITIAL_ARRIVALS: LiveArrivalRow[] = GTT_SHOWCASE_LINES.map((cfg) => ({
+  line: cfg.line,
+  name: cfg.name,
+  color: cfg.color,
+  stop: 'GTT Torino',
+  dir: 'In aggiornamento…',
+  time: null,
+  isLive: false,
+}));
+
+function toTitleCaseClean(raw: string): string {
+  const stripped = raw
+    .replace(/^(?:fermata|stop|palina)\s+\d+\s*[-–:]?\s*/i, '')
+    .trim()
+    .replace(/\s+/g, ' ');
+  if (!stripped) return '';
+  return stripped
+    .toLowerCase()
+    .replace(/(^|[\s\-\/(',])([a-zàèéìòù])/g, (_, sep: string, ch: string) => `${sep}${ch.toUpperCase()}`);
+}
+
+interface TimetableApiTrip {
+  targetStopMs?: number;
+  realTimeDepartureMs?: number;
+  scheduledDepartureMs?: number;
+  isLive?: boolean;
+}
+
+interface TimetableApiDirection {
+  headsign?: string;
+  stops?: Array<{ stopId: string; stopName: string }>;
+  trips?: TimetableApiTrip[];
+}
+
+interface TimetableApiResponse {
+  liveVehiclesCount?: number;
+  directions?: TimetableApiDirection[];
+}
+
+async function fetchLiveGttRow(
+  cfg: { line: string; name: string; color: string },
+  signal: AbortSignal,
+): Promise<LiveArrivalRow> {
+  const baseUrl = `${API_HTTP_BASE}/api/lines/timetable?feedId=torino-gtt&line=${encodeURIComponent(cfg.line)}`;
+  const res = await fetch(baseUrl, { signal });
+  if (!res.ok) throw new Error(`HTTP ${res.status}`);
+  const data = (await res.json()) as TimetableApiResponse;
+  const dirs = Array.isArray(data.directions) ? data.directions : [];
+  const nowMs = Date.now();
+
+  for (const d of dirs.slice(0, 4)) {
+    const stops = Array.isArray(d.stops) ? d.stops : [];
+    if (stops.length < 4) continue;
+    const mid = stops[Math.floor(stops.length * 0.55)];
+    if (!mid?.stopId) continue;
+
+    const rStop = await fetch(`${baseUrl}&stopId=${encodeURIComponent(mid.stopId)}`, { signal });
+    if (!rStop.ok) continue;
+    const stopData = (await rStop.json()) as TimetableApiResponse;
+    const matchingDir =
+      (stopData.directions || []).find((x) => x.headsign === d.headsign) || stopData.directions?.[0];
+    const upcoming = (matchingDir?.trips || [])
+      .map((t) => ({
+        isLive: Boolean(t.isLive),
+        ms: t.targetStopMs ?? t.realTimeDepartureMs ?? t.scheduledDepartureMs,
+      }))
+      .filter((t): t is { isLive: boolean; ms: number } => typeof t.ms === 'number' && t.ms >= nowMs - 30_000)
+      .sort((a, b) => a.ms - b.ms);
+
+    if (upcoming.length > 0) {
+      const next = upcoming[0];
+      const mins = Math.max(0, Math.round((next.ms - nowMs) / 60_000));
+      return {
+        line: cfg.line,
+        name: cfg.name,
+        color: cfg.color,
+        stopId: mid.stopId,
+        stop: toTitleCaseClean(mid.stopName) || mid.stopName,
+        dir: toTitleCaseClean(d.headsign || ''),
+        time: mins,
+        isLive: next.isLive,
+        liveVehiclesCount: data.liveVehiclesCount,
+      };
+    }
+  }
+
+  return {
+    line: cfg.line,
+    name: cfg.name,
+    color: cfg.color,
+    stop: 'GTT Torino',
+    dir: toTitleCaseClean(dirs[0]?.headsign || '') || 'Nessuna corsa imminente',
+    time: null,
+    isLive: false,
+    liveVehiclesCount: data.liveVehiclesCount,
+  };
+}
 
 const features = [
   {
@@ -74,7 +151,7 @@ const trips = [
 const faqs = [
   [
     'I dati sulla mappa sono reali?',
-    'Questa anteprima mostra esempi illustrativi. Aprendo la mappa live accedi a mezzi, fermate, orari e percorsi reali in tempo reale.',
+    'Sì: la sezione arrivi mostra già dati live GTT Torino per Tram 9, Bus 67 e Tram 10. Aprendo la mappa live accedi a mezzi, fermate, orari e percorsi reali in tempo reale in tutta Italia.',
   ],
   [
     'Quali mezzi posso seguire?',
@@ -82,7 +159,7 @@ const faqs = [
   ],
   [
     'Come viene consigliato un percorso?',
-    'Il pianificatore confronta durata, cambi, ritardi in diretta e alternative tra alta velocità, regionali e pullman.',
+    'Il pianificatore confronta durata, cambi, ritardi in diretta e alternative tra alta velocità, regionali, metro, tram e pullman.',
   ],
 ];
 
@@ -172,6 +249,9 @@ function Planner() {
 export function MoviaLanding({ onNavigate }: { onNavigate: (to: string) => void }) {
   const [menu, setMenu] = useState(false);
   const [liveCount, setLiveCount] = useState<number | null>(null);
+  const [arrivalRows, setArrivalRows] = useState<LiveArrivalRow[]>(INITIAL_ARRIVALS);
+  const [arrivalsLoading, setArrivalsLoading] = useState(true);
+  const [openFaq, setOpenFaq] = useState<number | null>(null);
 
   useEffect(() => {
     const ac = new AbortController();
@@ -187,6 +267,50 @@ export function MoviaLanding({ onNavigate }: { onNavigate: (to: string) => void 
       });
     return () => ac.abort();
   }, []);
+
+  useEffect(() => {
+    let activeAc: AbortController | null = null;
+    let cancelled = false;
+
+    const load = async () => {
+      activeAc?.abort();
+      const ac = new AbortController();
+      activeAc = ac;
+      try {
+        const results = await Promise.allSettled(
+          GTT_SHOWCASE_LINES.map((cfg) => fetchLiveGttRow(cfg, ac.signal)),
+        );
+        if (cancelled || ac.signal.aborted) return;
+        setArrivalRows((prev) =>
+          results.map((res, i) => (res.status === 'fulfilled' ? res.value : prev[i])),
+        );
+      } finally {
+        if (!cancelled && !ac.signal.aborted) setArrivalsLoading(false);
+      }
+    };
+
+    void load();
+    const timer = window.setInterval(() => {
+      if (document.visibilityState === 'visible') void load();
+    }, 30_000);
+
+    return () => {
+      cancelled = true;
+      activeAc?.abort();
+      window.clearInterval(timer);
+    };
+  }, []);
+
+  const openArrivalRow = (row: LiveArrivalRow) => {
+    setMenu(false);
+    if (row.stopId) {
+      onNavigate(
+        `/orari?city=Torino&stopId=${encodeURIComponent(row.stopId)}&feedId=torino-gtt`,
+      );
+      return;
+    }
+    onNavigate(`/orari?city=Torino&line=${encodeURIComponent(row.line)}&feedId=torino-gtt`);
+  };
 
   const openMap = () => {
     setMenu(false);
@@ -437,7 +561,7 @@ export function MoviaLanding({ onNavigate }: { onNavigate: (to: string) => void 
       <Planner />
       <Network />
       <MoviaOperators />
-      <Arrivals lines={lines} show={openMap} />
+      <Arrivals lines={arrivalRows} loading={arrivalsLoading} show={openArrivalRow} />
 
       <section id="faq" className="wrap section grid md:grid-cols-2 gap-10">
         <h2>
@@ -445,16 +569,29 @@ export function MoviaLanding({ onNavigate }: { onNavigate: (to: string) => void 
           <br />
           frequenti.
         </h2>
-        <div>
-          {faqs.map(([q, a]) => (
-            <details key={q}>
-              <summary>
-                {q}
-                <Plus size={19} />
-              </summary>
-              <p>{a}</p>
-            </details>
-          ))}
+        <div className="faq-list">
+          {faqs.map(([q, a], idx) => {
+            const isOpen = openFaq === idx;
+            return (
+              <div key={q} className={`faq-item${isOpen ? ' is-open' : ''}`}>
+                <button
+                  type="button"
+                  className="faq-trigger"
+                  aria-expanded={isOpen}
+                  aria-controls={`faq-panel-${idx}`}
+                  onClick={() => setOpenFaq(isOpen ? null : idx)}
+                >
+                  <span>{q}</span>
+                  <Plus size={19} aria-hidden="true" />
+                </button>
+                {isOpen && (
+                  <div id={`faq-panel-${idx}`} className="faq-panel" role="region">
+                    <p>{a}</p>
+                  </div>
+                )}
+              </div>
+            );
+          })}
         </div>
       </section>
 

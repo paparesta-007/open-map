@@ -42,6 +42,10 @@ import type {
 import { MetroLineBadge } from '../utils/metroIcons';
 import { OperatorBadge, resolveTripLegVisual } from '../utils/operatorLogos';
 import {
+  isDuplicateStationPlace,
+  scoreUnifiedSearchCandidate,
+} from '../../../shared/utils/searchRanking';
+import {
   formatClockTime,
   formatCompactMinutes,
   formatDelayBadge,
@@ -381,7 +385,7 @@ const COINCIDENCE_PANEL_CLS: Record<TransferSyncStatus, string> = {
   rescued: 'border-[#BFDBFE] bg-[#EFF6FF] text-[#1E40AF]',
 };
 
-const PLAN_SCHEDULED_CHUNK = 4;
+const PLAN_SCHEDULED_CHUNK = 6;
 
 const isScheduledMode = (modeSummary: TripOption['modeSummary']) =>
   modeSummary === 'transit' ||
@@ -520,90 +524,106 @@ export function TripPlannerPanel({
         });
         if (!res.ok || controller.signal.aborted) return;
         const json = (await res.json()) as UnifiedSearchResponse;
-        const isStationSearch = /staz|fs|ferrovia|treno|centrale|termini/i.test(raw);
-        const items: AutocompleteCandidate[] = [];
+        const rawStops = (json.stops || []).slice(0, 8);
+        const scored: Array<{ item: AutocompleteCandidate; score: number }> = [];
 
-        // 1. Train stations first (GTFS rail hubs)
-        const trainStops = json.stops.filter((s) => s.vehicleType === 'train');
-        for (const s of trainStops.slice(0, 5)) {
-          items.push({
-            id: `st-${s.feedId}-${s.stopId}`,
-            label: s.stopName,
-            sub: s.stopCode ? `${s.feedId} (#${s.stopCode})` : s.feedId,
-            badge: 'Treno',
-            kind: 'station',
-            point: { lat: s.lat, lon: s.lon, name: s.stopName, stopId: s.stopId, feedId: s.feedId },
-          });
-        }
-
-        // 2. Named railway stations from places/gazetteer
-        const stationPlaces = json.places.filter((p) => p.kind === 'station');
-        for (const p of stationPlaces.slice(0, 4)) {
-          if (items.some((it) => it.label.toLowerCase() === p.name.toLowerCase())) continue;
-          items.push({
-            id: `pl-${p.id}`,
-            label: p.name,
-            sub: p.subtitle || 'Stazione ferroviaria',
-            badge: 'Stazione',
-            kind: 'station',
-            point: { lat: p.lat, lon: p.lon, name: p.name },
-          });
-        }
-
-        // 3. City / location places
-        const otherPlaces = json.places.filter((p) => p.kind !== 'station');
-        for (const p of otherPlaces.slice(0, isStationSearch ? 2 : 4)) {
-          items.push({
-            id: `pl-${p.id}`,
-            label: p.name,
-            sub: p.subtitle || 'Luogo',
-            badge: p.kind === 'city' ? 'Città' : 'Luogo',
-            kind: 'place',
-            point: { lat: p.lat, lon: p.lon, name: p.name },
-          });
-        }
-
-        // 4. Urban bus/tram/metro stops
-        const otherStops = json.stops.filter((s) => s.vehicleType !== 'train');
-        for (const s of otherStops.slice(0, isStationSearch ? 2 : 4)) {
+        rawStops.forEach((s, idx) => {
+          const sub =
+            [s.city, s.operator, s.stopCode ? `#${s.stopCode}` : null]
+              .filter(Boolean)
+              .join(' · ') || (s.vehicleType === 'train' ? 'Stazione' : 'Fermata');
           const stopKind: AutocompleteKind =
-            s.vehicleType === 'metro'
-              ? 'metro'
-              : s.vehicleType === 'tram'
-                ? 'tram'
-                : s.vehicleType === 'ship'
-                  ? 'ship'
-                  : 'bus';
-          items.push({
-            id: `st-${s.feedId}-${s.stopId}`,
-            label: s.stopName,
-            sub: s.stopCode ? `${s.feedId} (#${s.stopCode})` : s.feedId,
-            badge:
-              s.vehicleType === 'metro'
-                ? 'Metro'
+            s.vehicleType === 'train'
+              ? 'station'
+              : s.vehicleType === 'metro'
+                ? 'metro'
                 : s.vehicleType === 'tram'
-                  ? 'Tram'
+                  ? 'tram'
                   : s.vehicleType === 'ship'
-                    ? 'Traghetto'
-                    : 'Fermata',
-            kind: stopKind,
-            point: { lat: s.lat, lon: s.lon, name: s.stopName, stopId: s.stopId, feedId: s.feedId },
+                    ? 'ship'
+                    : 'bus';
+          scored.push({
+            item: {
+              id: `st-${s.feedId}-${s.stopId}`,
+              label: s.stopName,
+              sub,
+              badge:
+                s.vehicleType === 'train'
+                  ? 'Treno'
+                  : s.vehicleType === 'metro'
+                    ? 'Metro'
+                    : s.vehicleType === 'tram'
+                      ? 'Tram'
+                      : s.vehicleType === 'ship'
+                        ? 'Traghetto'
+                        : 'Fermata',
+              kind: stopKind,
+              point: { lat: s.lat, lon: s.lon, name: s.stopName, stopId: s.stopId, feedId: s.feedId },
+            },
+            score: scoreUnifiedSearchCandidate(raw, {
+              kind: 'stop',
+              name: s.stopName,
+              subtitle: sub,
+              vehicleType: s.vehicleType,
+              originalIndex: idx,
+            }),
           });
-        }
+        });
 
-        // 5. Parkings (airports omitted since flight is disabled)
-        for (const pk of json.parkings.slice(0, 2)) {
-          items.push({
-            id: `pk-${pk.id}`,
-            label: pk.name,
-            sub: pk.freeSpots !== null ? `${pk.city} (${pk.freeSpots} liberi)` : pk.city,
-            badge: 'Parcheggio',
-            kind: 'parking',
-            point: { lat: pk.lat, lon: pk.lon, name: pk.name },
+        (json.places || []).slice(0, 8).forEach((p, idx) => {
+          if (isDuplicateStationPlace(p, rawStops)) return;
+          const isStation = p.kind === 'station';
+          const sub = p.subtitle || (isStation ? 'Stazione ferroviaria' : 'Luogo');
+          scored.push({
+            item: {
+              id: `pl-${p.id}`,
+              label: p.name,
+              sub,
+              badge: isStation
+                ? 'Stazione'
+                : p.kind === 'city'
+                  ? 'Città'
+                  : p.kind === 'address'
+                    ? 'Indirizzo'
+                    : 'Luogo',
+              kind: isStation ? 'station' : 'place',
+              point: { lat: p.lat, lon: p.lon, name: p.name },
+            },
+            score: scoreUnifiedSearchCandidate(raw, {
+              kind: 'place',
+              name: p.name,
+              subtitle: sub,
+              placeKind: p.kind,
+              originalIndex: idx,
+            }),
+          });
+        });
+
+        // Parkings (airports omitted since flight is disabled)
+        for (const [idx, pk] of json.parkings.slice(0, 2).entries()) {
+          const sub = pk.freeSpots !== null ? `${pk.city} (${pk.freeSpots} liberi)` : pk.city;
+          scored.push({
+            item: {
+              id: `pk-${pk.id}`,
+              label: pk.name,
+              sub,
+              badge: 'Parcheggio',
+              kind: 'parking',
+              point: { lat: pk.lat, lon: pk.lon, name: pk.name },
+            },
+            score:
+              scoreUnifiedSearchCandidate(raw, {
+                kind: 'place',
+                name: pk.name,
+                subtitle: sub,
+                placeKind: 'poi',
+                originalIndex: idx,
+              }) - 8,
           });
         }
+        scored.sort((a, b) => b.score - a.score);
         if (!controller.signal.aborted) {
-          setSuggestions(items.slice(0, 10));
+          setSuggestions(scored.slice(0, 10).map((entry) => entry.item));
         }
       } catch {
         // ignore abort
@@ -676,12 +696,32 @@ export function TripPlannerPanel({
         ? raw
         : raw.filter((opt) => {
             if (modeFilter === 'all') return true;
+            const hasCar =
+              opt.modeSummary === 'car' ||
+              opt.modeSummary === 'car_park' ||
+              opt.legs.some((l) => l.mode === 'car');
+            const hasPrivateAccess =
+              hasCar ||
+              opt.modeSummary === 'bike' ||
+              opt.modeSummary === 'micromobility' ||
+              opt.legs.some((l) => l.mode === 'bike' || l.mode === 'micromobility');
             if (modeFilter === 'transit') {
-              return opt.modeSummary === 'transit' || opt.modeSummary === 'train' || opt.modeSummary === 'multimodal';
+              return (
+                (opt.modeSummary === 'transit' ||
+                  opt.modeSummary === 'train' ||
+                  opt.modeSummary === 'multimodal') &&
+                !hasPrivateAccess
+              );
             }
-            if (modeFilter === 'train') return opt.modeSummary === 'train';
-            if (modeFilter === 'car') return opt.modeSummary === 'car' || opt.modeSummary === 'car_park';
-            if (modeFilter === 'bike') return opt.modeSummary === 'bike' || opt.modeSummary === 'micromobility';
+            if (modeFilter === 'train') return opt.modeSummary === 'train' && !hasCar;
+            if (modeFilter === 'car') return hasCar;
+            if (modeFilter === 'bike') {
+              return (
+                opt.modeSummary === 'bike' ||
+                opt.modeSummary === 'micromobility' ||
+                (!hasCar && opt.legs.some((l) => l.mode === 'bike' || l.mode === 'micromobility'))
+              );
+            }
             if (modeFilter === 'walk') return opt.modeSummary === 'walk';
             return true;
           });

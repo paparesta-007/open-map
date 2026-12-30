@@ -785,25 +785,68 @@ export function getExpiredSubscheduleServiceIds(
   yyyymmdd: string,
   weekdayIdx: number,
 ): Set<string> | null {
-  if (!index.calendar || index.calendar.size === 0) return null;
   const order = getFallbackWeekdayOrder(yyyymmdd, weekdayIdx);
 
-  for (const wd of order) {
-    const matches: Array<{ sid: string; endMs: number }> = [];
-    let maxEndMs = -Infinity;
-    for (const [sid, c] of index.calendar) {
-      if (c.endDate >= yyyymmdd || !c.days[wd]) continue;
-      const endMs = yyyymmddToUtcMs(c.endDate);
-      matches.push({ sid, endMs });
-      if (endMs > maxEndMs) maxEndMs = endMs;
-    }
-    if (matches.length > 0) {
-      const bandFloorMs = maxEndMs - 14 * 86_400_000;
-      const out = new Set<string>();
-      for (const m of matches) {
-        if (m.endMs >= bandFloorMs) out.add(m.sid);
+  if (index.calendar && index.calendar.size > 0) {
+    for (const wd of order) {
+      const matches: Array<{ sid: string; endMs: number }> = [];
+      let maxEndMs = -Infinity;
+      for (const [sid, c] of index.calendar) {
+        if (c.endDate >= yyyymmdd || !c.days[wd]) continue;
+        const endMs = yyyymmddToUtcMs(c.endDate);
+        matches.push({ sid, endMs });
+        if (endMs > maxEndMs) maxEndMs = endMs;
       }
-      if (out.size > 0) return out;
+      if (matches.length > 0) {
+        const bandFloorMs = maxEndMs - 14 * 86_400_000;
+        const out = new Set<string>();
+        for (const m of matches) {
+          if (m.endMs >= bandFloorMs) out.add(m.sid);
+        }
+        if (out.size > 0) return out;
+      }
+    }
+    return null;
+  }
+
+  if (index.calendarDates && index.calendarDates.size > 0) {
+    const byDate = new Map<string, Set<string>>();
+    for (const [sid, list] of index.calendarDates) {
+      let maxDate = '';
+      for (const item of list) {
+        if (item.exceptionType === 1 && item.date > maxDate) {
+          maxDate = item.date;
+        }
+      }
+      // Strictly expired only: never override active/holiday-suspended services
+      if (!maxDate || maxDate >= yyyymmdd) continue;
+      for (const item of list) {
+        if (item.exceptionType !== 1) continue;
+        let s = byDate.get(item.date);
+        if (!s) {
+          s = new Set<string>();
+          byDate.set(item.date, s);
+        }
+        s.add(sid);
+      }
+    }
+    if (byDate.size > 0) {
+      for (const wd of order) {
+        let bestDate: string | null = null;
+        let bestDiff = Infinity;
+        for (const [date, svcs] of byDate) {
+          if (svcs.size === 0 || weekdayOfYyyymmdd(date) !== wd) continue;
+          const diff = daysDiffYyyymmdd(date, yyyymmdd);
+          if (diff < bestDiff) {
+            bestDiff = diff;
+            bestDate = date;
+          }
+        }
+        if (bestDate) {
+          const picked = byDate.get(bestDate);
+          if (picked && picked.size > 0) return new Set(picked);
+        }
+      }
     }
   }
   return null;

@@ -48,7 +48,9 @@ import {
   ALL_VEHICLE_TYPES,
   REGION_PRESETS,
   formatClockTime,
+  isDuplicateStationPlace,
   resolveOperatorLogo,
+  scoreUnifiedSearchCandidate,
   type DepartureReminder,
   type FavoriteItem,
   type LineSearchResult,
@@ -703,28 +705,102 @@ export const TopSearchHud = React.memo(function TopSearchHud({
               </Pressable>
             ))}
 
-            {results?.stops?.map((s) => (
-              <Pressable
-                key={`stop-${s.feedId}-${s.stopId}`}
-                style={[styles.resultRow, { borderBottomColor: sepColor }]}
-                onPress={() => {
-                  dismissSearch();
-                  onSelectStopResult(s);
-                }}
-              >
-                <Compass size={15} color="#0F766E" />
-                <View style={styles.resultMain}>
-                  <Text numberOfLines={1} style={[styles.resultTitle, { color: inkMain }]}>
-                    {s.stopName}
-                  </Text>
-                  <Text numberOfLines={1} style={[styles.resultSub, { color: inkMuted }]}>
-                    {[s.stopCode ? `#${s.stopCode}` : '', s.desc || s.feedId]
-                      .filter(Boolean)
-                      .join(' · ')}
-                  </Text>
-                </View>
-              </Pressable>
-            ))}
+            {(() => {
+              const rawStops = results?.stops ?? [];
+              const rawPlaces = (results?.places ?? []).filter(
+                (p) => !isDuplicateStationPlace(p, rawStops),
+              );
+              const qTrim = query.trim();
+              const bestStopScore =
+                rawStops.length > 0 && qTrim.length >= 2
+                  ? Math.max(
+                      ...rawStops.map((s, idx) =>
+                        scoreUnifiedSearchCandidate(qTrim, {
+                          kind: 'stop',
+                          name: s.stopName,
+                          subtitle: [s.city, s.operator, s.desc].filter(Boolean).join(' · '),
+                          vehicleType: s.vehicleType,
+                          originalIndex: idx,
+                        }),
+                      ),
+                    )
+                  : -Infinity;
+              const bestPlaceScore =
+                rawPlaces.length > 0 && qTrim.length >= 2
+                  ? Math.max(
+                      ...rawPlaces.map((p, idx) =>
+                        scoreUnifiedSearchCandidate(qTrim, {
+                          kind: 'place',
+                          name: p.name,
+                          subtitle: p.subtitle,
+                          placeKind: p.kind,
+                          originalIndex: idx,
+                        }),
+                      ),
+                    )
+                  : -Infinity;
+              const placesFirst =
+                rawPlaces.length > 0 &&
+                (rawStops.length === 0 || bestPlaceScore > bestStopScore + 25);
+
+              const stopsList = rawStops.map((s) => (
+                <Pressable
+                  key={`stop-${s.feedId}-${s.stopId}`}
+                  style={[styles.resultRow, { borderBottomColor: sepColor }]}
+                  onPress={() => {
+                    dismissSearch();
+                    onSelectStopResult(s);
+                  }}
+                >
+                  <Compass size={15} color="#0F766E" />
+                  <View style={styles.resultMain}>
+                    <Text numberOfLines={1} style={[styles.resultTitle, { color: inkMain }]}>
+                      {s.stopName}
+                    </Text>
+                    <Text numberOfLines={1} style={[styles.resultSub, { color: inkMuted }]}>
+                      {[s.city, s.operator, s.stopCode ? `#${s.stopCode}` : '', s.desc]
+                        .filter(Boolean)
+                        .join(' · ') || 'Fermata'}
+                    </Text>
+                  </View>
+                </Pressable>
+              ));
+
+              const placesList = rawPlaces.map((p) => (
+                <Pressable
+                  key={`place-${p.id}`}
+                  style={[styles.resultRow, { borderBottomColor: sepColor }]}
+                  onPress={() => {
+                    dismissSearch();
+                    onSelectPlaceResult(p);
+                  }}
+                >
+                  <Navigation2 size={15} color={accentColor} />
+                  <View style={styles.resultMain}>
+                    <Text numberOfLines={1} style={[styles.resultTitle, { color: inkMain }]}>
+                      {p.name}
+                    </Text>
+                    {p.subtitle ? (
+                      <Text numberOfLines={1} style={[styles.resultSub, { color: inkMuted }]}>
+                        {p.subtitle}
+                      </Text>
+                    ) : null}
+                  </View>
+                </Pressable>
+              ));
+
+              return placesFirst ? (
+                <>
+                  {placesList}
+                  {stopsList}
+                </>
+              ) : (
+                <>
+                  {stopsList}
+                  {placesList}
+                </>
+              );
+            })()}
 
             {results?.vehicles?.map((v) => (
               <Pressable
@@ -751,29 +827,6 @@ export const TopSearchHud = React.memo(function TopSearchHud({
                       .filter(Boolean)
                       .join(' · ')}
                   </Text>
-                </View>
-              </Pressable>
-            ))}
-
-            {results?.places?.map((p) => (
-              <Pressable
-                key={`place-${p.id}`}
-                style={[styles.resultRow, { borderBottomColor: sepColor }]}
-                onPress={() => {
-                  dismissSearch();
-                  onSelectPlaceResult(p);
-                }}
-              >
-                <Navigation2 size={15} color={accentColor} />
-                <View style={styles.resultMain}>
-                  <Text numberOfLines={1} style={[styles.resultTitle, { color: inkMain }]}>
-                    {p.name}
-                  </Text>
-                  {p.subtitle ? (
-                    <Text numberOfLines={1} style={[styles.resultSub, { color: inkMuted }]}>
-                      {p.subtitle}
-                    </Text>
-                  ) : null}
                 </View>
               </Pressable>
             ))}

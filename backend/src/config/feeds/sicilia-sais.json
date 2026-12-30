@@ -1,0 +1,18 @@
+{
+  "id": "sicilia-sais",
+  "enabled": false,
+  "operator": "SAIS Autolinee",
+  "city": "Sicilia",
+  "country": "IT",
+  "providerType": "gtfs-rt",
+  "url": "https://proxy.busone.app/sais/gtfs-rt/vehicle-positions.pb",
+  "staticGtfsUrl": "https://proxy.busone.app/sais/gtfs.zip",
+  "tripUpdatesUrl": "https://proxy.busone.app/sais/gtfs-rt/trip-updates.pb",
+  "headersPreset": "busone",
+  "defaultType": "bus",
+  "coverageBbox": { "minLat": 36.7, "maxLat": 38.3, "minLon": 12.4, "maxLon": 15.65 },
+  "classification": {
+    "stripPrefixRegex": "^sais-",
+    "defaultCallsignPrefix": "SAIS"
+  }
+}

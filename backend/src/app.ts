@@ -229,6 +229,12 @@ export async function createServerApp(options?: {
   const geocodingService = options?.geocodingService ?? new GeocodingService();
   const everydayService = options?.everydayService ?? new EverydayService();
   const rfiStationService = new RfiStationService();
+  if (!process.env.VITEST && process.env.NODE_ENV !== 'test') {
+    rfiStationService.startDemoPrewarm();
+  }
+  fastify.addHook('onClose', async () => {
+    rfiStationService.stopDemoPrewarm();
+  });
   const viaggiatrenoService = new ViaggiatrenoService();
   const tripPlannerService =
     options?.tripPlannerService ??
@@ -431,17 +437,63 @@ export async function createServerApp(options?: {
   });
 
   fastify.get<{
-    Querystring: { q?: string; lat?: string; lon?: string };
+    Querystring: { q?: string; lat?: string; lon?: string; limit?: string };
   }>('/api/stops/search', async (req) => {
     const q = req.query.q ?? '';
     const lat = req.query.lat !== undefined ? Number(req.query.lat) : undefined;
     const lon = req.query.lon !== undefined ? Number(req.query.lon) : undefined;
-    const stops = await routeService.searchStops(
-      q,
-      Number.isFinite(lat) ? lat : undefined,
-      Number.isFinite(lon) ? lon : undefined,
-      6,
-    );
+    const refLat = Number.isFinite(lat) ? lat : undefined;
+    const refLon = Number.isFinite(lon) ? lon : undefined;
+    const rawLim = Number(req.query.limit);
+    const limit = Number.isFinite(rawLim) ? Math.min(15, Math.max(1, Math.round(rawLim))) : 10;
+    const stops = await routeService.searchStops(q, refLat, refLon, limit);
+
+    if (stops.length < 4 && q.trim().length >= 3 && refLat !== undefined && refLon !== undefined) {
+      try {
+        const places = await Promise.race([
+          geocodingService.searchPlaces(q, refLat, refLon, 2, { allowRemote: true }),
+          new Promise<Awaited<ReturnType<typeof geocodingService.searchPlaces>>>((resolve) =>
+            setTimeout(() => resolve([]), 550),
+          ),
+        ]);
+        const localPlace = places.find(
+          (p) =>
+            Number.isFinite(p.lat) &&
+            Number.isFinite(p.lon) &&
+            Math.hypot(p.lat - refLat, p.lon - refLon) < 0.25,
+        );
+        if (localPlace) {
+          const nearby = await routeService.getStopsInBounds({
+            minLat: localPlace.lat - 0.0045,
+            maxLat: localPlace.lat + 0.0045,
+            minLon: localPlace.lon - 0.006,
+            maxLon: localPlace.lon + 0.006,
+          });
+          nearby.sort(
+            (a, b) =>
+              Math.hypot(a.lat - localPlace.lat, a.lon - localPlace.lon) -
+              Math.hypot(b.lat - localPlace.lat, b.lon - localPlace.lon),
+          );
+          const seenKeys = new Set(stops.map((s) => `${s.feedId}:${s.stopId}`));
+          const seenNames = new Set(stops.map((s) => s.stopName.trim().toLowerCase()));
+          const maxExtra = Math.max(4, limit - stops.length);
+          let added = 0;
+          for (const st of nearby) {
+            const k = `${st.feedId}:${st.stopId}`;
+            const nk = (st.stopName || '').trim().toLowerCase();
+            if (seenKeys.has(k) || (nk && seenNames.has(nk))) continue;
+            seenKeys.add(k);
+            if (nk) seenNames.add(nk);
+            stops.push(st);
+            added++;
+            if (added >= maxExtra || stops.length >= limit) break;
+          }
+        }
+      } catch {
+        // Ignore geocoding fallback failures
+      }
+    }
+
     return { stops };
   });
 
@@ -450,9 +502,13 @@ export async function createServerApp(options?: {
   }>('/api/lines/shape', async (req) => {
     const feedId = req.query.feedId ?? '';
     const line = req.query.line ?? '';
-    if (!feedId || !line) return { shape: [] };
-    const shape = await routeService.getLineShape(feedId, line);
-    return { shape };
+    if (!feedId || !line) return { shape: [], shapes: [] };
+    const shapes = await routeService.getLineShapes(feedId, line);
+    const longest =
+      shapes.length > 0
+        ? shapes.reduce((a, b) => (b.shape.length > a.shape.length ? b : a)).shape
+        : [];
+    return { shape: longest, shapes };
   });
 
   fastify.get<{
@@ -937,7 +993,7 @@ export async function createServerApp(options?: {
         Promise.race([
           geocodingService.searchPlaces(q, refLat, refLon, placeLimit, { allowRemote }),
           new Promise<Awaited<ReturnType<typeof geocodingService.searchPlaces>>>((resolve) =>
-            setTimeout(() => resolve([]), 900),
+            setTimeout(() => resolve([]), 1_800),
           ),
         ]),
       ]);
@@ -1100,6 +1156,11 @@ export async function createServerApp(options?: {
         error: err instanceof Error ? err.message : 'Errore caricamento stazioni RFI',
       });
     }
+  });
+
+  fastify.get('/api/rfi/demo-boards', async (_req, reply) => {
+    reply.header('cache-control', 'public, max-age=15, stale-while-revalidate=60');
+    return rfiStationService.getWarmDemoBoards();
   });
 
   fastify.get<{
