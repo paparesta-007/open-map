@@ -1,1 +1,10 @@
-/* /index.html 200
+/map /index.html 200
+/map/* /index.html 200
+/itinerario /index.html 200
+/itinerario/* /index.html 200
+/orari /index.html 200
+/orari/* /index.html 200
+/stazione /index.html 200
+/stazione/* /index.html 200
+/stazione-2 /index.html 200
+/stazione-2/* /index.html 200
