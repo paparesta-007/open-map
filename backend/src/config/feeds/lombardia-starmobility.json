@@ -1,0 +1,17 @@
+{
+  "id": "lombardia-starmobility",
+  "enabled": false,
+  "operator": "STAR Mobility",
+  "city": "Lodi / Sud Milano",
+  "country": "IT",
+  "providerType": "gtfs-rt",
+  "url": "https://proxy.busone.app/starmobility/gtfs-rt/vehicle-positions.pb",
+  "staticGtfsUrl": "https://proxy.busone.app/starmobility/gtfs.zip",
+  "tripUpdatesUrl": "https://proxy.busone.app/starmobility/gtfs-rt/trip-updates.pb",
+  "headersPreset": "busone",
+  "defaultType": "bus",
+  "coverageBbox": { "minLat": 45.05, "maxLat": 45.55, "minLon": 9.05, "maxLon": 9.8 },
+  "classification": {
+    "defaultCallsignPrefix": "STAR"
+  }
+}

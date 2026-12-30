@@ -1,107 +1,133 @@
-import { useLayoutEffect, useRef } from 'react';
-import gsap from 'gsap';
+import { useEffect, useRef, useState } from 'react';
 import { ArrowUpRight, Radio } from 'lucide-react';
+
+export interface LiveArrivalRow {
+  line: string;
+  name: string;
+  color: string;
+  stopId?: string;
+  stop: string;
+  dir: string;
+  time: number | null;
+  isLive: boolean;
+  liveVehiclesCount?: number;
+}
 
 export function Arrivals({
   lines,
+  loading,
   show,
 }: {
-  lines: { name: string; dir: string; stop: string; time: number; color: string }[];
-  show: (i: number) => void;
+  lines: LiveArrivalRow[];
+  loading?: boolean;
+  show: (row: LiveArrivalRow) => void;
 }) {
-  const ref = useRef<HTMLElement>(null);
-  useLayoutEffect(() => {
-    const media = gsap.matchMedia();
-    media.add('(prefers-reduced-motion: no-preference)', () => {
-      gsap.from(ref.current!.querySelectorAll('.flap'), {
-        scrollTrigger: {
-          trigger: ref.current,
-          start: 'top 77%',
-          toggleActions: 'play none none reset',
-        },
-        rotateX: -95,
-        transformOrigin: '50% 50%',
-        duration: 0.56,
-        stagger: 0.022,
-        ease: 'back.out(1.4)',
-      });
-    });
-    return () => media.revert();
-  }, []);
+  const anyLive = lines.some((l) => l.isLive);
+
   return (
-    <section className="section wrap departures" ref={ref}>
+    <section className="section wrap departures">
       <span className="label">
-        <Radio size={18} />
-        Arrivi · Dati simulati
+        <span className={anyLive ? 'arrival-live-dot' : 'arrival-idle-dot'} aria-hidden="true" />
+        <Radio size={17} />
+        {anyLive ? 'Arrivi live · GTT Torino' : 'Arrivi · GTT Torino'}
       </span>
       <h2>Il prossimo passa tra…</h2>
-      {lines.map(({ name, dir, stop, time, color }, i) => (
-        <button
-          key={name}
-          onClick={() => show(i)}
-          aria-label={`${name} verso ${dir}, ${stop} tra ${time} minuti. Apri mappa`}
-        >
-          <b style={{ color }}>{name}</b>
-          <span className="stop-name">
-            {stop}
-            <small>Direzione {dir}</small>
-          </span>
-          <span className="flaps" aria-hidden>
-            {`${String(time).padStart(2, '0')} MIN`.split('').map((c, j) =>
-              c === ' ' ? (
-                <span key={j} />
-              ) : (
-                <span className="flap" key={j}>
-                  {c}
-                </span>
-              ),
-            )}
-          </span>
-          <ArrowUpRight />
-        </button>
-      ))}
+      {lines.map((row) => {
+        const displayText =
+          row.time === null
+            ? '-- MIN'
+            : row.time === 0
+              ? 'ORA   '
+              : `${String(Math.min(99, row.time)).padStart(2, '0')} MIN`;
+        const accessibleTime =
+          row.time === null
+            ? 'orario in caricamento'
+            : row.time === 0
+              ? 'in arrivo ora'
+              : `tra ${row.time} minuti`;
+
+        return (
+          <button
+            key={row.line}
+            type="button"
+            onClick={() => show(row)}
+            aria-label={`${row.name} verso ${row.dir}, ${row.stop}, ${accessibleTime}. Apri orari`}
+          >
+            <b style={{ color: row.color }}>{row.name}</b>
+            <span className="stop-name">
+              {row.stop}
+              <small className="arrival-sub">
+                <span>{row.dir ? `Direzione ${row.dir}` : 'GTT Torino'}</span>
+                {row.isLive ? (
+                  <span className="arrival-live-pill">Live</span>
+                ) : loading ? (
+                  <span className="arrival-sched-pill">Carico…</span>
+                ) : row.time !== null ? (
+                  <span className="arrival-sched-pill">Orario</span>
+                ) : null}
+              </small>
+            </span>
+            <span className="flaps" aria-hidden="true">
+              {displayText.split('').map((c, j) =>
+                c === ' ' ? (
+                  <span className="flap-spacer" key={j} />
+                ) : (
+                  <span className="flap" key={`${j}-${c}`}>
+                    {c}
+                  </span>
+                ),
+              )}
+            </span>
+            <ArrowUpRight />
+          </button>
+        );
+      })}
     </section>
   );
 }
 
 export function Doors({ open }: { open: () => void }) {
   const ref = useRef<HTMLElement>(null);
-  useLayoutEffect(() => {
-    const media = gsap.matchMedia();
-    media.add('(prefers-reduced-motion: no-preference)', () => {
-      const scene = ref.current!;
-      gsap
-        .timeline({
-          scrollTrigger: {
-            trigger: scene,
-            start: () =>
-              scene.offsetHeight > window.innerHeight ? 'center center' : 'bottom bottom',
-            toggleActions: 'play none none reverse',
-          },
-        })
-        .to(
-          scene.querySelectorAll('.door'),
-          {
-            xPercent: (i) => (i ? 101 : -101),
-            duration: 1.3,
-            ease: 'power3.inOut',
-          },
-          0.55,
-        );
-    });
-    return () => media.revert();
+  const [opened, setOpened] = useState(false);
+
+  useEffect(() => {
+    const el = ref.current;
+    if (!el) return;
+    if (window.matchMedia('(prefers-reduced-motion: reduce)').matches) {
+      setOpened(true);
+      return;
+    }
+    const io = new IntersectionObserver(
+      (entries) => {
+        if (entries.some((e) => e.isIntersecting)) {
+          setOpened(true);
+          io.disconnect();
+        }
+      },
+      { threshold: 0.2 },
+    );
+    io.observe(el);
+    return () => io.disconnect();
   }, []);
+
   return (
-    <section ref={ref} className="doors section">
+    <section
+      ref={ref}
+      className={`doors section${opened ? ' is-open' : ''}`}
+      onClick={() => {
+        if (!opened) setOpened(true);
+      }}
+    >
       <h2>Si parte?</h2>
-      <button className="primary" onClick={open}>
+      <button type="button" className="primary" onClick={open}>
         Apri la mappa <ArrowUpRight size={19} />
       </button>
-      {[0, 1].map((i) => (
-        <div key={i} aria-hidden className="door">
-          <div />
-        </div>
-      ))}
+      <div aria-hidden="true" className="door door-left">
+        <div />
+      </div>
+      <div aria-hidden="true" className="door door-right">
+        <div />
+      </div>
     </section>
   );
 }

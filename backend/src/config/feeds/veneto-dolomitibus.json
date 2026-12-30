@@ -1,0 +1,17 @@
+{
+  "id": "veneto-dolomitibus",
+  "enabled": false,
+  "operator": "Dolomiti Bus",
+  "city": "Belluno / Dolomiti",
+  "country": "IT",
+  "providerType": "gtfs-rt",
+  "url": "https://proxy.busone.app/dolomitibus/gtfs-rt/vehicle-positions.pb",
+  "staticGtfsUrl": "https://proxy.busone.app/dolomitibus/gtfs.zip",
+  "tripUpdatesUrl": "https://proxy.busone.app/dolomitibus/gtfs-rt/trip-updates.pb",
+  "headersPreset": "busone",
+  "defaultType": "bus",
+  "coverageBbox": { "minLat": 45.9, "maxLat": 46.68, "minLon": 11.65, "maxLon": 12.75 },
+  "classification": {
+    "defaultCallsignPrefix": "Dolomiti Bus"
+  }
+}

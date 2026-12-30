@@ -9,5 +9,6 @@ export * from './utils/lineIsolation';
 export * from './utils/metroVisuals';
 export * from './utils/operatorLogos';
 export * from './utils/routeFormatting';
+export * from './utils/searchRanking';
 export * from './utils/timetableStops';
 export * from './utils/vehicleVisibility';

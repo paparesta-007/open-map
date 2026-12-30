@@ -99,6 +99,25 @@ describe('Routing optimization (Q1 2-transfer SQLite, S5 dedup, M1 Park&Ride, M2
     expect(batch).not.toBeNull();
     expect(batch!.get('M1_T1')).toHaveLength(4);
     expect(batch!.get('M1_T2')).toHaveLength(4);
+
+    // Batched time-windowed departures query returns joined trip+route metadata and excludes out-of-window trips
+    const winHit = store.getWindowStopDepartures('torino-q1', new Set(['B', 'D']), 32_800, 33_200);
+    expect(winHit).not.toBeNull();
+    expect(winHit!.get('B')).toHaveLength(1);
+    expect(winHit!.get('B')![0]).toMatchObject({
+      stopId: 'B',
+      tripId: 'M1_T1',
+      sec: 32_880,
+      routeId: 'M1',
+      serviceId: 'SVC',
+      shortName: 'M1',
+      headsign: 'Bengasi',
+    });
+    expect(winHit!.get('D')).toHaveLength(0);
+
+    const winBoth = store.getWindowStopDepartures('torino-q1', new Set(['B']), 32_800, 33_600);
+    expect(winBoth!.get('B')!.map((r) => r.tripId).sort()).toEqual(['M1_T1', 'M1_T2']);
+
     store.closeAll();
   });
 
@@ -225,6 +244,16 @@ describe('Routing optimization (Q1 2-transfer SQLite, S5 dedup, M1 Park&Ride, M2
     expect(p1.options.some((o) => o.id.startsWith('sharing-transit-'))).toBe(true);
     expect(p1.options.some((o) => o.id.startsWith('park-ride-'))).toBe(true);
     expect(p2.appliedSort).toBe('cheapest');
+
+    // Transit-only and train-only queries must NEVER synthesize or return Park & Ride / car legs
+    const pTransit = await planner.planTrip(from, to, { departureMs: now, mode: 'transit' });
+    expect(pTransit.options.length).toBeGreaterThan(0);
+    expect(pTransit.options.some((o) => o.id.startsWith('park-ride-'))).toBe(false);
+    expect(pTransit.options.some((o) => o.legs.some((l) => l.mode === 'car'))).toBe(false);
+    expect(pTransit.options.some((o) => o.id.startsWith('sharing-transit-'))).toBe(false);
+
+    const pTrain = await planner.planTrip(from, to, { departureMs: now, mode: 'train' });
+    expect(pTrain.options.some((o) => o.legs.some((l) => l.mode === 'car'))).toBe(false);
   });
 
   it('flags truncated legacy v2 SQLite DBs as not ready until complete', async () => {
@@ -458,6 +487,25 @@ describe('Routing optimization (Q1 2-transfer SQLite, S5 dedup, M1 Park&Ride, M2
     // 2026-12-25 (Christmas): 718087U is within active range (endDate >= 20261225), must NOT override suspension
     const christmas = getExpiredSubscheduleServiceIds(mixedIdx, '20261225', 4);
     expect(christmas).toBeNull();
+
+    // calendar_dates-only mixed feed (e.g. ATM Milan: metro runs to 2027-01-04, urban tram/bus ended 2026-12-27)
+    const datesMixedIdx: CompactGtfsIndex = {
+      routes: new Map(),
+      stops: new Map(),
+      trips: new Map(),
+      routeFallbackTrips: new Map(),
+      shapes: new Map(),
+      agencyTimezone: 'Europe/Rome',
+      calendarDates: new Map([
+        ['M2_ACTIVE', [{ date: '20261230', exceptionType: 1 }, { date: '20270104', exceptionType: 1 }]],
+        ['T9_EXPIRED_WED', [{ date: '20261223', exceptionType: 1 }]], // Wed 2026-12-23
+        ['T9_EXPIRED_SUN', [{ date: '20261227', exceptionType: 1 }]], // Sun 2026-12-27
+        ['HOLIDAY_SUSPENDED', [{ date: '20261223', exceptionType: 1 }, { date: '20261231', exceptionType: 1 }]], // not expired
+      ]),
+      createdAt: Date.now(),
+    };
+    const expiredAtm = getExpiredSubscheduleServiceIds(datesMixedIdx, '20261230', 2); // Wed 2026-12-30
+    expect(expiredAtm ? Array.from(expiredAtm) : []).toEqual(['T9_EXPIRED_WED']);
   });
 
   it('promotes regional rail & coach diversity and penalizes excessive walks in recommendations', () => {

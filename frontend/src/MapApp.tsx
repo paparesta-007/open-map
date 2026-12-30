@@ -20,6 +20,7 @@ import {
   type TimetableTarget,
 } from './components/LineTimetablePanel';
 import { buildLineWhitelistVehicleIds } from './utils/lineIsolation';
+import { cleanVehicleBadgeText } from './utils/mapMarkerTheme';
 import {
   buildMapUrl,
   parseMapSearchParams,
@@ -2174,13 +2175,38 @@ export default function MapApp({ onNavigateHome, onNavigate }: MapAppProps = {})
   // When a railway station or bus/tram stop is selected, display ALL its routes on map
   // and isolate ONLY the trains/buses/trams operating on those routes.
   const stationRouteShapes = useMemo(() => {
-    if (!selectedStop || !stopArrivals?.lineShapes || stopArrivals.lineShapes.length === 0) {
-      return null;
+    if (!selectedStop) return null;
+    const rawShapes = stopArrivals?.lineShapes ?? [];
+    if (!selectedStopLine) {
+      return rawShapes.length > 0 ? rawShapes : null;
     }
-    if (!selectedStopLine) return stopArrivals.lineShapes;
     const upper = selectedStopLine.trim().toUpperCase();
-    return stopArrivals.lineShapes.filter((s) => s.line.trim().toUpperCase() === upper);
-  }, [selectedStop, stopArrivals?.lineShapes, selectedStopLine]);
+    const normTarget = cleanVehicleBadgeText(selectedStopLine).toLowerCase();
+    const filtered = rawShapes.filter((s) => {
+      if (s.line.trim().toUpperCase() === upper) return true;
+      return cleanVehicleBadgeText(s.line, s.vehicleType, s.feedId).toLowerCase() === normTarget;
+    });
+    if (filtered.length > 0) return filtered;
+    if (highlightedLineShape && highlightedLineShape.length >= 2) {
+      return [
+        {
+          line: selectedStopLine,
+          feedId: selectedStop.feedId || stopArrivals?.feedId || '',
+          vehicleType: stopArrivals?.arrivals?.[0]?.vehicleType || 'bus',
+          shape: highlightedLineShape,
+          vehicleIds: [],
+        },
+      ];
+    }
+    return rawShapes.length > 0 ? filtered : null;
+  }, [
+    selectedStop,
+    stopArrivals?.lineShapes,
+    stopArrivals?.feedId,
+    stopArrivals?.arrivals,
+    selectedStopLine,
+    highlightedLineShape,
+  ]);
 
   const stationWhitelistVehicleIds = useMemo(() => {
     if (!selectedStop || !stopArrivals) return null;

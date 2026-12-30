@@ -4,13 +4,16 @@
   "operator": "Trenord",
   "city": "Lombardia",
   "country": "IT",
-  "providerType": "gtfs-schedule",
-  "staticGtfsUrl": "https://www.dati.lombardia.it/download/3z4k-mxz9/application%2Fzip",
+  "providerType": "gtfs-rt",
+  "url": "https://proxy.busone.app/trenord/gtfs-rt/vehicle-positions.pb",
+  "staticGtfsUrl": "https://proxy.busone.app/trenord/gtfs.zip",
+  "tripUpdatesUrl": "https://proxy.busone.app/trenord/gtfs-rt/trip-updates.pb",
+  "headersPreset": "busone",
   "defaultType": "train",
   "coverageBbox": { "minLat": 44.6, "maxLat": 46.6, "minLon": 8.2, "maxLon": 11.4 },
-  "schedule": {
-    "mode": "full",
-    "maxSurfaceVehicles": 180,
-    "loadPriority": 3
+  "classification": {
+    "cleanRouteRegex": "_",
+    "cleanRouteReplacement": " ",
+    "defaultCallsignPrefix": "Trenord"
   }
 }

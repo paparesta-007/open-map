@@ -215,6 +215,8 @@ export interface MapStopPin {
   stopName: string;
   desc?: string;
   feedId: string;
+  city?: string;
+  operator?: string;
   vehicleType: VehicleType;
   vehicleTypes?: VehicleType[];
   lat: number;

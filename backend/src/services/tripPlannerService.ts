@@ -131,6 +131,23 @@ const SCHEDULED_SUMMARY_MODES = new Set<TripOptionSummaryMode>([
   'flight',
 ]);
 
+function hasCarLeg(opt: TripOption): boolean {
+  return (
+    opt.modeSummary === 'car' ||
+    opt.modeSummary === 'car_park' ||
+    opt.legs.some((l) => l.mode === 'car')
+  );
+}
+
+function hasPrivateAccessLeg(opt: TripOption): boolean {
+  return (
+    hasCarLeg(opt) ||
+    opt.modeSummary === 'bike' ||
+    opt.modeSummary === 'micromobility' ||
+    opt.legs.some((l) => l.mode === 'bike' || l.mode === 'micromobility')
+  );
+}
+
 function computeMinTransferMarginSec(opt: TripOption): number | undefined {
   const margins: number[] = [];
   if (opt.coincidenceSummary?.transfers?.length) {
@@ -260,19 +277,22 @@ export function enrichTripOptions(options: TripOption[]): {
   // Pick single best balanced recommendation (avoids risky/tight transfers!)
   const hasMetroLeg = (opt: TripOption): boolean =>
     opt.legs.some((l) => l.vehicleType === 'metro');
+  const hasTramLeg = (opt: TripOption): boolean =>
+    opt.legs.some((l) => l.vehicleType === 'tram');
   const hasSharingLeg = (opt: TripOption): boolean =>
     opt.legs.some((l) => l.mode === 'bike' || /cooltra|bikemi|lime|dott|bird|sharing/i.test(`${l.line || ''} ${l.operator || ''}`));
 
   const computeBalancedScore = (opt: TripOption): number => {
     const isMetro = hasMetroLeg(opt);
+    const isTram = hasTramLeg(opt);
     const isSharing = hasSharingLeg(opt);
     const level = opt.safetyLevel ?? 'assured';
-    // High-frequency metro transfers (every 2-5m) shouldn't suffer a 15m 'tight' penalty
+    // High-frequency metro/tram transfers shouldn't suffer a 15m 'tight' penalty
     const safetyPen =
       level === 'assured'
         ? 0
         : level === 'tight'
-          ? isMetro
+          ? isMetro || isTram
             ? 180
             : 900
           : level === 'at_risk'
@@ -280,9 +300,10 @@ export function enrichTripOptions(options: TripOption[]): {
               ? 900
               : 2_400
             : 4_800;
-    const walkPen = opt.walkingDistanceMeters > 700 ? (opt.walkingDistanceMeters - 700) * 1.4 : 0;
-    const transferPen = opt.transfers * (isMetro ? 120 : 240);
+    const walkPen = opt.walkingDistanceMeters > 600 ? (opt.walkingDistanceMeters - 600) * 1.8 : 0;
+    const transferPen = opt.transfers * (isMetro ? 120 : isTram ? 160 : 240);
     const metroBonus = isMetro ? -150 : 0;
+    const tramBonus = isTram ? -90 : 0;
     const sharingPen = isSharing ? 480 : 0;
     return (
       opt.totalDurationSec +
@@ -290,12 +311,14 @@ export function enrichTripOptions(options: TripOption[]): {
       transferPen +
       walkPen +
       metroBonus +
+      tramBonus +
       sharingPen -
       (opt.hasLiveData ? 120 : 0)
     );
   };
 
-  const recPool = enriched.filter((o) => o.modeBucket === 'scheduled');
+  const pureRecPool = enriched.filter((o) => o.modeBucket === 'scheduled' && !hasPrivateAccessLeg(o));
+  const recPool = pureRecPool.length > 0 ? pureRecPool : enriched.filter((o) => o.modeBucket === 'scheduled');
   const candidates = recPool.length > 0 ? recPool : enriched;
   const recommended = [...candidates].sort((a, b) => computeBalancedScore(a) - computeBalancedScore(b))[0];
 
@@ -317,14 +340,21 @@ export function computeAvailableModes(
     { id: 'all', label: 'Tutti', count: options.length },
   ];
   const transitCount = options.filter(
-    (o) => o.modeSummary === 'transit' || o.modeSummary === 'train' || o.modeSummary === 'multimodal',
+    (o) =>
+      (o.modeSummary === 'transit' || o.modeSummary === 'train' || o.modeSummary === 'multimodal') &&
+      !hasPrivateAccessLeg(o),
   ).length;
   if (transitCount > 0) tabs.push({ id: 'transit', label: 'Mezzi', count: transitCount });
-  const trainCount = options.filter((o) => o.modeSummary === 'train').length;
+  const trainCount = options.filter((o) => o.modeSummary === 'train' && !hasCarLeg(o)).length;
   if (trainCount > 0) tabs.push({ id: 'train', label: 'Treni', count: trainCount });
-  const carCount = options.filter((o) => o.modeSummary === 'car' || o.modeSummary === 'car_park').length;
+  const carCount = options.filter((o) => hasCarLeg(o)).length;
   if (carCount > 0) tabs.push({ id: 'car', label: 'Auto', count: carCount });
-  const bikeCount = options.filter((o) => o.modeSummary === 'bike' || o.modeSummary === 'micromobility').length;
+  const bikeCount = options.filter(
+    (o) =>
+      o.modeSummary === 'bike' ||
+      o.modeSummary === 'micromobility' ||
+      (!hasCarLeg(o) && o.legs.some((l) => l.mode === 'bike' || l.mode === 'micromobility')),
+  ).length;
   if (bikeCount > 0) tabs.push({ id: 'bike', label: 'Bici', count: bikeCount });
   const walkCount = options.filter((o) => o.modeSummary === 'walk').length;
   if (walkCount > 0) tabs.push({ id: 'walk', label: 'Piedi', count: walkCount });
@@ -376,11 +406,20 @@ export function rankAndFilterTripOptions(
     if (isBoomerangOption(opt)) return false;
     if (mode === 'all') return true;
     if (mode === 'transit') {
-      return opt.modeSummary === 'transit' || opt.modeSummary === 'train' || opt.modeSummary === 'multimodal';
+      return (
+        (opt.modeSummary === 'transit' || opt.modeSummary === 'train' || opt.modeSummary === 'multimodal') &&
+        !hasPrivateAccessLeg(opt)
+      );
     }
-    if (mode === 'train') return opt.modeSummary === 'train';
-    if (mode === 'car') return opt.modeSummary === 'car' || opt.modeSummary === 'car_park';
-    if (mode === 'bike') return opt.modeSummary === 'bike' || opt.modeSummary === 'micromobility';
+    if (mode === 'train') return opt.modeSummary === 'train' && !hasCarLeg(opt);
+    if (mode === 'car') return hasCarLeg(opt);
+    if (mode === 'bike') {
+      return (
+        opt.modeSummary === 'bike' ||
+        opt.modeSummary === 'micromobility' ||
+        (!hasCarLeg(opt) && opt.legs.some((l) => l.mode === 'bike' || l.mode === 'micromobility'))
+      );
+    }
     if (mode === 'walk') return opt.modeSummary === 'walk';
     return true;
   });
@@ -501,6 +540,8 @@ export function rankAndFilterTripOptions(
 
     return !scheduledPool.some((better) => {
       if (better.id === opt.id) return false;
+      // Never let Park & Ride or Sharing+Transit prune a pure public-transit itinerary
+      if (hasPrivateAccessLeg(better) && !hasPrivateAccessLeg(opt)) return false;
       const bDep = better.departureMs ?? 0;
       const bArr = better.arrivalMs ?? 0;
 
@@ -511,19 +552,19 @@ export function rankAndFilterTripOptions(
         }
         if (
           bArr <= optArr + 60_000 &&
-          bDep >= optDep + 360_000 &&
+          bDep >= optDep + 600_000 &&
           better.walkingDistanceMeters <= opt.walkingDistanceMeters + 250
         ) {
           return true;
         }
       }
 
-      // 2) Tolerant Pareto dominance: only drop clearly useless options (depart same/earlier,
-      //    arrive >= 12 min later with <= transfers, similar/less walk, not cheaper by >= 3 EUR)
+      // 2) Tolerant Pareto dominance: only drop clearly useless options (depart same/later,
+      //    arrive >= 15 min earlier with <= transfers, similar/less walk, not cheaper by >= 3 EUR)
       const costDiff = (better.estimatedCostEur ?? 0) - (opt.estimatedCostEur ?? 0);
       if (
-        bDep >= optDep - 60_000 &&
-        bArr <= optArr - 720_000 &&
+        bDep >= optDep &&
+        bArr <= optArr - 900_000 &&
         better.transfers <= opt.transfers &&
         better.walkingDistanceMeters <= opt.walkingDistanceMeters + 400 &&
         costDiff < 3
@@ -605,7 +646,7 @@ export class TripPlannerService {
     profile: 'driving' | 'cycling' | 'foot',
     from: TripPlannerPoint,
     to: TripPlannerPoint,
-    timeoutMs = 1_100,
+    timeoutMs = 750,
   ): Promise<OsrmRouteResult | null> {
     if (!this.allowRemoteOsrm) return null;
     const osrmKey = `${profile}:${from.lat.toFixed(3)},${from.lon.toFixed(3)}->${to.lat.toFixed(3)},${to.lon.toFixed(3)}`;
@@ -823,7 +864,7 @@ export class TripPlannerService {
       nearestFuelRes,
     ] = await Promise.allSettled([
       this.routeService.queryTransitItineraries(from, to, departureMs, {
-        maxOptions: 16,
+        maxOptions: 24,
         arriveByMs,
       }),
       transitOnlyQuery ? Promise.resolve(null) : this.fetchOsrmRoute('driving', from, to),
@@ -1230,9 +1271,11 @@ export class TripPlannerService {
 
     // 5. Intermodal First-Mile Synthesis: Sharing + Transit (M2) & Park & Ride (M1)
     const transitPool = allOptions.filter(
-      (o) => o.modeSummary === 'transit' || o.modeSummary === 'train' || o.modeSummary === 'multimodal',
+      (o) =>
+        (o.modeSummary === 'transit' || o.modeSummary === 'train' || o.modeSummary === 'multimodal') &&
+        !hasPrivateAccessLeg(o),
     );
-    if (transitPool.length > 0 && distKm >= 2.0) {
+    if (!transitOnlyQuery && transitPool.length > 0 && distKm >= 2.0) {
       // M2: Sharing (scooter/bike within 350m, battery >= 20%) -> First transit boarding stop
       const sharingNear =
         originSharingRes.status === 'fulfilled' && originSharingRes.value

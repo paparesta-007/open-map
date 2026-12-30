@@ -63,6 +63,7 @@ interface SchedulesMapProps {
 }
 
 const ROUTES_SOURCE_ID = 'sched-routes-src';
+const ROUTES_CASING_LAYER_ID = 'sched-routes-casing';
 const ROUTES_LAYER_ID = 'sched-routes-layer';
 const VIEWPORT_STOPS_SOURCE_ID = 'sched-viewport-stops-src';
 const VIEWPORT_STOPS_ICONS_ID = 'sched-viewport-stops-icons';
@@ -452,6 +453,19 @@ export default function SchedulesMap({
 
     const data = { type: 'FeatureCollection' as const, features };
 
+    // Fast path: if source already exists, push updated route geometry immediately without waiting for idle
+    const existingNow = map.getSource(ROUTES_SOURCE_ID) as maplibregl.GeoJSONSource | undefined;
+    if (existingNow) {
+      existingNow.setData(data);
+      if (map.getLayer(ROUTES_CASING_LAYER_ID)) {
+        map.setLayoutProperty(ROUTES_CASING_LAYER_ID, 'visibility', 'visible');
+      }
+      if (map.getLayer(ROUTES_LAYER_ID)) {
+        map.setLayoutProperty(ROUTES_LAYER_ID, 'visibility', 'visible');
+      }
+      return;
+    }
+
     const apply = () => {
       const existing = map.getSource(ROUTES_SOURCE_ID) as maplibregl.GeoJSONSource | undefined;
       if (existing) {
@@ -459,17 +473,41 @@ export default function SchedulesMap({
         return;
       }
       map.addSource(ROUTES_SOURCE_ID, { type: 'geojson', data });
-      map.addLayer({
-        id: ROUTES_LAYER_ID,
-        type: 'line',
-        source: ROUTES_SOURCE_ID,
-        layout: { 'line-join': 'round', 'line-cap': 'round' },
-        paint: {
-          'line-color': ['get', 'color'],
-          'line-width': 3.5,
-          'line-opacity': 0.55,
+      const beforeLayer = map.getLayer(VIEWPORT_STOPS_ICONS_ID)
+        ? VIEWPORT_STOPS_ICONS_ID
+        : map.getLayer(STOPS_ICONS_LAYER_ID)
+          ? STOPS_ICONS_LAYER_ID
+          : map.getLayer(VEHICLES_BADGE_CIRCLES_ID)
+            ? VEHICLES_BADGE_CIRCLES_ID
+            : undefined;
+      map.addLayer(
+        {
+          id: ROUTES_CASING_LAYER_ID,
+          type: 'line',
+          source: ROUTES_SOURCE_ID,
+          layout: { visibility: 'visible', 'line-join': 'round', 'line-cap': 'round' },
+          paint: {
+            'line-color': '#ffffff',
+            'line-width': 7.5,
+            'line-opacity': 0.85,
+          },
         },
-      });
+        beforeLayer,
+      );
+      map.addLayer(
+        {
+          id: ROUTES_LAYER_ID,
+          type: 'line',
+          source: ROUTES_SOURCE_ID,
+          layout: { visibility: 'visible', 'line-join': 'round', 'line-cap': 'round' },
+          paint: {
+            'line-color': ['get', 'color'],
+            'line-width': 4.5,
+            'line-opacity': 0.9,
+          },
+        },
+        beforeLayer,
+      );
     };
 
     runWhenMapReady(map, 'routes', apply);
@@ -877,7 +915,9 @@ export default function SchedulesMap({
       return;
     }
     const map = mapRef.current;
-    if (!map || lastFitLineKeyRef.current === fitLineKey) return;
+    const hasShape = lineShapes.some((ls) => Array.isArray(ls.shape) && ls.shape.length >= 2);
+    const fitToken = `${fitLineKey}:${hasShape ? 'shape' : 'veh'}`;
+    if (!map || lastFitLineKeyRef.current === fitToken) return;
 
     const coords: Array<[number, number]> = [];
     for (const ls of lineShapes) {
@@ -894,9 +934,9 @@ export default function SchedulesMap({
     }
     if (coords.length === 0) return;
 
-    // Wait for actual route shape if vehicles exist, or fit immediately if shape is ready
-    if (lineShapes.length === 0 && coords.length === 1) return;
-    lastFitLineKeyRef.current = fitLineKey;
+    // Wait for actual route shape if only 1 vehicle exists, otherwise fit immediately and refit once shape arrives
+    if (!hasShape && coords.length === 1) return;
+    lastFitLineKeyRef.current = fitToken;
 
     if (coords.length === 1) {
       map.flyTo({ center: coords[0], zoom: 14.5, duration: 550 });

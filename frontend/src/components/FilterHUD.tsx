@@ -33,6 +33,10 @@ import {
   ALL_VEHICLE_TYPES,
   CATEGORY_THEMES,
 } from '../config/theme';
+import {
+  isDuplicateStationPlace,
+  scoreUnifiedSearchCandidate,
+} from '../../../shared/utils/searchRanking';
 import type { ConnectionStatus } from '../hooks/useLiveStream';
 import { API_HTTP_BASE } from '../hooks/useStopArrivals';
 import type {
@@ -387,10 +391,10 @@ function FilterHUDImpl({
     });
 
     if (res) {
-      for (const ap of res.airports ?? []) {
-        items.push({ key: `ap-${ap.iata}`, group: 'places', kind: 'airport', item: ap });
-      }
       if (isExplicitLineQuery) {
+        for (const ap of res.airports ?? []) {
+          items.push({ key: `ap-${ap.iata}`, group: 'places', kind: 'airport', item: ap });
+        }
         for (const rt of res.routes ?? []) {
           items.push({ key: `rt-${rt.feedId}-${rt.routeId}`, group: 'routes', kind: 'route', item: rt });
         }
@@ -398,12 +402,47 @@ function FilterHUDImpl({
           items.push({ key: `st-${st.feedId}-${st.stopId}`, group: 'stops', kind: 'stop', item: st });
         }
       } else {
-        for (const st of sortedStops) {
-          items.push({ key: `st-${st.feedId}-${st.stopId}`, group: 'stops', kind: 'stop', item: st });
-        }
-        for (const pl of res.places ?? []) {
-          items.push({ key: `pl-${pl.id}`, group: 'places', kind: 'place', item: pl });
-        }
+        const rankedEntries: Array<{ entry: UnifiedDropdownItem; score: number }> = [];
+        sortedStops.forEach((st, idx) => {
+          rankedEntries.push({
+            entry: { key: `st-${st.feedId}-${st.stopId}`, group: 'stops', kind: 'stop', item: st },
+            score: scoreUnifiedSearchCandidate(q, {
+              kind: 'stop',
+              name: st.stopName,
+              subtitle: [st.city || formatStopCityLabel(st.feedId), st.operator, st.desc]
+                .filter(Boolean)
+                .join(' · '),
+              vehicleType: st.vehicleType,
+              originalIndex: idx,
+            }),
+          });
+        });
+        (res.airports ?? []).forEach((ap, idx) => {
+          rankedEntries.push({
+            entry: { key: `ap-${ap.iata}`, group: 'places', kind: 'airport', item: ap },
+            score: scoreUnifiedSearchCandidate(q, {
+              kind: 'airport',
+              name: ap.name,
+              subtitle: `Aeroporto ${ap.iata || ap.icao || ''}`,
+              originalIndex: idx,
+            }),
+          });
+        });
+        (res.places ?? []).forEach((pl, idx) => {
+          if (isDuplicateStationPlace(pl, sortedStops)) return;
+          rankedEntries.push({
+            entry: { key: `pl-${pl.id}`, group: 'places', kind: 'place', item: pl },
+            score: scoreUnifiedSearchCandidate(q, {
+              kind: 'place',
+              name: pl.name,
+              subtitle: pl.subtitle,
+              placeKind: pl.kind,
+              originalIndex: idx,
+            }),
+          });
+        });
+        rankedEntries.sort((a, b) => b.score - a.score);
+        for (const r of rankedEntries) items.push(r.entry);
         for (const rt of res.routes ?? []) {
           items.push({ key: `rt-${rt.feedId}-${rt.routeId}`, group: 'routes', kind: 'route', item: rt });
         }
@@ -748,7 +787,7 @@ function FilterHUDImpl({
                     inputRef.current?.blur();
                   }
                 }}
-                placeholder="Cerca fermate, linee..."
+                placeholder="Cerca fermate, linee, vie, negozi..."
                 className="w-full bg-transparent py-2 pr-2 pl-2 text-[15px] text-[#14171C] placeholder-[#8E96A4] outline-none md:text-xs"
               />
               {search ? (
@@ -1094,7 +1133,7 @@ function FilterHUDImpl({
                             : s.vehicleType === 'tram'
                               ? 'Tram'
                               : 'Bus';
-                      const cityMeta = formatStopCityLabel(s.feedId);
+                      const cityMeta = s.city || formatStopCityLabel(s.feedId);
                       const subtitleParts = [
                         cityMeta,
                         (s.twinCount ?? 1) > 1

@@ -6,6 +6,7 @@ const VIAGGIATRENO_WEB_BASE =
   'http://www.viaggiatreno.it/infomobilitamobile/pages/cercaTreno/cercaTreno.jsp';
 const STATION_CACHE_TTL_MS = 24 * 60 * 60_000;
 const BOARD_CACHE_TTL_MS = 30_000;
+const BOARD_STALE_MAX_MS = 5 * 60_000;
 const SMART_CARING_CACHE_TTL_MS = 120_000;
 const TIMEOUT_MS = 1800;
 const DETAIL_TIMEOUT_MS = 3200;
@@ -132,6 +133,7 @@ function setBoundedMap<K, V>(map: Map<K, V>, key: K, val: V, max: number): void 
 export class ViaggiatrenoService {
   private readonly stationIdCache = new Map<string, { id: string | null; expiresAt: number }>();
   private readonly boardCache = new Map<string, CachedBoard>();
+  private readonly inFlightBoards = new Map<string, Promise<Map<string, ViaggiatrenoTrainHint>>>();
   private readonly trainStatusCache = new Map<
     string,
     { status: ViaggiatrenoDetailedStatus | null; expiresAt: number }
@@ -245,16 +247,39 @@ export class ViaggiatrenoService {
   }
 
   async getStationTrainHints(stationName: string): Promise<Map<string, ViaggiatrenoTrainHint>> {
-    if (Date.now() < this.cooldownUntil) return new Map();
+    const now = Date.now();
+    if (now < this.cooldownUntil) return new Map();
     const normTarget = normalizeStationKey(stationName);
     const cachedBoard = this.boardCache.get(normTarget);
-    if (cachedBoard && cachedBoard.expiresAt > Date.now()) {
+    if (cachedBoard && cachedBoard.expiresAt > now) {
       return cachedBoard.byTrainNum;
     }
 
-    const rfiId = await this.resolveStationId(stationName);
-    if (!rfiId) return new Map();
+    let pending = this.inFlightBoards.get(normTarget);
+    if (!pending) {
+      pending = (async () => {
+        try {
+          const rfiId = await this.resolveStationId(stationName);
+          if (!rfiId) return new Map<string, ViaggiatrenoTrainHint>();
+          return await this.fetchStationBoard(normTarget, rfiId);
+        } finally {
+          this.inFlightBoards.delete(normTarget);
+        }
+      })();
+      this.inFlightBoards.set(normTarget, pending);
+    }
 
+    // Stale-while-revalidate: serve stale board immediately (0ms) while refreshing in background
+    if (cachedBoard && now - (cachedBoard.expiresAt - BOARD_CACHE_TTL_MS) < BOARD_STALE_MAX_MS) {
+      return cachedBoard.byTrainNum;
+    }
+    return pending;
+  }
+
+  private async fetchStationBoard(
+    normTarget: string,
+    rfiId: string,
+  ): Promise<Map<string, ViaggiatrenoTrainHint>> {
     try {
       const dateStr = new Date().toUTCString();
       const encodedDate = encodeURIComponent(dateStr);
@@ -386,8 +411,8 @@ export class ViaggiatrenoService {
     departureEpochMs?: number,
   ): Promise<SmartCaringNotice[]> {
     if (Date.now() < this.cooldownUntil) return [];
-    const cleanNum = trainNumber.replace(/\D/g, '').trim();
-    if (!cleanNum) return [];
+    const cleanNum = trainNumber.trim();
+    if (!/^[1-9]\d{1,5}$/.test(cleanNum)) return [];
     const cacheKey = `${cleanNum}|${originCode || ''}|${departureEpochMs || ''}`;
     const cached = this.smartCaringCache.get(cacheKey);
     if (cached && cached.expiresAt > Date.now()) {
@@ -474,8 +499,8 @@ export class ViaggiatrenoService {
     originHint?: string,
   ): Promise<ViaggiatrenoDetailedStatus | null> {
     if (Date.now() < this.cooldownUntil) return null;
-    const cleanNum = trainNumber.replace(/\D/g, '').trim();
-    if (!cleanNum) return null;
+    const cleanNum = trainNumber.trim();
+    if (!/^[1-9]\d{1,5}$/.test(cleanNum)) return null;
 
     const normOrigin = originHint ? normalizeStationKey(originHint) : '';
     const cacheKey = normOrigin ? `${cleanNum}|${normOrigin}` : cleanNum;
@@ -520,9 +545,13 @@ export class ViaggiatrenoService {
           return { trainPart, originCode, depEpoch, depEpochNum };
         })
         .filter((c) => Boolean(c.originCode));
-      // Autocomplete is a prefix search ("951" returns "9510", "9511", ...): filter exact match before slice(0, 3)
+      // Autocomplete is a prefix search ("951" returns "9510", "9511", ...): require exact match only!
       const exactCandidates = mappedCandidates.filter((c) => c.trainPart === cleanNum);
-      const parsedCandidates = (exactCandidates.length > 0 ? exactCandidates : mappedCandidates).slice(0, 3);
+      if (exactCandidates.length === 0) {
+        this.setTrainStatusCache(cacheKey, { status: null, expiresAt: Date.now() + BOARD_CACHE_TTL_MS });
+        return null;
+      }
+      const parsedCandidates = exactCandidates.slice(0, 3);
 
       if (parsedCandidates.length === 0) return null;
 

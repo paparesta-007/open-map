@@ -57,19 +57,37 @@ export async function lookupNearbyStop(
   }
 }
 
+export async function fetchLineShapes(
+  feedId: string,
+  line: string,
+  signal?: AbortSignal,
+): Promise<Array<{ directionId?: number; headsign?: string; shape: Array<[number, number]> }>> {
+  try {
+    const params = new URLSearchParams({ feedId, line });
+    const res = await fetch(`${API_HTTP_BASE}/api/lines/shape?${params.toString()}`, { signal });
+    if (!res.ok) return [];
+    const json = (await res.json()) as {
+      shape?: Array<[number, number]>;
+      shapes?: Array<{ directionId?: number; headsign?: string; shape: Array<[number, number]> }>;
+    };
+    if (Array.isArray(json.shapes) && json.shapes.length > 0) {
+      return json.shapes.filter((s) => Array.isArray(s.shape) && s.shape.length >= 2);
+    }
+    if (Array.isArray(json.shape) && json.shape.length >= 2) {
+      return [{ directionId: 0, shape: json.shape }];
+    }
+    return [];
+  } catch {
+    return [];
+  }
+}
+
 export async function fetchLineShape(
   feedId: string,
   line: string,
 ): Promise<Array<[number, number]>> {
-  try {
-    const params = new URLSearchParams({ feedId, line });
-    const res = await fetch(`${API_HTTP_BASE}/api/lines/shape?${params.toString()}`);
-    if (!res.ok) return [];
-    const json = (await res.json()) as { shape?: Array<[number, number]> };
-    return json.shape ?? [];
-  } catch {
-    return [];
-  }
+  const list = await fetchLineShapes(feedId, line);
+  return list[0]?.shape ?? [];
 }
 
 export function useStopArrivals(

@@ -13,11 +13,12 @@ import {
   TramFront,
   X,
 } from 'lucide-react';
-import { API_HTTP_BASE, fetchLineShape, lookupNearbyStop, useStopArrivals } from '../../hooks/useStopArrivals';
+import { API_HTTP_BASE, fetchLineShape, fetchLineShapes, lookupNearbyStop, useStopArrivals } from '../../hooks/useStopArrivals';
 import { cleanVehicleBadgeText } from '../../utils/mapMarkerTheme';
 import { resolveTripLegVisual } from '../../../../shared/utils/operatorLogos';
+import { scoreUnifiedSearchCandidate } from '../../../../shared/utils/searchRanking';
 import { buildMapUrl } from '../../utils/urlRouting';
-import type { MapStopPin, StopLineShape, StopSelection, UnifiedSearchResponse, VehicleType } from '../../types';
+import type { LineSearchResult, MapStopPin, StopLineShape, StopSelection, UnifiedSearchResponse, VehicleType } from '../../types';
 import type { LiveApproachingVehicle } from './SchedulesMap';
 import './schedules.css';
 
@@ -174,7 +175,11 @@ export default function SchedulesPage({ onNavigate }: SchedulesPageProps) {
   const [lineFilter, setLineFilter] = useState<string>('ALL');
   const [movementFilter, setMovementFilter] = useState<'ALL' | 'departure' | 'arrival'>('departure');
   const [cityLineFilter, setCityLineFilter] = useState<string | null>(null);
+  const [cityLineFeedId, setCityLineFeedId] = useState<string | null>(null);
   const [cityLineShapes, setCityLineShapes] = useState<StopLineShape[]>([]);
+  const [remoteRouteMatches, setRemoteRouteMatches] = useState<LineSearchResult[]>([]);
+  const [placeMatches, setPlaceMatches] = useState<Array<{ id: string; name: string; subtitle?: string; kind: string; lat: number; lon: number }>>([]);
+  const [fallbackSelectedLineShape, setFallbackSelectedLineShape] = useState<StopLineShape | null>(null);
   const [viewportBbox, setViewportBbox] = useState<{
     minLat: number;
     maxLat: number;
@@ -195,6 +200,55 @@ export default function SchedulesPage({ onNavigate }: SchedulesPageProps) {
   const lineShapeFetchedForRef = useRef<string | null>(null);
 
   const { data: arrivalsData, loading: arrivalsLoading } = useStopArrivals(selectedStop, true);
+
+  // Support deep links from landing page (e.g. /orari?city=Torino&stopId=3001&feedId=torino-gtt or ?city=Torino&line=9)
+  const initialQueryAppliedRef = useRef(false);
+  useEffect(() => {
+    if (initialQueryAppliedRef.current) return;
+    initialQueryAppliedRef.current = true;
+    const sp = new URLSearchParams(window.location.search);
+    const cityParam = sp.get('city')?.trim().toLowerCase();
+    const stopIdParam = sp.get('stopId')?.trim();
+    const feedIdParam = sp.get('feedId')?.trim();
+    const lineParam = sp.get('line')?.trim();
+
+    if (cityParam) {
+      const matched = CITIES.find((c) => c.name.toLowerCase() === cityParam || c.id.toLowerCase() === cityParam);
+      if (matched) setCity(matched);
+    }
+    if (stopIdParam) {
+      setSelectedStop({
+        stopId: stopIdParam,
+        stopName: `Fermata ${stopIdParam}`,
+        feedId: feedIdParam || undefined,
+      });
+      setPlatformFilter(stopIdParam);
+      setLineFilter('ALL');
+      setMovementFilter('departure');
+    } else if (lineParam) {
+      setCityLineFilter(lineParam);
+      setCityLineFeedId(feedIdParam || null);
+      setQuery(`Linea ${lineParam}`);
+    }
+  }, []);
+
+  // Update stop label/coords once arrivals payload returns metadata for a deep-linked stopId
+  useEffect(() => {
+    if (!arrivalsData?.stopName || !selectedStop) return;
+    if (selectedStop.stopName === `Fermata ${selectedStop.stopId}`) {
+      setSelectedStop((prev) =>
+        prev
+          ? {
+              ...prev,
+              stopName: arrivalsData.stopName || prev.stopName,
+              stopCode: arrivalsData.stopCode ?? prev.stopCode,
+              feedId: arrivalsData.feedId ?? prev.feedId,
+            }
+          : prev,
+      );
+      setQuery(arrivalsData.stopName);
+    }
+  }, [arrivalsData?.stopName, arrivalsData?.stopCode, arrivalsData?.feedId, selectedStop]);
 
   // Load city-wide stops for instant 1-char search + 12 central popular stops
   useEffect(() => {
@@ -303,7 +357,7 @@ export default function SchedulesPage({ onNavigate }: SchedulesPageProps) {
             heading: typeof v.heading === 'number' ? v.heading : undefined,
             vehicleType: v.type || undefined,
             operator: v.meta?.operator || v.operator || undefined,
-            source: v.source || undefined,
+            source: v.meta?.source || v.source || undefined,
           });
         }
         if (!cancelled && !ac.signal.aborted) setCityVehicles(mapped);
@@ -332,8 +386,8 @@ export default function SchedulesPage({ onNavigate }: SchedulesPageProps) {
     viewportBbox?.maxLon,
   ]);
 
-  // Fetch route polyline stably when user filters a specific line (e.g. "9", "10").
-  // Avoids refetching every 8s and retries with raw routeId (e.g. "9U") if normalized name returns empty.
+  // Fetch all direction polylines stably when user filters a specific line (e.g. "9", "10").
+  // Uses AbortController and does NOT depend on cityVehicles.length so live vehicle polling never cancels it.
   useEffect(() => {
     if (!cityLineFilter) {
       lineShapeFetchedForRef.current = null;
@@ -341,42 +395,117 @@ export default function SchedulesPage({ onNavigate }: SchedulesPageProps) {
       return;
     }
     const target = cityLineFilter.trim().toLowerCase();
-    const fetchKey = `${city.id}:${target}`;
-    if (lineShapeFetchedForRef.current === fetchKey) return;
-
     const match = cityVehiclesRef.current.find(
       (v) => cleanVehicleBadgeText(v.line, v.vehicleType, v.source).toLowerCase() === target,
     );
-    const feedId = match?.source;
-    if (!feedId) return;
+    const knownFeedId = cityLineFeedId || match?.source || null;
+    const fetchKey = `${city.id}:${target}:${knownFeedId || 'auto'}`;
+    if (lineShapeFetchedForRef.current === fetchKey) return;
 
-    let cancelled = false;
+    const ac = new AbortController();
     void (async () => {
-      let shape = await fetchLineShape(feedId, cityLineFilter);
-      if ((!Array.isArray(shape) || shape.length < 2) && match.line && match.line !== cityLineFilter) {
-        shape = await fetchLineShape(feedId, match.line);
+      let feedId = knownFeedId;
+      let resolvedRouteLine = cityLineFilter;
+      if (!feedId) {
+        try {
+          const sp = new URLSearchParams({
+            q: cityLineFilter,
+            lat: String(city.lat),
+            lon: String(city.lon),
+          });
+          const res = await fetch(`${API_HTTP_BASE}/api/routes/search?${sp.toString()}`, {
+            signal: ac.signal,
+          });
+          if (res.ok) {
+            const json = (await res.json()) as { routes?: LineSearchResult[] };
+            const picked =
+              (json.routes || []).find(
+                (r) =>
+                  cleanVehicleBadgeText(r.line, r.vehicleType, r.feedId).toLowerCase() === target,
+              ) || json.routes?.[0];
+            if (picked?.feedId) {
+              feedId = picked.feedId;
+              resolvedRouteLine = picked.line || cityLineFilter;
+            }
+          }
+        } catch {
+          // ignore abort / transient lookup error
+        }
       }
-      if (cancelled) return;
-      lineShapeFetchedForRef.current = fetchKey;
-      if (Array.isArray(shape) && shape.length >= 2) {
-        setCityLineShapes([
-          {
+      if (!feedId || ac.signal.aborted) return;
+
+      let shapes = await fetchLineShapes(feedId, cityLineFilter, ac.signal);
+      if (shapes.length === 0 && resolvedRouteLine && resolvedRouteLine !== cityLineFilter) {
+        shapes = await fetchLineShapes(feedId, resolvedRouteLine, ac.signal);
+      }
+      if (shapes.length === 0 && match?.line && match.line !== cityLineFilter) {
+        shapes = await fetchLineShapes(feedId, match.line, ac.signal);
+      }
+      if (ac.signal.aborted) return;
+      if (shapes.length > 0) {
+        lineShapeFetchedForRef.current = fetchKey;
+        setCityLineShapes(
+          shapes.map((s, idx) => ({
             line: cityLineFilter,
-            feedId,
+            feedId: feedId!,
             vehicleType: match?.vehicleType || 'bus',
-            shape,
+            branchId: String(s.directionId ?? idx),
+            headsign: s.headsign,
+            shape: s.shape,
             vehicleIds: [],
-          },
-        ]);
+          })),
+        );
       } else {
         setCityLineShapes([]);
       }
     })();
 
     return () => {
+      ac.abort();
+    };
+  }, [city.id, city.lat, city.lon, cityLineFilter, cityLineFeedId]);
+
+  // Fallback shape fetch when a stop IS selected and a line chip is filtered but arrivalsData.lineShapes lacks it
+  useEffect(() => {
+    if (!selectedStop || lineFilter === 'ALL') {
+      setFallbackSelectedLineShape(null);
+      return;
+    }
+    const target = cleanVehicleBadgeText(lineFilter).toLowerCase();
+    const hasExisting = (arrivalsData?.lineShapes || []).some(
+      (ls) =>
+        Array.isArray(ls.shape) &&
+        ls.shape.length >= 2 &&
+        cleanVehicleBadgeText(ls.line, ls.vehicleType, ls.feedId).toLowerCase() === target,
+    );
+    if (hasExisting) {
+      setFallbackSelectedLineShape(null);
+      return;
+    }
+    const feedId = selectedStop.feedId || arrivalsData?.feedId;
+    if (!feedId) {
+      setFallbackSelectedLineShape(null);
+      return;
+    }
+    let cancelled = false;
+    void fetchLineShape(feedId, lineFilter).then((shape) => {
+      if (cancelled) return;
+      if (Array.isArray(shape) && shape.length >= 2) {
+        setFallbackSelectedLineShape({
+          line: lineFilter,
+          feedId,
+          vehicleType: selectedStopModes[0] || 'bus',
+          shape,
+          vehicleIds: [],
+        });
+      } else {
+        setFallbackSelectedLineShape(null);
+      }
+    });
+    return () => {
       cancelled = true;
     };
-  }, [city.id, cityLineFilter, cityVehicles.length]);
+  }, [selectedStop, lineFilter, arrivalsData?.lineShapes, arrivalsData?.feedId, selectedStopModes]);
 
   // Close dropdown on outside click
   useEffect(() => {
@@ -389,17 +518,20 @@ export default function SchedulesPage({ onNavigate }: SchedulesPageProps) {
     return () => window.removeEventListener('pointerdown', onDown);
   }, []);
 
-  // Autocomplete stops scoped to selected city (works even with 1 char like "9" or "4")
+  // Autocomplete stops & routes scoped to selected city (works even with 1 char like "9" or "4")
   useEffect(() => {
     if (!dropdownOpen) return;
     const raw = query.trim();
     if (raw.length < 1) {
       setResults(cityStops.slice(0, 8));
+      setRemoteRouteMatches([]);
+      setPlaceMatches([]);
       setSearching(false);
       return;
     }
 
     const qLower = raw.toLowerCase();
+    const routeQuery = raw.replace(/^(?:linea|line)\s+/i, '').trim();
     const localMatches = cityStopsAll
       .filter(
         (st) =>
@@ -413,7 +545,7 @@ export default function SchedulesPage({ onNavigate }: SchedulesPageProps) {
       setResults(localMatches);
     }
 
-    setSearching(true);
+    setSearching(localMatches.length === 0);
     const timer = window.setTimeout(() => {
       searchAbortRef.current?.abort();
       const ac = new AbortController();
@@ -422,11 +554,47 @@ export default function SchedulesPage({ onNavigate }: SchedulesPageProps) {
         q: raw,
         lat: String(city.lat),
         lon: String(city.lon),
+        limit: '10',
       });
-      fetch(`${API_HTTP_BASE}/api/stops/search?${sp.toString()}`, { signal: ac.signal })
-        .then((r) => (r.ok ? (r.json() as Promise<{ stops?: MapStopPin[] }>) : Promise.reject()))
-        .then((json) => {
-          const remote = json.stops || [];
+      const routeSp = new URLSearchParams({
+        q: routeQuery || raw,
+        lat: String(city.lat),
+        lon: String(city.lon),
+      });
+
+      const stopsPromise = fetch(`${API_HTTP_BASE}/api/stops/search?${sp.toString()}`, {
+        signal: ac.signal,
+      })
+        .then((r) => (r.ok ? (r.json() as Promise<{ stops?: MapStopPin[] }>) : { stops: [] }))
+        .catch(() => ({ stops: [] as MapStopPin[] }));
+
+      const routesPromise =
+        routeQuery.length >= 1 && routeQuery.length <= 12
+          ? fetch(`${API_HTTP_BASE}/api/routes/search?${routeSp.toString()}`, {
+              signal: ac.signal,
+            })
+              .then((r) =>
+                r.ok ? (r.json() as Promise<{ routes?: LineSearchResult[] }>) : { routes: [] },
+              )
+              .catch(() => ({ routes: [] as LineSearchResult[] }))
+          : Promise.resolve({ routes: [] as LineSearchResult[] });
+
+      const placesPromise =
+        raw.length >= 2
+          ? fetch(
+              `${API_HTTP_BASE}/api/search?q=${encodeURIComponent(raw)}&lat=${encodeURIComponent(String(city.lat))}&lon=${encodeURIComponent(String(city.lon))}&limit=6`,
+              { signal: ac.signal },
+            )
+              .then((r) => (r.ok ? (r.json() as Promise<UnifiedSearchResponse>) : null))
+              .catch(() => null)
+          : Promise.resolve(null);
+
+      Promise.all([stopsPromise, routesPromise, placesPromise])
+        .then(([stopsJson, routesJson, unifiedJson]) => {
+          if (ac.signal.aborted) return;
+          setRemoteRouteMatches((routesJson.routes || []).slice(0, 6));
+          setPlaceMatches((unifiedJson?.places || []).slice(0, 5));
+          const remote = stopsJson.stops || [];
           const mergeUnique = (primary: MapStopPin[], secondary: MapStopPin[]) => {
             const seen = new Set<string>();
             const out: MapStopPin[] = [];
@@ -439,19 +607,9 @@ export default function SchedulesPage({ onNavigate }: SchedulesPageProps) {
             }
             return out;
           };
-          if (remote.length > 0 || raw.length < 2) {
-            setResults(mergeUnique(remote, localMatches));
-            setActiveIdx(-1);
-            setSearching(false);
-            return;
-          }
-          return fetch(`${API_HTTP_BASE}/api/search?${sp.toString()}&limit=10`, { signal: ac.signal })
-            .then((r) => (r.ok ? (r.json() as Promise<UnifiedSearchResponse>) : Promise.reject()))
-            .then((u) => {
-              setResults(mergeUnique(u.stops || [], localMatches));
-              setActiveIdx(-1);
-              setSearching(false);
-            });
+          setResults(mergeUnique(remote.length > 0 ? remote : unifiedJson?.stops || [], localMatches));
+          setActiveIdx(-1);
+          setSearching(false);
         })
         .catch((err) => {
           if (err?.name !== 'AbortError') {
@@ -506,7 +664,7 @@ export default function SchedulesPage({ onNavigate }: SchedulesPageProps) {
               heading: typeof v.heading === 'number' ? v.heading : undefined,
               vehicleType: v.type || undefined,
               operator: v.meta?.operator || v.operator || undefined,
-              source: v.source || undefined,
+              source: v.meta?.source || v.source || undefined,
             });
           } catch {
             // Ignore transient poll errors
@@ -532,6 +690,7 @@ export default function SchedulesPage({ onNavigate }: SchedulesPageProps) {
     setQuery(pin.stopName);
     setDropdownOpen(false);
     setCityLineFilter(null);
+    setCityLineFeedId(null);
     setHighlightedVehicleId(null);
 
     const applyLocalStop = () => {
@@ -549,14 +708,9 @@ export default function SchedulesPage({ onNavigate }: SchedulesPageProps) {
       setMovementFilter('departure');
     };
 
-    // Se è una stazione ferroviaria, NON mostrare il tabellone di /orari (evita il flash):
+    // Se è una stazione ferroviaria (dal tipo GTFS reale, nessun elenco hard-coded):
     // cerca in background l'id RFI, precarica il monitor e passa direttamente a /stazione?placeId=...
-    const isTrainStop =
-      modes.includes('train') ||
-      pin.vehicleType === 'train' ||
-      /^(?:stazione\s+)?(?:torino|milano|roma|napoli|bologna|firenze|venezia|genova|bari|verona|padova|brescia|palermo|catania)\b/i.test(
-        pin.stopName.trim(),
-      );
+    const isTrainStop = modes.includes('train') || pin.vehicleType === 'train';
     if (isTrainStop) {
       const cleanName = pin.stopName
         .replace(/^(?:stazione(?:\s+di)?|staz\.)\s+/i, '')
@@ -675,23 +829,48 @@ export default function SchedulesPage({ onNavigate }: SchedulesPageProps) {
     });
   }, [arrivalsData?.arrivals, platformFilter, movementFilter, lineFilter]);
 
-  // Matching live city lines when user types a line code (normalized via cleanVehicleBadgeText)
+  // Matching live city lines + remote route matches when user types a line code (e.g. "9" or "Linea 9")
   const matchingCityLines = useMemo(() => {
-    const q = query.trim().toLowerCase();
-    if (!q || q.length > 6) return [];
-    const counts = new Map<string, number>();
+    const q = query.trim().replace(/^(?:linea|line)\s+/i, '').trim().toLowerCase();
+    if (!q || q.length > 10) return [];
+    const byLine = new Map<string, { line: string; count: number; feedId?: string }>();
     for (const v of cityVehicles) {
       const ln = cleanVehicleBadgeText(v.line, v.vehicleType, v.source);
       if (!ln) continue;
       const low = ln.toLowerCase();
       if (low === q || low.startsWith(q)) {
-        counts.set(ln, (counts.get(ln) || 0) + 1);
+        const prev = byLine.get(low);
+        if (prev) {
+          prev.count += 1;
+          if (!prev.feedId && v.source) prev.feedId = v.source;
+        } else {
+          byLine.set(low, { line: ln, count: 1, feedId: v.source });
+        }
       }
     }
-    return Array.from(counts.entries())
-      .sort((a, b) => (a[0].toLowerCase() === q ? -1 : b[0].toLowerCase() === q ? 1 : b[1] - a[1]))
+    for (const r of remoteRouteMatches) {
+      const ln = cleanVehicleBadgeText(r.line, r.vehicleType, r.feedId);
+      if (!ln) continue;
+      const low = ln.toLowerCase();
+      if (low === q || low.startsWith(q)) {
+        const prev = byLine.get(low);
+        if (prev) {
+          if (!prev.feedId && r.feedId) prev.feedId = r.feedId;
+        } else {
+          byLine.set(low, { line: ln, count: r.liveCount || 0, feedId: r.feedId });
+        }
+      }
+    }
+    return Array.from(byLine.values())
+      .sort((a, b) =>
+        a.line.toLowerCase() === q
+          ? -1
+          : b.line.toLowerCase() === q
+            ? 1
+            : b.count - a.count || a.line.localeCompare(b.line, 'it', { numeric: true }),
+      )
       .slice(0, 4);
-  }, [query, cityVehicles]);
+  }, [query, cityVehicles, remoteRouteMatches]);
 
   // Vehicles shown on the map:
   // - When no stop is selected: show all live vehicles in the viewport (or filter by cityLineFilter)
@@ -987,6 +1166,7 @@ export default function SchedulesPage({ onNavigate }: SchedulesPageProps) {
                 setPlatformFilter('ALL');
                 setLineFilter('ALL');
                 setCityLineFilter(null);
+                setCityLineFeedId(null);
                 setCityLineShapes([]);
                 setCityVehicles([]);
                 setViewportBbox(null);
@@ -1006,7 +1186,7 @@ export default function SchedulesPage({ onNavigate }: SchedulesPageProps) {
             <input
               type="text"
               className="sched-search-input"
-              placeholder={`Cerca fermata o stazione a ${city.name} (es. Porta Nuova, Bernini, Duomo)…`}
+              placeholder={`Cerca fermata, linea, via o negozio a ${city.name}…`}
               value={query}
               onFocus={() => setDropdownOpen(true)}
               onChange={(e) => {
@@ -1033,11 +1213,12 @@ export default function SchedulesPage({ onNavigate }: SchedulesPageProps) {
                     selectStop(results[activeIdx]);
                   } else if (matchingCityLines.length > 0) {
                     e.preventDefault();
-                    const ln = matchingCityLines[0][0];
+                    const pickedLine = matchingCityLines[0];
                     setSelectedStop(null);
-                    setCityLineFilter(ln);
+                    setCityLineFilter(pickedLine.line);
+                    setCityLineFeedId(pickedLine.feedId || null);
                     setHighlightedVehicleId(null);
-                    setQuery(`Linea ${ln}`);
+                    setQuery(`Linea ${pickedLine.line}`);
                     setDropdownOpen(false);
                   } else if (results.length > 0) {
                     e.preventDefault();
@@ -1055,7 +1236,9 @@ export default function SchedulesPage({ onNavigate }: SchedulesPageProps) {
                   setQuery('');
                   setResults([]);
                   setCityLineFilter(null);
+                  setCityLineFeedId(null);
                   setCityLineShapes([]);
+                  setRemoteRouteMatches([]);
                   setHighlightedVehicleId(null);
                   setDropdownOpen(false);
                 }}
@@ -1074,17 +1257,18 @@ export default function SchedulesPage({ onNavigate }: SchedulesPageProps) {
             </button>
           </div>
 
-          {dropdownOpen && (searching || results.length > 0 || matchingCityLines.length > 0) && (
+          {dropdownOpen && (searching || results.length > 0 || matchingCityLines.length > 0 || placeMatches.length > 0) && (
             <div className="sched-dropdown" role="listbox">
-              {matchingCityLines.map(([ln, cnt]) => (
+              {matchingCityLines.map(({ line: ln, count: cnt, feedId }) => (
                 <button
-                  key={`line-${ln}`}
+                  key={`line-${feedId || 'any'}-${ln}`}
                   type="button"
                   className="sched-dropdown-item"
                   onMouseDown={(ev) => ev.preventDefault()}
                   onClick={() => {
                     setSelectedStop(null);
                     setCityLineFilter(ln);
+                    setCityLineFeedId(feedId || null);
                     setHighlightedVehicleId(null);
                     setQuery(`Linea ${ln}`);
                     setDropdownOpen(false);
@@ -1101,7 +1285,9 @@ export default function SchedulesPage({ onNavigate }: SchedulesPageProps) {
                       Linea {ln} · Filtra sulla mappa
                     </div>
                     <div className="text-[12px] text-[#6b7280] truncate">
-                      {cnt} {cnt === 1 ? 'mezzo live' : 'mezzi live'} a {city.name}
+                      {cnt > 0
+                        ? `${cnt} ${cnt === 1 ? 'mezzo live' : 'mezzi live'} a ${city.name}`
+                        : `Percorso linea a ${city.name}`}
                     </div>
                   </div>
                 </button>
@@ -1122,29 +1308,136 @@ export default function SchedulesPage({ onNavigate }: SchedulesPageProps) {
                   ))}
                 </div>
               )}
-              {!searching && results.map((st, idx) => (
-                <button
-                  key={`${st.feedId}-${st.stopId}`}
-                  type="button"
-                  role="option"
-                  aria-selected={idx === activeIdx}
-                  className="sched-dropdown-item"
-                  onMouseDown={(ev) => ev.preventDefault()}
-                  onClick={() => selectStop(st)}
-                >
-                  <StopIconBox st={st} />
-                  <div className="min-w-0 flex-1">
-                    <div className="text-[14px] font-semibold text-[#111111] truncate">
-                      {st.stopName}
+              {!searching && (() => {
+                const rawQ = query.trim();
+                const bestStopScore =
+                  results.length > 0 && rawQ.length >= 2
+                    ? Math.max(
+                        ...results.map((st, idx) =>
+                          scoreUnifiedSearchCandidate(rawQ, {
+                            kind: 'stop',
+                            name: st.stopName,
+                            subtitle: [st.city, st.operator].filter(Boolean).join(' · '),
+                            vehicleType: st.vehicleType,
+                            originalIndex: idx,
+                          }),
+                        ),
+                      )
+                    : -Infinity;
+                const bestPlaceScore =
+                  placeMatches.length > 0 && rawQ.length >= 2
+                    ? Math.max(
+                        ...placeMatches.map((pl, idx) =>
+                          scoreUnifiedSearchCandidate(rawQ, {
+                            kind: 'place',
+                            name: pl.name,
+                            subtitle: pl.subtitle,
+                            placeKind: pl.kind as 'city' | 'address' | 'poi' | 'station' | 'coordinate' | 'point',
+                            originalIndex: idx,
+                          }),
+                        ),
+                      )
+                    : -Infinity;
+                const placesFirst =
+                  placeMatches.length > 0 &&
+                  (results.length === 0 || bestPlaceScore > bestStopScore + 25);
+
+                const stopsNode = results.map((st, idx) => (
+                  <button
+                    key={`${st.feedId}-${st.stopId}`}
+                    type="button"
+                    role="option"
+                    aria-selected={idx === activeIdx}
+                    className="sched-dropdown-item"
+                    onMouseDown={(ev) => ev.preventDefault()}
+                    onClick={() => selectStop(st)}
+                  >
+                    <StopIconBox st={st} />
+                    <div className="min-w-0 flex-1">
+                      <div className="text-[14px] font-semibold text-[#111111] truncate">
+                        {st.stopName}
+                      </div>
+                      {(() => {
+                        const sub = [
+                          st.city,
+                          st.operator,
+                          st.twinCount && st.twinCount > 1 ? `${st.twinCount} banchine` : null,
+                        ]
+                          .filter(Boolean)
+                          .join(' · ');
+                        return sub ? (
+                          <div className="text-[12px] text-[#6b7280] truncate">{sub}</div>
+                        ) : null;
+                      })()}
                     </div>
-                    {st.twinCount && st.twinCount > 1 && (
-                      <div className="text-[12px] text-[#6b7280] truncate">
-                        {st.twinCount} banchine
+                  </button>
+                ));
+
+                const placesNode = placeMatches.length > 0 ? (
+                  <>
+                    <div className="px-3 pt-2 pb-1 text-[11px] font-semibold uppercase tracking-[0.06em] text-[#6b7280]">
+                      Luoghi, negozi e vie
+                    </div>
+                    {placeMatches.map((pl) => (
+                      <button
+                        key={`place-${pl.id}`}
+                        type="button"
+                        className="sched-dropdown-item"
+                        onMouseDown={(ev) => ev.preventDefault()}
+                        onClick={() => {
+                          setDropdownOpen(false);
+                          setQuery(pl.name);
+                          const pad = 0.008;
+                          fetch(
+                            `${API_HTTP_BASE}/api/stops/bbox?minLat=${pl.lat - pad}&maxLat=${pl.lat + pad}&minLon=${pl.lon - pad}&maxLon=${pl.lon + pad}`,
+                          )
+                            .then((r) => (r.ok ? (r.json() as Promise<{ stops?: MapStopPin[] }>) : null))
+                            .then((json) => {
+                              const nearby = json?.stops || [];
+                              if (nearby.length === 0) return;
+                              nearby.sort(
+                                (a, b) =>
+                                  Math.hypot(a.lat - pl.lat, a.lon - pl.lon) -
+                                  Math.hypot(b.lat - pl.lat, b.lon - pl.lon),
+                              );
+                              selectStop(nearby[0]);
+                            })
+                            .catch(() => {});
+                        }}
+                      >
+                        <span className="sched-op-box text-[#1959ee] bg-[#eff5ff] border-[#bfdbfe]">
+                          <MapPin size={15} />
+                        </span>
+                        <div className="min-w-0 flex-1">
+                          <div className="text-[14px] font-semibold text-[#111111] truncate">
+                            {pl.name}
+                          </div>
+                          {pl.subtitle && (
+                            <div className="text-[12px] text-[#6b7280] truncate">{pl.subtitle}</div>
+                          )}
+                        </div>
+                      </button>
+                    ))}
+                  </>
+                ) : null;
+
+                return placesFirst ? (
+                  <>
+                    {placesNode}
+                    {results.length > 0 && (
+                      <div className="px-3 pt-2 pb-1 text-[11px] font-semibold uppercase tracking-[0.06em] text-[#6b7280]">
+                        Fermate
                       </div>
                     )}
-                  </div>
-                </button>
-              ))}
+                    {stopsNode}
+                  </>
+                ) : (
+                  <>
+                    {stopsNode}
+                    {placesNode}
+                  </>
+                );
+              })()}
             </div>
           )}
         </div>
@@ -1168,6 +1461,7 @@ export default function SchedulesPage({ onNavigate }: SchedulesPageProps) {
                     type="button"
                     onClick={() => {
                       setCityLineFilter(null);
+                      setCityLineFeedId(null);
                       setCityLineShapes([]);
                       setHighlightedVehicleId(null);
                       setQuery('');
@@ -1587,7 +1881,9 @@ export default function SchedulesPage({ onNavigate }: SchedulesPageProps) {
                     if (selectedStop) {
                       setLineFilter(line);
                     } else {
+                      const vMatch = cityVehiclesRef.current.find((v) => v.id === id);
                       setCityLineFilter(line);
+                      if (vMatch?.source) setCityLineFeedId(vMatch.source);
                     }
                   }
                 }}
@@ -1605,6 +1901,7 @@ export default function SchedulesPage({ onNavigate }: SchedulesPageProps) {
                 onClearSelection={() => {
                   setSelectedStop(null);
                   setCityLineFilter(null);
+                  setCityLineFeedId(null);
                   setCityLineShapes([]);
                   setPlatformFilter('ALL');
                   setLineFilter('ALL');
@@ -1614,11 +1911,15 @@ export default function SchedulesPage({ onNavigate }: SchedulesPageProps) {
                 lineShapes={
                   selectedStop
                     ? lineFilter !== 'ALL'
-                      ? (arrivalsData?.lineShapes || []).filter(
-                          (ls) =>
-                            cleanVehicleBadgeText(ls.line, ls.vehicleType, ls.feedId).toLowerCase() ===
-                            cleanVehicleBadgeText(lineFilter).toLowerCase(),
-                        )
+                      ? (() => {
+                          const filtered = (arrivalsData?.lineShapes || []).filter(
+                            (ls) =>
+                              cleanVehicleBadgeText(ls.line, ls.vehicleType, ls.feedId).toLowerCase() ===
+                              cleanVehicleBadgeText(lineFilter).toLowerCase(),
+                          );
+                          if (filtered.length > 0) return filtered;
+                          return fallbackSelectedLineShape ? [fallbackSelectedLineShape] : [];
+                        })()
                       : arrivalsData?.lineShapes || []
                     : cityLineShapes
                 }

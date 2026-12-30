@@ -39,10 +39,13 @@ export interface RfiBoardResult {
 const RFI_HOME_URL = 'https://iechub.rfi.it/ArriviPartenze/ArrivalsDepartures/';
 const RFI_MONITOR_BASE = 'https://iechub.rfi.it/ArriviPartenze/ArrivalsDepartures/Monitor';
 
+export const RFI_DEMO_STATION_IDS = [1728, 2876, 2416, 1888, 3009, 683, 116] as const;
+
 const STATIONS_TTL_MS = 24 * 60 * 60 * 1000; // 24h
-const BOARD_TTL_MS = 30 * 1000; // 30s fresh cache
-const BOARD_SWR_MAX_MS = 5 * 60 * 1000; // 5m stale-while-revalidate window
-const MAX_BOARD_CACHE_ENTRIES = 16; // bounded LRU for 1 GiB VM
+const BOARD_TTL_MS = 45 * 1000; // 45s fresh cache
+const BOARD_SWR_MAX_MS = 10 * 60 * 1000; // 10m stale-while-revalidate window
+const MAX_BOARD_CACHE_ENTRIES = 32; // bounded LRU for 1 GiB VM
+const DEMO_PREWARM_INTERVAL_MS = 4 * 60 * 1000; // 4m background refresh
 const FETCH_TIMEOUT_MS = 25_000; // big hubs like Milano P. Garibaldi can take 10-20s on RFI
 
 function cleanText(raw: string | undefined | null): string {
@@ -70,6 +73,106 @@ export class RfiStationService {
 
   private boardCache = new Map<string, RfiBoardResult>();
   private inFlightBoards = new Map<string, Promise<RfiBoardResult>>();
+  private prewarmStarted = false;
+  private prewarmDelayTimer: ReturnType<typeof setTimeout> | null = null;
+  private prewarmInterval: ReturnType<typeof setInterval> | null = null;
+  private demoRefreshRunning = false;
+
+  startDemoPrewarm(placeIds: readonly number[] = RFI_DEMO_STATION_IDS): void {
+    if (this.prewarmStarted) return;
+    this.prewarmStarted = true;
+    const runPass = async () => {
+      if (this.demoRefreshRunning) return;
+      this.demoRefreshRunning = true;
+      try {
+        void this.ensureStations().catch(() => {});
+        const queue = [...placeIds];
+        const worker = async () => {
+          while (queue.length > 0) {
+            const id = queue.shift();
+            if (!id) continue;
+            try {
+              await this.getMonitor(id, false, true);
+            } catch {
+              // ignore transient upstream RFI error
+            }
+          }
+        };
+        await Promise.all([worker(), worker()]);
+      } finally {
+        this.demoRefreshRunning = false;
+      }
+    };
+
+    this.prewarmDelayTimer = setTimeout(() => {
+      this.prewarmDelayTimer = null;
+      void runPass();
+    }, 1_500);
+    this.prewarmDelayTimer.unref?.();
+
+    this.prewarmInterval = setInterval(() => {
+      void runPass();
+    }, DEMO_PREWARM_INTERVAL_MS);
+    this.prewarmInterval.unref?.();
+  }
+
+  stopDemoPrewarm(): void {
+    if (this.prewarmDelayTimer) {
+      clearTimeout(this.prewarmDelayTimer);
+      this.prewarmDelayTimer = null;
+    }
+    if (this.prewarmInterval) {
+      clearInterval(this.prewarmInterval);
+      this.prewarmInterval = null;
+    }
+    this.prewarmStarted = false;
+  }
+
+  getWarmDemoBoards(placeIds: readonly number[] = RFI_DEMO_STATION_IDS): {
+    boards: Record<number, RfiBoardResult>;
+    pendingIds: number[];
+  } {
+    const now = Date.now();
+    const boards: Record<number, RfiBoardResult> = {};
+    const pendingIds: number[] = [];
+    const staleToRefresh: number[] = [];
+
+    for (const id of placeIds) {
+      const key = `${id}:0`;
+      const cached = this.boardCache.get(key);
+      if (cached && now - cached.fetchedAt < BOARD_SWR_MAX_MS) {
+        this.touchBoardCache(key, cached);
+        boards[id] = cached;
+        if (now - cached.fetchedAt >= BOARD_TTL_MS) {
+          staleToRefresh.push(id);
+        }
+      } else {
+        pendingIds.push(id);
+        staleToRefresh.push(id);
+      }
+    }
+
+    if (staleToRefresh.length > 0 && !this.demoRefreshRunning) {
+      this.demoRefreshRunning = true;
+      const queue = [...staleToRefresh];
+      const worker = async () => {
+        while (queue.length > 0) {
+          const id = queue.shift();
+          if (!id) continue;
+          try {
+            await this.triggerBoardFetch(`${id}:0`, id, false, this.boardCache.get(`${id}:0`));
+          } catch {
+            // ignore transient upstream error
+          }
+        }
+      };
+      void Promise.all([worker(), worker()]).finally(() => {
+        this.demoRefreshRunning = false;
+      });
+    }
+
+    return { boards, pendingIds };
+  }
 
   async ensureStations(force = false): Promise<RfiStationEntry[]> {
     const now = Date.now();
