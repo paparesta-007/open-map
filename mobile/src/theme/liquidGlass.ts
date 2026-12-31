@@ -19,21 +19,76 @@ const IS_ANDROID = Platform.OS === 'android';
 export const LIQUID_GLASS_CONFIG = {
   /** BlurView intensity (0 - 100) */
   blur: {
-    sheet: IS_ANDROID ? 28 : 48,
-    fullPage: IS_ANDROID ? 24 : 40,
-    floating: IS_ANDROID ? 28 : 52,
+    sheet: IS_ANDROID ? 28 : 54,
+    fullPage: IS_ANDROID ? 24 : 44,
+    floating: IS_ANDROID ? 30 : 62,
+    nav: IS_ANDROID ? 30 : 64,
+    pill: IS_ANDROID ? 26 : 52,
+    search: IS_ANDROID ? 30 : 60,
+    panel: IS_ANDROID ? 32 : 68,
   },
-  /** Translucent veil tints over native blur */
+  /** Translucent veil tints over native blur (light mode) */
   overlay: {
-    sheet: IS_ANDROID ? 'rgba(255, 255, 255, 0.88)' : 'rgba(255, 255, 255, 0.82)',
-    fullPage: IS_ANDROID ? 'rgba(255, 255, 255, 0.96)' : 'rgba(255, 255, 255, 0.94)',
-    floating: IS_ANDROID ? 'rgba(255, 255, 255, 0.82)' : 'rgba(255, 255, 255, 0.68)',
+    sheet: IS_ANDROID ? 'rgba(255, 255, 255, 0.88)' : 'rgba(255, 255, 255, 0.72)',
+    fullPage: IS_ANDROID ? 'rgba(255, 255, 255, 0.96)' : 'rgba(255, 255, 255, 0.92)',
+    floating: IS_ANDROID ? 'rgba(255, 255, 255, 0.82)' : 'rgba(255, 255, 255, 0.48)',
+    nav: IS_ANDROID ? 'rgba(255, 255, 255, 0.84)' : 'rgba(250, 250, 255, 0.46)',
+    pill: IS_ANDROID ? 'rgba(255, 255, 255, 0.82)' : 'rgba(255, 255, 255, 0.44)',
+    search: IS_ANDROID ? 'rgba(255, 255, 255, 0.86)' : 'rgba(250, 250, 255, 0.52)',
+    panel: IS_ANDROID ? 'rgba(255, 255, 255, 0.90)' : 'rgba(252, 252, 255, 0.68)',
+  },
+  /** True Apple theme blur & translucent veil (used whenever theme === 'ios', EVEN on Android devices) */
+  appleBlur: {
+    sheet: 14,
+    fullPage: 16,
+    floating: 6,
+    nav: 6,
+    pill: 5,
+    search: 6,
+    panel: 14,
+  },
+  appleOverlayLight: {
+    sheet: 'rgba(255, 255, 255, 0.30)',
+    fullPage: 'rgba(255, 255, 255, 0.90)',
+    floating: 'rgba(255, 255, 255, 0.04)',
+    nav: 'rgba(255, 255, 255, 0.04)',
+    pill: 'rgba(255, 255, 255, 0.04)',
+    search: 'rgba(255, 255, 255, 0.06)',
+    panel: 'rgba(255, 255, 255, 0.24)',
+  },
+  /** Translucent veil tints over native blur (dark mode — matches standalone demo) */
+  overlayDark: {
+    sheet: 'rgba(18, 18, 24, 0.84)',
+    fullPage: 'rgba(11, 11, 13, 0.94)',
+    floating: 'rgba(20, 20, 28, 0.26)',
+    nav: 'rgba(18, 18, 24, 0.28)',
+    pill: 'rgba(24, 24, 32, 0.24)',
+    search: 'rgba(22, 22, 30, 0.30)',
+    panel: 'rgba(16, 16, 22, 0.68)',
+  },
+  /** Web SVG Snell refraction veil tints (lower opacity so bends shine through) */
+  overlaySvgDark: {
+    nav: 'rgba(14, 14, 20, 0.34)',
+    pill: 'rgba(18, 18, 26, 0.28)',
+    search: 'rgba(20, 20, 28, 0.36)',
+    panel: 'rgba(12, 12, 18, 0.62)',
+  },
+  overlaySvgLight: {
+    nav: 'rgba(255, 255, 255, 0.30)',
+    pill: 'rgba(255, 255, 255, 0.26)',
+    search: 'rgba(255, 255, 255, 0.34)',
+    panel: 'rgba(255, 255, 255, 0.58)',
   },
   /** Optical parameters */
   optics: {
-    refraction: IS_ANDROID ? 0.22 : 0.35,
-    thickness: IS_ANDROID ? 10 : 14,
+    refraction: IS_ANDROID ? 0.22 : 0.38,
+    thickness: IS_ANDROID ? 10 : 18,
     rimHighlight: true,
+    spring: {
+      pressScale: 0.95,
+      tension: 260,
+      friction: 16,
+    },
   },
   /** Standard Apple corner radii */
   radius: {
@@ -133,7 +188,7 @@ export const liquidStyles = StyleSheet.create({
     shadowOpacity: 0.12,
     shadowRadius: 18,
     shadowOffset: { width: 0, height: 6 },
-    elevation: 6,
+    elevation: IS_ANDROID ? 0 : 6,
   },
   glassPill: {
     backgroundColor: 'transparent',
@@ -144,7 +199,7 @@ export const liquidStyles = StyleSheet.create({
     shadowOpacity: 0.12,
     shadowRadius: 18,
     shadowOffset: { width: 0, height: 6 },
-    elevation: IS_ANDROID ? 4 : 6,
+    elevation: IS_ANDROID ? 0 : 6,
   },
   glassWell: {
     backgroundColor: LIQUID_COLORS.well,

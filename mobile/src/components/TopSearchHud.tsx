@@ -69,6 +69,7 @@ import { LIQUID_COLORS, LIQUID_FONT } from '../theme/liquidGlass';
 import { usePlatformTheme } from '../theme/PlatformThemeContext';
 import { AnimatedSegmentedControl } from './AnimatedSegmentedControl';
 import { CompactLineBadge, CompactOperatorBadge } from './CompactBadges';
+import { LiquidGlassBackdrop, LiquidGlassPressable } from './LiquidGlassSurface';
 import type { MobileMapStyle } from './MapLibreWebView';
 import type { ScheduledTripSelection } from './StopArrivalsSheet';
 
@@ -374,12 +375,19 @@ export const TopSearchHud = React.memo(function TopSearchHud({
           style={[
             styles.searchShadow,
             {
-              backgroundColor: pillBg,
+              backgroundColor: isAndroid ? pillBg : 'transparent',
               height: isAndroid ? 48 : 46,
+              elevation: isAndroid ? 4 : 0,
             },
           ]}
         >
-          <View style={[styles.searchCard, { height: isAndroid ? 48 : 46 }]}>
+          <View
+            style={[
+              styles.searchCard,
+              { height: isAndroid ? 48 : 46, overflow: 'hidden', borderRadius: 999 },
+            ]}
+          >
+            {!isAndroid && <LiquidGlassBackdrop variant="search" borderRadius={999} />}
             <Search size={17} color={inkMuted} />
             <TextInput
               ref={inputRef}
@@ -440,29 +448,52 @@ export const TopSearchHud = React.memo(function TopSearchHud({
           </View>
         </View>
 
-        <View
-          style={[
-            styles.layersShadow,
-            {
-              width: isAndroid ? 48 : 46,
-              height: isAndroid ? 48 : 46,
-              backgroundColor: layersBg,
-            },
-          ]}
-        >
-          <Pressable
+        {isAndroid ? (
+          <View
+            style={[
+              styles.layersShadow,
+              {
+                width: 48,
+                height: 48,
+                backgroundColor: layersBg,
+              },
+            ]}
+          >
+            <Pressable
+              onPress={openFilters}
+              accessibilityRole="button"
+              style={({ pressed }) => [
+                styles.layersBtn,
+                { width: 48, height: 48 },
+                pressed && { opacity: 0.78 },
+              ]}
+              accessibilityLabel="Filtra mezzi e livelli sulla mappa"
+            >
+              <Layers size={19} color={layersIconColor} />
+            </Pressable>
+          </View>
+        ) : (
+          <LiquidGlassPressable
             onPress={openFilters}
             accessibilityRole="button"
-            style={({ pressed }) => [
-              styles.layersBtn,
-              { width: isAndroid ? 48 : 46, height: isAndroid ? 48 : 46 },
-              pressed && { opacity: 0.78 },
-            ]}
             accessibilityLabel="Filtra mezzi e livelli sulla mappa"
+            style={[
+              styles.layersShadow,
+              styles.layersBtn,
+              {
+                width: 46,
+                height: 46,
+                backgroundColor: activeCount > 0 ? layersBg : 'transparent',
+                overflow: 'hidden',
+                borderRadius: 999,
+                elevation: 0,
+              },
+            ]}
           >
+            {activeCount === 0 && <LiquidGlassBackdrop variant="pill" borderRadius={999} />}
             <Layers size={19} color={layersIconColor} />
-          </Pressable>
-        </View>
+          </LiquidGlassPressable>
+        )}
       </View>
 
       {/* Search Results Dropdown */}

@@ -14,7 +14,11 @@ import { LIQUID_COLORS, LIQUID_FONT, liquidStyles } from '../theme/liquidGlass';
 import { usePlatformTheme } from '../theme/PlatformThemeContext';
 import { AnimatedSegmentedControl } from './AnimatedSegmentedControl';
 import type { MobileMapStyle } from './MapLibreWebView';
-import { LiquidGlassBackdrop } from './LiquidGlassSurface';
+import {
+  LiquidActivePill,
+  LiquidGlassBackdrop,
+  LiquidGlassPressable,
+} from './LiquidGlassSurface';
 
 export type MobileNavTab = 'home' | 'map' | 'routes' | 'stations' | 'nearby' | 'timetables';
 
@@ -233,7 +237,7 @@ export const BottomTabBar = React.memo(function BottomTabBar({
       {optionsOpen && activeTab === 'map' && (
         <View style={[styles.optionsShadow, isAndroid && styles.m3OptionsPad]}>
           <View style={styles.optionsSheet}>
-            <LiquidGlassBackdrop variant="sheet" borderRadius={26} />
+            <LiquidGlassBackdrop variant="panel" borderRadius={26} />
             <View style={styles.optionsHeader}>
               <View>
                 <Text style={[styles.optionsTitle, { color: palette.text }]}>
@@ -366,12 +370,24 @@ export const BottomTabBar = React.memo(function BottomTabBar({
       ) : (
         /* Apple iOS 26 Floating Liquid Glass Capsule Dock + Separated 52x52 GPS Island */
         <View style={styles.dockRow} pointerEvents="box-none">
-          <View style={[styles.barShadow, liquidStyles.floatingIsland]}>
+          <View
+            style={[
+              styles.barShadow,
+              liquidStyles.floatingIsland,
+              {
+                elevation: 0,
+                borderWidth: StyleSheet.hairlineWidth,
+                borderColor: palette.isDark
+                  ? 'rgba(255, 255, 255, 0.14)'
+                  : 'rgba(0, 0, 0, 0.08)',
+              },
+            ]}
+          >
             <View
               onLayout={(e) => setBarWidth(e.nativeEvent.layout.width)}
               style={styles.bar}
             >
-              <LiquidGlassBackdrop variant="floating" borderRadius={999} />
+              <LiquidGlassBackdrop variant="nav" borderRadius={999} />
               {segWidth > 0 && showSlidingPill && (
                 <Animated.View
                   pointerEvents="none"
@@ -379,18 +395,23 @@ export const BottomTabBar = React.memo(function BottomTabBar({
                     styles.slidingPill,
                     {
                       width: segWidth,
-                      backgroundColor: palette.isDark
-                        ? 'rgba(255, 255, 255, 0.16)'
-                        : 'rgba(255, 255, 255, 0.88)',
+                      backgroundColor: 'transparent',
+                      overflow: 'hidden',
+                      elevation: 0,
+                      shadowColor: palette.isDark ? '#FFFFFF' : '#000000',
+                      shadowOpacity: palette.isDark ? 0.16 : 0.10,
+                      shadowRadius: palette.isDark ? 12 : 8,
                       transform: [{ translateX: slideAnim }],
                     },
                   ]}
-                />
+                >
+                  <LiquidActivePill borderRadius={999} isDark={palette.isDark} />
+                </Animated.View>
               )}
 
               {TABS.map((t) => {
                 const active = activeTab === t.id;
-                const activeColor = palette.isDark ? palette.accentSoftFg : palette.accent;
+                const activeColor = palette.isDark ? '#FFFFFF' : palette.accent;
                 const color = active ? activeColor : palette.textMuted;
                 return (
                   <Pressable
@@ -401,10 +422,10 @@ export const BottomTabBar = React.memo(function BottomTabBar({
                       segWidth === 0 &&
                         active && {
                           backgroundColor: palette.isDark
-                            ? 'rgba(255, 255, 255, 0.16)'
+                            ? 'rgba(255, 255, 255, 0.20)'
                             : 'rgba(255, 255, 255, 0.88)',
                         },
-                      pressed && { opacity: 0.72 },
+                      pressed && { transform: [{ scale: 0.94 }], opacity: 0.88 },
                     ]}
                     accessibilityRole="tab"
                     accessibilityState={{ selected: active }}
@@ -427,29 +448,30 @@ export const BottomTabBar = React.memo(function BottomTabBar({
           </View>
 
           {onLocateMe && activeTab === 'map' && (
-            <View
+            <LiquidGlassPressable
+              onPress={onLocateMe}
+              accessibilityRole="button"
+              accessibilityLabel="Centra sulla mia posizione"
               style={[
                 styles.gpsShadow,
                 liquidStyles.floatingIsland,
+                {
+                  elevation: 0,
+                  borderWidth: StyleSheet.hairlineWidth,
+                  borderColor: palette.isDark
+                    ? 'rgba(255, 255, 255, 0.14)'
+                    : 'rgba(0, 0, 0, 0.08)',
+                },
                 locatingUser && { backgroundColor: palette.accent },
+                styles.gpsBtn,
               ]}
             >
-              <Pressable
-                onPress={onLocateMe}
-                accessibilityRole="button"
-                style={({ pressed }) => [
-                  styles.gpsBtn,
-                  pressed && { opacity: 0.72 },
-                ]}
-                accessibilityLabel="Centra sulla mia posizione"
-              >
-                {!locatingUser && <LiquidGlassBackdrop variant="floating" borderRadius={999} />}
-                <LocateFixed
-                  size={20}
-                  color={locatingUser ? palette.accentFg : palette.text}
-                />
-              </Pressable>
-            </View>
+              {!locatingUser && <LiquidGlassBackdrop variant="pill" borderRadius={999} />}
+              <LocateFixed
+                size={20}
+                color={locatingUser ? palette.accentFg : palette.text}
+              />
+            </LiquidGlassPressable>
           )}
         </View>
       )}

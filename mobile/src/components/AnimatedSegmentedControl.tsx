@@ -1,6 +1,7 @@
 import React, { useEffect, useState } from 'react';
-import { Animated, Pressable, StyleSheet, Text, View } from 'react-native';
+import { Animated, Platform, Pressable, StyleSheet, Text, View } from 'react-native';
 import { LIQUID_FONT } from '../theme/liquidGlass';
+import { LiquidActivePill } from './LiquidGlassSurface';
 
 export interface SegmentedOption {
   id: string;
@@ -100,7 +101,8 @@ export function AnimatedSegmentedControl({
               left: pad,
               width: segWidth,
               borderRadius: innerRadius,
-              backgroundColor: resolvedActiveBg,
+              overflow: 'hidden',
+              backgroundColor: isAndroid ? resolvedActiveBg : 'transparent',
               transform: [
                 {
                   translateX:
@@ -116,7 +118,9 @@ export function AnimatedSegmentedControl({
             },
             !isAndroid && styles.iosThumbShadow,
           ]}
-        />
+        >
+          {!isAndroid && <LiquidActivePill borderRadius={innerRadius} />}
+        </Animated.View>
       )}
 
       {options.map((opt) => {
@@ -162,7 +166,7 @@ const styles = StyleSheet.create({
     shadowOpacity: 0.12,
     shadowRadius: 3,
     shadowOffset: { width: 0, height: 1 },
-    elevation: 2,
+    elevation: Platform.OS === 'android' ? 0 : 2,
   },
   segBtn: {
     flex: 1,

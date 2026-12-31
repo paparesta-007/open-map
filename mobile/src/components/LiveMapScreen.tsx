@@ -53,7 +53,11 @@ import {
 import { TopSearchHud } from './TopSearchHud';
 import { BottomTabBar, type MobileNavTab } from './BottomTabBar';
 import { HomeWelcomeScreen, type RfiStationShortcut } from './HomeWelcomeScreen';
-import { LiquidGlassBackdrop } from './LiquidGlassSurface';
+import {
+  BlurTargetView,
+  LiquidGlassBackdrop,
+  LiquidGlassBlurTargetProvider,
+} from './LiquidGlassSurface';
 import { StationMonitorScreen } from './StationMonitorScreen';
 import { FuelPricesScreen } from './FuelPricesScreen';
 import { VehicleDetailSheet } from './VehicleDetailSheet';
@@ -160,6 +164,15 @@ export function LiveMapScreen() {
   const [initialStation, setInitialStation] = useState<RfiStationShortcut | null>(null);
   const pendingFlyToRef = useRef<{ lat: number; lon: number; delta: number } | null>(null);
   const [mapOptionsOpen, setMapOptionsOpen] = useState(false);
+  const blurTargetRef = useRef<React.ComponentRef<typeof View> | null>(null);
+  const [blurTargetVersion, setBlurTargetVersion] = useState(0);
+  const handleBlurTargetRef = useCallback((node: React.ComponentRef<typeof View> | null) => {
+    const hadNode = blurTargetRef.current !== null;
+    blurTargetRef.current = node;
+    if (node && !hadNode) {
+      setBlurTargetVersion((v) => v + 1);
+    }
+  }, []);
   const [locatingUser, setLocatingUser] = useState(false);
   const [selectedVehicleId, setSelectedVehicleId] = useState<string | null>(null);
   const [selectedTripFallback, setSelectedTripFallback] =
@@ -1202,7 +1215,9 @@ export function LiveMapScreen() {
     !fuelPageOpen && (activeTab !== 'map' || (!anyDetailSheetOpen && !mapPickTarget));
 
   return (
+    <LiquidGlassBlurTargetProvider targetRef={blurTargetRef} targetVersion={blurTargetVersion}>
     <View style={[styles.root, { backgroundColor: palette.bg }]}>
+      <BlurTargetView ref={handleBlurTargetRef} style={StyleSheet.absoluteFill}>
       {hasOpenedMap && (
         <MapLibreWebView
           ref={mapRef}
@@ -1284,150 +1299,6 @@ export function LiveMapScreen() {
         />
       )}
 
-      {/* Top Search + Category Filter HUD (visible on Mappa tab) */}
-      {activeTab === 'map' && (
-        <TopSearchHud
-          topInset={insets.top}
-          viewportCenter={viewport.center}
-          enabledTypes={enabledTypes}
-          onToggleType={handleToggleType}
-          overlays={overlays}
-          onToggleOverlay={handleToggleOverlay}
-          mapStyle={mapStyle}
-          onChangeMapStyle={setMapStyle}
-          totalActiveLayers={totalActiveLayers}
-          trackingMode={trackingMode}
-          onChangeTrackingMode={setTrackingMode}
-          connected={connected}
-          reconnecting={reconnecting}
-          totalInViewport={vehicles.length}
-          recentSearches={recentSearches}
-          favorites={favorites}
-          homePlace={homePlace}
-          workPlace={workPlace}
-          reminders={reminders}
-          onSelectFavorite={handleSelectFavorite}
-          onRemoveFavorite={toggleFavorite}
-          onRemoveReminder={toggleReminder}
-          onSelectTrainResult={handleSelectTrainResult}
-          onSelectRegion={handleSelectRegion}
-          onSelectVehicleResult={handleSelectVehicleResult}
-          onSelectStopResult={handleSelectStopResult}
-          onSelectLineResult={handleSelectLineResult}
-          onSelectPlaceResult={handleSelectPlaceResult}
-        />
-      )}
-
-      {/* Floating banner while picking a point directly on the map */}
-      {activeTab === 'map' && mapPickTarget && (
-        <View
-          style={[
-            styles.mapPickBanner,
-            liquidStyles.floatingIsland,
-            { top: Math.max(66, insets.top + 56) },
-          ]}
-        >
-          <LiquidGlassBackdrop variant="floating" borderRadius={999} />
-          <Text style={[styles.mapPickText, { color: palette.text }]}>
-            Tocca la mappa per scegliere {mapPickTarget === 'from' ? 'partenza' : 'destinazione'}
-          </Text>
-          <Pressable
-            onPress={() => {
-              setMapPickTarget(null);
-              setActiveTab('routes');
-            }}
-            hitSlop={8}
-          >
-            <Text
-              style={[
-                styles.mapPickCancel,
-                { color: palette.isDark ? palette.accentSoftFg : palette.accent },
-              ]}
-            >
-              Annulla
-            </Text>
-          </Pressable>
-        </View>
-      )}
-
-      {/* Active Trip / Focused Line return chip on Mappa */}
-      {activeTab === 'map' && !anyDetailSheetOpen && !mapPickTarget && activeTripOption && (
-        <View
-          style={[
-            styles.activeOverlayChip,
-            liquidStyles.floatingIsland,
-            {
-              bottom: Platform.OS === 'android'
-                ? Math.max(80, insets.bottom + 76)
-                : Math.max(76, insets.bottom + 72),
-              ...(Platform.OS === 'android' ? { right: 76 } : {}),
-            },
-          ]}
-        >
-          <LiquidGlassBackdrop variant="floating" borderRadius={999} />
-          <Pressable
-            onPress={() => setActiveTab('routes')}
-            style={{ flex: 1, flexDirection: 'row', alignItems: 'center', gap: 6 }}
-          >
-            <Text numberOfLines={1} style={[styles.activeOverlayText, { color: palette.text }]}>
-              Percorso · {Math.max(1, Math.round(activeTripOption.totalDurationSec / 60))} min (
-              {activeTripOption.transfers})
-            </Text>
-            <Text
-              style={[
-                styles.mapPickCancel,
-                { color: palette.isDark ? palette.accentSoftFg : palette.accent },
-              ]}
-            >
-              Dettagli
-            </Text>
-          </Pressable>
-          <Pressable onPress={() => setActiveTripOption(null)} hitSlop={8}>
-            <X size={14} color={palette.textMuted} />
-          </Pressable>
-        </View>
-      )}
-
-      {activeTab === 'map' &&
-        !anyDetailSheetOpen &&
-        !mapPickTarget &&
-        !activeTripOption &&
-        lineFocus && (
-          <View
-            style={[
-              styles.activeOverlayChip,
-              liquidStyles.floatingIsland,
-              {
-              bottom: Platform.OS === 'android'
-                ? Math.max(80, insets.bottom + 76)
-                : Math.max(76, insets.bottom + 72),
-              ...(Platform.OS === 'android' ? { right: 76 } : {}),
-            },
-            ]}
-          >
-            <LiquidGlassBackdrop variant="floating" borderRadius={999} />
-            <Pressable
-              onPress={() => setActiveTab('timetables')}
-              style={{ flex: 1, flexDirection: 'row', alignItems: 'center', gap: 6 }}
-            >
-              <Text numberOfLines={1} style={[styles.activeOverlayText, { color: palette.text }]}>
-                Linea {lineFocus.line} in mappa
-              </Text>
-              <Text
-                style={[
-                  styles.mapPickCancel,
-                  { color: palette.isDark ? palette.accentSoftFg : palette.accent },
-                ]}
-              >
-                Orari
-              </Text>
-            </Pressable>
-            <Pressable onPress={() => setLineFocus(null)} hitSlop={8}>
-              <X size={14} color={palette.textMuted} />
-            </Pressable>
-          </View>
-        )}
-
       {/* 3 Dedicated Full-Page Views: Percorsi (/itinerario) | Vicino | Orari */}
       {activeTab === 'routes' && (
         <ItineraryScreen
@@ -1490,6 +1361,151 @@ export function LiveMapScreen() {
         onSelectVehicleById={handleTimetableSelectVehicle}
         onClose={handleCloseSubTab}
       />
+      </BlurTargetView>
+
+      {/* Top Search + Category Filter HUD (visible on Mappa tab) */}
+      {activeTab === 'map' && (
+        <TopSearchHud
+          topInset={insets.top}
+          viewportCenter={viewport.center}
+          enabledTypes={enabledTypes}
+          onToggleType={handleToggleType}
+          overlays={overlays}
+          onToggleOverlay={handleToggleOverlay}
+          mapStyle={mapStyle}
+          onChangeMapStyle={setMapStyle}
+          totalActiveLayers={totalActiveLayers}
+          trackingMode={trackingMode}
+          onChangeTrackingMode={setTrackingMode}
+          connected={connected}
+          reconnecting={reconnecting}
+          totalInViewport={vehicles.length}
+          recentSearches={recentSearches}
+          favorites={favorites}
+          homePlace={homePlace}
+          workPlace={workPlace}
+          reminders={reminders}
+          onSelectFavorite={handleSelectFavorite}
+          onRemoveFavorite={toggleFavorite}
+          onRemoveReminder={toggleReminder}
+          onSelectTrainResult={handleSelectTrainResult}
+          onSelectRegion={handleSelectRegion}
+          onSelectVehicleResult={handleSelectVehicleResult}
+          onSelectStopResult={handleSelectStopResult}
+          onSelectLineResult={handleSelectLineResult}
+          onSelectPlaceResult={handleSelectPlaceResult}
+        />
+      )}
+
+      {/* Floating banner while picking a point directly on the map */}
+      {activeTab === 'map' && mapPickTarget && (
+        <View
+          style={[
+            styles.mapPickBanner,
+            liquidStyles.floatingIsland,
+            { top: Math.max(66, insets.top + 56) },
+          ]}
+        >
+          <LiquidGlassBackdrop variant="pill" borderRadius={999} />
+          <Text style={[styles.mapPickText, { color: palette.text }]}>
+            Tocca la mappa per scegliere {mapPickTarget === 'from' ? 'partenza' : 'destinazione'}
+          </Text>
+          <Pressable
+            onPress={() => {
+              setMapPickTarget(null);
+              setActiveTab('routes');
+            }}
+            hitSlop={8}
+          >
+            <Text
+              style={[
+                styles.mapPickCancel,
+                { color: palette.isDark ? palette.accentSoftFg : palette.accent },
+              ]}
+            >
+              Annulla
+            </Text>
+          </Pressable>
+        </View>
+      )}
+
+      {/* Active Trip / Focused Line return chip on Mappa */}
+      {activeTab === 'map' && !anyDetailSheetOpen && !mapPickTarget && activeTripOption && (
+        <View
+          style={[
+            styles.activeOverlayChip,
+            liquidStyles.floatingIsland,
+            {
+              bottom: Platform.OS === 'android'
+                ? Math.max(80, insets.bottom + 76)
+                : Math.max(76, insets.bottom + 72),
+              ...(Platform.OS === 'android' ? { right: 76 } : {}),
+            },
+          ]}
+        >
+          <LiquidGlassBackdrop variant="pill" borderRadius={999} />
+          <Pressable
+            onPress={() => setActiveTab('routes')}
+            style={{ flex: 1, flexDirection: 'row', alignItems: 'center', gap: 6 }}
+          >
+            <Text numberOfLines={1} style={[styles.activeOverlayText, { color: palette.text }]}>
+              Percorso · {Math.max(1, Math.round(activeTripOption.totalDurationSec / 60))} min (
+              {activeTripOption.transfers})
+            </Text>
+            <Text
+              style={[
+                styles.mapPickCancel,
+                { color: palette.isDark ? palette.accentSoftFg : palette.accent },
+              ]}
+            >
+              Dettagli
+            </Text>
+          </Pressable>
+          <Pressable onPress={() => setActiveTripOption(null)} hitSlop={8}>
+            <X size={14} color={palette.textMuted} />
+          </Pressable>
+        </View>
+      )}
+
+      {activeTab === 'map' &&
+        !anyDetailSheetOpen &&
+        !mapPickTarget &&
+        !activeTripOption &&
+        lineFocus && (
+          <View
+            style={[
+              styles.activeOverlayChip,
+              liquidStyles.floatingIsland,
+              {
+              bottom: Platform.OS === 'android'
+                ? Math.max(80, insets.bottom + 76)
+                : Math.max(76, insets.bottom + 72),
+              ...(Platform.OS === 'android' ? { right: 76 } : {}),
+            },
+            ]}
+          >
+            <LiquidGlassBackdrop variant="pill" borderRadius={999} />
+            <Pressable
+              onPress={() => setActiveTab('timetables')}
+              style={{ flex: 1, flexDirection: 'row', alignItems: 'center', gap: 6 }}
+            >
+              <Text numberOfLines={1} style={[styles.activeOverlayText, { color: palette.text }]}>
+                Linea {lineFocus.line} in mappa
+              </Text>
+              <Text
+                style={[
+                  styles.mapPickCancel,
+                  { color: palette.isDark ? palette.accentSoftFg : palette.accent },
+                ]}
+              >
+                Orari
+              </Text>
+            </Pressable>
+            <Pressable onPress={() => setLineFocus(null)} hitSlop={8}>
+              <X size={14} color={palette.textMuted} />
+            </Pressable>
+          </View>
+        )}
 
       {/* Detail Bottom Sheets (conditionally mounted only when selected on Mappa) */}
       {selectedVehicle && (
@@ -1556,6 +1572,7 @@ export function LiveMapScreen() {
         />
       )}
     </View>
+    </LiquidGlassBlurTargetProvider>
   );
 }
 
